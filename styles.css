@@ -3059,7 +3059,7 @@ span.pending-source {
 }
 
 /* Drag grips are not commands: no recipe, no optical surface, only a hover cue. */
-:is(.morphology-drag-handle, .ipa-rule-drag-handle) {
+:is(.morphology-drag-handle, .ipa-rule-drag-handle, .definition-example-handle) {
   display: inline-grid;
   place-items: center;
   width: 32px;
@@ -3074,12 +3074,12 @@ span.pending-source {
   user-select: none;
 }
 
-:is(.morphology-drag-handle, .ipa-rule-drag-handle):is(:hover, :focus-visible) {
+:is(.morphology-drag-handle, .ipa-rule-drag-handle, .definition-example-handle):is(:hover, :focus-visible) {
   background: var(--material-inset-background);
   color: var(--ui-text);
 }
 
-:is(.morphology-drag-handle, .ipa-rule-drag-handle):active {
+:is(.morphology-drag-handle, .ipa-rule-drag-handle, .definition-example-handle):active {
   cursor: grabbing;
 }
 
@@ -5657,16 +5657,16 @@ span.pending-source {
 }
 
 /* Drag sorting: the card dims in place and a line shows where it will land. */
-:is(.tool-order-card, .ipa-rule-card, .tag-row, .tag-tile, .source-reference-card).dragging {
+:is(.tool-order-card, .ipa-rule-card, .tag-row, .tag-tile, .source-reference-card, .definition-example).dragging {
   opacity: 0.5;
 }
 
-:is(.tool-order-list, .ipa-rule-list) {
+:is(.tool-order-list, .ipa-rule-list, .definition-example-list) {
   position: relative;
 }
 
 /* Room for the focus ring when Alt+arrows scroll a moved card into view. */
-:is(.tool-order-card, .ipa-rule-drag-handle, .morphology-drag-handle) {
+:is(.tool-order-card, .ipa-rule-drag-handle, .morphology-drag-handle, .definition-example-handle) {
   scroll-margin-block: 16px;
 }
 
@@ -5940,6 +5940,57 @@ span.pending-source {
   font-weight: 700;
 }
 
+.corpus-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.corpus-item-actions[hidden] {
+  display: none;
+}
+
+.corpus-content-field {
+  display: grid;
+  gap: 7px;
+}
+
+.corpus-content-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gloss-format-tools {
+  display: flex;
+  gap: 4px;
+}
+
+.gloss-format-button {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0;
+  font-family: var(--font-phonetic);
+  font-size: 0.95rem;
+}
+
+.gloss-format-button b {
+  font-weight: 800;
+}
+
+.gloss-format-button i {
+  font-weight: 500;
+}
+
+.gloss-format-small-caps {
+  font-variant: small-caps;
+  font-weight: 600;
+}
+
 /* 7 to 18 lines (padding and borders are 22px), never taller than 60% of the
    window unless that is below 7 lines. */
 .corpus-form textarea[data-field="content"] {
@@ -5991,6 +6042,7 @@ span.pending-source {
 }
 
 .definition-example-list {
+  container: definition-examples / inline-size;
   display: grid;
   gap: 8px;
   margin: 0;
@@ -6002,12 +6054,13 @@ span.pending-source {
   display: none;
 }
 
-/* The actions move under the example when the row is too narrow for both. */
+/* The handle keeps the left column; the actions move under the example when
+   the row is too narrow for both. */
 .definition-example {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 8px 10px;
-  align-items: flex-start;
+  align-items: start;
   border-radius: var(--radius-control);
   padding: 8px 10px;
   background: color-mix(in srgb, var(--ui-text) 5%, transparent);
@@ -6015,12 +6068,30 @@ span.pending-source {
 
 .definition-example-render,
 .definition-example-new textarea {
-  flex: 1 1 200px;
   min-width: 0;
 }
 
 .definition-example-render p {
   margin: 0;
+}
+
+.definition-example-handle {
+  height: 32px;
+  margin-inline-start: -4px;
+}
+
+.definition-example-actions {
+  grid-column: 1 / -1;
+}
+
+@container definition-examples (width >= 440px) {
+  .definition-example {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .definition-example-actions {
+    grid-column: auto;
+  }
 }
 
 .definition-example-actions {

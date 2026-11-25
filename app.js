@@ -936,6 +936,16 @@ const i18n = {
     corpusItemHasIssue: "有解析提示",
     corpusItemLinkCount: "{count} 个释义连接",
     deleteCorpusItem: "删除语料",
+    copyExpex: "复制 ExPex",
+    expexCopied: "已复制 ExPex",
+    expexCopiedVerbatim: "这条语料有无法解析的部分，已按原文复制",
+    expexNothingToCopy: "这条语料没有可复制的内容",
+    copyFailed: "无法写入剪贴板",
+    glossFormatTools: "格式",
+    glossFormatBold: "粗体",
+    glossFormatItalic: "斜体",
+    glossFormatSmallCaps: "小型大写",
+    reorderExample: "调整例句顺序",
     deleteCorpusItemConfirm: "删除这条语料？",
     deleteLinkedCorpusItemConfirm: "删除这条语料？它被以下释义连接：{links}。删除后这些连接会一并解除。",
     corpusLinksMore: "{links} 等 {count} 个释义",
@@ -971,6 +981,7 @@ const i18n = {
     shortcutGroupQuickEntry: "快速录入",
     shortcutGroupReorder: "排序",
     shortcutGroupSources: "来源输入框",
+    shortcutGroupGlossFormat: "语料内容和新例句",
     shortcutSearch: "搜索词条",
     shortcutQuickEntry: "打开快速录入",
     shortcutNewFullEntry: "在完整编辑器中新建词条",
@@ -998,6 +1009,9 @@ const i18n = {
     shortcutTagMove: "在标签间移动",
     shortcutTagConfirm: "确认输入",
     shortcutTagCancel: "取消输入",
+    shortcutGlossBold: "粗体",
+    shortcutGlossItalic: "斜体",
+    shortcutGlossSmallCaps: "小型大写（在这里代替搜索词条）",
   },
   en: {
     appTitle: "Constructed Language Dictionary",
@@ -1569,6 +1583,16 @@ const i18n = {
     corpusItemHasIssue: "Has a parsing note",
     corpusItemLinkCount: "{count} linked definitions",
     deleteCorpusItem: "Delete Item",
+    copyExpex: "Copy ExPex",
+    expexCopied: "ExPex copied",
+    expexCopiedVerbatim: "Part of this item could not be read, so it was copied as written",
+    expexNothingToCopy: "This item has nothing to copy",
+    copyFailed: "Could not write to the clipboard",
+    glossFormatTools: "Formatting",
+    glossFormatBold: "Bold",
+    glossFormatItalic: "Italic",
+    glossFormatSmallCaps: "Small caps",
+    reorderExample: "Reorder example",
     deleteCorpusItemConfirm: "Delete this corpus item?",
     deleteLinkedCorpusItemConfirm: "Delete this corpus item? These definitions link to it: {links}. Deleting it removes those links too.",
     corpusLinksMore: "{links}, and {count} definitions in all",
@@ -1604,6 +1628,7 @@ const i18n = {
     shortcutGroupQuickEntry: "Quick entry",
     shortcutGroupReorder: "Reordering",
     shortcutGroupSources: "Source field",
+    shortcutGroupGlossFormat: "Corpus content and new examples",
     shortcutSearch: "Search entries",
     shortcutQuickEntry: "Open quick entry",
     shortcutNewFullEntry: "New entry in the full editor",
@@ -1631,6 +1656,9 @@ const i18n = {
     shortcutTagMove: "Move between tags",
     shortcutTagConfirm: "Confirm the input",
     shortcutTagCancel: "Cancel the input",
+    shortcutGlossBold: "Bold",
+    shortcutGlossItalic: "Italic",
+    shortcutGlossSmallCaps: "Small caps (instead of the entry search here)",
   },
 };
 
@@ -1679,6 +1707,14 @@ const SHORTCUT_HELP_GROUPS = Object.freeze([
     rows: [
       ["Alt ↑ / ↓", "shortcutReorderVertical"],
       ["Alt ← / →", "shortcutReorderHorizontal"],
+    ],
+  },
+  {
+    title: "shortcutGroupGlossFormat",
+    rows: [
+      ["Ctrl B", "shortcutGlossBold"],
+      ["Ctrl I", "shortcutGlossItalic"],
+      ["Ctrl K", "shortcutGlossSmallCaps"],
     ],
   },
   {
@@ -12175,9 +12211,15 @@ function definitionExamplesFromCard(card) {
   )).filter((example) => example.itemId || example.content);
 }
 
+// Examples are ordered like other lists: drag the handle, or Alt+Up/Down on it.
+function definitionExampleHandleHtml() {
+  return `<button class="definition-example-handle" type="button" draggable="true" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" data-app-tooltip="always" data-i18n-aria-label="reorderExample" aria-label="${escapeHtml(t("reorderExample"))}">⋮⋮</button>`;
+}
+
 function linkedExampleRowHtml(example) {
   return `
     <li class="definition-example" data-definition-example data-item-id="${escapeHtml(example.itemId)}" data-example-content="${escapeHtml(example.content || "")}">
+      ${definitionExampleHandleHtml()}
       <div class="definition-example-render">${renderExampleHtml(example.content || "")}</div>
       <div class="definition-example-actions">
         <button class="secondary-button" data-control-tone="neutral" type="button" data-action="open-example-item" data-i18n="openCorpusItem">${escapeHtml(t("openCorpusItem"))}</button>
@@ -12238,7 +12280,8 @@ function fitAutoHeight(textarea) {
 function newExampleRowHtml(content = "") {
   return `
     <li class="definition-example definition-example-new" data-definition-example>
-      <textarea data-field="example-new" data-auto-height rows="2" spellcheck="false" data-i18n-placeholder="newExamplePlaceholder" placeholder="${escapeHtml(t("newExamplePlaceholder"))}" aria-label="${escapeHtml(t("writeNewExample"))}">${escapeHtml(content)}</textarea>
+      ${definitionExampleHandleHtml()}
+      <textarea data-field="example-new" data-gloss-format data-auto-height rows="2" spellcheck="false" data-i18n-placeholder="newExamplePlaceholder" placeholder="${escapeHtml(t("newExamplePlaceholder"))}" aria-label="${escapeHtml(t("writeNewExample"))}">${escapeHtml(content)}</textarea>
       <div class="definition-example-actions">
         <button class="danger-ghost" data-control-tone="danger" data-control-emphasis="tinted" type="button" data-action="remove-new-example" data-app-tooltip="always" data-i18n-aria-label="removeNewExample" aria-label="${escapeHtml(t("removeNewExample"))}">
           <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>
@@ -14189,9 +14232,9 @@ function setupListDragSort(root, { item, handle = item, onMove }) {
   }
 
   root.addEventListener("dragstart", (event) => {
-    const card = event.target.closest(handle)?.closest(item);
+    // A text selection drag can start on a text node, which has no closest().
+    const card = event.target.closest?.(handle)?.closest(item);
     if (!card) {
-      event.preventDefault();
       return;
     }
     const list = card.parentElement;
@@ -14248,7 +14291,7 @@ function setupListDragSort(root, { item, handle = item, onMove }) {
     const before = rows[index] || null;
     if (index !== null && card.nextElementSibling !== before) {
       list.insertBefore(card, before);
-      onMove?.();
+      onMove?.(card);
     }
   });
   root.addEventListener("dragend", finishDrag);
@@ -14269,7 +14312,7 @@ function setupListDragSort(root, { item, handle = item, onMove }) {
     list.insertBefore(neighbor, up ? card.nextSibling : card);
     hideAppTooltip();
     event.target.scrollIntoView({ block: "nearest" });
-    onMove?.();
+    onMove?.(card);
   });
 }
 
@@ -14984,6 +15027,77 @@ async function openCorpusItem(itemId) {
   }
 }
 
+const GLOSS_FORMAT_COMMANDS = Object.freeze([
+  { command: "textbf", key: "b", label: "glossFormatBold", glyph: '<b aria-hidden="true">B</b>' },
+  { command: "textit", key: "i", label: "glossFormatItalic", glyph: '<i aria-hidden="true">I</i>' },
+  { command: "textsc", key: "k", label: "glossFormatSmallCaps", glyph: '<span class="gloss-format-small-caps" aria-hidden="true">Sc</span>' },
+]);
+
+function glossFormatToolsHtml() {
+  return `
+    <div class="gloss-format-tools" role="toolbar" data-i18n-aria-label="glossFormatTools" aria-label="${escapeHtml(t("glossFormatTools"))}">
+      ${GLOSS_FORMAT_COMMANDS.map(({ command, key, label, glyph }) => `
+        <button class="secondary-button gloss-format-button" data-control-tone="neutral" type="button" data-gloss-command="${command}" aria-keyshortcuts="Control+${key.toUpperCase()} Meta+${key.toUpperCase()}" data-app-tooltip="always" data-app-tooltip-label="${escapeHtml(`${t(label)}  Ctrl ${key.toUpperCase()}`)}" data-i18n-aria-label="${label}" aria-label="${escapeHtml(t(label))}">${glyph}</button>
+      `).join("")}
+    </div>
+  `;
+}
+
+// The edit goes through execCommand so that it joins the box's undo history
+// and fires input like typing does; assigning the value would do neither.
+function applyGlossInlineMark(textarea, command) {
+  const edit = glossModel.toggleGlossInlineMark(textarea.value, textarea.selectionStart, textarea.selectionEnd, command);
+  textarea.focus();
+  textarea.setSelectionRange(edit.start, edit.end);
+  const applied = edit.text
+    ? document.execCommand("insertText", false, edit.text)
+    : document.execCommand("delete");
+  if (!applied) {
+    // execCommand is deprecated; if a browser drops it, the edit still
+    // happens, only without undo.
+    textarea.setRangeText(edit.text, edit.start, edit.end);
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  textarea.setSelectionRange(edit.selectionStart, edit.selectionEnd);
+}
+
+// Ctrl/Cmd+B, I and K format the corpus content box and the new example
+// boxes. K is small caps there instead of the entry search.
+function handleGlossFormatShortcut(event) {
+  const textarea = event.target;
+  if (!textarea.matches?.("textarea[data-gloss-format]") || event.isComposing || event.keyCode === 229
+    || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
+    return false;
+  }
+  const format = GLOSS_FORMAT_COMMANDS.find(({ key }) => key === event.key.toLocaleLowerCase());
+  if (!format) {
+    return false;
+  }
+  event.preventDefault();
+  if (!event.repeat) {
+    applyGlossInlineMark(textarea, format.command);
+  }
+  return true;
+}
+
+async function copyCorpusExpex() {
+  syncCorpusEditorToDraft();
+  const draftState = corpusDraftState;
+  const result = glossModel.glossToExpex(draftState.draft.content, draftState.itemId);
+  if (!result) {
+    showToast(t("expexNothingToCopy"));
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(result.text);
+  } catch (error) {
+    console.error(error);
+    showToast(t("copyFailed"));
+    return;
+  }
+  showToast(t(result.verbatim ? "expexCopiedVerbatim" : "expexCopied"));
+}
+
 function renderCorpusContentHtml(content) {
   const renderLines = (lines, renderLine, styleClasses = "") => {
     const rendered = lines.map((line) => `<span>${line ? renderLine(line) : "&nbsp;"}</span>`).join("");
@@ -15028,7 +15142,10 @@ function renderCorpusEditor({ force = false } = {}) {
           <p class="eyebrow" data-i18n="corpusItem">${escapeHtml(t("corpusItem"))}</p>
           <p class="corpus-item-meta" data-corpus-meta>${escapeHtml(corpusGroupLabel(draftState.saved.group))}</p>
         </div>
-        <button class="danger-ghost" data-control-tone="danger" data-control-emphasis="tinted" type="button" data-action="delete-corpus-item" data-i18n="deleteCorpusItem"${draftState.itemId ? "" : " hidden"}>${escapeHtml(t("deleteCorpusItem"))}</button>
+        <div class="corpus-item-actions" data-corpus-saved-actions${draftState.itemId ? "" : " hidden"}>
+          <button class="secondary-button" data-control-tone="neutral" type="button" data-action="copy-corpus-expex" data-i18n="copyExpex">${escapeHtml(t("copyExpex"))}</button>
+          <button class="danger-ghost" data-control-tone="danger" data-control-emphasis="tinted" type="button" data-action="delete-corpus-item" data-i18n="deleteCorpusItem">${escapeHtml(t("deleteCorpusItem"))}</button>
+        </div>
       </div>
       <div class="corpus-rendered" data-corpus-preview>${renderCorpusContentHtml(draftState.draft.content)}</div>
       <div class="form-grid">
@@ -15036,7 +15153,13 @@ function renderCorpusEditor({ force = false } = {}) {
         <label><span data-i18n="corpusItemGroup">${escapeHtml(t("corpusItemGroup"))}</span><input data-field="group" maxlength="160" list="corpusGroupOptions"></label>
       </div>
       <datalist id="corpusGroupOptions">${groupNames.map((name) => `<option value="${escapeHtml(name)}"></option>`).join("")}</datalist>
-      <label><span data-i18n="corpusItemContent">${escapeHtml(t("corpusItemContent"))}</span><textarea data-field="content" data-auto-height rows="7" spellcheck="false"></textarea></label>
+      <div class="corpus-content-field">
+        <div class="corpus-content-head">
+          <label for="corpusContentInput" data-i18n="corpusItemContent">${escapeHtml(t("corpusItemContent"))}</label>
+          ${glossFormatToolsHtml()}
+        </div>
+        <textarea id="corpusContentInput" data-field="content" data-gloss-format data-auto-height rows="7" spellcheck="false"></textarea>
+      </div>
       <section class="corpus-subsection">
         <div class="subsection-title"><h3 data-i18n="corpusItemLinks">${escapeHtml(t("corpusItemLinks"))}</h3></div>
         <div class="corpus-link-list" data-corpus-links></div>
@@ -15133,7 +15256,7 @@ function applyCorpusItemSaved(dictionary, draftState, result) {
       // Adopt the server ID without replacing the fields or their undo history.
       activeCorpusViewState().selectedItemId = result.item.id;
       form.dataset.corpusItemId = result.item.id;
-      form.querySelector('[data-action="delete-corpus-item"]').hidden = false;
+      form.querySelector("[data-corpus-saved-actions]").hidden = false;
     }
     form.querySelector("[data-corpus-meta]").textContent = corpusGroupLabel(draftState.saved.group);
   }
@@ -18507,9 +18630,24 @@ elements.corpusEditor.addEventListener("input", () => {
   scheduleCorpusPreview();
   scheduleCorpusSave();
 });
+// A format button keeps the content box focused, so its selection stays visible.
+elements.corpusEditor.addEventListener("mousedown", (event) => {
+  if (event.target.closest("[data-gloss-command]")) {
+    event.preventDefault();
+  }
+});
 elements.corpusEditor.addEventListener("click", (event) => {
   if (event.target.closest('[data-action="delete-corpus-item"]')) {
     deleteCorpusItem().catch((error) => console.error(error));
+    return;
+  }
+  if (event.target.closest('[data-action="copy-corpus-expex"]')) {
+    copyCorpusExpex().catch((error) => console.error(error));
+    return;
+  }
+  const formatButton = event.target.closest("[data-gloss-command]");
+  if (formatButton) {
+    applyGlossInlineMark(elements.corpusEditor.querySelector("textarea[data-gloss-format]"), formatButton.dataset.glossCommand);
     return;
   }
   const entryButton = event.target.closest("[data-corpus-open-entry]");
@@ -18709,6 +18847,13 @@ elements.languageToggleButton.addEventListener("click", async () => {
 
 document.addEventListener("click", (event) => {
   handleDefinitionExampleClick(event);
+});
+// Example lists come and go with the editors, so the sorting listens on the
+// document; a drag that does not start on an example handle is left alone.
+setupListDragSort(document, {
+  item: ".definition-example",
+  handle: ".definition-example-handle",
+  onMove: (row) => notifyDefinitionChanged(row.closest(".definition-form-card")),
 });
 
 document.addEventListener("input", (event) => {
@@ -18947,7 +19092,7 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
-  if (handleNewEntryShortcut(event) || handleAppShortcut(event)) {
+  if (handleGlossFormatShortcut(event) || handleNewEntryShortcut(event) || handleAppShortcut(event)) {
     return;
   }
 

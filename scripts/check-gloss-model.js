@@ -2,9 +2,11 @@ const assert = require("node:assert/strict");
 const {
   glossInlinePlainText,
   glossSearchText,
+  glossToExpex,
   normalizeGlossLineBreaks,
   parseGloss,
   parseGlossInline,
+  toggleGlossInlineMark,
   tokenizeGlossLevel,
 } = require("../lib/gloss-model");
 
@@ -195,5 +197,76 @@ assert.deepEqual(parseGlossInline(String.raw`\nogloss{x} $_i$ \textbf no-brace`)
 assert.deepEqual(parseGlossInline(String.raw`50\% \& \"u`), [{ type: "text", value: String.raw`50% & \"u` }]);
 assert.deepEqual(parseGlossInline(String.raw`\textsc{open`), [{ type: "text", value: String.raw`\textsc{open` }]);
 assert.equal(glossInlinePlainText(String.raw`the-\textsc{acc} \textsc{a\textnormal{b}c} {x y}`), "the-acc abc x y");
+
+// ExPex output: aliases and missing wrappers are normalised, the corpus ID
+// becomes the label, and the item's own \ex options and label are dropped.
+assert.deepEqual(glossToExpex(String.raw`\a wapm -a // \b see \textsc{acc} // \ft 'saw them'`, "item-1"), {
+  text: lines(
+    String.raw`\ex<item-1>`,
+    String.raw`\begingl`,
+    String.raw`\gla wapm -a //`,
+    String.raw`\glb see \textsc{acc} //`,
+    String.raw`\glft 'saw them' //`,
+    String.raw`\endgl`,
+    String.raw`\xe`,
+  ),
+  verbatim: false,
+});
+assert.equal(glossToExpex(lines(
+  String.raw`\ex[everygla=]<old> \begingl[glstyle=wrap]`,
+  "Before the levels",
+  String.raw`\lingset{everyglb=}`,
+  String.raw`\gla + a @ b \nogloss{c} d //`,
+  String.raw`\glb A B D //`,
+  String.raw`\c x y z //`,
+  String.raw`\glft t// \endgl \xe`,
+  "% kept comment",
+), "item-2").text, lines(
+  String.raw`\ex<item-2>`,
+  "% kept comment",
+  String.raw`\begingl`,
+  String.raw`\glpreamble Before the levels //`,
+  String.raw`\gla a @ b \nogloss{c} d //`,
+  String.raw`\glb A B D //`,
+  String.raw`\glc x y z //`,
+  String.raw`\glft t //`,
+  String.raw`\endgl`,
+  String.raw`\xe`,
+));
+// Lone special characters are escaped; commands, escapes and $...$ pass
+// through, and a // the reader kept as text cannot end the ExPex level.
+assert.equal(
+  glossToExpex(String.raw`\gla 50% a_b #1 x^2 ~ R&D \% $x_i$ \"o //kat// //`, "id").text.split("\n")[2],
+  String.raw`\gla 50\% a\_b \#1 x{}\textasciicircum{}2 {}\textasciitilde{} R\&D \% $x_i$ \"o /{}/kat/{}/ //`,
+);
+assert.equal(glossToExpex(String.raw`\ft costs $5`, "id").text.split("\n")[2], String.raw`\glft costs \$5 //`);
+// Plain text keeps its lines; an ID that would break the label is left out.
+assert.equal(glossToExpex("one line\n% note\nnext & last", "a<b").text, lines(String.raw`\ex`, "% note", "one line", String.raw`next \& last`, String.raw`\xe`));
+// Items with parse issues are copied as written; empty content has nothing.
+assert.deepEqual(glossToExpex(String.raw`\gla a //` + "\nstray", "id"), { text: String.raw`\gla a //` + "\nstray", verbatim: true });
+assert.equal(glossToExpex("% only a comment", "id"), null);
+assert.equal(glossToExpex("", "id"), null);
+
+// Formatting shortcuts: wrap a selection, insert an empty mark at a caret,
+// and remove a mark of the same command around the caret or selection.
+const applyMark = (value, start, end, command) => {
+  const edit = toggleGlossInlineMark(value, start, end, command);
+  return {
+    value: value.slice(0, edit.start) + edit.text + value.slice(edit.end),
+    selection: [edit.selectionStart, edit.selectionEnd],
+  };
+};
+assert.deepEqual(applyMark("see acc", 4, 7, "textsc"), { value: String.raw`see \textsc{acc}`, selection: [16, 16] });
+assert.deepEqual(applyMark("see ", 4, 4, "textbf"), { value: String.raw`see \textbf{}`, selection: [12, 12] });
+assert.deepEqual(applyMark(String.raw`see \textsc{acc}`, 13, 13, "textsc"), { value: "see acc", selection: [5, 5] });
+assert.deepEqual(applyMark(String.raw`see \textsc{acc}`, 12, 15, "textsc"), { value: "see acc", selection: [4, 7] });
+assert.deepEqual(applyMark(String.raw`see \textsc{acc}`, 4, 16, "textsc"), { value: "see acc", selection: [4, 7] });
+assert.deepEqual(applyMark(String.raw`\textbf{}`, 8, 8, "textbf"), { value: "", selection: [0, 0] });
+// Only the innermost mark of the same command is removed; other commands
+// around the caret are left alone and the new mark nests inside them.
+assert.deepEqual(applyMark(String.raw`\textit{a \textit{b} c}`, 18, 18, "textit"), { value: String.raw`\textit{a b c}`, selection: [10, 10] });
+assert.deepEqual(applyMark(String.raw`\textit{ab}`, 9, 10, "textbf"), { value: String.raw`\textit{a\textbf{b}}`, selection: [19, 19] });
+// A caret just after a mark is outside it.
+assert.deepEqual(applyMark(String.raw`\textsc{acc}`, 12, 12, "textsc"), { value: String.raw`\textsc{acc}\textsc{}`, selection: [20, 20] });
 
 console.log("Gloss model checks passed.");

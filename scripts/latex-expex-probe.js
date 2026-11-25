@@ -1,0 +1,82 @@
+#!/usr/bin/env node
+// Compiles the ExPex that "Copy ExPex" produces with pdflatex, so the output
+// is checked against real ExPex rather than against expected strings. Not
+// part of check-all, because it needs a TeX installation with ExPex.
+//
+// pdflatex is taken from PATH. On Windows without it, the probe runs pdflatex
+// inside WSL. Set CONLEXICON_PDFLATEX to a command to use another one.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const { glossToExpex } = require("../lib/gloss-model");
+
+const SAMPLES = [
+  String.raw`\a wapm -a // \b see \textsc{acc} // \ft 'saw them'`,
+  [
+    String.raw`\ex[everygla=]<old> \begingl[glstyle=wrap]`,
+    "Before the levels",
+    String.raw`\lingset{everyglb=}`,
+    String.raw`\gla + a @ b \nogloss{c} d //`,
+    String.raw`\glb A B D //`,
+    String.raw`\c x y z //`,
+    String.raw`\glft t// \endgl \xe`,
+    "% kept comment",
+  ].join("\n"),
+  String.raw`\gla 50% a_b #1 x^2 ~ R&D \% $x_i$ \"o //kat// {out to throw} {} //` + "\n"
+    + String.raw`\glb p q r s t u v w x y z //` + "\n"
+    + String.raw`\glft costs $5 and \textbf{bold \textit{both}} \textnormal{plain}`,
+  "Plain text with 100% & a_b\nand a second line",
+];
+
+function pdflatexCommand() {
+  if (process.env.CONLEXICON_PDFLATEX) {
+    return { command: process.env.CONLEXICON_PDFLATEX, args: [], toPath: (file) => file };
+  }
+  const probe = spawnSync("pdflatex", ["--version"], { encoding: "utf8" });
+  if (!probe.error) {
+    return { command: "pdflatex", args: [], toPath: (file) => file };
+  }
+  if (process.platform === "win32") {
+    return {
+      command: "wsl.exe",
+      args: ["-e", "pdflatex"],
+      toPath: (file) => file.replace(/^([A-Za-z]):/, (_, drive) => `/mnt/${drive.toLowerCase()}`).replaceAll("\\", "/"),
+    };
+  }
+  throw new Error("pdflatex was not found; install TeX with ExPex or set CONLEXICON_PDFLATEX.");
+}
+
+const examples = SAMPLES.map((content, index) => {
+  const result = glossToExpex(content, `probe-${index + 1}`);
+  assert.equal(result?.verbatim, false, `Sample ${index + 1} should not need verbatim copying.`);
+  return result.text;
+});
+const source = [
+  String.raw`\documentclass{article}`,
+  String.raw`\usepackage[T1]{fontenc}`,
+  String.raw`\usepackage{expex}`,
+  String.raw`\begin{document}`,
+  examples.join("\n\n"),
+  String.raw`\end{document}`,
+  "",
+].join("\n");
+
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), "conlexicon-expex-"));
+fs.writeFileSync(path.join(directory, "expex-probe.tex"), source);
+const { command, args, toPath } = pdflatexCommand();
+const run = spawnSync(command, [
+  ...args,
+  "-interaction=nonstopmode",
+  "-halt-on-error",
+  `-output-directory=${toPath(directory)}`,
+  toPath(path.join(directory, "expex-probe.tex")),
+], { encoding: "utf8" });
+if (run.error || run.status !== 0 || !fs.existsSync(path.join(directory, "expex-probe.pdf"))) {
+  console.error(source);
+  console.error(String(run.stdout || "").replaceAll("\0", "").split("\n").filter((line) => line.startsWith("!") || /^l\.\d+/.test(line)).join("\n"));
+  throw new Error(`pdflatex failed (${run.error?.message || `exit ${run.status}`}); files kept in ${directory}`);
+}
+fs.rmSync(directory, { recursive: true, force: true });
+console.log(`ExPex probe compiled ${examples.length} examples with pdflatex.`);
