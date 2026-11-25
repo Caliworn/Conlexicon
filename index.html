@@ -1211,7 +1211,8 @@
         <div class="modal-header">
           <h2 id="confirmDialogTitle" data-i18n="confirmTitle">确认操作</h2>
         </div>
-        <p class="confirm-dialog-message" id="confirmDialogMessage"></p>
+        <input class="confirm-dialog-input" id="confirmDialogInput" type="text" autocomplete="off" spellcheck="false" hidden>
+        <p class="confirm-dialog-message" id="confirmDialogMessage" aria-live="polite"></p>
         <div class="form-actions confirm-actions">
           <button class="secondary-button" id="confirmCancelButton" data-control-tone="neutral" type="button" data-i18n="cancel">取消</button>
           <button class="danger-ghost" data-control-tone="danger" data-control-emphasis="tinted" id="confirmAlternateButton" type="button" hidden>放弃更改</button>

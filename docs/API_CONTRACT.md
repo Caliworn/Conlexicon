@@ -108,11 +108,14 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | --- | --- | --- | --- | --- |
 | `GET` | `/api/dictionaries/:id/corpus/groups` | 分组概览 | `{ groups: [{ name, count }] }` | 有名分组按名称排序，未分组（`name: ""`）排在最后。 |
 | `GET` | `/api/dictionaries/:id/corpus/items` | 按窗口读取语料 | `{ items, pageInfo: { total, limit, windowOffset, hasMore } }` | 参数 `q`、`group`、`offset`（默认 0）、`limit`（1–200，默认 100），越界返回 `invalid_corpus_query`。无 cursor：每次直接 SQL count 和分页。顺序为分组名、组内位置、ID。`q` 对派生列 `normalized_text` 做子串匹配，查询词和该列都经词典的搜索规范化。`group` 为空串时只读未分组。 |
-| `POST` | `/api/dictionaries/:id/corpus/items` | 新建语料 | 201，`{ id, updatedAt, item }` | 请求体 `{ item: { name?, group?, content? } }`，字段须为字符串，否则 `invalid_corpus_payload`；ID 由服务端生成，追加到分组末尾。 |
+| `POST` | `/api/dictionaries/:id/corpus/items` | 新建语料 | 201，`{ id, updatedAt, item }` | 请求体 `{ item: { name?, group?, content? }, afterItemId? }`，字段须为字符串，否则 `invalid_corpus_payload`；ID 由服务端生成。`afterItemId` 指向的语料存在且与新语料同组（分组去掉首尾空白后比较）时，新语料排在它之后，组内后面的语料位置各加一；锚点已删除或在别的组时不报错，照常追加到分组末尾（草稿首次保存前可能改了分组）。 |
 | `GET` | `/api/dictionaries/:id/corpus/items/:itemId` | 读取一条语料及位置 | `{ item, location: { group, index } }` | `index` 是组内位置，用于打开该条所在的窗口；不存在返回 404 `corpus_item_not_found`。 |
 | `PUT` | `/api/dictionaries/:id/corpus/items/:itemId` | 保存一条语料 | `{ id, updatedAt, item }` | 名称与分组去掉首尾空白；改分组时追加到新分组末尾；内容变化时重写连接它的词条的搜索投影。 |
 | `DELETE` | `/api/dictionaries/:id/corpus/items/:itemId` | 删除语料 | `{ id, updatedAt, entryIds }` | 有连接时返回 409 `corpus_item_linked`，`details.links` 列出受影响的释义；带 `unlink=true` 时先解除连接并更新这些词条的 `updatedAt` 与搜索投影，`entryIds` 为受影响词条。 |
 | `GET` | `/api/dictionaries/:id/corpus/items/:itemId/links` | 读取连接的释义 | `{ links: [{ entryId, lemma, definitionId, definitionPosition, meaning }] }` | 按词形排序。 |
+| `POST` | `/api/dictionaries/:id/corpus/items/:itemId/move` | 移到同组另一条之前或之后 | `{ id, updatedAt, location: { group, index } }` | 请求体恰好带 `beforeItemId` 或 `afterItemId` 之一，值为同组另一条语料的 ID。不符合时返回 400 `invalid_corpus_move`，`details.reason` 为 `missing_target`（都没给）、`both_targets`、`invalid_target`（不是非空字符串）、`same_item`、`target_not_found` 或 `different_group`；被移动的语料不存在返回 404 `corpus_item_not_found`。只改动被跨过的行：往后移时被跨过的行位置各减一，往前移时各加一，移到相邻位置只写两行，已在目标位置时不写。组内位置可能因删除有空缺，但不会重复（所有写入都取组内最大位置加一或在锚点后整体后移），所以加减一不会撞号。语料自身的 `updatedAt` 不变；`location.index` 是移动后的组内位置，供前端核对本地顺序。 |
+| `POST` | `/api/dictionaries/:id/corpus/groups/rename` | 分组重命名或合并 | `{ id, updatedAt, group: { name, count }, movedCount }` | 请求体 `{ from, to, merge }`：`from`、`to` 为字符串并去掉首尾空白，`merge` 为布尔值，表示用户确认的是并入已有分组还是改成没人用的名称。`from` 为空（未分组不能重命名）、`to` 与 `from` 相同或类型不对时返回 400 `invalid_corpus_group_rename`；`from` 没有语料时返回 404 `corpus_group_not_found`。事务内查 `to` 当前是否有语料，与 `merge` 不符时不写入，返回 409 `corpus_group_rename_conflict`，`details` 为 `{ merge, count }`（实际情况）。`to` 没有语料时只改名，组内位置不变；有语料时（含 `to` 为空，即并入未分组）这组语料按原顺序接在 `to` 的末尾。这些语料的 `normalized_text`（含分组名）重算，`updatedAt` 更新；连接它们的词条不受影响。`group.count` 是 `to` 改后的条数。 |
+| `GET` | `/api/dictionaries/:id/corpus/expex` | 整组 ExPex | `{ text, count, verbatimCount, emptyCount }` | 参数 `group` 必填，空串表示未分组；缺少时 `invalid_corpus_query`，该组没有语料时 404 `corpus_group_not_found`。按组内顺序逐条调用 `glossToExpex()`，各条之间空一行，由 `glossGroupToExpex()`（`lib/gloss-model.js`）拼接。空语料（含只有注释）跳过并计入 `emptyCount`；有解析提示的语料把原文逐行加 `% ` 注释掉，前面一行标题：ID 符合 ExPex 标签规则时为 `% <ID>: not parsed, copied as comments`，否则为 `% Corpus item not parsed, copied as comments`（导入的 ID 可以含换行），计入 `verbatimCount`。`count` 是写进 `text` 的条数（含注释掉的）。整组都是空语料时 `text` 为空串。 |
 
 语料 DTO 为 `{ id, name, group, content, linkCount, createdAt, updatedAt }`。语料写入都使查询会话 generation 前进，语料库质量会话随之失效。
 
@@ -266,9 +269,13 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `invalid_search_normalization_rule` | 设置保存、带 settings 的批量 patch 或导入中的搜索自定义规则无效，整次拒绝。`details.errors` 为 `{ index, variantIndex?, variant?, code }[]`，`code` 为 `invalid_rules`（规则列表不是数组）、`invalid_rule`、`invalid_canonical`、`empty_canonical`、`invalid_variants`、`empty_variants`、`invalid_variant`、`empty_variant` 或 `conflicting_variant`，与设置表单的本地检查相同，前端复用同一组提示。 |
 | `invalid_docs_payload` | 语言文档请求体格式无效。 |
 | `invalid_corpus_payload` | 语料请求体格式无效。 |
-| `invalid_corpus_query` | 语料窗口的 `offset` 或 `limit` 无效。 |
+| `invalid_corpus_query` | 语料窗口的 `offset` 或 `limit` 无效，或整组 ExPex 缺少 `group`。 |
 | `corpus_item_not_found` | 语料不存在，或词条保存的例句指向不存在的语料（`details.itemIds`）。 |
 | `corpus_item_linked` | 删除的语料仍被释义连接；`details.links` 列出受影响的释义。 |
+| `invalid_corpus_move` | 语料移动的请求体或目标无效；`details.reason` 说明是哪一种。 |
+| `invalid_corpus_group_rename` | 分组重命名的请求体无效：类型不对、`from` 为空或 `to` 与 `from` 相同。 |
+| `corpus_group_not_found` | 重命名或整组 ExPex 的分组没有语料。 |
+| `corpus_group_rename_conflict` | 重命名时目标分组是否已有语料与请求的 `merge` 不符，未写入；`details` 为 `{ merge, count }`。 |
 | `invalid_example_reference` | 导入文件中的例句指向文件里不存在的语料。 |
 | `invalid_autosave_payload` | autosave 请求未携带有效的 docs 或 corpusItem。 |
 | `invalid_query_window_offset` | 查询窗口 offset 不是非负安全整数。 |

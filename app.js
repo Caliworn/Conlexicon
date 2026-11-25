@@ -122,10 +122,20 @@ let corpusSavePromise = null;
 let corpusSearchTimer = null;
 let corpusPreviewFrame = null;
 let corpusListState = null;
+// While a group rename is in flight, neither the auto-save timer nor the
+// page-hide flush sends the corpus item, so no save can restore the old group.
+let corpusGroupRenameInFlight = false;
+// Moves in the group list: local reorders run in key order and may wait for a
+// page to load; the requests they queue are sent one at a time.
+let corpusMoveInput = Promise.resolve();
+let corpusMoveRequests = Promise.resolve();
+let corpusDrag = null;
 let docsDraftState = null;
 let confirmDialogResolver = null;
 let infoDialogReturnFocus = null;
 let confirmDialogResults = { cancel: false, alternate: false, accept: true };
+// Set while the confirmation shows a text field (appTextPrompt).
+let confirmDialogPrompt = null;
 const viewScrollMemory = {
   docsPage: 0,
   docsEditor: 0,
@@ -839,6 +849,10 @@ const i18n = {
     noExampleMatches: "没有包含这段文字的语料",
     apiErrorCorpusItemNotFound: "这条语料已不存在",
     apiErrorCorpusItemLinked: "这条语料仍被释义连接",
+    apiErrorInvalidCorpusMove: "无法移到这个位置",
+    apiErrorInvalidCorpusGroupRename: "分组名称无效",
+    apiErrorCorpusGroupNotFound: "分组已不存在",
+    apiErrorCorpusGroupRenameConflict: "目标分组刚有变化，请重新确认",
     apiErrorInvalidCorpusQuery: "语料查询参数无效",
     apiErrorInvalidExampleReference: "导入文件中的例句指向不存在的语料",
     apiErrorInvalidMorphologyPayload: "形态学保存请求格式无效",
@@ -951,6 +965,22 @@ const i18n = {
     corpusLinksMore: "{links} 等 {count} 个释义",
     corpusItemDeleted: "语料已删除",
     corpusLoadFailed: "无法读取语料",
+    corpusGroupActions: "“{group}”分组操作",
+    copyCorpusGroupExpex: "复制本组 ExPex",
+    renameCorpusGroup: "重命名分组…",
+    renameCorpusGroupTitle: "重命名分组",
+    corpusGroupName: "分组名称",
+    corpusGroupRenameNew: "这 {count} 条语料会改到新名称下。",
+    corpusGroupRenameMerge: "已有分组“{group}”（{targetCount} 条），这 {count} 条会并入它，排在末尾。",
+    corpusGroupRenameUngroup: "这 {count} 条会移到未分组，排在末尾。",
+    corpusGroupRenameConfirm: "重命名",
+    corpusGroupMergeConfirm: "并入“{group}”",
+    corpusGroupUngroupConfirm: "移到未分组",
+    corpusGroupExpexCopied: "已复制 {count} 条语料的 ExPex",
+    corpusGroupExpexVerbatim: "其中 {count} 条无法解析，已注释掉",
+    corpusGroupExpexEmpty: "{count} 条空语料未复制",
+    corpusGroupExpexUnsaved: "当前语料未保存的改动不在其中",
+    corpusGroupExpexNothing: "这一组没有可复制的内容",
     corpusSearchPlaceholder: "搜索语料",
     noCorpusSelection: "从左侧选择一条语料，或新建一条。",
     moveUp: "上移",
@@ -1485,6 +1515,10 @@ const i18n = {
     noExampleMatches: "No corpus item contains this text",
     apiErrorCorpusItemNotFound: "This corpus item no longer exists",
     apiErrorCorpusItemLinked: "Definitions still link to this corpus item",
+    apiErrorInvalidCorpusMove: "The item cannot be moved there",
+    apiErrorInvalidCorpusGroupRename: "Invalid group name",
+    apiErrorCorpusGroupNotFound: "The group no longer exists",
+    apiErrorCorpusGroupRenameConflict: "The target group just changed; confirm again",
     apiErrorInvalidCorpusQuery: "Invalid corpus query",
     apiErrorInvalidExampleReference: "Examples in the imported file point at missing corpus items",
     apiErrorInvalidMorphologyPayload: "Invalid morphology save request",
@@ -1598,6 +1632,22 @@ const i18n = {
     corpusLinksMore: "{links}, and {count} definitions in all",
     corpusItemDeleted: "Corpus item deleted",
     corpusLoadFailed: "Could not read the corpus",
+    corpusGroupActions: "Actions for group “{group}”",
+    copyCorpusGroupExpex: "Copy group ExPex",
+    renameCorpusGroup: "Rename group…",
+    renameCorpusGroupTitle: "Rename group",
+    corpusGroupName: "Group name",
+    corpusGroupRenameNew: "These {count} items will move to the new name.",
+    corpusGroupRenameMerge: "Group “{group}” already exists ({targetCount} items). These {count} items will join it at the end.",
+    corpusGroupRenameUngroup: "These {count} items will move to Ungrouped, at the end.",
+    corpusGroupRenameConfirm: "Rename",
+    corpusGroupMergeConfirm: "Merge into “{group}”",
+    corpusGroupUngroupConfirm: "Move to Ungrouped",
+    corpusGroupExpexCopied: "Copied ExPex for {count} items",
+    corpusGroupExpexVerbatim: "{count} could not be read and are commented out",
+    corpusGroupExpexEmpty: "{count} empty items were left out",
+    corpusGroupExpexUnsaved: "Unsaved changes to the current item are not included",
+    corpusGroupExpexNothing: "This group has nothing to copy",
     corpusSearchPlaceholder: "Search corpus",
     noCorpusSelection: "Select an item on the left, or create one.",
     moveUp: "Move Up",
@@ -1989,6 +2039,7 @@ const elements = {
   confirmDialog: document.querySelector("#confirmDialog"),
   confirmDialogTitle: document.querySelector("#confirmDialogTitle"),
   confirmDialogMessage: document.querySelector("#confirmDialogMessage"),
+  confirmDialogInput: document.querySelector("#confirmDialogInput"),
   confirmCancelButton: document.querySelector("#confirmCancelButton"),
   confirmAlternateButton: document.querySelector("#confirmAlternateButton"),
   confirmAcceptButton: document.querySelector("#confirmAcceptButton"),
@@ -2141,6 +2192,15 @@ function closeConfirmDialog(result) {
   }
   elements.confirmDialog.hidden = true;
   elements.confirmAlternateButton.hidden = true;
+  if (confirmDialogPrompt) {
+    confirmDialogPrompt = null;
+    elements.confirmDialogInput.hidden = true;
+    elements.confirmDialogInput.value = "";
+    elements.confirmDialogMessage.hidden = false;
+    [elements.confirmDialogInput, elements.confirmCancelButton, elements.confirmAcceptButton].forEach((control) => {
+      control.disabled = false;
+    });
+  }
   const resolver = confirmDialogResolver;
   confirmDialogResolver = null;
   resolver(result);
@@ -2362,6 +2422,78 @@ function appConfirm(message, options = {}) {
   });
 }
 
+// A confirmation with a one-line text field. describe(value) gives the note
+// under the field and the confirm button's label, or disabled: true.
+// confirm(value) runs with the dialog busy (field and buttons disabled, Esc
+// and outside clicks ignored) and resolves true to close the dialog with the
+// value, or false to stay open, after an error or a changed description.
+// Cancelling resolves null.
+function appTextPrompt({ title, label, value = "", maxLength, describe, confirm }) {
+  return new Promise((resolve) => {
+    if (confirmDialogResolver) {
+      closeConfirmDialog(confirmDialogResults.cancel);
+    }
+    confirmDialogResolver = resolve;
+    confirmDialogResults = { cancel: null, alternate: null, accept: null };
+    confirmDialogPrompt = { describe, confirm, busy: false, disabled: false };
+    elements.confirmDialogTitle.textContent = title;
+    const input = elements.confirmDialogInput;
+    input.hidden = false;
+    input.value = value;
+    if (maxLength) {
+      input.maxLength = maxLength;
+    } else {
+      input.removeAttribute("maxlength");
+    }
+    input.setAttribute("aria-label", label);
+    elements.confirmCancelButton.textContent = t("cancel");
+    elements.confirmCancelButton.hidden = false;
+    elements.confirmAlternateButton.hidden = true;
+    elements.confirmAcceptButton.dataset.controlTone = "accent";
+    elements.confirmAcceptButton.dataset.controlEmphasis = "solid";
+    refreshConfirmDialogPrompt();
+    elements.confirmDialog.hidden = false;
+    input.focus();
+    input.select();
+  });
+}
+
+function refreshConfirmDialogPrompt() {
+  const prompt = confirmDialogPrompt;
+  const { message = "", confirmText, disabled = false } = prompt.describe(elements.confirmDialogInput.value);
+  elements.confirmDialogMessage.textContent = message;
+  elements.confirmDialogMessage.hidden = !message;
+  elements.confirmAcceptButton.textContent = confirmText;
+  prompt.disabled = disabled;
+  elements.confirmDialogInput.disabled = prompt.busy;
+  elements.confirmCancelButton.disabled = prompt.busy;
+  elements.confirmAcceptButton.disabled = prompt.busy || disabled;
+}
+
+async function acceptConfirmDialogPrompt() {
+  const prompt = confirmDialogPrompt;
+  if (!prompt || prompt.busy || prompt.disabled) {
+    return;
+  }
+  const { value } = elements.confirmDialogInput;
+  prompt.busy = true;
+  refreshConfirmDialogPrompt();
+  let done = false;
+  try {
+    done = await prompt.confirm(value);
+  } finally {
+    if (confirmDialogPrompt === prompt) {
+      prompt.busy = false;
+      if (done) {
+        closeConfirmDialog(value);
+      } else {
+        refreshConfirmDialogPrompt();
+        elements.confirmDialogInput.focus();
+      }
+    }
+  }
+}
+
 function appEditSwitchPrompt(message) {
   return new Promise((resolve) => {
     if (confirmDialogResolver) {
@@ -2411,6 +2543,10 @@ const API_ERROR_TOAST_KEYS = {
   invalid_corpus_query: "apiErrorInvalidCorpusQuery",
   corpus_item_not_found: "apiErrorCorpusItemNotFound",
   corpus_item_linked: "apiErrorCorpusItemLinked",
+  invalid_corpus_move: "apiErrorInvalidCorpusMove",
+  invalid_corpus_group_rename: "apiErrorInvalidCorpusGroupRename",
+  corpus_group_not_found: "apiErrorCorpusGroupNotFound",
+  corpus_group_rename_conflict: "apiErrorCorpusGroupRenameConflict",
   invalid_example_reference: "apiErrorInvalidExampleReference",
   invalid_morphology_payload: "apiErrorInvalidMorphologyPayload",
   invalid_entry_morphology: "apiErrorInvalidEntryMorphology",
@@ -14586,6 +14722,8 @@ function createCorpusListState(dictionary) {
     groups: null,
     status: "loading",
     sources: new Map(),
+    // Advances when a move fails, which drops the moves queued before.
+    moveEpoch: 0,
   };
 }
 
@@ -14602,9 +14740,15 @@ function resetCorpusListData(dictionary) {
   return loadCorpusGroups(dictionary);
 }
 
+// The overview is read after the queued moves are sent, so a list read again
+// meanwhile does not come back in the order from before them.
 async function loadCorpusGroups(dictionary) {
   const listState = corpusListState;
   try {
+    await corpusMoveRequests;
+    if (corpusListState !== listState) {
+      return;
+    }
     const { groups } = await api(corpusApiPath(dictionary, "/groups"));
     if (corpusListState !== listState) {
       return;
@@ -14647,9 +14791,13 @@ function loadCorpusPage(dictionary, key, pageIndex) {
     params.set("group", key.slice("group:".length));
   }
   const page = { status: "loading", items: [] };
+  // A move drops the pages still loading (see applyCorpusLocalMove), whose
+  // offsets are from the order before it.
+  const current = () => corpusListState === listState
+    && listState.sources.get(key) === source && source.pages.get(pageIndex) === page;
   page.promise = api(`${corpusApiPath(dictionary, "/items")}?${params}`)
     .then((result) => {
-      if (corpusListState !== listState) {
+      if (!current()) {
         return;
       }
       page.status = "success";
@@ -14658,7 +14806,7 @@ function loadCorpusPage(dictionary, key, pageIndex) {
       renderCorpusList();
     })
     .catch((error) => {
-      if (corpusListState !== listState) {
+      if (!current()) {
         return;
       }
       page.status = "error";
@@ -14674,25 +14822,24 @@ function corpusSearchKey(viewState) {
   return query ? `search:${query}` : "";
 }
 
-// Rows of the list: a header per group (none when every item is ungrouped)
-// and a row per item, or the flat results of a search.
+// Rows of the list: a header per group, also when every item is ungrouped,
+// so the group menu is always reachable, and a row per item; or the flat
+// results of a search.
 function corpusListRows(viewState) {
   const searchKey = corpusSearchKey(viewState);
   if (searchKey) {
     const total = corpusListSource(searchKey).total || 0;
     return Array.from({ length: total }, (_, index) => ({ kind: "item", sourceKey: searchKey, index }));
   }
-  const groups = corpusListState.groups || [];
-  const showHeaders = groups.some((group) => group.name);
-  return groups.flatMap((group) => {
-    const collapsed = showHeaders && viewState.collapsedGroups.has(group.name);
-    const header = showHeaders ? [{ kind: "group", name: group.name, count: group.count, collapsed }] : [];
+  return (corpusListState.groups || []).flatMap((group) => {
+    const collapsed = viewState.collapsedGroups.has(group.name);
+    const header = { kind: "group", name: group.name, count: group.count, collapsed };
     if (collapsed) {
-      return header;
+      return [header];
     }
     const sourceKey = `group:${group.name}`;
     return [
-      ...header,
+      header,
       ...Array.from({ length: group.count }, (_, index) => ({ kind: "item", sourceKey, index })),
     ];
   });
@@ -14728,17 +14875,19 @@ function corpusGroupLabel(name) {
 
 function createCorpusRow(row, viewState) {
   if (row.kind === "group") {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "corpus-group-header";
-    button.dataset.corpusGroup = row.name;
-    button.setAttribute("aria-expanded", String(!row.collapsed));
-    button.innerHTML = `
-      <svg class="nav-icon corpus-group-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
-      <span class="corpus-group-name">${escapeHtml(corpusGroupLabel(row.name))}</span>
-      <span class="corpus-group-count">${escapeHtml(String(row.count))}</span>
+    const header = document.createElement("div");
+    header.className = "corpus-group-header";
+    header.dataset.corpusGroupRow = row.name;
+    const name = escapeHtml(row.name);
+    header.innerHTML = `
+      <button class="corpus-group-toggle" type="button" data-corpus-group="${name}" aria-expanded="${!row.collapsed}">
+        <svg class="nav-icon corpus-group-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+        <span class="corpus-group-name">${escapeHtml(corpusGroupLabel(row.name))}</span>
+        <span class="corpus-group-count">${escapeHtml(String(row.count))}</span>
+      </button>
+      <button class="corpus-group-menu-button" type="button" data-corpus-group-menu="${name}" aria-haspopup="menu" aria-label="${escapeHtml(formatText("corpusGroupActions", { group: corpusGroupLabel(row.name) }))}">⋯</button>
     `;
-    return button;
+    return header;
   }
   const item = corpusRowItem(row);
   if (!item) {
@@ -14749,9 +14898,14 @@ function createCorpusRow(row, viewState) {
   }
   const button = document.createElement("button");
   button.type = "button";
-  button.className = `corpus-item-card${item.id === viewState.selectedItemId ? " selected" : ""}`;
+  button.className = `corpus-item-card${item.id === viewState.selectedItemId ? " selected" : ""}${corpusDrag?.itemId === item.id ? " dragging" : ""}`;
   button.dataset.corpusItemId = item.id;
   button.setAttribute("aria-current", item.id === viewState.selectedItemId ? "true" : "false");
+  // Items are ordered within their group; the flat search results are not.
+  if (row.sourceKey.startsWith("group:")) {
+    button.draggable = true;
+    button.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
+  }
   button.innerHTML = corpusItemCardHtml(corpusShownItem(item));
   return button;
 }
@@ -14882,14 +15036,16 @@ function corpusTextsEqual(left, right) {
 }
 
 // A new draft has an empty item ID and uses its initial fields as the baseline.
-// Saved items use the last server response as the baseline.
-function setCorpusDraft(dictionary, item) {
+// Saved items use the last server response as the baseline. A new draft's
+// anchor is the item it is created after, if it is still in that group.
+function setCorpusDraft(dictionary, item, { anchorItemId = "" } = {}) {
   corpusDraftState = {
     dictionaryId: dictionary.id,
     itemId: item.id,
     item,
     saved: corpusTextOf(item),
     draft: { name: item.name, group: item.group, content: item.content },
+    anchorItemId,
     creating: null,
     links: [],
     linksStatus: item.id ? "loading" : "success",
@@ -15025,6 +15181,475 @@ async function openCorpusItem(itemId) {
   if (corpusDraftState?.itemId === itemId) {
     await revealCorpusItem(dictionary, itemId);
   }
+}
+
+// ---- Order within a group ----
+// A move is applied to the loaded pages first, then sent as "before / after
+// this neighbour", which stays valid when the windows are out of date.
+
+function corpusSourceItemAt(source, index) {
+  const page = source.pages.get(Math.floor(index / CORPUS_PAGE_SIZE));
+  return page?.status === "success" ? page.items[index % CORPUS_PAGE_SIZE] || null : null;
+}
+
+function corpusSourceIndexOf(source, itemId) {
+  for (const [pageIndex, page] of source.pages) {
+    const offset = page.status === "success" ? page.items.findIndex((item) => item.id === itemId) : -1;
+    if (offset >= 0) {
+      return pageIndex * CORPUS_PAGE_SIZE + offset;
+    }
+  }
+  return -1;
+}
+
+function corpusGroupSourceKeyOf(itemId) {
+  for (const [key, source] of corpusListState?.sources || []) {
+    if (key.startsWith("group:") && corpusSourceIndexOf(source, itemId) >= 0) {
+      return key;
+    }
+  }
+  return "";
+}
+
+// Moves the item at `from` to `to` in the loaded pages; false when a page in
+// between is not loaded, so the order can only be read again.
+function moveCorpusSourceItem(source, from, to) {
+  const step = to > from ? 1 : -1;
+  for (let index = from; index !== to + step; index += step) {
+    if (!corpusSourceItemAt(source, index)) {
+      return false;
+    }
+  }
+  const setAt = (index, item) => {
+    source.pages.get(Math.floor(index / CORPUS_PAGE_SIZE)).items[index % CORPUS_PAGE_SIZE] = item;
+  };
+  const moving = corpusSourceItemAt(source, from);
+  for (let index = from; index !== to; index += step) {
+    setAt(index, corpusSourceItemAt(source, index + step));
+  }
+  setAt(to, moving);
+  return true;
+}
+
+// Runs a move once the neighbour it needs is loaded. Keys pressed before a
+// failed move are dropped with it (`epoch`), and the next ones see the group
+// as read again.
+function queueCorpusMove(itemId, findTarget) {
+  const dictionary = activeDictionary();
+  const listState = corpusListState;
+  if (!dictionary || !listState) {
+    return;
+  }
+  const epoch = listState.moveEpoch;
+  const isCurrent = () => corpusListState === listState && listState.moveEpoch === epoch;
+  corpusMoveInput = corpusMoveInput.then(async () => {
+    const sourceKey = isCurrent() ? corpusGroupSourceKeyOf(itemId) : "";
+    if (!sourceKey) {
+      return;
+    }
+    const source = listState.sources.get(sourceKey);
+    let move = findTarget(corpusSourceIndexOf(source, itemId), source.total);
+    if (!move) {
+      return;
+    }
+    if (!corpusSourceItemAt(source, move.to)) {
+      await loadCorpusPage(dictionary, sourceKey, Math.floor(move.to / CORPUS_PAGE_SIZE));
+      if (!isCurrent() || listState.sources.get(sourceKey) !== source) {
+        return;
+      }
+      move = findTarget(corpusSourceIndexOf(source, itemId), source.total);
+      if (!move || !corpusSourceItemAt(source, move.to)) {
+        return;
+      }
+    }
+    const from = corpusSourceIndexOf(source, itemId);
+    const neighbour = corpusSourceItemAt(source, move.to);
+    const body = move.to < from ? { beforeItemId: neighbour.id } : { afterItemId: neighbour.id };
+    const moved = moveCorpusSourceItem(source, from, move.to);
+    // Pages still loading were read in the old order, and search results
+    // follow the group order, so both are read again when shown.
+    source.pages.forEach((page, pageIndex) => {
+      if (page.status !== "success") {
+        source.pages.delete(pageIndex);
+      }
+    });
+    [...listState.sources.keys()].filter((key) => key.startsWith("search:")).forEach((key) => listState.sources.delete(key));
+    renderCorpusList();
+    if (moved) {
+      scrollVirtualListItemIntoView(corpusVirtualList, `item:${itemId}`, "auto");
+    }
+    queueCorpusMoveRequest(listState, dictionary, sourceKey, itemId, body, moved ? move.to : -1);
+  }).catch((error) => console.error(error));
+}
+
+function queueCorpusMoveRequest(listState, dictionary, sourceKey, itemId, body, expectedIndex) {
+  const epoch = listState.moveEpoch;
+  corpusMoveRequests = corpusMoveRequests.then(async () => {
+    if (listState.moveEpoch !== epoch) {
+      return;
+    }
+    let result;
+    try {
+      result = await api(corpusItemApiPath(dictionary, itemId, "/move"), { method: "POST", body: JSON.stringify(body) });
+    } catch (error) {
+      listState.moveEpoch += 1;
+      showApiErrorToast(error, "saveFailed");
+      reloadCorpusGroupSource(listState, dictionary, sourceKey);
+      return;
+    }
+    updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
+    if (corpusListState !== listState) {
+      return;
+    }
+    listState.syncedUpdatedAt = result.updatedAt;
+    if (result.location.index !== expectedIndex) {
+      reloadCorpusGroupSource(listState, dictionary, sourceKey);
+    }
+  }).catch((error) => console.error(error));
+}
+
+// Reads the loaded pages of a group again, ahead of any later key.
+function reloadCorpusGroupSource(listState, dictionary, sourceKey) {
+  corpusMoveInput = corpusMoveInput.then(async () => {
+    const source = listState.sources.get(sourceKey);
+    if (corpusListState !== listState || !source) {
+      return;
+    }
+    const pageIndexes = [...source.pages.keys()];
+    listState.sources.delete(sourceKey);
+    renderCorpusList();
+    await Promise.all(pageIndexes.map((pageIndex) => loadCorpusPage(dictionary, sourceKey, pageIndex)));
+  }).catch((error) => console.error(error));
+}
+
+function moveCorpusItemBy(itemId, delta) {
+  queueCorpusMove(itemId, (index, total) => {
+    const to = index + delta;
+    return index >= 0 && to >= 0 && to < total ? { to } : null;
+  });
+}
+
+// `slot` is the gap the item is dropped into, 0 being before the first item.
+function dropCorpusItem(itemId, slot) {
+  queueCorpusMove(itemId, (index) => {
+    if (index < 0 || slot === index || slot === index + 1) {
+      return null;
+    }
+    return { to: slot < index ? slot : slot - 1 };
+  });
+}
+
+// The gap under the pointer within the dragged item's group, or null outside
+// it. Offsets come from the virtual list, so rows not rendered count too.
+function corpusDropSlot(clientY) {
+  const list = elements.corpusItemList;
+  const { offsets, indexByKey } = corpusVirtualList;
+  const name = corpusDrag.sourceKey.slice("group:".length);
+  const headerIndex = indexByKey.get(`group:${name}`);
+  const itemCount = corpusListState.groups?.find((group) => group.name === name)?.count;
+  if (headerIndex === undefined || !itemCount) {
+    return null;
+  }
+  const y = clientY - list.getBoundingClientRect().top + list.scrollTop;
+  const rowIndex = virtualListIndexAt(offsets, y);
+  if (rowIndex === headerIndex) {
+    return 0;
+  }
+  if (rowIndex < headerIndex || rowIndex > headerIndex + itemCount) {
+    return null;
+  }
+  const middle = (offsets[rowIndex] + offsets[rowIndex + 1]) / 2;
+  return rowIndex - headerIndex - 1 + (y >= middle ? 1 : 0);
+}
+
+const CORPUS_DRAG_EDGE = 40;
+
+// The insertion line is a child of the list, so it scrolls with the rows; a
+// list render removes it and the next dragover puts it back.
+function updateCorpusDropMarker() {
+  const drag = corpusDrag;
+  const list = elements.corpusItemList;
+  const slot = corpusDropSlot(drag.clientY);
+  const source = corpusListState.sources.get(drag.sourceKey);
+  const from = source ? corpusSourceIndexOf(source, drag.itemId) : -1;
+  drag.slot = slot === null || slot === from || slot === from + 1 ? null : slot;
+  if (drag.slot === null) {
+    drag.marker.remove();
+    return;
+  }
+  const headerIndex = corpusVirtualList.indexByKey.get(`group:${drag.sourceKey.slice("group:".length)}`);
+  // Rows end with a 2px gap; the line sits in its middle.
+  drag.marker.style.top = `${corpusVirtualList.offsets[headerIndex + 1 + drag.slot] - 1}px`;
+  if (drag.marker.parentElement !== list) {
+    list.append(drag.marker);
+  }
+}
+
+// Near the top or bottom edge the list scrolls, faster closer to the edge, so
+// rows outside the window can be reached.
+function runCorpusDragAutoScroll() {
+  const drag = corpusDrag;
+  if (!drag || drag.scrollFrame) {
+    return;
+  }
+  const step = () => {
+    drag.scrollFrame = 0;
+    if (corpusDrag !== drag) {
+      return;
+    }
+    const list = elements.corpusItemList;
+    const rect = list.getBoundingClientRect();
+    const above = rect.top + CORPUS_DRAG_EDGE - drag.clientY;
+    const below = drag.clientY - (rect.bottom - CORPUS_DRAG_EDGE);
+    const distance = above > 0 ? -above : below > 0 ? below : 0;
+    if (!distance || !drag.inside) {
+      return;
+    }
+    list.scrollTop += Math.sign(distance) * Math.ceil(Math.min(Math.abs(distance), CORPUS_DRAG_EDGE) / 3);
+    updateCorpusDropMarker();
+    drag.scrollFrame = requestAnimationFrame(step);
+  };
+  drag.scrollFrame = requestAnimationFrame(step);
+}
+
+function finishCorpusDrag() {
+  const drag = corpusDrag;
+  if (!drag) {
+    return;
+  }
+  corpusDrag = null;
+  cancelAnimationFrame(drag.scrollFrame);
+  drag.marker.remove();
+  elements.corpusItemList.querySelectorAll(".corpus-item-card.dragging").forEach((card) => card.classList.remove("dragging"));
+}
+
+function startCorpusDrag(event) {
+  const card = event.target.closest?.(".corpus-item-card[draggable='true']");
+  if (!card) {
+    return;
+  }
+  const itemId = card.dataset.corpusItemId;
+  const sourceKey = corpusGroupSourceKeyOf(itemId);
+  if (!sourceKey) {
+    event.preventDefault();
+    return;
+  }
+  const marker = document.createElement("div");
+  marker.className = "list-drop-marker";
+  corpusDrag = { itemId, sourceKey, slot: null, clientY: event.clientY, inside: true, marker, scrollFrame: 0 };
+  card.classList.add("dragging");
+  // The card can be recycled while the list scrolls; dragend still reaches it.
+  card.addEventListener("dragend", finishCorpusDrag, { once: true });
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData("application/x-conlexicon-corpus-item", itemId);
+}
+
+// ---- Group menu ----
+
+function openCorpusGroupMenu(name, position, returnFocus) {
+  showContextMenu(position, formatText("corpusGroupActions", { group: corpusGroupLabel(name) }), [
+    {
+      key: "copy-expex",
+      label: t("copyCorpusGroupExpex"),
+      handler: () => copyCorpusGroupExpex(name),
+    },
+    ...(name ? [{
+      key: "rename",
+      label: t("renameCorpusGroup"),
+      handler: () => renameCorpusGroup(name),
+    }] : []),
+  ], { returnFocus });
+}
+
+function focusCorpusGroupMenuButton(name) {
+  const button = [...elements.corpusItemList.querySelectorAll("[data-corpus-group-menu]")]
+    .find((element) => element.dataset.corpusGroupMenu === name);
+  button?.focus({ preventScroll: true });
+}
+
+// The clipboard write is started within the click, with a promise for the
+// text, because Safari only allows writes during a user action; an empty
+// group rejects that promise, so the clipboard keeps what it had.
+async function copyCorpusGroupExpex(group) {
+  const dictionary = activeDictionary();
+  if (!dictionary) {
+    return;
+  }
+  syncCorpusEditorToDraft();
+  const draftState = corpusDraftState;
+  const unsaved = corpusFormIsDirty(dictionary)
+    && [draftState.saved.group, draftState.draft.group.trim()].includes(group);
+  const request = api(`${corpusApiPath(dictionary, "/expex")}?${new URLSearchParams({ group })}`);
+  let result = null;
+  try {
+    if (typeof ClipboardItem === "function" && navigator.clipboard?.write) {
+      await navigator.clipboard.write([new ClipboardItem({
+        "text/plain": request.then(({ text }) => {
+          if (!text) {
+            throw new Error("Nothing to copy");
+          }
+          return new Blob([text], { type: "text/plain" });
+        }),
+      })]);
+      result = await request;
+    } else {
+      result = await request;
+      if (result.text) {
+        await navigator.clipboard.writeText(result.text);
+      }
+    }
+  } catch (error) {
+    try {
+      result = await request;
+    } catch (requestError) {
+      showApiErrorToast(requestError, "corpusLoadFailed");
+      return;
+    }
+    if (result.text) {
+      console.error(error);
+      showToast(t("copyFailed"));
+      return;
+    }
+  }
+  if (!result.text) {
+    showToast(t("corpusGroupExpexNothing"));
+    return;
+  }
+  let message = formatText("corpusGroupExpexCopied", { count: result.count });
+  if (result.verbatimCount) {
+    message += aText("，", "; ") + formatText("corpusGroupExpexVerbatim", { count: result.verbatimCount });
+  }
+  if (result.emptyCount) {
+    message += aText("；", "; ") + formatText("corpusGroupExpexEmpty", { count: result.emptyCount });
+  }
+  if (unsaved) {
+    message += aText("。", ". ") + t("corpusGroupExpexUnsaved");
+  }
+  showToast(message);
+}
+
+// ---- Group rename ----
+
+// Dialog buttons do not wrap, so a long name is shortened in the button; the
+// note above it names the group in full.
+function shortCorpusGroupName(name) {
+  const characters = Array.from(name);
+  return characters.length > 10 ? `${characters.slice(0, 9).join("")}…` : name;
+}
+
+function describeCorpusGroupRename(from, counts, value) {
+  const to = value.trim();
+  const count = counts.get(from) || 0;
+  if (to === from) {
+    return { confirmText: t("corpusGroupRenameConfirm"), disabled: true };
+  }
+  if (!to) {
+    return { message: formatText("corpusGroupRenameUngroup", { count }), confirmText: t("corpusGroupUngroupConfirm") };
+  }
+  if (counts.get(to)) {
+    return {
+      message: formatText("corpusGroupRenameMerge", { group: to, targetCount: counts.get(to), count }),
+      confirmText: formatText("corpusGroupMergeConfirm", { group: shortCorpusGroupName(to) }),
+    };
+  }
+  return { message: formatText("corpusGroupRenameNew", { count }), confirmText: t("corpusGroupRenameConfirm") };
+}
+
+// The old name must not come back through any save after the rename: pending
+// auto-save changes are saved first, and while the request is in flight the
+// auto-save timer and the page-hide flush leave the corpus item alone. The
+// dialog stays busy until the result is in the draft and its saved baseline.
+async function confirmCorpusGroupRename(dictionary, from, counts, value) {
+  const to = value.trim();
+  try {
+    syncCorpusEditorToDraft();
+    if (dictionarySettings(dictionary).corpusAutoSave && corpusFormIsDirty(dictionary)) {
+      await saveCorpus(false);
+    }
+    if (corpusSavePromise) {
+      await corpusSavePromise;
+    }
+  } catch (error) {
+    showApiErrorToast(error, "saveFailed");
+    return false;
+  }
+  corpusGroupRenameInFlight = true;
+  clearTimeout(corpusSaveTimer);
+  corpusSaveTimer = null;
+  try {
+    let result;
+    try {
+      result = await api(corpusApiPath(dictionary, "/groups/rename"), {
+        method: "POST",
+        body: JSON.stringify({ from, to, merge: Boolean(counts.get(to)) }),
+      });
+    } catch (error) {
+      if (error.code === "corpus_group_rename_conflict") {
+        // Not a failure: the dialog now describes the current target.
+        showToast(t("apiErrorCorpusGroupRenameConflict"));
+        counts.set(to, error.details.count);
+        return false;
+      }
+      showApiErrorToast(error, "saveFailed");
+      if (error.code === "corpus_group_not_found") {
+        await resetCorpusListData(dictionary);
+        return true;
+      }
+      return false;
+    }
+    await resetCorpusListData(applyCorpusGroupRenamed(dictionary, from, to, Boolean(counts.get(to)), result));
+    renderCorpusEditor();
+    scrollVirtualListItemIntoView(corpusVirtualList, `group:${to}`, "auto");
+    return true;
+  } finally {
+    corpusGroupRenameInFlight = false;
+    scheduleCorpusSave();
+  }
+}
+
+function applyCorpusGroupRenamed(dictionary, from, to, merged, result) {
+  const draftState = corpusDraftState;
+  if (draftState?.dictionaryId === dictionary.id && draftState.saved.group === from) {
+    draftState.saved.group = to;
+    draftState.item = { ...draftState.item, group: to };
+    const groupInput = elements.corpusEditor.querySelector('.corpus-form [data-field="group"]');
+    // Setting the value clears only this field's undo history.
+    if (groupInput && groupInput.value.trim() === from) {
+      groupInput.value = to;
+    }
+    syncCorpusEditorToDraft();
+    if (draftState.draft.group.trim() === from) {
+      draftState.draft.group = to;
+    }
+  }
+  const { collapsedGroups } = activeCorpusViewState();
+  const wasCollapsed = collapsedGroups.delete(from);
+  // A merge keeps the target group's state; a new name keeps the old one's.
+  if (!merged) {
+    if (wasCollapsed) {
+      collapsedGroups.add(to);
+    } else {
+      collapsedGroups.delete(to);
+    }
+  }
+  return updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
+}
+
+async function renameCorpusGroup(from) {
+  const dictionary = activeDictionary();
+  if (!dictionary || !corpusListState?.groups) {
+    return;
+  }
+  const counts = new Map(corpusListState.groups.map((group) => [group.name, group.count]));
+  const renamed = await appTextPrompt({
+    title: t("renameCorpusGroupTitle"),
+    label: t("corpusGroupName"),
+    value: from,
+    maxLength: 160,
+    describe: (value) => describeCorpusGroupRename(from, counts, value),
+    confirm: (value) => confirmCorpusGroupRename(dictionary, from, counts, value),
+  });
+  requestAnimationFrame(() => focusCorpusGroupMenuButton(typeof renamed === "string" ? renamed.trim() : from));
 }
 
 const GLOSS_FORMAT_COMMANDS = Object.freeze([
@@ -15280,8 +15905,10 @@ function applyCorpusItemSaved(dictionary, draftState, result) {
 async function runCorpusSaveQueue(dictionary, draftState) {
   do {
     const snapshot = { ...draftState.draft };
-    const body = JSON.stringify({ item: snapshot });
     const creating = !draftState.itemId;
+    const body = JSON.stringify(creating && draftState.anchorItemId
+      ? { item: snapshot, afterItemId: draftState.anchorItemId }
+      : { item: snapshot });
     // The browser can finish a small first auto-save after the page closes.
     const keepalive = creating && dictionarySettings(dictionary).corpusAutoSave
       && new Blob([body]).size <= 64 * 1024;
@@ -15344,7 +15971,7 @@ function saveCorpus(showSavedToast = true) {
 function scheduleCorpusSave() {
   clearTimeout(corpusSaveTimer);
   const dictionary = activeDictionary();
-  if (!dictionary || !dictionarySettings(dictionary).corpusAutoSave || !corpusFormIsDirty(dictionary)) {
+  if (!dictionary || corpusGroupRenameInFlight || !dictionarySettings(dictionary).corpusAutoSave || !corpusFormIsDirty(dictionary)) {
     return;
   }
   corpusSaveTimer = setTimeout(() => {
@@ -15352,20 +15979,25 @@ function scheduleCorpusSave() {
   }, 700);
 }
 
-// Start with the current item's saved group so a text can be entered sentence by sentence.
+// A new item follows the current one in its group, so a text can be entered
+// sentence by sentence. The anchor is taken after the unsaved check: a new
+// draft saved by it is the anchor, and a discarded new draft passes its
+// anchor and group on.
 async function startNewCorpusDraft() {
   const dictionary = activeDictionary();
   const previousDraft = corpusDraftState;
   if (!dictionary || !(await resolveCorpusDraft())) {
     return;
   }
-  const group = previousDraft?.saved.group || "";
+  const current = corpusDraftState;
+  const anchorItemId = current?.itemId || (previousDraft && !previousDraft.itemId ? previousDraft.anchorItemId : "");
+  const group = (current || previousDraft)?.saved.group || "";
   const viewState = activeCorpusViewState();
   viewState.selectedItemId = "";
   viewState.query = "";
   viewState.collapsedGroups.delete(group);
   elements.corpusSearchInput.value = "";
-  setCorpusDraft(dictionary, { id: "", name: "", group, content: "" });
+  setCorpusDraft(dictionary, { id: "", name: "", group, content: "" }, { anchorItemId });
   renderCorpusList();
   elements.corpusEditor.querySelector('[data-field="content"]').focus();
 }
@@ -17754,7 +18386,8 @@ function flushAutomaticModuleSaves() {
       markdown: docsDraftState.markdown,
     };
   }
-  if (settings.corpusAutoSave && corpusFormIsDirty(dictionary)) {
+  // A rename in flight saved the draft before it started.
+  if (settings.corpusAutoSave && corpusFormIsDirty(dictionary) && !corpusGroupRenameInFlight) {
     if (corpusDraftState.itemId) {
       body.corpusItem = { id: corpusDraftState.itemId, ...corpusDraftState.draft };
     } else {
@@ -18601,6 +19234,12 @@ elements.corpusSearchInput.addEventListener("input", () => {
   }, 250);
 });
 elements.corpusItemList.addEventListener("click", (event) => {
+  const menuButton = event.target.closest("[data-corpus-group-menu]");
+  if (menuButton) {
+    const rect = menuButton.getBoundingClientRect();
+    openCorpusGroupMenu(menuButton.dataset.corpusGroupMenu, { clientX: rect.left, clientY: rect.bottom + 4 }, menuButton);
+    return;
+  }
   const groupButton = event.target.closest("[data-corpus-group]");
   if (groupButton) {
     const { collapsedGroups } = activeCorpusViewState();
@@ -18616,6 +19255,51 @@ elements.corpusItemList.addEventListener("click", (event) => {
   const itemButton = event.target.closest("[data-corpus-item-id]");
   if (itemButton) {
     selectCorpusItem(itemButton.dataset.corpusItemId).catch((error) => console.error(error));
+  }
+});
+elements.corpusItemList.addEventListener("contextmenu", (event) => {
+  const header = event.target.closest("[data-corpus-group-row]");
+  if (header) {
+    event.preventDefault();
+    openCorpusGroupMenu(header.dataset.corpusGroupRow, event, header.querySelector("[data-corpus-group-menu]"));
+  }
+});
+elements.corpusItemList.addEventListener("keydown", (event) => {
+  const card = event.target.closest?.(".corpus-item-card[draggable='true']");
+  if (!card || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+    || !["ArrowUp", "ArrowDown"].includes(event.key)) {
+    return;
+  }
+  event.preventDefault();
+  moveCorpusItemBy(card.dataset.corpusItemId, event.key === "ArrowUp" ? -1 : 1);
+});
+elements.corpusItemList.addEventListener("dragstart", startCorpusDrag);
+elements.corpusItemList.addEventListener("dragover", (event) => {
+  if (!corpusDrag) {
+    return;
+  }
+  event.preventDefault();
+  corpusDrag.clientY = event.clientY;
+  corpusDrag.inside = true;
+  updateCorpusDropMarker();
+  event.dataTransfer.dropEffect = corpusDrag.slot === null ? "none" : "move";
+  runCorpusDragAutoScroll();
+});
+elements.corpusItemList.addEventListener("dragleave", (event) => {
+  if (corpusDrag && !elements.corpusItemList.contains(event.relatedTarget)) {
+    corpusDrag.inside = false;
+    corpusDrag.marker.remove();
+  }
+});
+elements.corpusItemList.addEventListener("drop", (event) => {
+  if (!corpusDrag) {
+    return;
+  }
+  event.preventDefault();
+  const { itemId, slot } = corpusDrag;
+  finishCorpusDrag();
+  if (slot !== null) {
+    dropCorpusItem(itemId, slot);
   }
 });
 elements.saveCorpusButton.addEventListener("click", () => {
@@ -18692,9 +19376,26 @@ elements.infoDialog.addEventListener("click", (event) => {
 });
 elements.confirmCancelButton.addEventListener("click", () => closeConfirmDialog(confirmDialogResults.cancel));
 elements.confirmAlternateButton.addEventListener("click", () => closeConfirmDialog(confirmDialogResults.alternate));
-elements.confirmAcceptButton.addEventListener("click", () => closeConfirmDialog(confirmDialogResults.accept));
+elements.confirmAcceptButton.addEventListener("click", () => {
+  if (confirmDialogPrompt) {
+    acceptConfirmDialogPrompt().catch((error) => console.error(error));
+    return;
+  }
+  closeConfirmDialog(confirmDialogResults.accept);
+});
+elements.confirmDialogInput.addEventListener("input", () => {
+  if (confirmDialogPrompt) {
+    refreshConfirmDialogPrompt();
+  }
+});
+elements.confirmDialogInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
+    event.preventDefault();
+    acceptConfirmDialogPrompt().catch((error) => console.error(error));
+  }
+});
 elements.confirmDialog.addEventListener("click", (event) => {
-  if (event.target === elements.confirmDialog) {
+  if (event.target === elements.confirmDialog && !confirmDialogPrompt?.busy) {
     closeConfirmDialog(confirmDialogResults.cancel);
   }
 });
@@ -19044,7 +19745,9 @@ document.addEventListener("keydown", (event) => {
   }
 
   if (event.key === "Escape" && confirmDialogResolver) {
-    closeConfirmDialog(confirmDialogResults.cancel);
+    if (!confirmDialogPrompt?.busy) {
+      closeConfirmDialog(confirmDialogResults.cancel);
+    }
     return;
   }
 

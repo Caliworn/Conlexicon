@@ -147,6 +147,7 @@ async function benchmarkSize(total, options) {
     const ungroupedCount = countIn("");
     const unlinked = db.prepare("SELECT id, content FROM corpus_items WHERE group_name = 'Text 001' LIMIT 1").get();
     const linked = db.prepare("SELECT ci.id, ci.content FROM corpus_items ci JOIN definition_examples de ON de.item_id = ci.id LIMIT 1").get();
+    const bigGroupIds = db.prepare("SELECT id FROM corpus_items WHERE group_name = ? ORDER BY position").all(BIG_GROUP).map((row) => row.id);
     const run = (callback) => timed(options.runs, callback);
     const page = (query) => () => repository.queryCorpusItems(id, { limit: PAGE_SIZE, ...query });
     const search = async (q) => ({
@@ -172,6 +173,27 @@ async function benchmarkSize(total, options) {
       unlinkedContent: await run((index) => repository.saveCorpusItem(id, unlinked.id, { name: "", group: "Text 001", content: `${unlinked.content} x${index}` })),
       linkedContent: await run((index) => repository.saveCorpusItem(id, linked.id, { name: "", group: "", content: `${linked.content} x${index}` })),
       create: await run(() => repository.createCorpusItem(id, { name: "", group: "Text 001", content: "" })),
+      // Moves alternate there and back, so every run moves the same distance.
+      moveNeighbourAtBigGroupStart: await run((index) => repository.moveCorpusItem(id, bigGroupIds[0], (index + 1) % 2
+        ? { beforeItemId: bigGroupIds[1] }
+        : { afterItemId: bigGroupIds[1] })),
+      moveAcrossBigGroup: await run((index) => repository.moveCorpusItem(id, bigGroupIds[0], (index + 1) % 2
+        ? { beforeItemId: bigGroupIds[1] }
+        : { afterItemId: bigGroupIds.at(-1) })),
+      renameBigGroup: await run((index) => repository.renameCorpusGroup(id, (index + 1) % 2
+        ? { from: `${BIG_GROUP} renamed`, to: BIG_GROUP, merge: false }
+        : { from: BIG_GROUP, to: `${BIG_GROUP} renamed`, merge: false })),
+      // Each run merges the next group of 250 into "Text 001".
+      mergeGroup: await run((index) => repository.renameCorpusGroup(id, {
+        from: `Text ${String(index + 3).padStart(3, "0")}`,
+        to: "Text 001",
+        merge: true,
+      })),
+      bigGroupExpex: await run(() => repository.corpusGroupExpex(id, BIG_GROUP)),
+      // Last: it inserts behind the first item, which shifts the whole group.
+      createAfterBigGroupStart: await run(() => repository.createCorpusItem(id, { name: "", group: BIG_GROUP, content: "" }, {
+        afterItemId: bigGroupIds[0],
+      })),
     };
 
     // Every corpus save drops the dictionary's query sessions, so the next

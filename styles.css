@@ -5753,7 +5753,9 @@ span.pending-source {
   contain: none;
 }
 
+/* Positioned for the drag insertion line, which scrolls with the rows. */
 .corpus-item-list {
+  position: relative;
   display: grid;
   align-content: start;
   gap: 4px;
@@ -5768,19 +5770,46 @@ span.pending-source {
    plus the row's 2px gap. */
 .corpus-group-header {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: flex-end;
+  gap: 2px;
   width: 100%;
   height: 32px;
   min-width: 0;
+  padding-top: 6px;
+}
+
+.corpus-group-toggle,
+.corpus-group-menu-button {
+  height: 26px;
   border: 0;
-  padding: 10px 6px 4px;
+  border-radius: var(--radius-control);
   background: none;
   color: var(--ui-text-muted);
   font: inherit;
   font-size: 0.8rem;
   font-weight: 900;
+}
+
+.corpus-group-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 6px;
   text-align: left;
+}
+
+.corpus-group-menu-button {
+  flex: 0 0 auto;
+  width: 28px;
+  padding: 0;
+  line-height: 1;
+}
+
+.corpus-group-menu-button:hover {
+  background: var(--material-control-background);
+  color: var(--ui-text);
 }
 
 .corpus-group-chevron {
@@ -5790,7 +5819,7 @@ span.pending-source {
   transition: transform 0.15s ease;
 }
 
-.corpus-group-header[aria-expanded="false"] .corpus-group-chevron {
+.corpus-group-toggle[aria-expanded="false"] .corpus-group-chevron {
   transform: rotate(-90deg);
 }
 
@@ -5859,6 +5888,10 @@ span.pending-source {
 
 .corpus-item-card.is-placeholder {
   background: color-mix(in srgb, var(--ui-text) 4%, transparent);
+}
+
+.corpus-item-card.dragging {
+  opacity: 0.45;
 }
 
 .corpus-item-label {
@@ -8427,6 +8460,10 @@ body:has(> :is(.modal-overlay, .network-overlay):not([hidden])) .app-nav {
   .quick-entry-label {
     margin-top: 6px;
   }
+}
+
+.confirm-dialog-input {
+  width: 100%;
 }
 
 .confirm-dialog-message {

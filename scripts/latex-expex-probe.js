@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { glossToExpex } = require("../lib/gloss-model");
+const { glossGroupToExpex, glossToExpex } = require("../lib/gloss-model");
 
 const SAMPLES = [
   String.raw`\a wapm -a // \b see \textsc{acc} // \ft 'saw them'`,
@@ -53,6 +53,17 @@ const examples = SAMPLES.map((content, index) => {
   assert.equal(result?.verbatim, false, `Sample ${index + 1} should not need verbatim copying.`);
   return result.text;
 });
+// A group copy: an item the reader could not place is commented out, here
+// with an unbalanced brace and a stray // that would break the examples after
+// it if they reached TeX; the empty item is skipped.
+const group = glossGroupToExpex([
+  { id: "group-1", content: SAMPLES[0] },
+  { id: "group-2", content: [String.raw`\gla a b //`, String.raw`stray } 50% //`, String.raw`\glb A B`].join("\n") },
+  { id: "group-3", content: "% only a comment" },
+  { id: "group 4", content: SAMPLES[3] },
+]);
+assert.deepEqual([group.count, group.verbatimCount, group.emptyCount], [3, 1, 1]);
+examples.push(group.text);
 const source = [
   String.raw`\documentclass{article}`,
   String.raw`\usepackage[T1]{fontenc}`,

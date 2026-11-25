@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { createTempSqliteRepository, requireSqliteRuntime } = require("./sqlite-check-utils");
 const { importDictionaryFromJsonPayload } = require("../lib/dictionary-conversion-service");
 const { CorpusQualityService } = require("../lib/corpus-quality-service");
+const { callApi } = require("./repository-contract");
 
 const DICTIONARY_ID = "dict-corpus-check";
 
@@ -49,6 +50,146 @@ function legacyDictionary() {
 
 function examplesOf(entry) {
   return entry.definitions.map((definition) => definition.examples.map((example) => example.itemId));
+}
+
+const ORDER_DICTIONARY_ID = "dict-corpus-order-check";
+
+// Group order: moves, anchored creation, renames and merges, and group ExPex.
+async function checkGroupOperations(repository) {
+  const item = (id, group, content = id) => ({ id, group, content });
+  const { dictionary } = importDictionaryFromJsonPayload({
+    id: ORDER_DICTIONARY_ID,
+    name: "Corpus order check",
+    entries: [],
+    corpus: {
+      items: [
+        ...["a0", "a1", "a2", "a3", "a4", "a5"].map((id) => item(id, "A")),
+        item("b0", "B", String.raw`\gla b //` + "\nstray"),
+        item("b1", "B", "% only a comment"),
+        item("b2", "B", String.raw`\gla x \ft y`),
+        item("e0", "Empty", ""),
+        item("u0", ""),
+      ],
+    },
+  });
+  await repository.importDictionary(dictionary, { overwrite: true });
+  const id = ORDER_DICTIONARY_ID;
+  const base = `/api/dictionaries/${id}/corpus`;
+  const db = repository.openDictionaryDatabase(id);
+  const order = async (group) => (await repository.queryCorpusItems(id, { group, limit: 200 })).items.map((row) => row.id);
+  const rows = () => new Map(db.prepare("SELECT id, group_name, position, updated_at FROM corpus_items").all()
+    .map((row) => [row.id, `${row.group_name}|${row.position}|${row.updated_at}`]));
+  const changedRows = (before, after) => [...after].filter(([key, value]) => before.get(key) !== value).map(([key]) => key).sort();
+  const generation = () => repository.querySessionCache.generation(id);
+  const move = (itemId, body) => callApi(repository, "POST", `${base}/items/${itemId}/move`, body);
+  const rejectsWith = (promise, code, check = () => true) => assert.rejects(promise, (error) => error.code === code && check(error));
+
+  // Moves: before and after, later and earlier; only the passed rows shift.
+  let before = rows();
+  let generationBefore = generation();
+  let moved = await move("a0", { afterItemId: "a2" });
+  assert.equal(moved.statusCode, 200);
+  assert.deepEqual(moved.body.location, { group: "A", index: 2 });
+  assert.deepEqual(await order("A"), ["a1", "a2", "a0", "a3", "a4", "a5"]);
+  assert.deepEqual(changedRows(before, rows()), ["a0", "a1", "a2"], "a move writes only the rows it passes, and keeps their updatedAt");
+  assert.ok(generation() > generationBefore, "a move advances the query session generation");
+  assert.equal((await repository.getDictionaryMeta(id)).updatedAt, moved.body.updatedAt);
+  await move("a5", { beforeItemId: "a1" });
+  assert.deepEqual(await order("A"), ["a5", "a1", "a2", "a0", "a3", "a4"]);
+  await move("a5", { beforeItemId: "a4" });
+  assert.deepEqual(await order("A"), ["a1", "a2", "a0", "a3", "a5", "a4"]);
+  await move("a4", { afterItemId: "a1" });
+  assert.deepEqual(await order("A"), ["a1", "a4", "a2", "a0", "a3", "a5"]);
+  before = rows();
+  moved = await move("a2", { beforeItemId: "a4" });
+  assert.deepEqual(await order("A"), ["a1", "a2", "a4", "a0", "a3", "a5"]);
+  assert.deepEqual(changedRows(before, rows()), ["a2", "a4"], "moving to a neighbour writes two rows");
+  assert.deepEqual(moved.body.location, { group: "A", index: 1 });
+  before = rows();
+  await move("a2", { afterItemId: "a1" });
+  assert.deepEqual(changedRows(before, rows()), [], "a move to the current place writes nothing");
+  // A gap left by a delete does not break the shifts.
+  await repository.deleteCorpusItem(id, "a4");
+  await move("a1", { afterItemId: "a0" });
+  assert.deepEqual(await order("A"), ["a2", "a0", "a1", "a3", "a5"]);
+  await move("a5", { beforeItemId: "a2" });
+  assert.deepEqual(await order("A"), ["a5", "a2", "a0", "a1", "a3"]);
+  const positions = db.prepare("SELECT position FROM corpus_items WHERE group_name = 'A'").all().map((row) => row.position);
+  assert.equal(new Set(positions).size, positions.length, "positions within a group never repeat");
+
+  const invalidReason = (reason) => (error) => error.status === 400 && error.details?.reason === reason;
+  await rejectsWith(move("a0", {}), "invalid_corpus_move", invalidReason("missing_target"));
+  await rejectsWith(move("a0", { beforeItemId: "a1", afterItemId: "a2" }), "invalid_corpus_move", invalidReason("both_targets"));
+  await rejectsWith(move("a0", { afterItemId: 3 }), "invalid_corpus_move", invalidReason("invalid_target"));
+  await rejectsWith(move("a0", { afterItemId: "a0" }), "invalid_corpus_move", invalidReason("same_item"));
+  await rejectsWith(move("a0", { afterItemId: "b0" }), "invalid_corpus_move", invalidReason("different_group"));
+  await rejectsWith(move("a0", { afterItemId: "missing" }), "invalid_corpus_move", invalidReason("target_not_found"));
+  await rejectsWith(move("missing", { afterItemId: "a0" }), "corpus_item_not_found", (error) => error.status === 404);
+  assert.deepEqual(await order("A"), ["a5", "a2", "a0", "a1", "a3"], "rejected moves write nothing");
+
+  // Anchored creation: right after the anchor in its group, else at the end.
+  const create = (body) => callApi(repository, "POST", `${base}/items`, body);
+  const afterA0 = (await create({ item: { group: " A ", content: "n1" }, afterItemId: "a0" })).body.item.id;
+  assert.deepEqual(await order("A"), ["a5", "a2", "a0", afterA0, "a1", "a3"]);
+  const otherGroup = (await create({ item: { group: "B", content: "n2" }, afterItemId: "a0" })).body.item.id;
+  assert.equal((await order("B")).at(-1), otherGroup, "an anchor in another group appends to the item's group");
+  const deletedAnchor = (await create({ item: { group: "A", content: "n3" }, afterItemId: "a4" })).body.item.id;
+  assert.equal((await order("A")).at(-1), deletedAnchor, "a deleted anchor appends");
+  await rejectsWith(create({ item: { content: "x" }, afterItemId: 1 }), "invalid_corpus_payload");
+  await repository.deleteCorpusItem(id, otherGroup);
+  await repository.deleteCorpusItem(id, deletedAnchor);
+
+  // Renames: a free name keeps positions; an existing name merges behind its
+  // last item; the empty name merges into the ungrouped items.
+  const rename = (body) => callApi(repository, "POST", `${base}/groups/rename`, body);
+  generationBefore = generation();
+  let renamed = await rename({ from: " B ", to: " Zeta ", merge: false });
+  assert.deepEqual({ ...renamed.body, updatedAt: "" }, { id, updatedAt: "", group: { name: "Zeta", count: 3 }, movedCount: 3 });
+  assert.ok(generation() > generationBefore, "a rename advances the query session generation");
+  assert.deepEqual(await order("Zeta"), ["b0", "b1", "b2"]);
+  assert.deepEqual((await repository.queryCorpusItems(id, { q: "Zeta" })).items.map((row) => row.id), ["b0", "b1", "b2"],
+    "renamed items are found by the new group name");
+  assert.equal((await repository.getCorpusItem(id, "b0")).item.updatedAt, renamed.body.updatedAt);
+  await rejectsWith(rename({ from: "A", to: "Zeta", merge: false }), "corpus_group_rename_conflict",
+    (error) => error.status === 409 && error.details.merge === true && error.details.count === 3);
+  await rejectsWith(rename({ from: "A", to: "Fresh", merge: true }), "corpus_group_rename_conflict",
+    (error) => error.details.merge === false && error.details.count === 0);
+  assert.deepEqual(await order("A"), ["a5", "a2", "a0", afterA0, "a1", "a3"], "a conflict writes nothing");
+  renamed = await rename({ from: "A", to: "Zeta", merge: true });
+  assert.deepEqual(renamed.body.group, { name: "Zeta", count: 9 });
+  assert.equal(renamed.body.movedCount, 6);
+  assert.deepEqual(await order("Zeta"), ["b0", "b1", "b2", "a5", "a2", "a0", afterA0, "a1", "a3"]);
+  await move("a5", { beforeItemId: "b0" });
+  assert.deepEqual((await order("Zeta")).slice(0, 2), ["a5", "b0"], "merged positions stay unique for moves");
+  renamed = await rename({ from: "Empty", to: "", merge: true });
+  assert.deepEqual(renamed.body.group, { name: "", count: 2 });
+  assert.deepEqual(await order(""), ["u0", "e0"]);
+  assert.deepEqual((await repository.getCorpusGroups(id)).groups, [{ name: "Zeta", count: 9 }, { name: "", count: 2 }]);
+  await rejectsWith(rename({ from: "", to: "X", merge: false }), "invalid_corpus_group_rename");
+  await rejectsWith(rename({ from: "Zeta", to: " Zeta", merge: false }), "invalid_corpus_group_rename");
+  await rejectsWith(rename({ from: "Zeta", to: "X" }), "invalid_corpus_group_rename");
+  await rejectsWith(rename({ from: "Zeta", to: 1, merge: false }), "invalid_corpus_group_rename");
+  await rejectsWith(rename({ from: "Gone", to: "X", merge: false }), "corpus_group_not_found", (error) => error.status === 404);
+
+  // Group ExPex: group order, blank lines, commented-out and skipped items.
+  const expex = (query) => callApi(repository, "GET", `${base}/expex${query}`);
+  const zeta = (await expex("?group=Zeta")).body;
+  assert.deepEqual([zeta.count, zeta.verbatimCount, zeta.emptyCount], [8, 1, 1]);
+  const blocks = zeta.text.split("\n\n");
+  assert.equal(blocks.length, 8);
+  assert.equal(blocks[0], [String.raw`\ex<a5>`, "a5", String.raw`\xe`].join("\n"));
+  assert.equal(blocks[1], ["% b0: not parsed, copied as comments", String.raw`% \gla b //`, "% stray"].join("\n"));
+  assert.match(blocks[2], /^\\ex<b2>\n\\begingl\n\\gla x \/\/\n\\glft y \/\/\n\\endgl\n\\xe$/);
+  assert.deepEqual((await expex("?group=")).body, {
+    text: [String.raw`\ex<u0>`, "u0", String.raw`\xe`].join("\n"),
+    count: 1,
+    verbatimCount: 0,
+    emptyCount: 1,
+  });
+  await repository.deleteCorpusItem(id, "u0");
+  assert.deepEqual((await expex("?group=")).body, { text: "", count: 0, verbatimCount: 0, emptyCount: 1 });
+  await rejectsWith(expex(""), "invalid_corpus_query");
+  await rejectsWith(expex("?group=Gone"), "corpus_group_not_found", (error) => error.status === 404);
 }
 
 async function main() {
@@ -165,6 +306,8 @@ async function main() {
     assert.deepEqual(mismatch.items.map(({ issues }) => issues.map((issue) => issue.params)), [[{ glaCount: 2, glbCount: 1 }]]);
     await assert.rejects(quality.query(DICTIONARY_ID, { source, view: { itemKind: "entry" } }),
       (error) => error.code === "invalid_quality_item_kind");
+
+    await checkGroupOperations(repository);
 
     console.log("Corpus checks passed.");
   } finally {

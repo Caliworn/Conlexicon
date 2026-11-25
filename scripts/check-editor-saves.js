@@ -150,7 +150,8 @@ function corpusHarness(corpusAutoSave = false) {
         return Promise.resolve({ links: [] });
       }
       return new Promise((resolve, reject) => {
-        requests.push({ url, method: options.method, keepalive: options.keepalive, item: JSON.parse(options.body).item, resolve, reject });
+        const { item, afterItemId } = JSON.parse(options.body);
+        requests.push({ url, method: options.method, keepalive: options.keepalive, item, afterItemId, resolve, reject });
       });
     },
     updateLoadedDictionary: () => dictionary,
@@ -168,7 +169,7 @@ function corpusHarness(corpusAutoSave = false) {
     t: (key) => key,
     Blob,
   });
-  vm.runInContext("let corpusDraftState = null; let corpusSaveTimer = null; let corpusSavePromise = null; let corpusListState = null;", context);
+  vm.runInContext("let corpusDraftState = null; let corpusSaveTimer = null; let corpusSavePromise = null; let corpusListState = null; let corpusGroupRenameInFlight = false;", context);
   vm.runInContext(corpusFunctions + exitFunctions, context);
   context.renderCorpusContentHtml = (content) => content;
   context.refreshCorpusDraftRow = () => {};
@@ -197,6 +198,11 @@ async function checkCorpusSaves() {
   assert.equal(manual.content().value, "saved", "Discard must also restore the input fields");
   await manual.context.startNewCorpusDraft();
   assert.equal(manual.draft().draft.group, "story");
+  assert.equal(manual.draft().anchorItemId, "existing", "A new draft follows the current item");
+  manual.edit("discarded when starting the next one");
+  await manual.context.startNewCorpusDraft();
+  assert.deepEqual([manual.draft().anchorItemId, manual.draft().draft.group], ["existing", "story"],
+    "A discarded new draft passes its anchor and group on");
   manual.edit("discard this new draft");
   assert.equal(await manual.context.resolveCorpusDraft(), true);
   assert.equal(manual.draft(), null);
@@ -217,6 +223,13 @@ async function checkCorpusSaves() {
   manual.resolve(1);
   assert.equal(await retry, true);
   assert.equal(manual.view.selectedItemId, "corpus-created");
+  assert.equal(manual.requests[1].afterItemId, undefined, "Without a selected item the new item has no anchor");
+  await manual.context.startNewCorpusDraft();
+  manual.edit("next sentence");
+  const next = manual.context.saveCorpus();
+  assert.equal(manual.requests[2].afterItemId, "corpus-created", "The first save of a new draft names its anchor");
+  manual.resolve(2);
+  assert.equal(await next, true);
 
   const automatic = corpusHarness(true);
   await automatic.context.startNewCorpusDraft();
@@ -242,6 +255,14 @@ async function checkCorpusSaves() {
   automatic.resolve(1);
   assert.equal(await leave, true);
   assert.equal(automatic.context.corpusFormIsDirty(), false);
+
+  // While a group rename is in flight, neither the timer nor the page-hide
+  // flush sends the item, so the old group cannot be saved back.
+  automatic.edit("typed during a rename");
+  vm.runInContext("corpusGroupRenameInFlight = true", automatic.context);
+  automatic.context.scheduleCorpusSave();
+  automatic.context.flushAutomaticModuleSaves();
+  assert.equal(automatic.requests.length, 2);
 }
 
 async function checkEditSwitchErrors() {

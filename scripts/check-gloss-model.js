@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const {
+  glossGroupToExpex,
   glossInlinePlainText,
   glossSearchText,
   glossToExpex,
@@ -246,6 +247,31 @@ assert.equal(glossToExpex("one line\n% note\nnext & last", "a<b").text, lines(St
 assert.deepEqual(glossToExpex(String.raw`\gla a //` + "\nstray", "id"), { text: String.raw`\gla a //` + "\nstray", verbatim: true });
 assert.equal(glossToExpex("% only a comment", "id"), null);
 assert.equal(glossToExpex("", "id"), null);
+
+// A whole group: items in order with a blank line between them; an item with
+// parse issues is commented out under a heading that names a label-safe ID
+// only, and empty items are skipped.
+assert.deepEqual(glossGroupToExpex([
+  { id: "g-1", content: String.raw`\gla a // \ft one` },
+  { id: "g-2", content: "% only a comment" },
+  { id: "g-3", content: lines(String.raw`\gla b //`, "stray", "", String.raw`\glb B`) },
+  { id: "bad\nid", content: `${String.raw`\gla c //`}\r\nstray` },
+  { id: "g-4", content: "plain" },
+]), {
+  text: lines(
+    String.raw`\ex<g-1>`, String.raw`\begingl`, String.raw`\gla a //`, String.raw`\glft one //`, String.raw`\endgl`, String.raw`\xe`,
+    "",
+    "% g-3: not parsed, copied as comments", String.raw`% \gla b //`, "% stray", "%", String.raw`% \glb B`,
+    "",
+    "% Corpus item not parsed, copied as comments", String.raw`% \gla c //`, "% stray",
+    "",
+    String.raw`\ex<g-4>`, "plain", String.raw`\xe`,
+  ),
+  count: 4,
+  verbatimCount: 2,
+  emptyCount: 1,
+});
+assert.deepEqual(glossGroupToExpex([{ id: "e", content: "" }]), { text: "", count: 0, verbatimCount: 0, emptyCount: 1 });
 
 // Formatting shortcuts: wrap a selection, insert an empty mark at a caret,
 // and remove a mark of the same command around the caret or selection.
