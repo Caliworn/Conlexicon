@@ -740,7 +740,6 @@ const i18n = {
     tagStateRepeatsDefinition: "与释义重复",
     tagStateRepeatsEntry: "与词条重复",
     tagStateMixedPart: "词性层级混用",
-    saveAndApply: "保存并应用",
     displaySettings: "显示",
     emptyEntrySections: "空栏目",
     showEmptyEntrySections: "在词条浏览界面显示空栏目",
@@ -1409,7 +1408,6 @@ const i18n = {
     tagStateRepeatsDefinition: "Repeats a definition tag",
     tagStateRepeatsEntry: "Repeats an entry tag",
     tagStateMixedPart: "Parts of speech on both levels",
-    saveAndApply: "Save and Apply",
     displaySettings: "Display",
     emptyEntrySections: "Empty Sections",
     showEmptyEntrySections: "Show empty sections in the entry view",
@@ -5809,13 +5807,13 @@ function disconnectMasonryLayoutsWithin(root) {
 
 function setupAnalysisMasonryLayouts() {
   elements.analysisPanel.querySelectorAll(
-    ".analysis-grid:not(.analysis-summary-grid):not(.analysis-overview-grid), .analysis-detail-grid, .analysis-wide-grid",
+    ".analysis-grid:not(.analysis-overview-grid), .analysis-detail-grid",
   ).forEach((container) => setupMasonryLayout(container, ".analysis-card", 14));
 }
 
 function setupQualityMasonryLayouts() {
   elements.qualityPanel.querySelectorAll(
-    ".analysis-grid:not(.analysis-summary-grid), .analysis-detail-grid, .analysis-wide-grid",
+    ".analysis-grid, .analysis-detail-grid",
   ).forEach((container) => setupMasonryLayout(container, ".analysis-card", 14));
 }
 
@@ -6298,10 +6296,6 @@ function createQueryWindowPage(cursor = "", index = 0, status = "loading") {
 
 function rootSearchExpandsGroups() {
   return Boolean(normalizeEntrySearchText(searchQuery));
-}
-
-function rootGroupDerivedCount(group) {
-  return group.derivedCount;
 }
 
 function rootGroupMatchedDerivedCount(group) {
@@ -11882,11 +11876,6 @@ function analysisIpaCompareRows(response) {
 }
 
 
-function analysisMetricCard(label, value, note = "", action = null) {
-  const attrs = analysisActionAttributes(action);
-  return `<article class="analysis-metric"${attrs}><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(note)}</small></article>`;
-}
-
 function analysisCard(title, body, options = {}) {
   const destination = options.destinationPage
     ? `<button type="button" class="analysis-card-navigation" data-control-tone="neutral" data-analysis-destination-page="${escapeHtml(options.destinationPage)}"${options.destinationSubpage ? ` data-analysis-destination-subpage="${escapeHtml(options.destinationSubpage)}"` : ""}><span>${escapeHtml(aText("详情", "Details"))}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></button>`
@@ -12097,10 +12086,6 @@ function directEntryAction(entryId) {
   return entryId ? { type: "entry", entryId } : null;
 }
 
-function viewAction(view = "editor") {
-  return { type: "view", view };
-}
-
 function normalizeAnalysisAction(action) {
   if (!action) {
     return null;
@@ -12118,9 +12103,6 @@ function analysisActionAttributes(action) {
   }
   if (normalized.type === "entry" && normalized.entryId) {
     return ` data-entry-id="${escapeHtml(normalized.entryId)}"`;
-  }
-  if (normalized.type === "view" && normalized.view) {
-    return ` data-view-target="${escapeHtml(normalized.view)}"`;
   }
   if (normalized.type === "active-filter" && normalized.variants?.length) {
     const id = `filter-${analysisFilterCounter += 1}`;
@@ -19259,16 +19241,6 @@ function handleAnalysisClick(event) {
     void openMorphologyTemplateTable(templateLink.dataset.morphologyTemplateTable);
     return;
   }
-  const viewTarget = event.target.closest("[data-view-target]");
-  if (viewTarget) {
-    activeFilter = null;
-    state.activeView = viewTarget.dataset.viewTarget || "editor";
-    if (state.activeView === "editor") {
-      revealEntryBrowserForResults();
-    }
-    render();
-    return;
-  }
   const filterTarget = event.target.closest("[data-active-filter-id]");
   if (filterTarget) {
     const action = analysisFilterRegistry.get(filterTarget.dataset.activeFilterId);
@@ -19329,16 +19301,6 @@ function handleQualityClick(event) {
   const subpageButton = event.target.closest("[data-quality-subpage]");
   if (subpageButton) {
     selectQualitySubpage(subpageButton.dataset.qualitySubpage);
-    return;
-  }
-  const viewTarget = event.target.closest("[data-view-target]");
-  if (viewTarget) {
-    activeFilter = null;
-    state.activeView = viewTarget.dataset.viewTarget || "editor";
-    if (state.activeView === "editor") {
-      revealEntryBrowserForResults();
-    }
-    render();
     return;
   }
   const filterTarget = event.target.closest("[data-active-filter-id]");

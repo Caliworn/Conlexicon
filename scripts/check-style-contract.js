@@ -1165,7 +1165,6 @@ assert(
     && liquidGlass.includes("--material-rich-tooltip-muted: CanvasText;")
     && styles.includes(".tag-tooltip-label {\n  color: var(--material-rich-tooltip-muted);")
     && /\.app-tooltip \.network-tooltip-content > span,[\s\S]*?color:\s*var\(--material-rich-tooltip-muted\);/.test(styles)
-    && /\.chip\.amber\s*\{[^}]*color:\s*var\(--ui-warning-badge-text\);/s.test(styles)
     && /\.chip\.part-chip\s*\{[^}]*color:\s*var\(--ui-warning-badge-text\);/s.test(styles)
     && /\.entry-quality-issue\.medium\s*\{[^}]*color:\s*var\(--ui-warning-badge-text\);/s.test(styles)
     && !styles.includes("var(--text)"),
