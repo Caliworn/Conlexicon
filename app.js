@@ -41,6 +41,7 @@ const shellState = {
 let activeAppTooltipTarget = null;
 const desktopNavMediaQuery = window.matchMedia("(min-width: 800px)");
 const stackedCorpusMediaQuery = window.matchMedia("(max-width: 980px)");
+const dockedTagDisplayMediaQuery = window.matchMedia("(min-width: 1025px)");
 const wideNavMediaQuery = window.matchMedia("(min-width: 1280px)");
 // The "auto" density is compact in desktop windows up to 920px tall.
 const compactDensityMediaQuery = window.matchMedia("(min-width: 800px) and (max-height: 920px)");
@@ -213,7 +214,6 @@ let tagManagerState = {
   activeTags: { part: "", general: "" },
   highlighted: new Set(),
   pendingReveal: "",
-  displayOpen: false,
   view: "list",
 };
 let tagManagerRenderedSignature = "";
@@ -2012,6 +2012,8 @@ const elements = {
   tagManagerAddButton: document.querySelector("#tagManagerAddButton"),
   tagManagerDisplayToggle: document.querySelector("#tagManagerDisplayToggle"),
   tagManagerDisplayPanel: document.querySelector("#tagManagerDisplayPanel"),
+  tagDisplayDrawer: document.querySelector("#tagDisplayDrawer"),
+  tagDisplayCloseButton: document.querySelector("#tagDisplayCloseButton"),
   tagManagerZones: document.querySelector("#tagManagerZones"),
   entryListTagDisplayLimitHint: document.querySelector("#entryListTagDisplayLimitHint"),
   ipaForm: document.querySelector("#ipaForm"),
@@ -14099,10 +14101,30 @@ function fillTagDisplayPanel(dictionary) {
   elements.entryListTagDisplayLimitHint.hidden = true;
 }
 
-function renderTagManagerDisplayToggle() {
-  const open = tagManagerState.displayOpen;
-  elements.tagManagerDisplayToggle.setAttribute("aria-expanded", String(open));
-  elements.tagManagerDisplayPanel.classList.toggle("is-open", open);
+// On narrow layouts the display panel opens in a drawer; the panel itself moves, so its
+// controls stay the same in both places.
+function openTagDisplayDrawer() {
+  const drawer = elements.tagDisplayDrawer;
+  elements.tagManagerDisplayPanel.removeAttribute("data-surface");
+  drawer.append(elements.tagManagerDisplayPanel);
+  elements.tagManagerDisplayToggle.setAttribute("aria-expanded", "true");
+  showSideDrawer(drawer);
+  // The scrolling panel itself would take the focus otherwise.
+  elements.tagDisplayCloseButton.focus();
+}
+
+function closeTagDisplayDrawer() {
+  const drawer = elements.tagDisplayDrawer;
+  const panel = elements.tagManagerDisplayPanel;
+  // A field being edited saves when it loses focus.
+  if (panel.contains(document.activeElement)) {
+    document.activeElement.blur();
+  }
+  hideSideDrawer(drawer);
+  panel.dataset.surface = "content-shell";
+  drawer.before(panel);
+  elements.tagManagerDisplayToggle.setAttribute("aria-expanded", "false");
+  elements.tagManagerDisplayToggle.focus({ preventScroll: true });
 }
 
 function renderTagManagerViewControl() {
@@ -14117,7 +14139,6 @@ function renderTagManagerViewControl() {
 function renderTagManager(dictionary) {
   startTagUsageCheck(dictionary);
   fillTagDisplayPanel(dictionary);
-  renderTagManagerDisplayToggle();
   renderTagManagerViewControl();
   renderTagManagerZones();
 }
@@ -18530,6 +18551,19 @@ async function confirmLeaveUnsavedConfigView() {
   return true;
 }
 
+// A modal dialog is on the top layer, so tooltips and toasts move into it while it is open.
+function showSideDrawer(drawer) {
+  hideAppTooltip();
+  drawer.append(elements.appTooltip, elements.toast);
+  drawer.showModal();
+}
+
+function hideSideDrawer(drawer) {
+  hideAppTooltip();
+  document.body.append(elements.appTooltip, elements.toast);
+  drawer.close();
+}
+
 function showToast(message) {
   clearTimeout(toastTimer);
   elements.toast.textContent = message;
@@ -19056,8 +19090,28 @@ elements.tagManagerViewControl.addEventListener("click", (event) => {
 });
 elements.tagManagerAddButton.addEventListener("click", openTagAddRow);
 elements.tagManagerDisplayToggle.addEventListener("click", () => {
-  tagManagerState.displayOpen = !tagManagerState.displayOpen;
-  renderTagManagerDisplayToggle();
+  openTagDisplayDrawer();
+});
+elements.tagDisplayCloseButton.addEventListener("click", closeTagDisplayDrawer);
+elements.tagDisplayDrawer.addEventListener("click", (event) => {
+  if (event.target === elements.tagDisplayDrawer) {
+    closeTagDisplayDrawer();
+  }
+});
+elements.tagDisplayDrawer.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  closeTagDisplayDrawer();
+});
+elements.tagDisplayDrawer.addEventListener("keydown", (event) => {
+  trapFocusWithin(elements.tagDisplayDrawer, event);
+});
+dockedTagDisplayMediaQuery.addEventListener("change", () => {
+  if (dockedTagDisplayMediaQuery.matches && elements.tagDisplayDrawer.open) {
+    const focused = document.activeElement;
+    closeTagDisplayDrawer();
+    // The toggle is hidden here, so a field keeps the focus it had.
+    focused.focus({ preventScroll: true });
+  }
 });
 elements.tagManagerDisplayPanel.addEventListener("change", (event) => {
   const field = event.target.dataset.tagPref;
@@ -19847,7 +19901,7 @@ function handleNewEntryShortcut(event) {
   }
   event.preventDefault();
   event.stopPropagation();
-  if (confirmDialogResolver || !elements.infoDialog.hidden || morphologyModalIsOpen()) {
+  if (confirmDialogResolver || !elements.infoDialog.hidden || morphologyModalIsOpen() || elements.tagDisplayDrawer.open) {
     return true;
   }
   // Inside an open edit the same key saves, as it submits in quick entry.
@@ -19890,7 +19944,7 @@ function showShortcutHelp() {
 // Ctrl/Cmd+K works while typing, because it only moves focus. Ctrl/Cmd+E and ?
 // wait until focus has left editable fields, like the new-entry shortcuts.
 function handleAppShortcut(event) {
-  const overlayOpen = confirmDialogResolver || !elements.infoDialog.hidden || quickEntryIsOpen() || networkOpen || morphologyModalIsOpen();
+  const overlayOpen = confirmDialogResolver || !elements.infoDialog.hidden || quickEntryIsOpen() || networkOpen || morphologyModalIsOpen() || elements.tagDisplayDrawer.open;
   if (overlayOpen || event.isComposing || event.keyCode === 229) {
     return false;
   }

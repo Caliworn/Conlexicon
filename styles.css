@@ -3611,7 +3611,9 @@ span.pending-source {
   display: none;
 }
 
-.morphology-drawer {
+/* ---- Side drawer ----
+   A modal dialog at the right edge that holds a pane docked elsewhere on wide layouts. */
+.side-drawer {
   position: fixed;
   inset: 0 0 0 auto;
   width: min(400px, 100%);
@@ -3626,12 +3628,14 @@ span.pending-source {
   box-shadow: var(--material-floating-shadow);
 }
 
-.morphology-drawer::backdrop {
+.side-drawer::backdrop {
   background: var(--material-overlay-drawer-background);
 }
 
-.morphology-drawer > section {
+.side-drawer > :is(section, aside) {
+  position: static;
   block-size: 100%;
+  max-block-size: none;
   grid-auto-rows: max-content;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -5350,6 +5354,18 @@ span.pending-source {
   position: sticky;
   top: calc(var(--sticky-header-height, 0px) + 12px);
   align-self: start;
+  max-block-size: calc(100dvh - var(--sticky-header-height, 0px) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.tag-manager-layout > .tag-display-panel .tag-display-close {
+  display: none;
+}
+
+.side-drawer > .tag-display-panel > .form-heading {
+  flex-direction: row;
+  align-items: center;
 }
 
 .tag-display-group {
@@ -8884,14 +8900,8 @@ body:has(> :is(.modal-overlay, .network-overlay):not([hidden])) .app-nav {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .tag-display-panel {
+  .tag-manager-layout > .tag-display-panel {
     display: none;
-    position: static;
-    order: -1;
-  }
-
-  .tag-display-panel.is-open {
-    display: grid;
   }
 }
 

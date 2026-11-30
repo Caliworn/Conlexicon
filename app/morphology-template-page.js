@@ -313,7 +313,7 @@ function renderMorphologyTemplatePage(dictionary = activeDictionary()) {
   const focus = morphologyFocusSnapshot(panel);
   const scroll = [...panel.querySelectorAll("[data-mtp-scroll]")].map((node) => [node.dataset.mtpScroll, node.scrollTop]);
   const drawer = panel.querySelector(".morphology-drawer[open]");
-  if (drawer) hideMorphologyDrawer(drawer);
+  if (drawer) hideSideDrawer(drawer);
   morphologyFinishDrag();
   elements.morphologyTablesHeaderTools.innerHTML = morphologyHeaderToolsHtml(page);
   panel.innerHTML = `
@@ -461,7 +461,7 @@ function morphologyStructureViewHtml(page) {
       <ol class="morphology-slot-list" data-mtp-region="slots">${morphologySlotListHtml(page, choices)}</ol>
       ${choices ? "" : `<button class="secondary-button additive-button" type="button" data-control-tone="accent" data-control-emphasis="outline" data-mtp-action="new-table" data-mtp-focus="new-table">${escapeHtml(aText("新建表格", "New table"))}</button>`}
     </section>
-    <dialog class="morphology-drawer" id="morphologyDrawer"></dialog>
+    <dialog class="side-drawer morphology-drawer" id="morphologyDrawer"></dialog>
   </div>`;
 }
 
@@ -481,17 +481,8 @@ function showMorphologyDrawer(page) {
   drawer.setAttribute("aria-labelledby", section.getAttribute("aria-labelledby"));
   drawer.append(section);
   elements.morphologyTablesHeaderTools.querySelector(`[data-mtp-action="open-drawer"][data-pane="${pane}"]`).setAttribute("aria-expanded", "true");
-  hideAppTooltip();
-  // Put tooltips on the same top layer as their controls.
-  drawer.append(elements.appTooltip);
-  drawer.showModal();
+  showSideDrawer(drawer);
   syncMorphologyTrialDetails(page);
-}
-
-function hideMorphologyDrawer(drawer) {
-  hideAppTooltip();
-  document.body.append(elements.appTooltip);
-  drawer.close();
 }
 
 function closeMorphologyDrawer({ docked = false } = {}) {
@@ -503,7 +494,7 @@ function closeMorphologyDrawer({ docked = false } = {}) {
   const focus = morphologyFocusSnapshot(panel);
   const rail = panel.querySelector(".morphology-structure-rail");
   page.drawer = null;
-  hideMorphologyDrawer(drawer);
+  hideSideDrawer(drawer);
   if (pane === "trial") rail.prepend(section);
   else rail.append(section);
   elements.morphologyTablesHeaderTools.querySelector(`[data-mtp-action="open-drawer"][data-pane="${pane}"]`).setAttribute("aria-expanded", "false");
