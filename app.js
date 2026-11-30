@@ -5250,10 +5250,22 @@ function renderVirtualListWindow(virtualList) {
 const edgeFadeFrames = new Map();
 const edgeFadeTargets = new Set();
 const edgeFadeResizeObserver = new ResizeObserver((entries) => {
-  entries.forEach(({ target }) => scheduleEdgeFade(target));
+  entries.forEach(({ target }) => {
+    if (target.dataset.edgeFade === "inline") {
+      revealCheckedSegment(target);
+    }
+    scheduleEdgeFade(target);
+  });
 });
 
+// A scroller marked data-edge-fade="inline" scrolls sideways; its start and end fades reuse the
+// top and bottom ones.
 function updateEdgeFade(element) {
+  if (element.dataset.edgeFade === "inline") {
+    element.toggleAttribute("data-fade-top", element.scrollLeft > 1);
+    element.toggleAttribute("data-fade-bottom", element.scrollLeft + element.clientWidth < element.scrollWidth - 1);
+    return;
+  }
   element.toggleAttribute("data-fade-top", element.scrollTop > 1);
   element.toggleAttribute("data-fade-bottom", element.scrollTop + element.clientHeight < element.scrollHeight - 1);
 }
@@ -5266,6 +5278,20 @@ function scheduleEdgeFade(element) {
     edgeFadeFrames.delete(element);
     updateEdgeFade(element);
   }));
+}
+
+// Scrolls a switch just enough to show its current segment clear of the fades. Only the switch
+// scrolls; scrollIntoView() could also move the page.
+function revealCheckedSegment(scroller) {
+  const segment = scroller.querySelector('[aria-checked="true"]');
+  const fade = Number.parseFloat(getComputedStyle(scroller).getPropertyValue("--edge-fade-size"));
+  const box = scroller.getBoundingClientRect();
+  const rect = segment.getBoundingClientRect();
+  if (rect.left < box.left + fade) {
+    scroller.scrollLeft -= box.left + fade - rect.left;
+  } else if (rect.right > box.right - fade) {
+    scroller.scrollLeft += rect.right - box.right + fade;
+  }
 }
 
 function syncEdgeFades() {
@@ -10140,9 +10166,17 @@ function morphologyFunctionConfig(dictionary = activeDictionary()) {
 function renderAnalysis(dictionary = activeDictionary()) {
   const focusedTab = elements.analysisPanel.contains(document.activeElement) ? document.activeElement.id : "";
   const headerFocus = captureFocusKey(elements.analysisHeaderTools);
+  const switchScroll = elements.analysisHeaderTools.querySelector(".view-header-scroll")?.scrollLeft || 0;
   try {
     renderAnalysisContent(dictionary);
   } finally {
+    const switchScroller = elements.analysisHeaderTools.querySelector(".view-header-scroll");
+    if (switchScroller) {
+      switchScroller.scrollLeft = switchScroll;
+      revealCheckedSegment(switchScroller);
+      updateEdgeFade(switchScroller);
+    }
+    syncEdgeFades();
     // Async query completion and tab switches both replace the navigation DOM.
     synchronizePageTabs(elements.analysisPanel, focusedTab);
     restoreFocusKey(elements.analysisHeaderTools, headerFocus);
@@ -10688,8 +10722,8 @@ function handleSelectionKeydown(event) {
 }
 document.addEventListener("keydown", handleSelectionKeydown);
 
-// The analysis pages switch in the view header, like the other tool pages' views; narrow
-// pages, where five segments may not fit, use a dropdown instead.
+// The analysis pages switch in the view header, like the other tool pages' views. Where five
+// segments do not fit, the switch scrolls sideways.
 function analysisHeaderToolsHtml(activePage) {
   const pages = [
     ["overview", aText("总览", "Overview")],
@@ -10699,15 +10733,12 @@ function analysisHeaderToolsHtml(activePage) {
     ["activity", aText("编辑进度", "Activity")],
   ];
   return `<div class="top-actions analysis-page-actions">
-    <div class="segmented-control view-header-switch analysis-page-switch" role="radiogroup" aria-label="${escapeHtml(aText("分析页面", "Analysis pages"))}">
+    <div class="view-header-scroll" data-edge-fade="inline"><div class="segmented-control view-header-switch" role="radiogroup" aria-label="${escapeHtml(aText("分析页面", "Analysis pages"))}">
       ${pages.map(([page, label]) => {
         const current = page === activePage;
         return `<button type="button" role="radio" class="${current ? "active" : ""}" data-control-tone="neutral" data-control-selection data-analysis-page="${escapeHtml(page)}" data-focus-key="page:${escapeHtml(page)}" aria-checked="${current}" tabindex="${current ? 0 : -1}">${escapeHtml(label)}</button>`;
       }).join("")}
-    </div>
-  </div>
-  <div class="view-header-row analysis-page-select-row">
-    <label class="analysis-page-select"><span class="visually-hidden">${escapeHtml(aText("分析页面", "Analysis pages"))}</span><select data-analysis-page-select data-focus-key="page-select">${pages.map(([page, label]) => `<option value="${escapeHtml(page)}"${page === activePage ? " selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select></label>
+    </div></div>
   </div>`;
 }
 
@@ -19258,9 +19289,6 @@ function handleAnalysisClick(event) {
 }
 elements.analysisPanel.addEventListener("click", handleAnalysisClick);
 elements.analysisHeaderTools.addEventListener("click", handleAnalysisClick);
-elements.analysisHeaderTools.addEventListener("change", (event) => {
-  if (event.target.matches("[data-analysis-page-select]")) selectAnalysisPage(event.target.value);
-});
 
 function handleQualityClick(event) {
   const tagManagerLink = event.target.closest("[data-tag-manager-tags]");

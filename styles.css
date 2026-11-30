@@ -542,6 +542,24 @@ body.english-locale .brand-row h1 {
   white-space: nowrap;
 }
 
+/* A switch that may not fit scrolls sideways at its full width. */
+.view-header-tools .analysis-page-actions {
+  max-width: 100%;
+}
+
+.view-header-scroll {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+}
+
+.view-header-scroll > .segmented-control {
+  width: max-content;
+  vertical-align: top;
+}
+
 .view-header-switch-count {
   margin-inline-start: 6px;
   font-variant-numeric: tabular-nums;
@@ -2055,6 +2073,14 @@ label span {
   -webkit-mask-image: linear-gradient(to bottom, transparent, black var(--edge-fade-top), black calc(100% - var(--edge-fade-bottom)), transparent);
   mask-image: linear-gradient(to bottom, transparent, black var(--edge-fade-top), black calc(100% - var(--edge-fade-bottom)), transparent);
   transition: --edge-fade-top 140ms ease, --edge-fade-bottom 140ms ease;
+}
+
+[data-edge-fade="inline"] {
+  --edge-fade-size: 20px;
+  scroll-padding-block: 0;
+  scroll-padding-inline: var(--edge-fade-size);
+  -webkit-mask-image: linear-gradient(to right, transparent, black var(--edge-fade-top), black calc(100% - var(--edge-fade-bottom)), transparent);
+  mask-image: linear-gradient(to right, transparent, black var(--edge-fade-top), black calc(100% - var(--edge-fade-bottom)), transparent);
 }
 
 [data-edge-fade][data-fade-top] {
@@ -6276,33 +6302,6 @@ span.pending-source {
   font-size: 0.78rem;
   font-weight: 900;
   padding: 7px 10px;
-}
-
-/* Analysis pages: five segments in the header, a dropdown where they may not fit. */
-#analysisView {
-  container: page-view / inline-size;
-}
-
-.analysis-page-select {
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: 360px;
-}
-
-.analysis-page-select select {
-  width: 100%;
-}
-
-@container page-view (width < 480px) {
-  .top-actions.analysis-page-actions {
-    display: none;
-  }
-}
-
-@container page-view (width >= 480px) {
-  .view-header-row.analysis-page-select-row {
-    display: none;
-  }
 }
 
 /* Quality check: categories of the current source in a side list that sticks below the header,
