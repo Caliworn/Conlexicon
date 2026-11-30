@@ -34,12 +34,14 @@
 - 在快速录入填入可提交的词形后点「关闭」。确认框默认聚焦「保存」，按三次 `Shift+Tab` 可聚焦下层的「提交」。2026-11-10 用无头 Edge、DevTools 键盘输入和临时词典复现。继续按 `Enter` 实际创建了词条，确认框仍开着。
 - `app.js` 的 `appEditSwitchPrompt()` 设置确认框的初始焦点。现有 `trapFocusWithin()` 只接在 `handleQuickEntryKeydown()`，覆盖快速录入自身。对照 `b602dc4` 确认这条共享交互路径与实测时一致。
 - 验收时 `Tab` 和 `Shift+Tab` 在顶层确认框内循环，键盘激活和保存操作由顶层处理。取消确认后焦点回到快速录入字段，草稿可继续编辑。
+- 2026-11-22 的 `7fe2de4` 给确认框加了 `document` 级焦点循环，看代码应已修复，未在浏览器中复测。**计划**：[Frontend Module Plan](FRONTEND_MODULE_PLAN.md) 第 4 步（浮层栈）开始前先复测，草案，未实施。
 
 ### A27（P3） 词汇网络打开时全局新建快捷键可叠出三层
 
 - 2026-11-10 在无头 Edge 的临时词典中用 DevTools 键盘输入复现。打开词汇网络后按 `Ctrl+Enter` 会叠上快速录入，填入草稿再点「关闭」会叠上保存确认。确认框的焦点越层另见 A26。
 - 词汇网络声明了 `aria-modal="true"`。`app.js` 的 `handleNewEntryShortcut()` 拦截了确认框和说明弹窗打开时的全局新建，词汇网络打开时仍会进入 `startNewEntry()`。
 - 按现有模态交互，网络打开期间应拦截 `Ctrl/Cmd+Enter` 和带 `Shift` 的完整编辑新建，关闭网络后恢复全局新建。若以后需要在网络内新建词条，应由明确入口启动，并定义关闭后返回的焦点。
+- **计划**：由 [Frontend Module Plan](FRONTEND_MODULE_PLAN.md) 第 4 步的浮层栈处理（草案，未实施）。
 
 ### A28（P2） 词根模式漏掉后续释义的搜索命中片段和词性
 
