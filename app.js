@@ -15902,7 +15902,7 @@ function renderCorpusLinks() {
   }
   host.innerHTML = `<ul>${draftState.links.map((link) => `
     <li>
-      <span class="corpus-link-text"><strong>${escapeHtml(link.lemma)}</strong> ${escapeHtml(`${link.definitionPosition + 1}.`)} ${escapeHtml(link.meaning)}</span>
+      <span class="corpus-link-text"><strong>${escapeHtml(link.lemma)}</strong> ${definitionSummaryItemHtml(corpusLinkSummaryItem(link))}</span>
       <span class="corpus-link-actions">
         <button class="secondary-button" data-control-tone="neutral" type="button" data-corpus-open-entry="${escapeHtml(link.entryId)}" data-i18n="openEntry">${escapeHtml(t("openEntry"))}</button>
         <button class="danger-ghost" data-control-tone="danger" data-control-emphasis="tinted" type="button" data-corpus-unlink="${escapeHtml(link.definitionId)}" data-app-tooltip="always" data-i18n-aria-label="unlinkExample" aria-label="${escapeHtml(t("unlinkExample"))}">
@@ -15913,8 +15913,14 @@ function renderCorpusLinks() {
   `).join("")}</ul>`;
 }
 
+// The linked definition as a summary item, numbered by its place in the entry.
+function corpusLinkSummaryItem(link) {
+  return { meaning: link.meaning, number: link.definitionPosition + 1, parts: definitionOwnParts(link) };
+}
+
 function corpusLinkText(link) {
-  return `${link.lemma} ${link.definitionPosition + 1}. ${link.meaning}`.trim();
+  const { meaning, number, parts } = corpusLinkSummaryItem(link);
+  return [link.lemma, `${number}.`, definitionSummaryPartsText(parts), meaning].filter(Boolean).join(" ");
 }
 
 // Removes one definition's link to the open item; both stay. The item's own

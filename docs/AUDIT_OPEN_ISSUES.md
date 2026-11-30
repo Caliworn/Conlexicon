@@ -49,11 +49,6 @@
 - `serializeRootGroupEntries()` 返回 `definitionPreviews` 和命中标记。`renderEntrySearchSnippets()` 在缺少 `searchHits` 时从完整 `definitions` 取搜索值，因而略过摘要中的后续释义。普通列表提供 `searchHits`，但同一个片段模板只显示释义编号和文字，词性只在卡片的主释义预览中显示。
 - 验收时，搜索命中的后续释义在紧凑行可见，片段在释义文字前显示该释义自己的词性，并沿用列表的原始标签显示设置。普通列表显示释义命中片段时也应带上对应词性。
 
-### A29（P3） 语料反链和删除确认的释义预览缺少词性
-
-- `corpusItemLinksFromDatabase()` 返回词形、释义编号、释义文字和定位 ID。`renderCorpusLinks()` 与 `corpusLinkSummary()` 直接用这些字段生成反链及删除确认。临时 SQLite 词典与渲染函数复核显示，带 `v` 的第二条释义在两处只显示为“词形 2. 释义”，同一释义在词条预览中会显示 `v`。
-- 验收时，两个入口的释义文字前显示这条释义自己的词性。多词性沿用登记表顺序及显示名。
-
 ## 2. 规则执行与算法
 
 ### A10：IPA 前后文条件：语义缺陷、静默降级与执行时间失控

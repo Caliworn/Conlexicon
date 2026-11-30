@@ -192,6 +192,44 @@ async function checkGroupOperations(repository) {
   await rejectsWith(expex("?group=Gone"), "corpus_group_not_found", (error) => error.status === 404);
 }
 
+// Links carry their definition's own parts of speech, in registry order.
+async function checkLinkParts(repository) {
+  const id = "dict-corpus-link-parts-check";
+  const examples = [{ itemId: "item" }];
+  const { dictionary } = importDictionaryFromJsonPayload({
+    id,
+    name: "Corpus link parts check",
+    tagRegistry: [
+      { tag: "v", partOfSpeech: true },
+      { tag: "adj", partOfSpeech: true },
+      { tag: "color", partOfSpeech: false },
+    ],
+    entries: [{
+      id: "entry",
+      lemma: "red",
+      tags: ["v"],
+      definitions: [
+        { id: "def-none", meaning: "plain", tags: [], examples },
+        { id: "def-tag", meaning: "tagged", tags: ["color"], examples },
+        { id: "def-parts", meaning: "parts", tags: ["adj", "color", "v"], examples },
+      ],
+    }],
+    corpus: { items: [{ id: "item", group: "", content: "text" }] },
+  });
+  await repository.importDictionary(dictionary, { overwrite: true });
+
+  const expected = [["def-none", []], ["def-tag", []], ["def-parts", ["v", "adj"]]];
+  const partsOf = (links) => links.map((link) => [link.definitionId, link.parts]);
+  const itemPath = `/api/dictionaries/${id}/corpus/items/item`;
+  assert.deepEqual(partsOf((await callApi(repository, "GET", `${itemPath}/links`)).body.links), expected);
+  await assert.rejects(repository.deleteCorpusItem(id, "item"), (error) => {
+    assert.deepEqual(partsOf(error.details.links), expected);
+    return error.code === "corpus_item_linked";
+  });
+  const unlinked = await callApi(repository, "DELETE", `${itemPath}/links/def-none`);
+  assert.deepEqual(partsOf(unlinked.body.links), expected.slice(1));
+}
+
 async function main() {
   requireSqliteRuntime("corpus check");
   const temp = await createTempSqliteRepository("conlexicon-corpus-check-");
@@ -344,6 +382,7 @@ async function main() {
       (error) => error.code === "invalid_quality_item_kind");
 
     await checkGroupOperations(repository);
+    await checkLinkParts(repository);
 
     console.log("Corpus checks passed.");
   } finally {
