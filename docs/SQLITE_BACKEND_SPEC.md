@@ -76,14 +76,14 @@ data/dictionaries/<dictionary-id>.sqlite
 
 - SQLite 中已存在的模块 blob 和形态模板标签列直接用 `JSON.parse` 读取；无效 JSON（包括空字符串）向调用方抛错，HTTP 层沿用 `system_json_parse`，不以默认值掩盖损坏。依赖该数据的保存会在写入前失败，保留原值。
 - 模块记录缺失时保留当前默认值；合法的 `{}` 仍可读取与保存。不对合法 JSON 新增顶层类型校验，也不缓存模块解析结果。
-- 词条关系、标签登记表读取，以及轻量分析的 `partStats`／`tagStats`／`tagSetStats` 只依赖词典 ID 与 settings，通过 `dictionaryQueryContext()` 获取配置；docs、corpus 或形态模块损坏不影响这些只读结果。完整快照与导出读取全部模块，损坏时显式失败。
-- 普通保存只读取 settings 与实际用到的模块：词条保存、批量 patch 和 settings 保存读取形态配置（用于形态校验与形态搜索 projection），形态保存读取形态配置，语料保存读取 corpus；metadata、IPA、docs 保存和删除词条只读 settings。docs 或 corpus 损坏不影响词条保存。
-- 普通保存不扫描无关实体类型，只在数据库无法拒绝的提交范围内检查重复：词条保存不做 ID 检查，释义 ID 重复由主键约束失败并整体回滚；形态保存在生成写入计划之前拒绝提交内重复的组／表 ID（写入计划按 ID 建索引，重复会被静默合并）；语料保存检查语料内部 ID 重复。重复返回 `duplicate_entity_ids_scoped`。全局唯一由服务端生成 ID（新建词条只走 `POST`，`PUT` 只更新已有词条）、导入边界的完整检查和数据库主键共同保证。
+- 词条关系、标签登记表读取，以及轻量分析的 `partStats`／`tagStats`／`tagSetStats` 只依赖词典 ID 与 settings，通过 `dictionaryQueryContext()` 获取配置；docs 或形态模块损坏不影响这些只读结果。完整快照与导出读取全部模块，损坏时显式失败。
+- 普通保存只读取 settings 与实际用到的模块：词条保存、批量 patch 和 settings 保存读取形态配置（用于形态校验与形态搜索 projection），形态保存读取形态配置；metadata、IPA、docs、语料保存和删除词条只读 settings。docs 损坏不影响词条保存。
+- 普通保存不扫描无关实体类型，只在数据库无法拒绝的提交范围内检查重复：词条保存不做 ID 检查，释义 ID 重复由主键约束失败并整体回滚；形态保存在生成写入计划之前拒绝提交内重复的组／表 ID（写入计划按 ID 建索引，重复会被静默合并）；语料逐条保存，没有提交内重复。重复返回 `duplicate_entity_ids_scoped`。全局唯一由服务端生成 ID（新建词条只走 `POST`，`PUT` 只更新已有词条）、导入边界的完整检查和数据库主键共同保证。
 - `NOT NULL` 列、主键和 `COUNT` 结果按写入值直接读取，不在读取处补默认值；可空列（如 `pronunciation`、`notes`、释义字段、`target_entry_id`、时间戳）保留 `NULL` → `""` 的转换。形态子表的 `row_count`／`column_count` 由写入前的形态规范化保证不小于 1（保存与导入都经过它），读取和写入计划都不再兜底。
 
 ### 共享数据规则
 
-- 前后端相同的纯数据规范化只有一份实现：`lib/dictionary-data-model.js`（UMD，浏览器全局 `ConlexiconDictionaryData`）。它覆盖 settings（含 gloss 样式、工具导航顺序、词条区域顺序）、docs、corpus 与各级语料实体、definition、词条字段整形、全局界面偏好，以及缺失实体 ID 的补齐（`ensureEntityId`，不扫描已有 ID）；依赖已有的 tag、IPA、entry-search、morphology 共享模型，不复制它们。浏览器端的实体 ID 由 `lib/entity-id.js`（浏览器全局 `ConlexiconEntityId`）用 `crypto.getRandomValues()` 生成 UUID v4，词典数据模型和形态草稿共用。`crypto.randomUUID()` 只在安全来源可用，局域网调试的普通 HTTP 来源没有它。
+- 前后端相同的纯数据规范化只有一份实现：`lib/dictionary-data-model.js`（UMD，浏览器全局 `ConlexiconDictionaryData`）。它覆盖 settings（含 gloss 样式、工具导航顺序、词条区域顺序）、docs、corpus 与语料条目、definition、词条字段整形、全局界面偏好，以及缺失实体 ID 的补齐（`ensureEntityId`，不扫描已有 ID）；依赖已有的 tag、IPA、entry-search、morphology 共享模型，不复制它们。浏览器端的实体 ID 由 `lib/entity-id.js`（浏览器全局 `ConlexiconEntityId`）用 `crypto.getRandomValues()` 生成 UUID v4，词典数据模型和形态草稿共用。`crypto.randomUUID()` 只在安全来源可用，局域网调试的普通 HTTP 来源没有它。
 - 词条字段整形接收调用方处理好的来源：`dictionary-model.js` 严格校验，重复目标与自引用以 `apiError` 拒绝；`app.js` 以 `allowDuplicateTargets` 宽松读取，使早期数据库中的重复引用仍可见、可删除后保存。共享模块不带“严格／宽松”参数。
 - `dictionary-model.js` 只保留 Node 侧内容：错误包装、完整词典入口、实体 ID 唯一性检查与导入；`app.js` 保留本地化默认名称、summary、显示视图（如形态的临时扁平表格视图）和前端状态入口。
 - settings 保留未知字段，显式 `false`、空字符串与空集合不被默认值替换；`toolNavOrder` 与 `entrySectionOrder` 保留合法项的顺序，去掉重复与未知项并补齐缺项。导出的默认数组冻结，规范化结果总是新对象。
@@ -208,9 +208,11 @@ SQL 列名沿用表语义：`entries.notes` 映射词条对象的 `entry.notes`�
 
 普通词条编辑走单词条 `POST` / `PUT` / `DELETE`；删除在同一事务中级联删除释义、释义标签、标签、来源、词条形态表与覆写。词条写入目前仍整条重建子记录与搜索投影，按变化范围写入的设计见审计 A20 与 [Entry Incremental Save Plan](ENTRY_INCREMENTAL_SAVE_PLAN.md)。JSON 导入写入这些 SQL 表，JSON 导出从 SQL 表重新组装完整词典对象。子对象需要独立编辑或更强一致性时，继续在 SQL 主结构上扩展，不恢复完整词条 JSON 存储。
 
+语料库存于 `corpus_items`，例句连接为 `definition_examples`。语料条目在所属分组内按 `position` 有显式顺序；分组只是条目上的 `group_name`，不是独立实体，没有自己的表。语料不一定是例句，没有连接是正常状态。连接随词条保存与 `definition_tags` 一样整体重写，删除释义时级联删除；语料一侧用 RESTRICT 外键，删除被连接的语料须先解除连接。所有从数据库重建词条的路径（质量输入除外）都读取连接，否则保存会清空连接。`normalized_text` 是可重建的派生列：保存语料时更新，搜索规范化设置变化时与搜索投影一同全量重建。
+
 ### 5.3 暂缓 SQL 化的模块
 
-不为 IPA、形态学 DSL 函数库、文档和语料预建关系表。当前边界：
+不为 IPA、形态学 DSL 函数库和文档预建关系表。当前边界：
 
 - IPA 规则：保存在 `settings` 模块内的 `ipa`，由 IPA 模块端点单独替换。
 - 形态学旧 `leftV/rightV` 函数对象设置：暂时继续放 `module_blobs("morphology")`；后续 DSL v2 函数库落地时再移除。
@@ -222,8 +224,6 @@ SQL 列名沿用表语义：`entries.notes` 映射词条对象的 `entry.notes`�
 - 自动 IPA 和形态学配置是模块级保存。
 - 搜索继续通过共享 IPA/形态模块解释规则；缓存的生成结果（如形态搜索 projection）必须在词条、标签、规则或 override 变化时失效。
 - 批量 IPA 生成和标签排序走明确的 `entries/batch` 端点，由服务端按已保存设置执行并返回目标数。
-
-语料库已 SQL 化为 `corpus_items`，例句连接为 `definition_examples`。语料条目在所属分组内按 `position` 有显式顺序；分组只是条目上的 `group_name`，不是独立实体，没有自己的表。语料不一定是例句，没有连接是正常状态。连接随词条保存与 `definition_tags` 一样整体重写，删除释义时级联删除；语料一侧用 RESTRICT 外键，删除被连接的语料须先解除连接。所有从数据库重建词条的路径（质量输入除外）都读取连接，否则保存会清空连接。`normalized_text` 是可重建的派生列：保存语料时更新，搜索规范化设置变化时与搜索投影一同全量重建。
 
 ### 5.4 形态学结构化 schema
 
@@ -416,7 +416,7 @@ cursor 由 `lib/result-window-cursor.js` 编码，绑定 process epoch、`cacheG
 
 | 范围 | 当前实现 | 是否组装完整词典 | 后续方向 |
 |---|---|---|---|
-| Schema 初始化 | `.sqlite` 文件、`dictionary_meta`、`module_blobs`、`entries`、`definitions`、`tag_registry`、`entry_tags`、`definition_tags`、`entry_sources`、两张搜索 projection、`morphology_slots、morphology_template_tables/rows/columns/cells`、`entry_morphology_tables/cell_overrides` 和第 6 节索引；`entries` 投影 `etymology_description`，不含 `entry_json` | 否 | 旧库兼容见审计 R04；冗余列与索引见 C13、C14 |
+| Schema 初始化 | `.sqlite` 文件、`dictionary_meta`、`module_blobs`、`entries`、`definitions`、`tag_registry`、`entry_tags`、`definition_tags`、`corpus_items`、`definition_examples`、`entry_sources`、两张搜索 projection、`morphology_slots、morphology_template_tables/rows/columns/cells`、`entry_morphology_tables/cell_overrides` 和第 6 节索引；`entries` 投影 `etymology_description`，不含 `entry_json` | 否 | 旧库兼容见审计 R04；冗余列与索引见 C13、C14 |
 | JSON 导入 / 导出 | 受支持当前字段的 JSON → SQLite projection/blob 写入，以及 SQLite → 当前 JSON profile 导出 | 是，这是预期的交换能力；未知字段不承诺 roundtrip | 保留为导入、导出和迁移边界 |
 | 词典生命周期 | 创建、导入、导出、激活、删除、偏好保存、`hasDictionary()`、`requireDictionary()` | 仅导入和导出 | 产品内迁移入口暂缓，见[导入导出规范](IMPORT_EXPORT_SPEC.md) |
 | `readState()` / `listDictionaries()` / `getDictionaryMeta()` | 只返回 `dictionary_meta` 与 summary；`entryCount` 和严格 `rootCount` 由轻量 SQL 计算，不写入 metadata | 否，也不建立词根拓扑 | — |
@@ -425,8 +425,9 @@ cursor 由 `lib/result-window-cursor.js` 编码，绑定 process epoch、`cacheG
 | `updateSettings()` / `updateIpaSettings()` | 直接更新 `module_blobs.settings`，IPA 只替换 settings 内的 `ipa`；IPA 映射为无 ID 的顺序文本规则，返回 `{ id, updatedAt, settings }` | 否 | 如增加 IPA 搜索/质量索引，再同步刷新 |
 | `saveDocs()` | 直接更新 `module_blobs.docs` 并返回 `{ id, updatedAt, docs }` | 否 | — |
 | `saveMorphology()` | 保留形态语法校验；旧 `leftV/rightV` 函数对象设置写入 `module_blobs.morphology`，增量写入槽位、表、行列和格，检查提交内 ID 与引用，同一事务清理或换算词条覆写并更新搜索投影（第 10 节） | 否；只返回 `{ id, updatedAt, morphology }` | DSL v2 时移除旧函数对象设置 |
-| `queryCorpusItems()` / `getCorpusGroups()` / `getCorpusItem()` / `getCorpusItemLinks()` | 直接 SQL 读取语料窗口、分组概览、单条及组内位置、连接的释义 | 否 | — |
-| `createCorpusItem()` / `saveCorpusItem()` / `deleteCorpusItem()` | 单条写入 `corpus_items`；内容变化或解除连接时重写受影响词条的搜索投影；有连接时删除须 `unlink` | 否；只返回 `{ id, updatedAt, item }` 或 `{ id, updatedAt, entryIds }` | — |
+| `queryCorpusItems()` / `getCorpusGroups()` / `getCorpusItem()` / `getCorpusItemLinks()` / `corpusGroupExpex()` / `corpusQualityInput()` | 直接 SQL 读取语料窗口、分组概览、单条及组内位置、连接的释义（带各释义自己的词性）、整组 ExPex 和语料库质量输入 | 否 | — |
+| `createCorpusItem()` / `saveCorpusItem()` / `deleteCorpusItem()` / `unlinkCorpusItem()` | 单条写入 `corpus_items` 或删除一个连接；内容变化或解除连接时重写受影响词条的搜索投影；有连接时删除须 `unlink` | 否；返回形状见 [API Contract](API_CONTRACT.md#语料与例句连接) | — |
+| `moveCorpusItem()` / `renameCorpusGroup()` | 移动只改写被跨过的行的 `position`；重命名或合并分组重算这些语料的 `normalized_text`，不触碰词条 | 否；返回形状同上 | — |
 | `saveEntry()` / `deleteEntry()` / `patchEntries()` | 按词条写入目标 entry、definitions、释义标签、tags、sources、词条形态表与覆写 和两张搜索 projection，删除经外键级联；`patchEntries()` 只接受词条级字段，可附带 settings；整词典批处理经内部的 `writeEntryEdits()` 写入，可改写释义标签；返回 `{ id, updatedAt, entry }`、`{ id, updatedAt }` 或 `{ id, updatedAt, entries, settings? }` | 否 | 词条内部仍整条重建子记录与搜索投影（审计 A20） |
 | `getEntry()` | 按 `entries.id` 读取 SQL 表并组装完整 entry | 否 | — |
 | `queryEntries()` | 始终返回摘要 DTO 分页对象。无搜索时完全下推到 SQL，标签条件都按有效标签：词性与标签 `any/all` 由两张标签表 `(tag, entry_id)` 索引驱动的候选集合实现，无词性反向查询复用标签候选集；词性只由词典显式配置的词性标签决定，不读取标签位置；活动日期使用 UTC 半开范围，来源数量上下界共享一次计数 | 否；完整词条只通过 `getEntry()` 按需读取 | 按真实基准继续优化查询形状；默认排序索引见审计 R09 |

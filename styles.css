@@ -2909,18 +2909,15 @@ span.pending-source {
 }
 
 .gloss-font-serif {
-  --gloss-font-family: var(--font-phonetic);
-  font-family: var(--gloss-font-family);
+  font-family: var(--font-phonetic);
 }
 
 .gloss-font-sans {
-  --gloss-font-family: var(--font-sans);
-  font-family: var(--gloss-font-family);
+  font-family: var(--font-sans);
 }
 
 .gloss-font-mono {
-  --gloss-font-family: var(--font-mono);
-  font-family: var(--gloss-font-family);
+  font-family: var(--font-mono);
 }
 
 .gloss-size-small {
@@ -2987,10 +2984,6 @@ span.pending-source {
 
 .smallcaps .gloss-inline-normal {
   font-size: calc(1em / var(--smallcaps-scale));
-}
-
-.example-box .smallcaps {
-  color: inherit;
 }
 
 .gloss-parse-hint {

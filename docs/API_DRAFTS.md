@@ -71,8 +71,7 @@ Feature Services
   getRelationIndex(),
   getTagStats(options),
   getCoverageSummary(options),
-  getActivitySummary(options),
-  getCorpusPlacementIndex()
+  getActivitySummary(options)
 }
 ```
 
@@ -113,7 +112,7 @@ directDerivedEntries
 - 引用已删除对象。
 - 批量修复前的影响范围预览。
 
-以下属于质量检查，不应重复归入诊断修复：未解析来源、来源循环、缺少释义／标签／IPA、多个主重音、语料 Gloss 缺字段、近似标签可能不一致。
+以下属于质量检查，不应重复归入诊断修复：未解析来源、来源循环、缺少释义／标签／IPA、多个主重音、语料 Gloss 不完整、近似标签可能不一致。
 
 ## 5. 写入并发
 

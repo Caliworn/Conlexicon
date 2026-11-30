@@ -98,11 +98,11 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `PUT` | `/api/dictionaries/:id/settings/ipa` | 保存自动 IPA 设置 | `{ id, updatedAt, settings }` | 请求体是 `settings.ipa` 的字段，可另带 `ipaKeyboard`，两者在同一事务里写入 `settings`；不带时保留已有键盘。IPA 映射是按顺序保存的纯文本规则 `{ from, to, before, after }`，没有实体 ID，也不参与实体 ID 防撞。`syllable.vowels`、`onsetClusters`、`codaClusters`、`complexPhonemes` 都是字符串数组；写入字符串或含分隔符的数组项时，按空白、逗号、顿号拆开。 |
 | `POST` | `/api/dictionaries/:id/autosave` | 页面卸载时保存文档／已有语料 | `{ id, updatedAt, docs?, corpusItem? }` | `corpusItem` 为 `{ id, name, group, content }`，按 `PUT /corpus/items/:itemId` 保存。新草稿首次保存走 `POST /corpus/items`。请求至少须携带 `docs` 或带 `id` 的 `corpusItem`，否则返回 `invalid_autosave_payload`。 |
 
-`settings.glossStyles` 按 `preamble`、`gla`、`glb`、`glc` 和 `ft` 保存字体、字号、粗体与斜体。每项字段为 `fontFamily`（`serif`、`sans`、`mono`）、`fontSize`（`small`、`medium`、`large`）及布尔值 `bold`、`italic`。旧工作区读出的设置可以缺少 `preamble` 或其部分字段。共享模型在前端载入、导入和保存设置时补齐这项，缺省字体和字号取 `gla` 的对应值，缺省粗体和斜体均为 `false`。保存后各项独立。前言的适用范围见 [Gloss 格式](CORPUS_LIGHTWEIGHT_PLAN.md#3-gloss-格式)。
+`settings.glossStyles` 按 `preamble`、`gla`、`glb`、`glc` 和 `ft` 保存字体、字号、粗体与斜体。每项字段为 `fontFamily`（`serif`、`sans`、`mono`）、`fontSize`（`small`、`medium`、`large`）及布尔值 `bold`、`italic`。旧工作区读出的设置可以缺少 `preamble` 或其部分字段。共享模型在前端载入、导入和保存设置时补齐这项，缺省字体和字号取 `gla` 的对应值，缺省粗体和斜体均为 `false`。保存后各项独立。前言的适用范围见 [语料库规范](CORPUS_SPEC.md#3-渲染)。
 
 ### 语料与例句连接
 
-语料存于 `corpus_items`，一句一条；例句连接存于 `definition_examples`（schema 见 [SQLite 后端规范](SQLITE_BACKEND_SPEC.md#52-词条核心)）。
+语料存于 `corpus_items`，一句一条；例句连接存于 `definition_examples`（schema 见 [SQLite 后端规范](SQLITE_BACKEND_SPEC.md#52-词条核心)，Gloss 格式与界面见[语料库规范](CORPUS_SPEC.md)）。
 
 | 方法 | 路径 | 用途 | 响应 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -323,7 +323,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 
 - 普通保存优先增加细粒度端点，不再回退到完整词典 PUT。
 - `GET /api/state` 是轻量启动状态入口；普通启动只应读取词典 metadata/summary，再通过 `GET /api/dictionaries/:id` 或专用读取端点按需加载当前词典内容。
-- 新的分析与功能结果走 repository 查询、`/analysis/query`、feature result 或质量服务，不让前端扫描大型完整快照；Gloss 分析在例句—语料链接边界确定后再接入。
+- 新的分析与功能结果走 repository 查询、`/analysis/query`、feature result 或质量服务，不让前端扫描大型完整快照。
 - 当前不引入词典级 revision。对象级乐观锁的设想见 [API Drafts](API_DRAFTS.md)。
 
 ## 读取 API
@@ -1100,13 +1100,13 @@ POST /api/dictionaries/:id/quality/location
 
 source 固定为 `{ type: "dictionaryQuality", version: 1, options: {} }`，`responseMode` 省略时为 `items`。
 
-- **summary**：请求只接受 source，携带 `view` 或 `page` 返回 `invalid_quality_summary_request`。响应 `{ dictionaryId, generation, resultKey, source, summary, diagnostics }`；summary 区分 `inputEntryCount`、`issueCount`、`affectedEntryCount`、`globalIssueCount`，并按 severity（`high / medium / low`）和 module（`lemma / tags / ipa / network / gloss / other`）分别返回 `{ key, issueCount, entryCount }`。summary 不读取词典查询上下文，也不构建窗口。
+- **summary**：请求只接受 source，携带 `view` 或 `page` 返回 `invalid_quality_summary_request`。响应 `{ dictionaryId, generation, resultKey, source, summary, diagnostics }`；summary 区分 `inputEntryCount`、`issueCount`、`affectedEntryCount`、`globalIssueCount`，并按 severity（`high / medium / low`）和 module（`lemma / tags / ipa / network / other`）分别返回 `{ key, issueCount, entryCount }`。summary 不读取词典查询上下文，也不构建窗口。
 - **items**：`view` 必填：
 
 ```js
 {
   itemKind: "issue" | "entry",
-  selector: { group: "all" } | { group: "severity", value: "high" } | { group: "module", value: "gloss" },
+  selector: { group: "all" } | { group: "severity", value: "high" } | { group: "module", value: "tags" },
   search: { text: "", fields: ["lemma"], fuzzyFields: [] }, // 仅 entry
   sort: "lemmaAsc"                                          // 仅 entry
 }
@@ -1168,7 +1168,7 @@ source、version、options、response mode、item kind、selector 与 issue 视�
 | `gloss_alignment_mismatch` | medium | `glaCount`（不含 `\nogloss` 项）、`glbCount` |
 | `gloss_unknown_command` | low | `commands`：层外被跳过的命令，去重后按出现顺序 |
 
-语料 issue 为 `{ code, severity, itemId, params }`，`severity` 取自上表。规则读取 `\gla / \glb / \glc / \glft` 及别名 `\a / \b / \c / \ft`、前言 `\glpreamble`（解析在 `lib/gloss-model.js`，前后端共用，规则见 [轻量语料库计划](CORPUS_LIGHTWEIGHT_PLAN.md#3-gloss-格式)；切词只看花括号外的空白，行内格式命令不改变项数，`\gla` 的 `+`、`@` 不算项）。只有至少一层存在时才检查完整性和对齐；纯文本语料与没有连接的语料不产生问题。一条语料无论被多少释义连接，每个问题只报告一次。
+语料 issue 为 `{ code, severity, itemId, params }`，`severity` 取自上表。规则读取 `\gla / \glb / \glc / \glft` 及别名 `\a / \b / \c / \ft`、前言 `\glpreamble`（解析在 `lib/gloss-model.js`，前后端共用，规则见 [语料库规范](CORPUS_SPEC.md#2-gloss-格式)；切词只看花括号外的空白，行内格式命令不改变项数，`\gla` 的 `+`、`@` 不算项）。只有至少一层存在时才检查完整性和对齐；纯文本语料与没有连接的语料不产生问题。一条语料无论被多少释义连接，每个问题只报告一次。
 
 ##### 规则边界行为
 

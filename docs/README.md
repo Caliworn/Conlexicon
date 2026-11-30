@@ -9,7 +9,7 @@
 | 文档 | 状态 | 用途 |
 | --- | --- | --- |
 | [API Contract](API_CONTRACT.md) | 现行规范 | 前后端 HTTP API、本地访问与静态资源边界、LAN 调试开关、错误结构、读取与保存边界；列表窗口与前端缓存、EntryFilter 入口归属与前端筛选状态、feature result 与音系引擎边界、来源补全 controller、词根拓扑语义，质量检查规则集与 issue/summary 语义。 |
-| [API Drafts](API_DRAFTS.md) | 非现行 | 从 API Contract 移出的未实装设想：启动索引拆分端点、共享查询上下文与功能服务分层、共享关系任务、诊断修复模块、语料细粒度 changeset 与对象级乐观锁；采用前须复评。 |
+| [API Drafts](API_DRAFTS.md) | 非现行 | 从 API Contract 移出的未实装设想：启动索引拆分端点、共享查询上下文与功能服务分层、共享关系任务、诊断修复模块与对象级乐观锁；采用前须复评。 |
 | [Audit Open Issues](AUDIT_OPEN_ISSUES.md) | 长期清单 | 审计、安全审计与技术债复查中所有未解决问题的唯一清单：保存一致性、规则执行与算法、无关全量工作、代码质量与待测风险，含处理顺序；不含皮肤与视觉问题。 |
 | [SQLite Backend Specification](SQLITE_BACKEND_SPEC.md) | 现行规范 | SQLite 存储形态、索引串行与原子写入、repository 分层与能力边界、schema、搜索 projection、查询会话与结果缓存（身份、失效、cursor 重建、容量），以及基准前暂缓的优化。 |
 | [Import and Export Specification](IMPORT_EXPORT_SPEC.md) | 现行规范 | 旧 JSON 导入与转换服务、目录迁移脚本、导出 profile、备份与回滚；未实装的 SQLite／XLSX 交换与产品内迁移入口。 |
@@ -20,7 +20,7 @@
 | [List Navigator Specification](LIST_NAVIGATOR_SPEC.md) | 现行规范 | 词条列表普通模式与词根模式的自定义导航条：外观与交互、按结果下标与估算高度定位、窗口加载与缩放、拖动时的加载与立即测高、分段与排序单位、隐藏原生滚动条与滚轮转发、模块接口与设计取舍；概览接口见 API 契约“列表概览”。 |
 | [App Shell Specification](APP_SHELL_SPEC.md) | 现行规范 | 响应式应用外壳：布局、外壳状态模型、DOM/CSS 边界、断点、词条列表与工具栏、交互与可访问性。 |
 | [Touch, Focus and Accessibility Plan](TOUCH_FOCUS_A11Y_PLAN.md) | 计划，未开始 | 触摸替代交互、输入能力判定、命中区域、焦点管理与无障碍验收。 |
-| [Lightweight Corpus Plan](CORPUS_LIGHTWEIGHT_PLAN.md) | 计划，部分实装 | 语料库缩成一句一条的轻量结构：SQL 模型、释义连接、Gloss 格式、ExPex 复制、界面、JSON 导入与验收。 |
+| [Corpus Specification](CORPUS_SPEC.md) | 现行规范 | 语料库的范围、Gloss 格式与渲染、ExPex 复制、语料页（保存、分组、排序、在当前句后新建）、释义例句区、语料库质量、文本框快捷键与设计取舍。 |
 | [Style Skin Plan](STYLE_SKIN_PLAN.md) | 现行规范 | 样式文件边界、皮肤 token 与材质角色；词条详情分区与编辑表单结构、控件颜色语义、焦点、工作页宽度、拖动排序与开关；控件对照页与待实施的视觉定稿。 |
 | [Entry Editor Unboxing Plan](ENTRY_EDITOR_UNBOXING_PLAN.md) | 计划，部分实装 | 词条编辑去框化剩余的 U4：字段材质 token 与形态覆盖表单元格去框（已实装部分见 Style Skin Plan）。 |
 | [Laptop Density Plan](LAPTOP_DENSITY_PLAN.md) | 计划，部分实装 | 缩放后高度不足的笔记本屏幕（如 1080p 加 150%）：界面密度偏好、密度 token、导航、页头、卡片、详情和完整编辑的紧凑档（已实装），局部编辑、快速录入与其他页面（待实施）。 |
@@ -36,6 +36,7 @@
 3. 涉及旧 JSON、导入、导出或迁移时读 [Import and Export Specification](IMPORT_EXPORT_SPEC.md)。
 4. 处理查询窗口、cursor、筛选或功能结果时，读 API Contract 的“读取 API”与“分析、功能结果与质量查询”两节。
 5. 修改主题、材质或组件视觉时先读 [Style Skin Plan](STYLE_SKIN_PLAN.md)；实现层叠玻璃或液态玻璃时再读各自的皮肤规范。
-6. 开始阶段 A+、阶段 C 剩余部分或其他计划前，先读对应计划文档并按 `AGENTS.md` 做独立复评；追溯历史决策背景时再查 [Handoff History](archive/HANDOFF_HISTORY.md)。
+6. 修改语料库、Gloss 解析或例句前读 [Corpus Specification](CORPUS_SPEC.md)。
+7. 开始阶段 A+ 或其他计划前，先读对应计划文档并按 `AGENTS.md` 做独立复评；追溯历史决策背景时再查 [Handoff History](archive/HANDOFF_HISTORY.md)。
 
 文档中以反引号标出的源码和脚本路径默认相对于仓库根目录；Markdown 链接则相对于当前文档解析。

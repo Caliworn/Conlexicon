@@ -677,7 +677,7 @@ const i18n = {
     unsavedDictionaryConfirm: "词典设置中有未保存的更改。请选择保存、放弃更改，或取消当前操作。",
     unsavedMorphologyConfirm: "自动形态学中有未保存的更改。请选择保存、放弃更改，或取消当前操作。",
     unsavedMorphologyTablesConfirm: "形态表格中有未保存的更改。请选择保存、放弃更改，或取消当前操作。",
-    unsavedCorpusConfirm: "语料库中有未保存的更改。请选择保存、放弃更改，或取消当前操作。",
+    unsavedCorpusConfirm: "当前语料有未保存的更改。请选择保存、放弃更改，或取消当前操作。",
     unsavedDocsConfirm: "语言文档中有未保存的更改。请选择保存、放弃更改，或取消当前操作。",
     tags: "标签",
     rootModeNeedsNoFilter: "清除筛选后可用",
@@ -835,7 +835,7 @@ const i18n = {
     apiErrorEntryNotFound: "词条不存在或已被删除",
     apiErrorInvalidSettingsPayload: "设置保存请求格式无效",
     apiErrorInvalidDocsPayload: "语言文档保存请求格式无效",
-    apiErrorInvalidCorpusPayload: "语料库保存请求格式无效",
+    apiErrorInvalidCorpusPayload: "语料保存请求格式无效",
     openEntry: "打开词条",
     loading: "正在加载",
     openCorpusItem: "打开语料",
@@ -935,8 +935,8 @@ const i18n = {
     previewMode: "查看",
     saveDocs: "保存文档",
     docsSaved: "文档已保存",
-    saveCorpus: "保存语料库",
-    corpusSaved: "语料库已保存",
+    saveCorpus: "保存语料",
+    corpusSaved: "语料已保存",
     newCorpusItem: "新建语料",
     noCorpusItems: "还没有语料",
     noCorpusMatches: "没有匹配的语料",
@@ -1346,7 +1346,7 @@ const i18n = {
     unsavedDictionaryConfirm: "Dictionary settings has unsaved changes. Save them, discard them, or cancel the current action.",
     unsavedMorphologyConfirm: "Auto Morphology has unsaved changes. Save them, discard them, or cancel the current action.",
     unsavedMorphologyTablesConfirm: "Morphology Tables has unsaved changes. Save them, discard them, or cancel the current action.",
-    unsavedCorpusConfirm: "Corpus has unsaved changes. Save them, discard them, or cancel the current action.",
+    unsavedCorpusConfirm: "The current corpus item has unsaved changes. Save them, discard them, or cancel the current action.",
     unsavedDocsConfirm: "Language Docs has unsaved changes. Save them, discard them, or cancel the current action.",
     tags: "Tags",
     rootModeNeedsNoFilter: "Clear the filter to use it",
@@ -1506,7 +1506,7 @@ const i18n = {
     apiErrorEntryNotFound: "Entry not found or already deleted",
     apiErrorInvalidSettingsPayload: "Invalid settings save request",
     apiErrorInvalidDocsPayload: "Invalid language docs save request",
-    apiErrorInvalidCorpusPayload: "Invalid corpus save request",
+    apiErrorInvalidCorpusPayload: "Invalid corpus item save request",
     openEntry: "Open Entry",
     loading: "Loading",
     openCorpusItem: "Open in Corpus",
@@ -1607,8 +1607,8 @@ const i18n = {
     previewMode: "Preview",
     saveDocs: "Save Docs",
     docsSaved: "Docs saved",
-    saveCorpus: "Save Corpus",
-    corpusSaved: "Corpus saved",
+    saveCorpus: "Save Item",
+    corpusSaved: "Corpus item saved",
     newCorpusItem: "New corpus item",
     noCorpusItems: "No corpus items yet",
     noCorpusMatches: "No matching corpus items",
@@ -14957,11 +14957,7 @@ function refreshCorpusDraftRow() {
   if (!card) {
     return;
   }
-  let listed = null;
-  corpusListState?.sources.forEach((source) => source.pages.forEach((page) => {
-    listed ||= page.items.find((item) => item.id === draftState.itemId) || null;
-  }));
-  card.innerHTML = corpusItemCardHtml(corpusShownItem(listed || draftState.item));
+  card.innerHTML = corpusItemCardHtml(corpusShownItem(cachedCorpusItem(draftState.itemId) || draftState.item));
 }
 
 function corpusRowKey(row) {
@@ -15824,7 +15820,7 @@ function renderCorpusContentHtml(content) {
   if (parsed.kind !== "gloss") {
     return renderLines(parsed.plainLines, (line, index) => glossMarkedWordsHtml(line, "plain", index), glossStyleClassNames("preamble", settings));
   }
-  return `<span class="corpus-content corpus-content-gloss">${renderGlossBodyHtml(parsed.gloss, settings, { marked: true })}</span>`;
+  return `<span class="corpus-content">${renderGlossBodyHtml(parsed.gloss, settings, { marked: true })}</span>`;
 }
 
 // The open form is kept while it shows the same item, so renders never replace
@@ -16256,7 +16252,7 @@ function renderGlossBodyHtml(gloss, settings, { marked = false } = {}) {
     output.push(renderCorpusGlossRowGroup(rows, settings, gloss.glaLayout, marked));
   }
   if (gloss.ft) {
-    output.push(`<span class="corpus-gloss-group unaligned"><span class="corpus-gloss-row gloss-ft">${marked
+    output.push(`<span class="corpus-gloss-group"><span class="corpus-gloss-row gloss-ft">${marked
       ? `<span class="${glossStyleClassNames("ft", settings)}">${glossMarkedWordsHtml(gloss.ft, "ft")}</span>`
       : renderCorpusGlossToken("ft", gloss.ft, settings)}</span></span>`);
   }
@@ -16330,7 +16326,7 @@ function corpusGlossColumns(rows, layout) {
 function renderCorpusGlossRowGroup(rows, settings, layout, marked) {
   if (rows.length === 1) {
     return `
-      <span class="corpus-gloss-group unaligned">
+      <span class="corpus-gloss-group">
         <span class="corpus-gloss-row gloss-${rows[0].key}">${renderUnalignedGlossRow(rows[0], settings, layout, marked)}</span>
       </span>
     `;
