@@ -10,6 +10,88 @@ let state = {
   dictionaries: [],
 };
 
+// The pages still implemented in this file. Hooks only run after startup, so they may use
+// anything declared below; nothing is read at registration.
+[
+  {
+    id: "editor",
+    render(dictionary, options) {
+      renderPartFilter();
+      renderEntries();
+      if (!options.preserveEditorSurface) {
+        renderDetail();
+        renderLexicalNetwork();
+      }
+    },
+    renderLocale() {
+      renderPartFilterLocale();
+      renderEntries({ allowQueryStart: false });
+      renderDetail({ preserveEditorForm: true });
+      renderLexicalNetwork();
+    },
+  },
+  {
+    id: "manager",
+    render() {
+      renderDictionaryManager();
+      fillDictionaryForm(selectedDictionaryConfig());
+    },
+    renderLocale: () => renderDictionaryManager(),
+  },
+  {
+    id: "settings",
+    render: (dictionary) => fillSettingsForm(dictionary),
+    renderLocale: () => setupMasonryLayout(elements.settingsForm, ".settings-section, .form-actions", 18),
+  },
+  {
+    id: "docs",
+    render: (dictionary) => renderLanguageDocs(dictionary),
+    renderLocale: (dictionary) => renderLanguageDocs(dictionary),
+  },
+  {
+    id: "corpus",
+    render: (dictionary) => renderCorpus(dictionary),
+    renderLocale: (dictionary) => renderCorpusLocale(dictionary),
+    updateLayout: () => updateCorpusBrowserHeight(),
+  },
+  {
+    // applyLocale() covers this page's text; refilling the form would drop unsaved input.
+    id: "morphology-functions",
+    render: (dictionary) => fillMorphologyFunctionsForm(dictionary),
+  },
+  {
+    id: "morphology-tables",
+    render: (dictionary) => renderMorphologyTemplatePage(dictionary),
+    renderLocale: (dictionary) => renderMorphologyTemplatePage(dictionary),
+    onTagUsageLoaded: () => renderMorphologyTemplateDerived(),
+    updateLayout: () => updateMorphologyTableListHeight(),
+  },
+  {
+    id: "ipa",
+    render(dictionary) {
+      fillIpaForm(dictionary);
+      renderIpaSandbox();
+    },
+    renderLocale: () => renderIpaSandbox(),
+  },
+  {
+    id: "tags",
+    render: (dictionary) => renderTagManager(dictionary),
+    renderLocale: () => renderTagManagerZones(),
+    onTagUsageLoaded: () => renderTagManagerZones(),
+  },
+  {
+    id: "analysis",
+    render: (dictionary) => renderAnalysis(dictionary),
+    renderLocale: (dictionary) => renderAnalysis(dictionary),
+  },
+  {
+    id: "quality",
+    render: (dictionary) => renderQuality(dictionary),
+    renderLocale: (dictionary) => renderQuality(dictionary),
+  },
+].forEach((page) => appPages.register(page));
+
 let backendAvailable = true;
 let backendMessage = "";
 let searchQuery = "";
@@ -3345,103 +3427,11 @@ function changeThemeAppearance(theme, animate = false) {
 }
 
 function renderActiveView(options = {}) {
-  const dictionary = activeDictionary();
-  if (state.activeView === "editor") {
-    renderPartFilter();
-    renderEntries();
-    if (!options.preserveEditorSurface) {
-      renderDetail();
-      renderLexicalNetwork();
-    }
-    return;
-  }
-  if (state.activeView === "manager") {
-    renderDictionaryManager();
-    fillDictionaryForm(selectedDictionaryConfig());
-    return;
-  }
-  if (state.activeView === "settings") {
-    fillSettingsForm(dictionary);
-    return;
-  }
-  if (state.activeView === "docs") {
-    renderLanguageDocs(dictionary);
-    return;
-  }
-  if (state.activeView === "corpus") {
-    renderCorpus(dictionary);
-    return;
-  }
-  if (state.activeView === "morphology-functions") {
-    fillMorphologyFunctionsForm(dictionary);
-    return;
-  }
-  if (state.activeView === "morphology-tables") {
-    renderMorphologyTemplatePage(dictionary);
-    return;
-  }
-  if (state.activeView === "ipa") {
-    fillIpaForm(dictionary);
-    renderIpaSandbox();
-    return;
-  }
-  if (state.activeView === "tags") {
-    renderTagManager(dictionary);
-    return;
-  }
-  if (state.activeView === "analysis") {
-    renderAnalysis(dictionary);
-    return;
-  }
-  if (state.activeView === "quality") {
-    renderQuality(dictionary);
-  }
+  appPages.get(state.activeView).render(activeDictionary(), options);
 }
 
 function renderLocaleActiveView() {
-  const dictionary = activeDictionary();
-  if (state.activeView === "editor") {
-    renderPartFilterLocale();
-    renderEntries({ allowQueryStart: false });
-    renderDetail({ preserveEditorForm: true });
-    renderLexicalNetwork();
-    return;
-  }
-  if (state.activeView === "manager") {
-    renderDictionaryManager();
-    return;
-  }
-  if (state.activeView === "settings") {
-    setupMasonryLayout(elements.settingsForm, ".settings-section, .form-actions", 18);
-    return;
-  }
-  if (state.activeView === "docs") {
-    renderLanguageDocs(dictionary);
-    return;
-  }
-  if (state.activeView === "corpus") {
-    renderCorpusLocale(dictionary);
-    return;
-  }
-  if (state.activeView === "ipa") {
-    renderIpaSandbox();
-    return;
-  }
-  if (state.activeView === "morphology-tables") {
-    renderMorphologyTemplatePage(dictionary);
-    return;
-  }
-  if (state.activeView === "tags") {
-    renderTagManagerZones();
-    return;
-  }
-  if (state.activeView === "analysis") {
-    renderAnalysis(dictionary);
-    return;
-  }
-  if (state.activeView === "quality") {
-    renderQuality(dictionary);
-  }
+  appPages.get(state.activeView).renderLocale?.(activeDictionary());
 }
 
 // The page scrolls the window on desktop and the workspace in the mobile shell.
@@ -4362,8 +4352,7 @@ function updateCorpusBrowserHeight() {
 
 function updateListSidebarHeight() {
   updateEntryBrowserHeight();
-  if (state.activeView === "corpus") updateCorpusBrowserHeight();
-  if (state.activeView === "morphology-tables") updateMorphologyTableListHeight();
+  appPages.get(state.activeView).updateLayout?.();
 }
 
 function clearEntryBrowserLayoutVariables() {
@@ -7464,12 +7453,7 @@ function tagUsagePartsForRender(dictionary) {
 
 function renderAfterTagUsageLoad() {
   renderPartFilter();
-  if (state.activeView === "morphology-tables") {
-    renderMorphologyTemplateDerived();
-  }
-  if (state.activeView === "tags") {
-    renderTagManagerZones();
-  }
+  appPages.get(state.activeView).onTagUsageLoaded?.();
 }
 
 function startTagUsageCheck(dictionary) {

@@ -11,7 +11,7 @@
 ## 2. 仓库速览
 
 - 仓库：`Caliworn/Conlexicon`；本地路径：`C:\Users\scheh\Documents\Conlexicon`。
-- 前端：`index.html`、`styles.css`、三套皮肤 `theme-*.css`、`app.js`。`app/` 放从 `app.js` 拆出的普通脚本（目前是形态的词条侧和模板页）：与 `app.js` 共用全局作用域，在它之前加载，等它加载完才运行。`lib/` 只放自成一体的模块，由工厂函数包裹，经 `module.exports` 或 `window.Conlexicon…` 暴露，不依赖 `app.js`；共享模型由前后端共用。
+- 前端：`index.html`、`styles.css`、三套皮肤 `theme-*.css`、`app.js`。`app/` 放 `app.js` 之外的普通脚本（形态的词条侧和模板页，以及 `app/core/` 的页面注册表）：与 `app.js` 共用全局作用域，在它之前加载，等它加载完才运行。`lib/` 只放自成一体的模块，由工厂函数包裹，经 `module.exports` 或 `window.Conlexicon…` 暴露，不依赖 `app.js`；共享模型由前后端共用。
 - 后端：无外部依赖的 Node HTTP 服务（`server.js` + `lib/api-routes.js` + `lib/sqlite-dictionary-repository.js`）。
 - 存储：`data/index.json` 加每词典一个 `data/dictionaries/*.sqlite`；旧 JSON 只用于显式导入、导出和目录迁移。
 - 已完成的主要能力及其规范：应用外壳（[APP_SHELL_SPEC](docs/APP_SHELL_SPEC.md)）、SQLite 主存储、查询会话与窗口化（[SQLite 后端规范](docs/SQLITE_BACKEND_SPEC.md)）、JSON 导入导出（[导入导出规范](docs/IMPORT_EXPORT_SPEC.md)）、高级筛选、功能结果与质量查询（[API 契约](docs/API_CONTRACT.md#分析功能结果与质量查询)）、样式皮肤（[STYLE_SKIN_PLAN](docs/STYLE_SKIN_PLAN.md) 及两份玻璃皮肤规范）、语料库（[语料库规范](docs/CORPUS_SPEC.md)）、来源自动补全（[API 契约](docs/API_CONTRACT.md#输入补全与唯一性)，2026-09-30 实装）。
@@ -114,7 +114,7 @@
   - 一格以另一格的结果为起点（例如复数各格建立在复数主格上），需检测循环。参考 Qonlang 的 `SlotBase`。
   - 词干槽开发者另有计划，不在此列。
 
-**前端模块化**（架构清理，[设计草案](docs/FRONTEND_MODULE_PLAN.md)，2026-11-26 由 Claude 起草）：不换技术栈，给 `app/` 定下 core／部件／页面分层，用页面注册表替换壳层的逐页分派，用浮层栈修 A27，再逐页迁出 `app.js`。已复评两轮，意见已并入；实装方和排期待开发者决定（见计划第 5 节）。
+**前端模块化**（架构清理，[计划](docs/FRONTEND_MODULE_PLAN.md)，2026-11-26 由 Claude 起草）：不换技术栈，给 `app/` 定下 core／部件／页面分层，用页面注册表替换壳层的逐页分派，用浮层栈修 A27，再逐页迁出 `app.js`。第 1 步（页面注册表，接管渲染与语言刷新）由 Claude 实装；第 2 步起的实装方和排期待开发者决定（见计划第 5 节）。
 
 **形态界面触屏确认**（[形态规范](docs/MORPHOLOGY_SPEC.md)）：需要在触屏上确认先点格再点 `⋯` 打开格的菜单。
 
