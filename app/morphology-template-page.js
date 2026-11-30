@@ -303,6 +303,10 @@ function morphologyHeaderToolsHtml(page) {
 function setMorphologyPageInert(inert) {
   elements.morphologyTablesPanel.inert = inert;
   elements.morphologyTablesHeaderTools.inert = inert;
+  // A modal drawer does not inherit the panel's inertness, so the panes it shows get their own.
+  elements.morphologyTablesPanel.querySelectorAll("[data-mtp-pane]").forEach((pane) => {
+    pane.inert = inert;
+  });
 }
 
 function renderMorphologyTemplatePage(dictionary = activeDictionary()) {
@@ -1577,6 +1581,7 @@ async function runMorphologySave(dictionary, page) {
   };
   const clearedTemplateReferences = draftModel.clearedTemplateReferenceCount(page.saved, page.draft, page.lineage);
   const focus = morphologyFocusSnapshot(panel);
+  const drawerFocus = Boolean(document.activeElement.closest(".morphology-drawer"));
   page.saving = true;
   setMorphologyPageInert(true);
   renderMorphologyToolbarState(page);
@@ -1624,7 +1629,12 @@ async function runMorphologySave(dictionary, page) {
     // A successful save replaced the dictionary object; rendering the one captured before the
     // request would read the old module as "saved" and reset the page to it.
     if (state.activeView === "morphology-tables" && activeDictionary()?.id === dictionary.id) {
+      const located = Boolean(page.pendingFocus);
       renderMorphologyTemplatePage(activeDictionary());
+      // Locking the drawer took the focus from its field; an error that points elsewhere keeps it.
+      if (drawerFocus && focus && page.drawer && !located && !navigateTo) {
+        morphologyRestoreFocus(panel, focus, { preventScroll: true });
+      }
       if (focus?.key === "save" && !navigateTo && document.activeElement === document.body) {
         const key = morphologyPageIsDirty(page) ? focus.key : `view:${page.view}`;
         morphologyRestoreFocus(panel, { key }, { preventScroll: true });

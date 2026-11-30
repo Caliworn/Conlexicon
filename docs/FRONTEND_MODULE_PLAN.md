@@ -8,7 +8,7 @@
 
 ### 1.1 现状
 
-- `app.js` 约 2.02 万行，顶层声明 1,163 个（函数 941 个，`let` 89 个，`const` 133 个），全部处在同一个全局作用域。i18n 表（`const i18n`）约 1,340 行，`elements` 集中存放 263 个 DOM 引用，覆盖所有页面。
+- `app.js` 约 2.02 万行，顶层声明 1,164 个（函数 942 个，`let` 89 个，`const` 133 个），全部处在同一个全局作用域。i18n 表（`const i18n`）约 1,340 行，`elements` 集中存放 263 个 DOM 引用，覆盖所有页面。
 - `app/` 下有两个普通脚本：`morphology-view.js`（词条侧形态：只读表格、详情区段、词条编辑器）和 `morphology-template-page.js`（“形态表格”页）。它们是形态重做阶段 2 新写的文件，不是从 `app.js` 拆出的；与 `app.js` 共用全局作用域，在它之前加载，等它加载完才运行。
 - 按语法树和作用域统计：`app.js` 用到模板页的 9 个函数、形态视图的 3 个；模板页用到 `app.js` 的 40 个名字、形态视图的 7 个；形态视图用到 `app.js` 的 7 个。两个文件都不给 `app.js` 的变量重新赋值。模板页的 40 个里约一半是基础设施（`t`、`aText`、`escapeHtml`、`api`、`showToast`、`appConfirm`、`showContextMenu`、`showSideDrawer`、`trapFocusWithin`、边缘渐隐与粘性高度等），另有 `state`、`elements`、`activeDictionary`，其余是跨功能调用（标签用量、分析查询与活动筛选、来源自动补全、词典数据更新、页面跳转）。这些依赖没有任何地方声明，私有函数同样进入全局，命名空间只靠 `morphology*` 前缀区分。
 
@@ -27,7 +27,7 @@
 
 此外还有：
 
-- `showView()` 的页面特例：目标不是标签页时清空 `tagManagerState.highlighted`。
+- `showView()` 的页面特例：目标不是标签页时清空 `tagManagerState.highlighted`；目标就是当前页且表单有改动时不重绘（`activeConfigFormIsDirty()` 列举四个配置页）。
 - 异步结果与布局回调：`renderAfterTagUsageLoad()` 刷新标签页或形态模板页，`loadAnalysisQuery()` 返回后刷新形态模板页或分析页，`updateListSidebarHeight()` 调用语料和形态模板页的高度函数。
 - 跨页入口：分析页打开指定模板（`openMorphologyTemplateTable()`）；词条详情、完整编辑和质量检查打开指定语料（`openCorpusItem()`）。
 - 页面清单与 DOM 切换：`ensureValidAppState()` 的合法页面列表、`renderView()` 的面板切换、`renderAvailability()` 的无词典提示与面板显隐（含文档的保存按钮）、`restoreProcessScroll()` 的滚动恢复（含文档的编辑框和预览）、页面标题。前 6 步不动这些；`activateFilter()` 绕过 `showView()` 直接给 `state.activeView` 赋值，也保持原样。
@@ -207,9 +207,7 @@ A26 记录于 2026-11-10；2026-11-22 的 `7fe2de4` 给确认框加了焦点循�
 
 每一步单独提交。每一步都运行 `node --check`（改动的每个文件）、`node scripts/check-all.js` 和 `git diff --check`，并在临时数据目录的测试实例中做浏览器检查。
 
-1. **渲染与语言刷新**：开工前先单独提交审计 A31 和 A33 的修复，它们会丢输入，A31 还会改 `showView()` 或同页重绘的行为，先修才有干净的对照基线。
-
-   本步新增 `app/core/page-registry.js` 并加入 `index.html` 和静态文件清单；11 个页面原地登记；只接管 `renderActiveView()`、`renderLocaleActiveView()`、`renderAfterTagUsageLoad()` 和 `updateListSidebarHeight()` 中按页面的部分。其他入口都不动：`renderView()`、`renderAvailability()`、`loadAnalysisQuery()`、质量检查的回包、形态模板页自己的回包与布局观察器、`placeIpaSandbox()`、`activateFilter()` 以及页面内部的刷新。行为不变：调用哪些函数、参数、顺序和次数都与现在一致。`render` 不能多调用，它会重填设置、IPA 等表单，文档页还可能安排自动保存。语言刷新逐页登记如下：
+1. **渲染与语言刷新**：新增 `app/core/page-registry.js` 并加入 `index.html` 和静态文件清单；11 个页面原地登记；只接管 `renderActiveView()`、`renderLocaleActiveView()`、`renderAfterTagUsageLoad()` 和 `updateListSidebarHeight()` 中按页面的部分。其他入口都不动：`renderView()`、`renderAvailability()`、`loadAnalysisQuery()`、质量检查的回包、形态模板页自己的回包与布局观察器、`placeIpaSandbox()`、`activateFilter()` 以及页面内部的刷新。行为不变：调用哪些函数、参数、顺序和次数都与现在一致。`render` 不能多调用，它会重填设置、IPA 等表单，文档页还可能安排自动保存。语言刷新逐页登记如下：
 
    | 页面 | `renderLocale` |
    | --- | --- |
@@ -230,7 +228,7 @@ A26 记录于 2026-11-10；2026-11-22 的 `7fe2de4` 给确认框加了焦点循�
    - **浏览器对照**：在临时数据目录中逐页打开；在词典管理、设置、IPA、形态函数、文档、语料和形态表格中改动但不保存，切换语言，输入、焦点和滚动与改动前的版本一致（以旧版实测为准，例如语料页切换语言时会重建编辑框）；标签用量和分析查询返回后照常更新；词条完整与局部编辑、词根列表、窄屏形态抽屉，以及语言偏好保存失败后的第二次语言刷新也与旧版一致；请求次数相同；控制台无错误。
 
    静态文件清单在服务启动时读入，`index.html` 则实时读取。换上新代码后要重启服务，否则新文件返回 404，应用打不开；回退这一提交后刷新页面即可（旧页面若仍请求已删除的文件，尚未重启的新进程返回 500）。不涉及数据迁移。
-2. **离开检查与保存快捷键**：接管 `confirmLeave`、`onOtherPageShown`、`handleSaveShortcut`。行为不变。
+2. **离开检查与保存快捷键**：接管 `confirmLeave`、`onOtherPageShown`、`handleSaveShortcut`，四个配置页的表单改动判断也改由页面登记（`formIsDirty()`），供 `showView()` 的同页判断使用。行为不变。
    验收：各页面“保存 / 放弃更改 / 取消”三条路径；没有词典时的词典管理页；各页面的 `Ctrl`/`Cmd` + `S`，包括按住、保存途中和原生校验不通过；保存失败或取消后草稿保留；形态模板页在途保存时离开；标签高亮的清除时机，包括切到标签页被取消之后。
 3. **退出处理**：接管 `hasUnsavedChangesOnExit` 和 `exitAutosave`。行为不变。
    验收：沿用 `scripts/check-editor-saves.js` 的现有断言，不放宽：重复的退出事件共用首次创建请求，创建期间继续输入后提示未保存并在取得 ID 后补存，分组改名期间不补发；另测文档与已保存语料同时有改动时只发一次 `/autosave`，文档与未首次保存的语料同时有改动时各发一次；`sendBeacon` 失败时的回退、64 KiB 的 `keepalive` 界限、补发先于提示判断。配置表单或词条编辑有改动时，现在关闭浏览器不提示，本步不改变。

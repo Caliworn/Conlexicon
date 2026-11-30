@@ -12212,7 +12212,12 @@ function renderDictionaryManager() {
       </div>
     `;
     card.querySelector('[data-action="config"]').addEventListener("click", async () => {
-      if (dictionary.id !== state.selectedDictionaryConfigId && !(await confirmLeaveUnsavedDictionaryForm())) {
+      if (dictionary.id === state.selectedDictionaryConfigId) {
+        // Its edited form stays as it is.
+        if (dictionaryFormIsDirty()) {
+          return;
+        }
+      } else if (!(await confirmLeaveUnsavedDictionaryForm())) {
         return;
       }
       state.selectedDictionaryConfigId = dictionary.id;
@@ -18539,9 +18544,26 @@ async function showView(view) {
   if (view !== "tags") {
     tagManagerState.highlighted = new Set();
   }
+  // Rendering a configuration page fills its form with the saved values.
+  if (view === state.activeView && activeConfigFormIsDirty()) {
+    closeMobileDrawers();
+    return;
+  }
   state.activeView = view;
   render();
   closeMobileDrawers();
+}
+
+function activeConfigFormIsDirty() {
+  if (state.activeView === "manager") {
+    return dictionaryFormIsDirty();
+  }
+  if (!activeDictionary()) {
+    return false;
+  }
+  return (state.activeView === "settings" && settingsFormIsDirty())
+    || (state.activeView === "ipa" && ipaFormIsDirty())
+    || (state.activeView === "morphology-functions" && morphologyFunctionsFormIsDirty());
 }
 
 async function confirmLeaveUnsavedConfigView() {
