@@ -982,7 +982,7 @@
         </section>
 
         <section class="view" id="ipaView" data-i18n-aria-label="ipaConfig" aria-label="IPA">
-          <section class="top-bar">
+          <section class="top-bar" id="ipaHeader">
             <div>
               <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name></p>
               <h2 data-i18n="ipaConfig">IPA</h2>
@@ -991,6 +991,7 @@
               <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="batchIpaMissingButton" type="button" data-i18n="batchIpaMissing">补全空发音</button>
               <button class="danger-button" data-control-tone="danger" data-control-emphasis="solid" id="batchIpaAllButton" type="button" data-i18n="batchIpaAll">重写全部发音</button>
             </div>
+            <div class="view-header-tools"><div class="view-header-row" id="ipaSandboxRow" data-sticky-keep></div></div>
           </section>
 
           <section class="notice-panel" id="ipaNoDictionaryNotice" hidden>
@@ -1088,7 +1089,7 @@
               </div>
               </form>
             </div>
-            <aside class="settings-section ipa-sandbox-panel" data-surface="content-shell">
+            <aside class="settings-section ipa-sandbox-panel" id="ipaSandboxPanel" data-surface="content-shell" data-i18n-aria-label="ipaSandbox" aria-label="IPA 沙盒">
               <div class="form-heading compact-heading">
                 <div>
                   <h3 data-i18n="ipaSandbox">IPA 沙盒</h3>
@@ -1098,18 +1099,23 @@
                 <span data-i18n="ipaSandboxInput">输入</span>
                 <textarea class="ipa-single-line" id="ipaSandboxInput" rows="1" maxlength="160"></textarea>
               </label>
-              <div class="ipa-sandbox-output">
-                <span data-i18n="ipaSandboxMapped">映射</span>
-                <output id="ipaSandboxMapped"></output>
+              <div class="ipa-sandbox-steps" id="ipaSandboxSteps">
+                <div class="ipa-sandbox-output">
+                  <span data-i18n="ipaSandboxMapped">映射</span>
+                  <output id="ipaSandboxMapped"></output>
+                </div>
+                <div class="ipa-sandbox-output">
+                  <span data-i18n="ipaSandboxSyllables">音节划分</span>
+                  <output id="ipaSandboxSyllables"></output>
+                </div>
               </div>
-              <div class="ipa-sandbox-output">
-                <span data-i18n="ipaSandboxSyllables">音节划分</span>
-                <output id="ipaSandboxSyllables"></output>
-              </div>
-              <div class="ipa-sandbox-output">
+              <div class="ipa-sandbox-output ipa-sandbox-final">
                 <span data-i18n="ipaSandboxFinal">最终输出</span>
                 <output id="ipaSandboxFinal"></output>
               </div>
+              <button class="secondary-button ipa-sandbox-toggle" id="ipaSandboxToggle" data-control-tone="neutral" data-control-disclosure type="button" aria-expanded="false" aria-controls="ipaSandboxSteps" data-app-tooltip="always" data-i18n-aria-label="ipaSandboxStepsToggle" aria-label="映射和音节划分">
+                <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+              </button>
             </aside>
           </section>
         </section>

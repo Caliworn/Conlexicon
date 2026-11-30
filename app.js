@@ -41,6 +41,7 @@ const shellState = {
 let activeAppTooltipTarget = null;
 const desktopNavMediaQuery = window.matchMedia("(min-width: 800px)");
 const stackedCorpusMediaQuery = window.matchMedia("(max-width: 980px)");
+const stackedIpaMediaQuery = window.matchMedia("(max-width: 980px)");
 const dockedTagDisplayMediaQuery = window.matchMedia("(min-width: 1025px)");
 const wideNavMediaQuery = window.matchMedia("(min-width: 1280px)");
 // The "auto" density is compact in desktop windows up to 920px tall.
@@ -925,6 +926,7 @@ const i18n = {
     ipaDefaultStressInvalid: "默认重音必须是整数",
     ipaSandbox: "IPA 沙盒",
     ipaSandboxInput: "输入",
+    ipaSandboxStepsToggle: "映射和音节划分",
     ipaSandboxMapped: "映射",
     ipaSandboxSyllables: "音节划分",
     ipaSandboxFinal: "最终输出",
@@ -1596,6 +1598,7 @@ const i18n = {
     ipaDefaultStressInvalid: "Default stress must be an integer",
     ipaSandbox: "IPA Sandbox",
     ipaSandboxInput: "Input",
+    ipaSandboxStepsToggle: "Mapping and syllabification",
     ipaSandboxMapped: "Mapping",
     ipaSandboxSyllables: "Syllabification",
     ipaSandboxFinal: "Final Output",
@@ -2002,6 +2005,10 @@ const elements = {
   ipaNoDictionaryNotice: document.querySelector("#ipaNoDictionaryNotice"),
   ipaOpenDictionaryManagerButton: document.querySelector("#ipaOpenDictionaryManagerButton"),
   ipaPanel: document.querySelector("#ipaPanel"),
+  ipaHeader: document.querySelector("#ipaHeader"),
+  ipaSandboxRow: document.querySelector("#ipaSandboxRow"),
+  ipaSandboxPanel: document.querySelector("#ipaSandboxPanel"),
+  ipaSandboxToggle: document.querySelector("#ipaSandboxToggle"),
   tagsView: document.querySelector("#tagsView"),
   tagsPanel: document.querySelector("#tagsPanel"),
   tagsNoDictionaryNotice: document.querySelector("#tagsNoDictionaryNotice"),
@@ -4261,7 +4268,14 @@ function measureStickyViewHeader(header) {
   const title = header.firstElementChild.getBoundingClientRect();
   // A view that renders its tools may not have rendered them yet.
   const actions = header.querySelector(".top-actions");
-  const hidden = actions && actions.getBoundingClientRect().top >= title.bottom ? title.bottom - top : 0;
+  // A row marked data-sticky-keep is all that stays; otherwise the wrapped controls do.
+  const kept = header.querySelector("[data-sticky-keep]");
+  let hidden = actions && actions.getBoundingClientRect().top >= title.bottom ? title.bottom - top : 0;
+  if (kept) {
+    hidden = kept.getClientRects().length
+      ? kept.getBoundingClientRect().top - Number.parseFloat(getComputedStyle(header).rowGap) - top
+      : 0;
+  }
   header.style.setProperty("--sticky-header-offset", `${-hidden}px`);
   header.parentElement.style.setProperty("--sticky-header-height", `${header.offsetHeight - hidden}px`);
 }
@@ -4282,6 +4296,32 @@ const stickyViewHeaderObserver = new ResizeObserver((entries) => {
   for (const { target } of entries) measureStickyViewHeader(target);
 });
 document.querySelectorAll(".top-bar[data-sticky-header]").forEach((header) => stickyViewHeaderObserver.observe(header));
+
+// The sandbox shows what the rules being edited produce. In one column it would come after every
+// rule, so it becomes a row of the page header, which then sticks; the panel itself moves.
+function placeIpaSandbox() {
+  const { ipaHeader: header, ipaSandboxPanel: sandbox, ipaSandboxInput: input } = elements;
+  const focused = sandbox.contains(document.activeElement) ? document.activeElement : null;
+  header.toggleAttribute("data-sticky-header", stackedIpaMediaQuery.matches);
+  if (stackedIpaMediaQuery.matches) {
+    sandbox.removeAttribute("data-surface");
+    input.dataset.i18nPlaceholder = "ipaSandbox";
+    input.placeholder = t("ipaSandbox");
+    elements.ipaSandboxRow.append(sandbox);
+    stickyViewHeaderObserver.observe(header);
+  } else {
+    sandbox.dataset.surface = "content-shell";
+    delete input.dataset.i18nPlaceholder;
+    input.placeholder = "";
+    elements.ipaPanel.append(sandbox);
+    stickyViewHeaderObserver.unobserve(header);
+    header.style.removeProperty("--sticky-header-offset");
+    header.parentElement.style.removeProperty("--sticky-header-height");
+  }
+  focused?.focus({ preventScroll: true });
+}
+placeIpaSandbox();
+stackedIpaMediaQuery.addEventListener("change", placeIpaSandbox);
 
 function updateEntryBrowserHeight() {
   const browser = elements.entryBrowser;
@@ -4438,6 +4478,7 @@ function renderAvailability() {
   elements.morphologyTablesHeaderTools.hidden = elements.morphologyTablesPanel.hidden;
   elements.ipaNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "ipa";
   elements.ipaPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "ipa";
+  elements.ipaSandboxRow.hidden = elements.ipaPanel.hidden;
   elements.tagsNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "tags";
   elements.tagsPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "tags";
   elements.tagManagerSearchInput.disabled = !backendAvailable || !hasDictionary;
@@ -19679,6 +19720,10 @@ setupListDragSort(elements.ipaMappingList, {
   onMove: renderIpaSandbox,
 });
 elements.ipaSandboxInput.addEventListener("input", renderIpaSandbox);
+elements.ipaSandboxToggle.addEventListener("click", () => {
+  const expanded = elements.ipaSandboxToggle.getAttribute("aria-expanded") !== "true";
+  elements.ipaSandboxToggle.setAttribute("aria-expanded", String(expanded));
+});
 elements.ipaForm.addEventListener("input", renderIpaSandbox);
 elements.ipaForm.addEventListener("click", (event) => {
   const button = event.target.closest('[data-action="remove-ipa-rule"]');

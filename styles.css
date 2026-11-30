@@ -5430,9 +5430,108 @@ span.pending-source {
   align-self: start;
 }
 
+.ipa-sandbox-steps {
+  display: grid;
+  gap: inherit;
+}
+
 .ipa-sandbox-output {
   display: grid;
   gap: 7px;
+}
+
+.ipa-sandbox-toggle {
+  display: none;
+}
+
+/* In the sticky header: input, final output, and the steps between them on request. */
+.view-header-row > .ipa-sandbox-panel {
+  position: static;
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.view-header-row > .ipa-sandbox-panel > .form-heading,
+.view-header-row > .ipa-sandbox-panel > label > span,
+.view-header-row > .ipa-sandbox-panel > .ipa-sandbox-final > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.view-header-row > .ipa-sandbox-panel > label {
+  grid-area: 1 / 1;
+  gap: 0;
+}
+
+.view-header-row > .ipa-sandbox-panel::before {
+  content: "→" / "";
+  grid-area: 1 / 2;
+  color: var(--ui-text-muted);
+}
+
+.view-header-row > .ipa-sandbox-panel > .ipa-sandbox-final {
+  grid-area: 1 / 3;
+  min-width: 0;
+}
+
+.view-header-row > .ipa-sandbox-panel > label > textarea {
+  height: 42px;
+  min-height: 0;
+  padding-block: 8px;
+}
+
+.view-header-row > .ipa-sandbox-panel > .ipa-sandbox-final > output {
+  height: 42px;
+  padding-block: 8px;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+
+.view-header-row > .ipa-sandbox-panel > .ipa-sandbox-toggle {
+  grid-area: 1 / 4;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  padding: 0;
+}
+
+.ipa-sandbox-toggle .nav-icon {
+  width: 18px;
+  height: 18px;
+  transition: transform 160ms ease;
+}
+
+.ipa-sandbox-toggle[aria-expanded="true"] .nav-icon {
+  transform: rotate(180deg);
+}
+
+.view-header-row > .ipa-sandbox-panel > .ipa-sandbox-steps {
+  grid-area: 2 / 1 / auto / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.view-header-row > .ipa-sandbox-panel:has(> .ipa-sandbox-toggle[aria-expanded="false"]) > .ipa-sandbox-steps {
+  display: none;
+}
+
+/* Fields focus scrolls into view stay clear of the sticky header. */
+#ipaForm :is(input, textarea, select, button) {
+  scroll-margin-block-start: calc(var(--sticky-header-height, 0px) + 16px);
 }
 
 .ipa-sandbox-output span {
