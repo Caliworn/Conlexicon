@@ -1960,7 +1960,6 @@ const elements = {
   docsMarkdownInput: document.querySelector("#docsMarkdownInput"),
   docsPreview: document.querySelector("#docsPreview"),
   saveDocsButton: document.querySelector("#saveDocsButton"),
-  saveCorpusButton: document.querySelector("#saveCorpusButton"),
   corpusNoDictionaryNotice: document.querySelector("#corpusNoDictionaryNotice"),
   corpusOpenDictionaryManagerButton: document.querySelector("#corpusOpenDictionaryManagerButton"),
   corpusPanel: document.querySelector("#corpusPanel"),
@@ -4430,7 +4429,6 @@ function renderAvailability() {
   elements.saveDocsButton.hidden = !backendAvailable || !hasDictionary || state.activeView !== "docs" || settings.docsAutoSave;
   elements.corpusNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "corpus";
   elements.corpusPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "corpus";
-  elements.saveCorpusButton.hidden = !backendAvailable || !hasDictionary || state.activeView !== "corpus" || settings.corpusAutoSave;
   elements.morphologyFunctionsNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "morphology-functions";
   elements.morphologyFunctionsPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "morphology-functions";
   elements.morphologyTablesNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "morphology-tables";
@@ -15817,11 +15815,13 @@ function renderCorpusEditor({ force = false } = {}) {
     return;
   }
   const groupNames = (corpusListState?.groups || []).map((group) => group.name).filter(Boolean);
+  const autoSave = dictionarySettings().corpusAutoSave;
   const currentForm = elements.corpusEditor.querySelector(".corpus-form");
   if (!force && currentForm?.dataset.corpusItemId === draftState.itemId) {
     currentForm.querySelector("[data-corpus-meta]").textContent = corpusGroupLabel(draftState.saved.group);
     currentForm.querySelector("#corpusGroupOptions").innerHTML = groupNames.map((name) => `<option value="${escapeHtml(name)}"></option>`).join("");
     currentForm.querySelector("[data-corpus-preview]").innerHTML = renderCorpusContentHtml(draftState.draft.content);
+    currentForm.querySelector("[data-corpus-save-actions]").hidden = autoSave;
     renderCorpusLinks();
     return;
   }
@@ -15849,6 +15849,9 @@ function renderCorpusEditor({ force = false } = {}) {
           ${glossFormatToolsHtml()}
         </div>
         <textarea id="corpusContentInput" data-field="content" data-gloss-format data-auto-height rows="7" spellcheck="false"></textarea>
+      </div>
+      <div class="form-actions" data-corpus-save-actions${autoSave ? " hidden" : ""}>
+        <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" type="button" data-action="save-corpus-item" data-i18n="saveCorpus">${escapeHtml(t("saveCorpus"))}</button>
       </div>
       <section class="corpus-subsection">
         <div class="subsection-title"><h3 data-i18n="corpusItemLinks">${escapeHtml(t("corpusItemLinks"))}</h3></div>
@@ -19445,9 +19448,6 @@ elements.corpusItemList.addEventListener("drop", (event) => {
     dropCorpusItem(itemId, slot);
   }
 });
-elements.saveCorpusButton.addEventListener("click", () => {
-  saveCorpus().catch((error) => console.error(error));
-});
 document.addEventListener("beforeinput", handleGlossBraceInput);
 elements.corpusEditor.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -19466,6 +19466,10 @@ elements.corpusEditor.addEventListener("mousedown", (event) => {
 });
 elements.corpusEditor.addEventListener("click", (event) => {
   if (jumpToGlossSource(event)) {
+    return;
+  }
+  if (event.target.closest('[data-action="save-corpus-item"]')) {
+    saveCorpus().catch((error) => console.error(error));
     return;
   }
   if (event.target.closest('[data-action="delete-corpus-item"]')) {
