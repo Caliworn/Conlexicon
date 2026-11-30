@@ -849,6 +849,7 @@ const i18n = {
     noExampleMatches: "没有包含这段文字的语料",
     apiErrorCorpusItemNotFound: "这条语料已不存在",
     apiErrorCorpusItemLinked: "这条语料仍被释义连接",
+    apiErrorCorpusLinkNotFound: "这个连接已不存在",
     apiErrorInvalidCorpusMove: "无法移到这个位置",
     apiErrorInvalidCorpusGroupRename: "分组名称无效",
     apiErrorCorpusGroupNotFound: "分组已不存在",
@@ -960,8 +961,11 @@ const i18n = {
     glossFormatItalic: "斜体",
     glossFormatSmallCaps: "小型大写",
     reorderExample: "调整例句顺序",
-    deleteCorpusItemConfirm: "删除这条语料？",
-    deleteLinkedCorpusItemConfirm: "删除这条语料？它被以下释义连接：{links}。删除后这些连接会一并解除。",
+    newCorpusItemAfter: "在此之后新建",
+    corpusItemActions: "“{name}”语料操作",
+    unlinkCorpusDefinitionConfirm: "解除这条语料与“{definition}”的连接？语料和释义都会保留。",
+    deleteCorpusItemConfirm: "删除语料“{name}”？",
+    deleteLinkedCorpusItemConfirm: "删除语料“{name}”？它被以下释义连接：{links}。删除后这些连接会一并解除。",
     corpusLinksMore: "{links} 等 {count} 个释义",
     corpusItemDeleted: "语料已删除",
     corpusLoadFailed: "无法读取语料",
@@ -1042,6 +1046,7 @@ const i18n = {
     shortcutGlossBold: "粗体",
     shortcutGlossItalic: "斜体",
     shortcutGlossSmallCaps: "小型大写（在这里代替搜索词条）",
+    shortcutGlossJump: "点语料预览里的词：光标跳到内容框里的对应位置",
   },
   en: {
     appTitle: "Constructed Language Dictionary",
@@ -1515,6 +1520,7 @@ const i18n = {
     noExampleMatches: "No corpus item contains this text",
     apiErrorCorpusItemNotFound: "This corpus item no longer exists",
     apiErrorCorpusItemLinked: "Definitions still link to this corpus item",
+    apiErrorCorpusLinkNotFound: "The link no longer exists",
     apiErrorInvalidCorpusMove: "The item cannot be moved there",
     apiErrorInvalidCorpusGroupRename: "Invalid group name",
     apiErrorCorpusGroupNotFound: "The group no longer exists",
@@ -1627,8 +1633,11 @@ const i18n = {
     glossFormatItalic: "Italic",
     glossFormatSmallCaps: "Small caps",
     reorderExample: "Reorder example",
-    deleteCorpusItemConfirm: "Delete this corpus item?",
-    deleteLinkedCorpusItemConfirm: "Delete this corpus item? These definitions link to it: {links}. Deleting it removes those links too.",
+    newCorpusItemAfter: "New item after this",
+    corpusItemActions: "Actions for item “{name}”",
+    unlinkCorpusDefinitionConfirm: "Remove the link between this item and “{definition}”? Both are kept.",
+    deleteCorpusItemConfirm: "Delete corpus item “{name}”?",
+    deleteLinkedCorpusItemConfirm: "Delete corpus item “{name}”? These definitions link to it: {links}. Deleting it removes those links too.",
     corpusLinksMore: "{links}, and {count} definitions in all",
     corpusItemDeleted: "Corpus item deleted",
     corpusLoadFailed: "Could not read the corpus",
@@ -1709,6 +1718,7 @@ const i18n = {
     shortcutGlossBold: "Bold",
     shortcutGlossItalic: "Italic",
     shortcutGlossSmallCaps: "Small caps (instead of the entry search here)",
+    shortcutGlossJump: "On a word of the corpus preview: move the caret to it in the content box",
   },
 };
 
@@ -1765,6 +1775,7 @@ const SHORTCUT_HELP_GROUPS = Object.freeze([
       ["Ctrl B", "shortcutGlossBold"],
       ["Ctrl I", "shortcutGlossItalic"],
       ["Ctrl K", "shortcutGlossSmallCaps"],
+      ["Ctrl Click", "shortcutGlossJump"],
     ],
   },
   {
@@ -2543,6 +2554,7 @@ const API_ERROR_TOAST_KEYS = {
   invalid_corpus_query: "apiErrorInvalidCorpusQuery",
   corpus_item_not_found: "apiErrorCorpusItemNotFound",
   corpus_item_linked: "apiErrorCorpusItemLinked",
+  corpus_link_not_found: "apiErrorCorpusLinkNotFound",
   invalid_corpus_move: "apiErrorInvalidCorpusMove",
   invalid_corpus_group_rename: "apiErrorInvalidCorpusGroupRename",
   corpus_group_not_found: "apiErrorCorpusGroupNotFound",
@@ -7811,6 +7823,7 @@ function showContextMenu(event, label, actions, { returnFocus = null } = {}) {
   document.addEventListener("keydown", closeOnKeydown);
   window.addEventListener("scroll", closeOnScroll, { passive: true });
   elements.entryList.addEventListener("scroll", closeOnScroll, { passive: true });
+  elements.corpusItemList.addEventListener("scroll", closeOnScroll, { passive: true });
   activeEntryContextMenu = {
     element: menu,
     cleanup: [
@@ -7818,6 +7831,7 @@ function showContextMenu(event, label, actions, { returnFocus = null } = {}) {
       () => document.removeEventListener("keydown", closeOnKeydown),
       () => window.removeEventListener("scroll", closeOnScroll),
       () => elements.entryList.removeEventListener("scroll", closeOnScroll),
+      () => elements.corpusItemList.removeEventListener("scroll", closeOnScroll),
     ],
   };
   menu.querySelector("button")?.focus();
@@ -9247,7 +9261,7 @@ function renderEntryDisplay(entry) {
         <p class="definition-meaning">${(definition.tags || []).length
           ? `<span class="definition-tags">${definitionTagsHtml(definitionStates.get(definition))}</span>`
           : ""}${escapeHtml(definition.meaning)}</p>
-        ${(definition.examples || []).length ? `<div class="example-box">${definition.examples.map((example) => `<div class="example-item">${renderExampleHtml(example.content)}</div>`).join("")}</div>` : ""}
+        ${(definition.examples || []).length ? `<div class="example-box">${definition.examples.map((example) => `<div class="example-item"><div class="example-item-content">${renderExampleHtml(example.content)}</div><button class="example-open-button" type="button" data-open-example-item="${escapeHtml(example.itemId)}" data-app-tooltip="always" data-i18n-aria-label="openCorpusItem" aria-label="${escapeHtml(t("openCorpusItem"))}"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"></path></svg></button></div>`).join("")}</div>` : ""}
         ${definition.note ? `<p class="definition-note">${escapeHtml(definition.note)}</p>` : ""}
       </div>
     `;
@@ -14791,7 +14805,7 @@ function loadCorpusPage(dictionary, key, pageIndex) {
     params.set("group", key.slice("group:".length));
   }
   const page = { status: "loading", items: [] };
-  // A move drops the pages still loading (see applyCorpusLocalMove), whose
+  // A move drops the pages still loading (see queueCorpusMove), whose
   // offsets are from the order before it.
   const current = () => corpusListState === listState
     && listState.sources.get(key) === source && source.pages.get(pageIndex) === page;
@@ -15461,6 +15475,31 @@ function openCorpusGroupMenu(name, position, returnFocus) {
   ], { returnFocus });
 }
 
+function openCorpusItemMenu(itemId, event, returnFocus) {
+  const item = cachedCorpusItem(itemId);
+  if (!item) {
+    return;
+  }
+  showContextMenu(event, formatText("corpusItemActions", { name: corpusItemLabel(corpusShownItem(item)) }), [
+    {
+      key: "copy-expex",
+      label: t("copyExpex"),
+      handler: () => copyCorpusExpex(item),
+    },
+    {
+      key: "new-after",
+      label: t("newCorpusItemAfter"),
+      handler: () => startNewCorpusDraft({ after: item }),
+    },
+    {
+      key: "delete",
+      label: t("deleteCorpusItem"),
+      danger: true,
+      handler: () => deleteCorpusItem(item),
+    },
+  ], { returnFocus });
+}
+
 function focusCorpusGroupMenuButton(name) {
   const button = [...elements.corpusItemList.querySelectorAll("[data-corpus-group-menu]")]
     .find((element) => element.dataset.corpusGroupMenu === name);
@@ -15670,20 +15709,65 @@ function glossFormatToolsHtml() {
 
 // The edit goes through execCommand so that it joins the box's undo history
 // and fires input like typing does; assigning the value would do neither.
-function applyGlossInlineMark(textarea, command) {
-  const edit = glossModel.toggleGlossInlineMark(textarea.value, textarea.selectionStart, textarea.selectionEnd, command);
+// An edit that replaces nothing with nothing only moves the caret.
+function applyGlossEdit(textarea, edit) {
   textarea.focus();
-  textarea.setSelectionRange(edit.start, edit.end);
-  const applied = edit.text
-    ? document.execCommand("insertText", false, edit.text)
-    : document.execCommand("delete");
-  if (!applied) {
-    // execCommand is deprecated; if a browser drops it, the edit still
-    // happens, only without undo.
-    textarea.setRangeText(edit.text, edit.start, edit.end);
-    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  if (edit.text || edit.start !== edit.end) {
+    textarea.setSelectionRange(edit.start, edit.end);
+    const applied = edit.text
+      ? document.execCommand("insertText", false, edit.text)
+      : document.execCommand("delete");
+    if (!applied) {
+      // execCommand is deprecated; if a browser drops it, the edit still
+      // happens, only without undo.
+      textarea.setRangeText(edit.text, edit.start, edit.end);
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    }
   }
   textarea.setSelectionRange(edit.selectionStart, edit.selectionEnd);
+}
+
+function applyGlossInlineMark(textarea, command) {
+  applyGlossEdit(textarea, glossModel.toggleGlossInlineMark(
+    textarea.value, textarea.selectionStart, textarea.selectionEnd, command,
+  ));
+}
+
+// Braces pair up while typing in the same boxes. beforeinput gives the typed
+// character on every keyboard layout, and leaves pasting and IME input alone.
+function handleGlossBraceInput(event) {
+  const textarea = event.target;
+  if (!textarea.matches?.("textarea[data-gloss-format]") || event.isComposing
+    || textarea.selectionStart !== textarea.selectionEnd) {
+    return;
+  }
+  const input = event.inputType === "insertText" ? event.data
+    : event.inputType === "deleteContentBackward" ? "Backspace" : "";
+  const edit = glossModel.glossBraceEdit(textarea.value, textarea.selectionStart, input);
+  if (edit) {
+    event.preventDefault();
+    applyGlossEdit(textarea, edit);
+  }
+}
+
+// Ctrl/Cmd+click on an item or word of the preview puts the caret at its
+// start in the content box. A plain click or drag still selects text to copy.
+function jumpToGlossSource(event) {
+  const mark = (event.ctrlKey || event.metaKey) && event.target.closest("[data-corpus-preview] [data-gloss-source]");
+  if (!mark) {
+    return false;
+  }
+  const textarea = elements.corpusEditor.querySelector('[data-field="content"]');
+  const start = glossModel.glossSourceStart(textarea.value, {
+    area: mark.dataset.glossSource,
+    index: Number(mark.dataset.glossIndex),
+    line: Number(mark.dataset.glossLine),
+  });
+  if (start !== -1) {
+    textarea.setSelectionRange(start, start);
+    textarea.focus();
+  }
+  return true;
 }
 
 // Ctrl/Cmd+B, I and K format the corpus content box and the new example
@@ -15705,10 +15789,10 @@ function handleGlossFormatShortcut(event) {
   return true;
 }
 
-async function copyCorpusExpex() {
+// The item being edited is copied as it is in the form.
+async function copyCorpusExpex(item) {
   syncCorpusEditorToDraft();
-  const draftState = corpusDraftState;
-  const result = glossModel.glossToExpex(draftState.draft.content, draftState.itemId);
+  const result = glossModel.glossToExpex(corpusShownItem(item).content, item.id);
   if (!result) {
     showToast(t("expexNothingToCopy"));
     return;
@@ -15725,19 +15809,19 @@ async function copyCorpusExpex() {
 
 function renderCorpusContentHtml(content) {
   const renderLines = (lines, renderLine, styleClasses = "") => {
-    const rendered = lines.map((line) => `<span>${line ? renderLine(line) : "&nbsp;"}</span>`).join("");
+    const rendered = lines.map((line, index) => `<span>${line ? renderLine(line, index) : "&nbsp;"}</span>`).join("");
     const classes = ["corpus-content", "corpus-content-raw", rendered && styleClasses].filter(Boolean).join(" ");
     return `<span class="${classes}">${rendered || escapeHtml(t("corpusItemFallback"))}</span>`;
   };
   const parsed = glossModel.parseGloss(content);
   if (parsed.issues.length) {
-    return `${renderLines(glossSourceLines(content), escapeHtml)}${glossParseHintHtml(parsed.issues)}`;
+    return `${renderLines(glossSourceLines(content), (line, index) => glossMarkedWordsHtml(line, "raw", index, escapeHtml))}${glossParseHintHtml(parsed.issues)}`;
   }
   const settings = dictionarySettings();
   if (parsed.kind !== "gloss") {
-    return renderLines(parsed.plainLines, renderGlossInlineHtml, glossStyleClassNames("preamble", settings));
+    return renderLines(parsed.plainLines, (line, index) => glossMarkedWordsHtml(line, "plain", index), glossStyleClassNames("preamble", settings));
   }
-  return `<span class="corpus-content corpus-content-gloss">${renderGlossBodyHtml(parsed.gloss, settings)}</span>`;
+  return `<span class="corpus-content corpus-content-gloss">${renderGlossBodyHtml(parsed.gloss, settings, { marked: true })}</span>`;
 }
 
 // The open form is kept while it shows the same item, so renders never replace
@@ -15816,9 +15900,63 @@ function renderCorpusLinks() {
   host.innerHTML = `<ul>${draftState.links.map((link) => `
     <li>
       <span class="corpus-link-text"><strong>${escapeHtml(link.lemma)}</strong> ${escapeHtml(`${link.definitionPosition + 1}.`)} ${escapeHtml(link.meaning)}</span>
-      <button class="secondary-button" data-control-tone="neutral" type="button" data-corpus-open-entry="${escapeHtml(link.entryId)}" data-i18n="openEntry">${escapeHtml(t("openEntry"))}</button>
+      <span class="corpus-link-actions">
+        <button class="secondary-button" data-control-tone="neutral" type="button" data-corpus-open-entry="${escapeHtml(link.entryId)}" data-i18n="openEntry">${escapeHtml(t("openEntry"))}</button>
+        <button class="danger-ghost" data-control-tone="danger" data-control-emphasis="tinted" type="button" data-corpus-unlink="${escapeHtml(link.definitionId)}" data-app-tooltip="always" data-i18n-aria-label="unlinkExample" aria-label="${escapeHtml(t("unlinkExample"))}">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>
+        </button>
+      </span>
     </li>
   `).join("")}</ul>`;
+}
+
+function corpusLinkText(link) {
+  return `${link.lemma} ${link.definitionPosition + 1}. ${link.meaning}`.trim();
+}
+
+// Removes one definition's link to the open item; both stay. The item's own
+// text is not saved or changed.
+async function unlinkCorpusDefinition(definitionId) {
+  const dictionary = activeDictionary();
+  const draftState = corpusDraftState;
+  const link = draftState?.links.find((candidate) => candidate.definitionId === definitionId);
+  if (!dictionary || !link) {
+    return;
+  }
+  if (!(await appConfirm(formatText("unlinkCorpusDefinitionConfirm", { definition: corpusLinkText(link) }), {
+    confirmText: t("unlinkExample"),
+    danger: true,
+  }))) {
+    return;
+  }
+  let result;
+  try {
+    result = await api(corpusItemApiPath(dictionary, draftState.itemId, `/links/${encodeURIComponent(definitionId)}`), { method: "DELETE" });
+  } catch (error) {
+    showApiErrorToast(error, "saveFailed");
+    if (error.code === "corpus_link_not_found" && corpusDraftState === draftState) {
+      await loadCorpusItemLinks(dictionary, draftState);
+    }
+    return;
+  }
+  draftState.links = result.links;
+  draftState.item = { ...draftState.item, linkCount: result.links.length };
+  updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
+  resetEntryReadStateAfterSave();
+  if (corpusListState?.dictionaryId === dictionary.id) {
+    corpusListState.syncedUpdatedAt = result.updatedAt;
+    updateCachedCorpusItem(draftState.itemId, (item) => ({ ...item, linkCount: result.links.length }));
+    renderCorpusList();
+  }
+  if (corpusDraftState === draftState) {
+    renderCorpusLinks();
+  }
+}
+
+function updateCachedCorpusItem(itemId, change) {
+  corpusListState.sources.forEach((source) => source.pages.forEach((page) => {
+    page.items = page.items.map((item) => (item.id === itemId ? change(item) : item));
+  }));
 }
 
 function syncCorpusEditorToDraft() {
@@ -15891,9 +16029,7 @@ function applyCorpusItemSaved(dictionary, draftState, result) {
       void resetCorpusListData(savedDictionary);
     } else {
       corpusListState.syncedUpdatedAt = result.updatedAt;
-      corpusListState.sources.forEach((source) => source.pages.forEach((page) => {
-        page.items = page.items.map((item) => (item.id === result.item.id ? result.item : item));
-      }));
+      updateCachedCorpusItem(result.item.id, () => result.item);
       renderCorpusList();
     }
   }
@@ -15982,16 +16118,20 @@ function scheduleCorpusSave() {
 // A new item follows the current one in its group, so a text can be entered
 // sentence by sentence. The anchor is taken after the unsaved check: a new
 // draft saved by it is the anchor, and a discarded new draft passes its
-// anchor and group on.
-async function startNewCorpusDraft() {
+// anchor and group on. The item menu names the anchor itself.
+async function startNewCorpusDraft({ after = null } = {}) {
   const dictionary = activeDictionary();
   const previousDraft = corpusDraftState;
   if (!dictionary || !(await resolveCorpusDraft())) {
     return;
   }
   const current = corpusDraftState;
-  const anchorItemId = current?.itemId || (previousDraft && !previousDraft.itemId ? previousDraft.anchorItemId : "");
-  const group = (current || previousDraft)?.saved.group || "";
+  // The check may have saved the named item under another group.
+  const anchorItem = after && (current?.itemId === after.id ? current.item : cachedCorpusItem(after.id) || after);
+  const anchorItemId = anchorItem?.id
+    || current?.itemId
+    || (previousDraft && !previousDraft.itemId ? previousDraft.anchorItemId : "");
+  const group = (anchorItem?.group ?? (current || previousDraft)?.saved.group) || "";
   const viewState = activeCorpusViewState();
   viewState.selectedItemId = "";
   viewState.query = "";
@@ -16003,35 +16143,39 @@ async function startNewCorpusDraft() {
 }
 
 function corpusLinkSummary(links) {
-  const shown = links.slice(0, 5).map((link) => `${link.lemma} ${link.definitionPosition + 1}. ${link.meaning}`.trim());
+  const shown = links.slice(0, 5).map(corpusLinkText);
   return links.length > shown.length
     ? formatText("corpusLinksMore", { links: shown.join("、"), count: links.length })
     : shown.join("、");
 }
 
-async function deleteCorpusItem() {
+// Deletes the open item or, from the item menu, another one; then the open
+// item and its unsaved changes stay.
+async function deleteCorpusItem(item) {
   const dictionary = activeDictionary();
-  const draftState = corpusDraftState;
-  if (!dictionary || !draftState?.itemId) {
+  if (!dictionary || !item?.id) {
     return;
   }
-  const path = corpusItemApiPath(dictionary, draftState.itemId);
+  const path = corpusItemApiPath(dictionary, item.id);
+  const name = corpusItemLabel(corpusShownItem(item));
   try {
     // Reading the links first means the confirmation can list them and the
     // delete never meets the server's 409 for a linked item; that rejection
     // only guards a link added in between.
-    const { links } = await api(corpusItemApiPath(dictionary, draftState.itemId, "/links"));
+    const { links } = await api(corpusItemApiPath(dictionary, item.id, "/links"));
     const message = links.length
-      ? formatText("deleteLinkedCorpusItemConfirm", { links: corpusLinkSummary(links) })
-      : t("deleteCorpusItemConfirm");
+      ? formatText("deleteLinkedCorpusItemConfirm", { name, links: corpusLinkSummary(links) })
+      : formatText("deleteCorpusItemConfirm", { name });
     if (!(await appConfirm(message, { danger: true }))) {
       return;
     }
     const result = await api(links.length ? `${path}?unlink=true` : path, { method: "DELETE" });
-    clearTimeout(corpusSaveTimer);
-    corpusSaveTimer = null;
-    corpusDraftState = null;
-    activeCorpusViewState().selectedItemId = "";
+    if (corpusDraftState?.itemId === item.id) {
+      clearTimeout(corpusSaveTimer);
+      corpusSaveTimer = null;
+      corpusDraftState = null;
+      activeCorpusViewState().selectedItemId = "";
+    }
     updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
     if (result.entryIds.length) {
       resetEntryReadStateAfterSave();
@@ -16089,36 +16233,56 @@ function refreshCorpusEditorLocale() {
 
 // Whatever the content has is shown: the preamble, then \gla, \glb and \glc
 // aligned item by item, then the free translation.
-function renderGlossBodyHtml(gloss, settings) {
+// With `marked`, as in the corpus preview, every item and word carries where it
+// comes from, so Ctrl/Cmd+click can find it in the content box.
+function renderGlossBodyHtml(gloss, settings, { marked = false } = {}) {
   const rows = ["gla", "glb", "glc"]
     .filter((key) => gloss[key].length)
     .map((key) => ({ key, tokens: gloss[key] }));
   const output = [];
   if (gloss.preamble) {
-    output.push(renderCorpusGlossPreamble(gloss.preamble, settings));
+    output.push(renderCorpusGlossPreamble(gloss.preamble, settings, marked));
   }
   if (rows.length) {
-    output.push(renderCorpusGlossRowGroup(rows, settings, gloss.glaLayout));
+    output.push(renderCorpusGlossRowGroup(rows, settings, gloss.glaLayout, marked));
   }
   if (gloss.ft) {
-    output.push(`<span class="corpus-gloss-group unaligned"><span class="corpus-gloss-row gloss-ft">${renderCorpusGlossToken("ft", gloss.ft, settings)}</span></span>`);
+    output.push(`<span class="corpus-gloss-group unaligned"><span class="corpus-gloss-row gloss-ft">${marked
+      ? `<span class="${glossStyleClassNames("ft", settings)}">${glossMarkedWordsHtml(gloss.ft, "ft")}</span>`
+      : renderCorpusGlossToken("ft", gloss.ft, settings)}</span></span>`);
   }
   return output.join("") || escapeHtml(t("corpusItemFallback"));
 }
 
-function renderCorpusGlossPreamble(preamble, settings) {
-  return `<span class="corpus-gloss-group corpus-gloss-preamble ${glossStyleClassNames("preamble", settings)}">${renderGlossInlineHtml(preamble)}</span>`;
+function renderCorpusGlossPreamble(preamble, settings, marked) {
+  return `<span class="corpus-gloss-group corpus-gloss-preamble ${glossStyleClassNames("preamble", settings)}">${marked ? glossMarkedWordsHtml(preamble, "preamble") : renderGlossInlineHtml(preamble)}</span>`;
+}
+
+function glossSourceAttributes(area, index, line = 0) {
+  return ` data-gloss-source="${area}" data-gloss-index="${index}" data-gloss-line="${line}"`;
+}
+
+// Running text word by word; the spaces between words stay as written, so it
+// looks the same as the text rendered in one piece.
+function glossMarkedWordsHtml(text, area, line = 0, renderWord = renderGlossInlineHtml) {
+  let end = 0;
+  const words = glossModel.glossLevelTokens(text).map(({ text: word, start }, index) => {
+    const gap = escapeHtml(text.slice(end, start));
+    end = start + word.length;
+    return `${gap}<span${glossSourceAttributes(area, index, line)}>${renderWord(word)}</span>`;
+  });
+  return words.join("") + escapeHtml(text.slice(end));
 }
 
 // A lone \gla row keeps its layout as text: + breaks the line and @ joins
 // two items.
-function renderUnalignedGlossRow(row, settings, layout) {
+function renderUnalignedGlossRow(row, settings, layout, marked) {
   const glaLayout = row.key === "gla" ? layout : null;
   return row.tokens.map((value, index) => {
     const separator = index === 0
       ? ""
       : glaLayout?.breaks.includes(index) ? "<br>" : glaLayout?.joins.includes(index) ? "" : " ";
-    return separator + renderCorpusGlossToken(row.key, value, settings);
+    return separator + renderCorpusGlossToken(row.key, value, settings, marked ? glossSourceAttributes(row.key, index) : "");
   }).join("");
 }
 
@@ -16129,7 +16293,7 @@ function corpusGlossColumns(rows, layout) {
   if (glaRow === -1) {
     const count = Math.max(...rows.map(({ tokens }) => tokens.length));
     return Array.from({ length: count }, (_, column) => ({
-      cells: rows.map(({ tokens }) => tokens[column] ?? null),
+      cells: rows.map(({ tokens }) => (column < tokens.length ? { value: tokens[column], index: column } : null)),
       breakBefore: false,
       joinBefore: false,
     }));
@@ -16148,17 +16312,17 @@ function corpusGlossColumns(rows, layout) {
       const column = rowIndex === glaRow
         ? index
         : index < glossedColumns.length ? glossedColumns[index] : glaCount + index - glossedColumns.length;
-      columns[column].cells[rowIndex] = token;
+      columns[column].cells[rowIndex] = { value: token, index };
     });
   });
   return columns;
 }
 
-function renderCorpusGlossRowGroup(rows, settings, layout) {
+function renderCorpusGlossRowGroup(rows, settings, layout, marked) {
   if (rows.length === 1) {
     return `
       <span class="corpus-gloss-group unaligned">
-        <span class="corpus-gloss-row gloss-${rows[0].key}">${renderUnalignedGlossRow(rows[0], settings, layout)}</span>
+        <span class="corpus-gloss-row gloss-${rows[0].key}">${renderUnalignedGlossRow(rows[0], settings, layout, marked)}</span>
       </span>
     `;
   }
@@ -16170,10 +16334,10 @@ function renderCorpusGlossRowGroup(rows, settings, layout) {
     .map((value) => glossModel.glossInlinePlainText(value))
     .filter(Boolean)
     .join(" "));
-  const renderColumn = ({ cells }) => `<span class="gloss-column">${cells.map((value, rowIndex) => (
-    value === null
+  const renderColumn = ({ cells }) => `<span class="gloss-column">${cells.map((cell, rowIndex) => (
+    cell === null
       ? `<span class="${glossStyleClassNames(rows[rowIndex].key, settings)}"></span>`
-      : renderCorpusGlossToken(rows[rowIndex].key, value, settings)
+      : renderCorpusGlossToken(rows[rowIndex].key, cell.value, settings, marked ? glossSourceAttributes(rows[rowIndex].key, cell.index) : "")
   )).join("")}</span>`;
   // Lines split at each +, and each line holds clusters of columns joined by @.
   const lines = [[]];
@@ -16200,8 +16364,8 @@ function renderCorpusGlossRowGroup(rows, settings, layout) {
   `;
 }
 
-function renderCorpusGlossToken(key, value, settings) {
-  return `<span class="${glossStyleClassNames(key, settings)}">${renderGlossInlineHtml(value)}</span>`;
+function renderCorpusGlossToken(key, value, settings, attributes = "") {
+  return `<span class="${glossStyleClassNames(key, settings)}"${attributes}>${renderGlossInlineHtml(value)}</span>`;
 }
 
 function fillMorphologyFunctionsForm(dictionary) {
@@ -18649,6 +18813,12 @@ elements.entryDisplay.addEventListener("contextmenu", (event) => {
 });
 
 elements.entryDisplay.addEventListener("click", async (event) => {
+  const exampleButton = event.target.closest("[data-open-example-item]");
+  if (exampleButton) {
+    openCorpusItem(exampleButton.dataset.openExampleItem).catch((error) => console.error(error));
+    return;
+  }
+
   const tagTarget = event.target.closest("[data-entry-tag-index]");
   if (tagTarget && elements.entryDisplay.contains(tagTarget)) {
     const entry = selectedEntry();
@@ -19262,6 +19432,12 @@ elements.corpusItemList.addEventListener("contextmenu", (event) => {
   if (header) {
     event.preventDefault();
     openCorpusGroupMenu(header.dataset.corpusGroupRow, event, header.querySelector("[data-corpus-group-menu]"));
+    return;
+  }
+  const card = event.target.closest("[data-corpus-item-id]");
+  if (card) {
+    event.preventDefault();
+    openCorpusItemMenu(card.dataset.corpusItemId, event, card);
   }
 });
 elements.corpusItemList.addEventListener("keydown", (event) => {
@@ -19305,6 +19481,7 @@ elements.corpusItemList.addEventListener("drop", (event) => {
 elements.saveCorpusButton.addEventListener("click", () => {
   saveCorpus().catch((error) => console.error(error));
 });
+document.addEventListener("beforeinput", handleGlossBraceInput);
 elements.corpusEditor.addEventListener("submit", (event) => {
   event.preventDefault();
   saveCorpus().catch((error) => console.error(error));
@@ -19321,17 +19498,25 @@ elements.corpusEditor.addEventListener("mousedown", (event) => {
   }
 });
 elements.corpusEditor.addEventListener("click", (event) => {
+  if (jumpToGlossSource(event)) {
+    return;
+  }
   if (event.target.closest('[data-action="delete-corpus-item"]')) {
-    deleteCorpusItem().catch((error) => console.error(error));
+    deleteCorpusItem(corpusDraftState?.item).catch((error) => console.error(error));
     return;
   }
   if (event.target.closest('[data-action="copy-corpus-expex"]')) {
-    copyCorpusExpex().catch((error) => console.error(error));
+    copyCorpusExpex(corpusDraftState.item).catch((error) => console.error(error));
     return;
   }
   const formatButton = event.target.closest("[data-gloss-command]");
   if (formatButton) {
     applyGlossInlineMark(elements.corpusEditor.querySelector("textarea[data-gloss-format]"), formatButton.dataset.glossCommand);
+    return;
+  }
+  const unlinkButton = event.target.closest("[data-corpus-unlink]");
+  if (unlinkButton) {
+    unlinkCorpusDefinition(unlinkButton.dataset.corpusUnlink).catch((error) => console.error(error));
     return;
   }
   const entryButton = event.target.closest("[data-corpus-open-entry]");

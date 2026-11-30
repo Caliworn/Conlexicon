@@ -6044,6 +6044,7 @@ span.pending-source {
 
 .corpus-link-list li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -6053,8 +6054,51 @@ span.pending-source {
 }
 
 .corpus-link-text {
+  flex: 1 1 180px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.corpus-link-actions {
+  display: flex;
+  flex: 0 0 auto;
+  margin-left: auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.example-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.example-item-content {
+  min-width: 0;
+}
+
+.example-open-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-control);
+  padding: 0;
+  background: none;
+  color: var(--ui-text-muted);
+}
+
+.example-open-button .nav-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.example-open-button:hover {
+  background: var(--material-control-background);
+  color: var(--ui-text);
 }
 
 .example-item + .example-item {

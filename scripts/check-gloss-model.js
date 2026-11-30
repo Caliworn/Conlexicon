@@ -1,8 +1,10 @@
 const assert = require("node:assert/strict");
 const {
+  glossBraceEdit,
   glossGroupToExpex,
   glossInlinePlainText,
   glossSearchText,
+  glossSourceStart,
   glossToExpex,
   normalizeGlossLineBreaks,
   parseGloss,
@@ -272,6 +274,71 @@ assert.deepEqual(glossGroupToExpex([
   emptyCount: 1,
 });
 assert.deepEqual(glossGroupToExpex([{ id: "e", content: "" }]), { text: "", count: 0, verbatimCount: 0, emptyCount: 1 });
+
+// Source positions: every item and word the rendering shows starts at its own
+// text in the source, over wrapped lines, indents, comments, shells, CRLF and
+// several levels on one line.
+const positioned = [
+  "% note \\gla not here",
+  String.raw`  \ex[a=b]<t> Before  the levels`,
+  "second preamble line",
+  String.raw`\begingl \gla one + {two three} @ a-\textsc{b}`,
+  String.raw`   wrapped \nogloss{[} one // \glb A {} C`,
+  String.raw`D // \c x y //`,
+  String.raw`\glft 'free  \textbf{bold words} one'// \endgl \xe`,
+];
+["\n", "\r\n"].forEach((lineBreak) => {
+  const source = positioned.join(lineBreak);
+  const textAt = (area, index, line) => {
+    const start = glossSourceStart(source, { area, index, line });
+    return start === -1 ? null : source.slice(start).split(/\r?\n/)[0];
+  };
+  const startsWith = (area, expected) => expected.forEach((text, index) => {
+    assert.ok(textAt(area, index)?.startsWith(text), `${area} ${index} starts at ${textAt(area, index)}`);
+  });
+  startsWith("gla", ["one +", "{two three}", String.raw`a-\textsc{b}`, "wrapped", String.raw`\nogloss{[}`, "one //"]);
+  startsWith("glb", ["A {}", "{} C", "C", "D //"]);
+  startsWith("glc", ["x y", "y //"]);
+  startsWith("ft", ["'free", String.raw`\textbf{bold words}`, "one'//"]);
+  startsWith("preamble", ["Before", "the levels", "levels", "second preamble", "preamble line", "line"]);
+  assert.equal(parseGloss(source).gloss.gla.length, 6, "+ and @ are not counted");
+  assert.equal(textAt("gla", 6), null, "an item past the end has no position");
+  assert.equal(textAt("raw", 1, 2).startsWith("preamble line"), true, "source shown as written is found by line and word");
+  const plainSource = ["% note", "  ama {a b} last", "", "second line"].join(lineBreak);
+  const plainAt = (line, index) => plainSource.slice(glossSourceStart(plainSource, { area: "plain", line, index }));
+  assert.ok(plainAt(0, 1).startsWith("{a b}"));
+  assert.ok(plainAt(1, 1).startsWith("line"), "plain lines skip comments and blank lines");
+  assert.equal(glossSourceStart(plainSource, { area: "plain", line: 5, index: 0 }), -1);
+});
+assert.equal(glossSourceStart("", { area: "gla", index: 0 }), -1);
+
+// Paired braces: | marks the caret. A null edit leaves the key to the browser.
+function typeBrace(marked, input) {
+  const caret = marked.indexOf("|");
+  const value = marked.replace("|", "");
+  const edit = glossBraceEdit(value, caret, input);
+  if (!edit) {
+    return null;
+  }
+  const result = value.slice(0, edit.start) + edit.text + value.slice(edit.end);
+  assert.equal(edit.selectionStart, edit.selectionEnd);
+  return `${result.slice(0, edit.selectionStart)}|${result.slice(edit.selectionStart)}`;
+}
+assert.equal(typeBrace(String.raw`\textsc|`, "{"), String.raw`\textsc{|}`);
+assert.equal(typeBrace("a | b", "{"), "a {|} b");
+assert.equal(typeBrace("a |\nb", "{"), "a {|}\nb");
+assert.equal(typeBrace("a |b", "{"), null, "before text a brace is typed alone");
+assert.equal(typeBrace("{|}", "{"), null);
+assert.equal(typeBrace("\\|", "{"), null, "an escaped brace is a character");
+assert.equal(typeBrace("\\\\|", "{"), "\\\\{|}");
+assert.equal(typeBrace("{ab|}", "}"), "{ab}|");
+assert.equal(typeBrace("{a {b|}", "}"), null, "an unclosed brace still gets its own }");
+assert.equal(typeBrace("{a\\|}", "}"), null);
+assert.equal(typeBrace("ab|", "}"), null);
+assert.equal(typeBrace("a {|} b", "Backspace"), "a | b");
+assert.equal(typeBrace("{a|}", "Backspace"), null);
+assert.equal(typeBrace("\\{|}", "Backspace"), null);
+assert.equal(typeBrace("a|", "x"), null);
 
 // Formatting shortcuts: wrap a selection, insert an empty mark at a caret,
 // and remove a mark of the same command around the caret or selection.

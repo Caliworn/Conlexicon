@@ -261,6 +261,42 @@ async function main() {
     assert.deepEqual((await repository.getCorpusItemLinks(DICTIONARY_ID, newItem.itemId)).links.map((link) => [link.entryId, link.definitionPosition]),
       [["entry-wapm", 1]]);
 
+    // Unlinking one definition keeps the item, the definition and its other
+    // examples, and updates the entry like an entry save does.
+    const unlinkPath = (itemId, definitionId) => `/api/dictionaries/${DICTIONARY_ID}/corpus/items/${itemId}/links/${definitionId}`;
+    const both = await repository.getEntry(DICTIONARY_ID, "entry-wapm");
+    await repository.saveEntry(DICTIONARY_ID, {
+      ...both,
+      definitions: [
+        { ...both.definitions[0], examples: [{ itemId: newItem.itemId }, { itemId: exampleItemId }] },
+        both.definitions[1],
+      ],
+    }, { requireExisting: true });
+    const linkedBefore = await repository.getEntry(DICTIONARY_ID, "entry-wapm");
+    const generationBefore = repository.querySessionCache.generation(DICTIONARY_ID);
+    const unlinked = (await callApi(repository, "DELETE", unlinkPath(newItem.itemId, "def-see"))).body;
+    assert.equal(unlinked.entryId, "entry-wapm");
+    assert.deepEqual(unlinked.links.map((link) => link.definitionId), ["def-watch"], "the response has the remaining links");
+    const linkedAfter = await repository.getEntry(DICTIONARY_ID, "entry-wapm");
+    assert.deepEqual(examplesOf(linkedAfter), [[exampleItemId], [newItem.itemId]]);
+    assert.notEqual(linkedAfter.updatedAt, linkedBefore.updatedAt);
+    assert.equal(linkedAfter.updatedAt, unlinked.updatedAt);
+    assert.equal((await repository.getDictionaryMeta(DICTIONARY_ID)).updatedAt, unlinked.updatedAt);
+    assert.ok(repository.querySessionCache.generation(DICTIONARY_ID) > generationBefore);
+    assert.equal((await repository.getCorpusItem(DICTIONARY_ID, newItem.itemId)).item.linkCount, 1);
+    await assert.rejects(callApi(repository, "DELETE", unlinkPath(newItem.itemId, "def-see")),
+      (error) => error.status === 404 && error.code === "corpus_link_not_found");
+    await assert.rejects(callApi(repository, "DELETE", unlinkPath("missing", "def-see")),
+      (error) => error.status === 404 && error.code === "corpus_item_not_found");
+    await callApi(repository, "DELETE", unlinkPath(newItem.itemId, "def-watch"));
+    assert.equal((await repository.queryEntries(DICTIONARY_ID, { q: "changed", fields: "examples" })).items.length, 0,
+      "the entry is no longer found by the example");
+    const relink = await repository.getEntry(DICTIONARY_ID, "entry-wapm");
+    await repository.saveEntry(DICTIONARY_ID, {
+      ...relink,
+      definitions: [relink.definitions[0], { ...relink.definitions[1], examples: [{ itemId: newItem.itemId }] }],
+    }, { requireExisting: true });
+
     // A linked item is only deleted together with its links.
     await assert.rejects(repository.deleteCorpusItem(DICTIONARY_ID, newItem.itemId), (error) => (
       error.code === "corpus_item_linked" && error.details.links.length === 1
