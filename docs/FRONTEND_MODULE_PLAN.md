@@ -92,7 +92,7 @@ appPages.register({
   hasUnsavedChangesOnExit(dictionary),  // 关闭浏览器时是否提示
   exitAutosave(dictionary),             // 页面隐藏、卸载时要补发的内容
   onOtherPageShown(),                   // showView() 的目标是其他页面
-  renderDerived(source),                // 标签用量或分析查询返回，且本页正在显示
+  renderDerived(source),                // 本页正在显示时，标签用量或分析查询返回；见下
   updateLayout(),                       // 列表侧栏高度变化，且本页正在显示
   commands: { openTable(tableId) {} },  // 供 app.js 调用的跨页入口
 });
@@ -107,7 +107,15 @@ appPages.register({
 - **退出提示**：遍历所有页面，再加上 `app.js` 自己的快速录入草稿；现在的判断就不限当前页面。
 - **退出补发**：遍历所有页面的 `exitAutosave(dictionary)`，钩子返回要并入 `/autosave` 的片段（`{ docs }`、`{ corpusItem }`）或 `null`，壳层合并后发一次。未首次保存的语料由钩子发起自己的 `POST` 并返回 `null`，所以同时有文档改动时仍是两个请求，与现在一致。
 
-还在 `app.js` 里的页面直接用现有函数原地登记，先替换分派，再迁文件。
+- **`renderDerived`** 的 `source` 是 `{ kind: "tagUsage" }` 或 `{ kind: "analysisQuery", name }`，由页面判断是否与自己有关，不能一收到就刷新。`analysisQuery` 由壳层先确认当前词典仍是发出查询的词典；`tagUsage` 没有这一条件，先照旧执行 `renderPartFilter()`。现状逐页如下，其他页面不登记：
+
+  | 页面 | `tagUsage` | `analysisQuery` |
+  | --- | --- | --- |
+  | `morphology-tables` | `renderMorphologyTemplateDerived()` | 只在 `name` 为 `morphology` 时 `renderMorphologyTemplateDerived(dictionary)` |
+  | `tags` | `renderTagManagerZones()` | 无 |
+  | `analysis` | 无 | 只在当前子页使用的查询就是 `name` 时 `renderAnalysis(dictionary)` |
+
+还在 `app.js` 里的页面直接用现有函数原地登记，先替换分派，再迁文件。登记放在 `app.js` 开头、`state` 声明之后：函数声明会提升，描述对象只引用函数或用箭头函数包一层，不在登记时读 `elements` 等后面才初始化的常量。这样任何同步调用都晚于登记。
 
 ### 3.3 浮层栈
 
@@ -199,8 +207,27 @@ A26 记录于 2026-11-10；2026-11-22 的 `7fe2de4` 给确认框加了焦点循�
 
 每一步单独提交。每一步都运行 `node --check`（改动的每个文件）、`node scripts/check-all.js` 和 `git diff --check`，并在临时数据目录的测试实例中做浏览器检查。
 
-1. **渲染与语言刷新**：新增 `app/core/page-registry.js`，所有页面原地登记；接管 `renderActiveView()`、`renderLocaleActiveView()`、`renderDerived`、`updateLayout`。行为不变。
-   验收：每个页面能打开、切换语言后正确重绘；在词典管理、设置、IPA、形态函数、文档、语料和形态表格中改动但不保存，切换语言后输入原样保留；标签用量和分析查询返回后页面照常更新。
+1. **渲染与语言刷新**：新增 `app/core/page-registry.js` 并加入 `index.html` 和静态文件清单；11 个页面原地登记；接管 `renderActiveView()`、`renderLocaleActiveView()`、`renderDerived`、`updateLayout`。行为不变：调用哪些函数、参数、顺序和次数都与现在一致。`render` 不能多调用，它会重填设置、IPA 等表单，文档页还可能安排自动保存。语言刷新逐页登记如下：
+
+   | 页面 | `renderLocale` |
+   | --- | --- |
+   | `editor` | `renderPartFilterLocale()`、`renderEntries({ allowQueryStart: false })`、`renderDetail({ preserveEditorForm: true })`、`renderLexicalNetwork()` |
+   | `manager` | `renderDictionaryManager()`，不填表单 |
+   | `settings` | 只重排 masonry，不填表单 |
+   | `docs` | `renderLanguageDocs(dictionary)` |
+   | `corpus` | `renderCorpusLocale(dictionary)` |
+   | `morphology-functions` | 不登记 |
+   | `morphology-tables` | `renderMorphologyTemplatePage(dictionary)` |
+   | `ipa` | `renderIpaSandbox()`，不填表单 |
+   | `tags` | `renderTagManagerZones()` |
+   | `analysis`、`quality` | `renderAnalysis(dictionary)`、`renderQuality(dictionary)` |
+
+   验收，三项都要通过：
+   - **新旧分派对比**：用一次性脚本取出改动前后的分派函数，以记录调用的替身运行，覆盖 11 个页面、有无词典、`preserveEditorSurface` 有无、两种 `source`（含无关的查询名和词典已切换）以及侧栏高度更新，要求两边的调用记录完全相同；再确认 11 个页面都已登记、没有重复。现有检查不覆盖这些分派。
+   - **完整检查**：`node scripts/check-all.js`，其中包含加载顺序和静态文件清单。
+   - **浏览器对照**：在临时数据目录中逐页打开；在词典管理、设置、IPA、形态函数、文档、语料和形态表格中改动但不保存，切换语言，输入、焦点和滚动与改动前的版本一致（以旧版实测为准，例如语料页切换语言时会重建编辑框）；标签用量和分析查询返回后照常更新；控制台无错误。
+
+   静态文件清单在服务启动时读入，`index.html` 则实时读取。换上新代码后要重启服务，否则新文件返回 404，应用打不开；回退这一提交后刷新页面即可。不涉及数据迁移。
 2. **离开检查与保存快捷键**：接管 `confirmLeave`、`onOtherPageShown`、`handleSaveShortcut`。行为不变。
    验收：各页面“保存 / 放弃更改 / 取消”三条路径；没有词典时的词典管理页；各页面的 `Ctrl`/`Cmd` + `S`；标签高亮的清除时机。
 3. **退出处理**：接管 `hasUnsavedChangesOnExit` 和 `exitAutosave`。行为不变。
