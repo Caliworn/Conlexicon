@@ -6063,8 +6063,21 @@ span.pending-source {
   display: flex;
   flex: 0 0 auto;
   margin-left: auto;
-  align-items: center;
+  align-items: stretch;
   gap: 8px;
+}
+
+/* Square, as tall as the button beside it in either density. */
+.corpus-link-actions .danger-ghost {
+  display: inline-grid;
+  place-items: center;
+  aspect-ratio: 1;
+  padding: 0;
+}
+
+.corpus-link-actions .nav-icon {
+  width: 16px;
+  height: 16px;
 }
 
 .example-item {

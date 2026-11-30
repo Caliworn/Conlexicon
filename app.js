@@ -12366,6 +12366,9 @@ function definitionExampleHandleHtml() {
   return `<button class="definition-example-handle" type="button" draggable="true" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" data-app-tooltip="always" data-i18n-aria-label="reorderExample" aria-label="${escapeHtml(t("reorderExample"))}">⋮⋮</button>`;
 }
 
+// The broken form of the chain that marks linked corpus items.
+const UNLINK_ICON_HTML = '<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m18.84 12.25 1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71M5.17 11.75l-1.71 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71M8 2v3M2 8h3M16 19v3M19 16h3"></path></svg>';
+
 function linkedExampleRowHtml(example) {
   return `
     <li class="definition-example" data-definition-example data-item-id="${escapeHtml(example.itemId)}" data-example-content="${escapeHtml(example.content || "")}">
@@ -12374,7 +12377,7 @@ function linkedExampleRowHtml(example) {
       <div class="definition-example-actions">
         <button class="secondary-button" data-control-tone="neutral" type="button" data-action="open-example-item" data-i18n="openCorpusItem">${escapeHtml(t("openCorpusItem"))}</button>
         <button class="danger-ghost" data-control-tone="danger" data-control-emphasis="tinted" type="button" data-action="unlink-example" data-app-tooltip="always" data-i18n-aria-label="unlinkExample" aria-label="${escapeHtml(t("unlinkExample"))}">
-          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>
+          ${UNLINK_ICON_HTML}
         </button>
       </div>
     </li>
@@ -15903,7 +15906,7 @@ function renderCorpusLinks() {
       <span class="corpus-link-actions">
         <button class="secondary-button" data-control-tone="neutral" type="button" data-corpus-open-entry="${escapeHtml(link.entryId)}" data-i18n="openEntry">${escapeHtml(t("openEntry"))}</button>
         <button class="danger-ghost" data-control-tone="danger" data-control-emphasis="tinted" type="button" data-corpus-unlink="${escapeHtml(link.definitionId)}" data-app-tooltip="always" data-i18n-aria-label="unlinkExample" aria-label="${escapeHtml(t("unlinkExample"))}">
-          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>
+          ${UNLINK_ICON_HTML}
         </button>
       </span>
     </li>
