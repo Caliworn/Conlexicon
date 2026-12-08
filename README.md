@@ -170,7 +170,7 @@ node scripts/migrate-json-data-to-sqlite.js --from /path/to/json-data --to /path
 ```text
 index.html     Main UI / 主界面
 app.js         Frontend logic / 前端逻辑
-app/           Frontend infrastructure and morphology views, loaded before app.js / 在 app.js 之前加载的前端基础设施与形态界面
+app/           Frontend infrastructure (core), shared components and pages, loaded before app.js / 在 app.js 之前加载的前端基础设施（core）、共用部件和页面
 styles.css     Base styles / 基础样式
 theme-*.css    Skins / 皮肤样式
 lib/           Models shared by frontend and backend, SQLite repository, API routes / 前后端共享模型、SQLite 仓储与 API 路由

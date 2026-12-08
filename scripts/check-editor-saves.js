@@ -193,6 +193,8 @@ function corpusHarness({ corpusAutoSave = false, docsAutoSave = false } = {}) {
     Blob,
   });
   vm.runInContext(pageRegistry + pageRegistrations, context);
+  // The morphology tables page registers itself from its own file; a stub stands in for it.
+  vm.runInContext('appPages.register({ id: "morphology-tables", render() {}, hasUnsavedChangesOnExit: () => morphologyTemplatesAreDirty() });', context);
   vm.runInContext("let corpusDraftState = null; let corpusSaveTimer = null; let corpusSavePromise = null; let corpusListState = null; let corpusGroupRenameInFlight = false;", context);
   vm.runInContext("let docsDraftState = null; let docsSaveTimer = null; let docsSavePromise = null; let docsSaveRequested = false;", context);
   vm.runInContext(docsFunctions + corpusFunctions + exitFunctions + exitListeners, context);

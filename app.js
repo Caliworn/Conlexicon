@@ -121,26 +121,6 @@ let state = {
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(elements.morphologyFunctionsForm, event),
   },
   {
-    id: "morphology-tables",
-    render: (dictionary) => renderMorphologyTemplatePage(dictionary),
-    renderLocale: (dictionary) => renderMorphologyTemplatePage(dictionary),
-    onTagUsageLoaded: () => renderMorphologyTemplateDerived(),
-    updateLayout: () => updateMorphologyTableListHeight(),
-    confirmLeave: () => (activeDictionary() ? confirmLeaveMorphologyTemplates() : true),
-    // Held or repeated presses and presses during a save are only kept from the browser.
-    handleSaveShortcut(event) {
-      if (elements.morphologyTablesPanel.hidden) {
-        return false;
-      }
-      event.preventDefault();
-      if (!event.repeat && !elements.morphologyTablesPanel.inert) {
-        saveMorphologyTemplates().catch((error) => console.error(error));
-      }
-      return true;
-    },
-    hasUnsavedChangesOnExit: (dictionary) => morphologyTemplatesAreDirty(dictionary),
-  },
-  {
     id: "ipa",
     render(dictionary) {
       fillIpaForm(dictionary);
@@ -790,7 +770,6 @@ const elements = {
   morphologyTablesNoDictionaryNotice: document.querySelector("#morphologyTablesNoDictionaryNotice"),
   morphologyTablesOpenDictionaryManagerButton: document.querySelector("#morphologyTablesOpenDictionaryManagerButton"),
   morphologyTablesPanel: document.querySelector("#morphologyTablesPanel"),
-  morphologyTablesHeader: document.querySelector("#morphologyTablesHeader"),
   morphologyTablesHeaderTools: document.querySelector("#morphologyTablesHeaderTools"),
   morphologyLeftVObjectsInput: document.querySelector("#morphologyLeftVObjectsInput"),
   morphologyRightVObjectsInput: document.querySelector("#morphologyRightVObjectsInput"),
@@ -864,6 +843,7 @@ const elements = {
 };
 initDialogs({ tooltip: elements.appTooltip, hideTooltip: hideAppTooltip });
 initEdgeFades();
+MorphologyView.init({ activeDictionary });
 
 function staleContentUpdateElements(surface) {
   return surface === "detail"
@@ -5781,12 +5761,20 @@ function setTagUsageRows(dictionary, rows) {
   };
 }
 
-function tagUsagePartsForRender(dictionary) {
-  const key = tagUsageApiKey(dictionary);
-  if (tagUsageState.status !== "success" || tagUsageState.key !== key) {
+// The loaded usage rows when they belong to this dictionary's current tags, otherwise null.
+function loadedTagUsageRows(dictionary) {
+  if (tagUsageState.status !== "success" || tagUsageState.key !== tagUsageApiKey(dictionary)) {
     return null;
   }
-  return tagUsageState.rows.filter((row) => row.partOfSpeech && row.entryCount > 0).map((row) => row.tag);
+  return tagUsageState.rows;
+}
+
+function tagUsagePartsForRender(dictionary) {
+  const rows = loadedTagUsageRows(dictionary);
+  if (!rows) {
+    return null;
+  }
+  return rows.filter((row) => row.partOfSpeech && row.entryCount > 0).map((row) => row.tag);
 }
 
 function renderAfterTagUsageLoad() {
@@ -7564,6 +7552,13 @@ function renderEntryDisplay(entry) {
   applyEntryDisplaySectionOrder();
 }
 
+function renderMorphologyDisplay(entry, showEmptySections) {
+  const html = MorphologyView.displayHtml(entry, activeDictionary().morphology);
+  elements.displayMorphologySection.hidden = !html && !showEmptySections;
+  elements.displayMorphology.innerHTML = html
+    || (showEmptySections ? `<p class="muted-text">${escapeHtml(aText("没有生效的形态表", "No morphology tables apply"))}</p>` : "");
+}
+
 function applyEntryDisplaySectionOrder() {
   const sections = {
     definitions: elements.displayDefinitionsSection,
@@ -8638,7 +8633,7 @@ async function loadAnalysisQuery(name, dictionary, { force = false } = {}) {
     console.error(error);
   }
   if (name === "morphology" && state.activeView === "morphology-tables" && activeDictionary()?.id === dictionary.id) {
-    renderMorphologyTemplateDerived(activeDictionary());
+    appPages.get("morphology-tables").commands.renderDerived(activeDictionary());
   }
   const page = activeAnalysisPage();
   if (
@@ -10495,7 +10490,7 @@ function fillEntryForm(entry) {
   setSourceInputReferences(elements.sourceEntryInput, formEntry.etymology?.sources || []);
   elements.etymologyDescriptionInput.value = formEntry.etymology?.description || "";
   renderDefinitionFormList(formEntry.definitions);
-  createEntryMorphologyEditor(elements.entryMorphologyControls, formEntry, fullEntryFormMorphologyPreview);
+  MorphologyView.createEditor(elements.entryMorphologyControls, formEntry, fullEntryFormMorphologyPreview);
   renderFullEditDerivedEntries(formEntry);
   applyFullEntrySectionOrder();
   renderIpaKeyboard(activeDictionary());
@@ -10914,7 +10909,7 @@ function entriesHaveSameSemantics(left, right) {
 function fullEntryFormCandidate(existing = selectedEntry()) {
   const lemma = elements.lemmaInput.value.trim();
   const tags = parseTagListText(elements.tagsInput.value);
-  const morphologyState = entryMorphologyEditorFor(elements.entryMorphologyControls).collect();
+  const morphologyState = MorphologyView.editorFor(elements.entryMorphologyControls).collect();
   return {
     ...(existing || {}),
     id: existing?.id || "",
@@ -10949,7 +10944,7 @@ function scheduleFullEntryMorphologyRefresh(event) {
   }
   clearTimeout(fullEntryMorphologyRefreshTimer);
   fullEntryMorphologyRefreshTimer = setTimeout(() => {
-    entryMorphologyEditorFor(elements.entryMorphologyControls)?.refresh();
+    MorphologyView.editorFor(elements.entryMorphologyControls)?.refresh();
   }, 200);
 }
 
@@ -15165,7 +15160,7 @@ async function openPartialEdit(section) {
     bindSourceAutocompleteInput(body.querySelector('[data-field="sources"]'));
   } else if (section === "morphology") {
     body.innerHTML = `<div class="entry-morphology-controls partial-morphology-controls"></div>`;
-    createEntryMorphologyEditor(body.firstElementChild, entry, () => entry);
+    MorphologyView.createEditor(body.firstElementChild, entry, () => entry);
   } else if (section === "notes") {
     body.innerHTML = `
       <textarea data-field="notes" rows="6" aria-labelledby="${escapeHtml(headingLabel?.id || "")}">${escapeHtml(entry.notes || "")}</textarea>
@@ -15289,7 +15284,7 @@ function partialEntryFormCandidate(entry = selectedEntry(), body = partialEditBo
     return { ...entry, notes: body.querySelector('[data-field="notes"]').value.trim() };
   }
   if (partialEditSection === "morphology") {
-    return { ...entry, ...entryMorphologyEditorFor(body.querySelector(".partial-morphology-controls")).collect() };
+    return { ...entry, ...MorphologyView.editorFor(body.querySelector(".partial-morphology-controls")).collect() };
   }
   return { ...entry };
 }
@@ -17513,7 +17508,7 @@ function handleAnalysisClick(event) {
   }
   const templateLink = event.target.closest("[data-morphology-template-table]");
   if (templateLink) {
-    void openMorphologyTemplateTable(templateLink.dataset.morphologyTemplateTable);
+    void appPages.get("morphology-tables").commands.openTable(templateLink.dataset.morphologyTemplateTable);
     return;
   }
   const filterTarget = event.target.closest("[data-active-filter-id]");
@@ -17782,7 +17777,32 @@ elements.docsMarkdownInput.addEventListener("scroll", rememberDocsPaneScroll, { 
 elements.docsPreview.addEventListener("scroll", rememberDocsPaneScroll, { passive: true });
 elements.saveDocsButton.addEventListener("click", () => saveLanguageDocs(true));
 elements.morphologyFunctionsForm.addEventListener("submit", saveMorphologyFunctions);
-bindMorphologyTemplatePage();
+appPages.get("morphology-tables").init({
+  activeDictionary,
+  activeView: () => state.activeView,
+  showView,
+  confirmLeaveUnsavedConfigView,
+  confirmUnsavedChanges,
+  activateFilter,
+  activeFilterValueTitleDescriptor,
+  featureResultActiveFilterAction,
+  morphologyFeatureVariant,
+  navigateToEntryFromReport,
+  applyDictionaryModulePayload,
+  resetEntryReadStateAfterSave,
+  analysisQueryStateFor,
+  loadAnalysisQuery,
+  startTagUsageCheck,
+  loadedTagUsageRows,
+  bindSourceAutocompleteInput,
+  measureStickySidebarHeights,
+  measureStickyViewHeader,
+  mobileShellMode,
+  firstSlotPast,
+  parseTagListText,
+  serializeTagList,
+  stableJson,
+});
 elements.morphologyTablesInfoButton.addEventListener("click", () => {
   appInfoDialog(t("morphologyTablesInfoTitle"), {
     html: morphologyTablesInfoHtml(),

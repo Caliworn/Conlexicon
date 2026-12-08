@@ -1,6 +1,6 @@
 # 前端模块化计划
 
-设计日期：2026-11-26。状态：第 1–5 步已实装，第 6–8 步未实施；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
+设计日期：2026-11-26。状态：第 1–6 步已实装，第 7–8 步未实施；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
 
 本计划不换技术栈：保持原生 JS、无构建、无 npm 依赖，不改用 ES modules，不引入框架或自制的组件、响应式系统。目标是给现有代码定下分层、模块和接口，使一个页面的渲染、保存和离开行为只登记一次，跨层依赖在代码里显式可见。
 
@@ -9,15 +9,14 @@
 ### 1.1 现状
 
 - `app.js` 约 1.82 万行，顶层声明约 1,120 个（函数约 910 个，`let` 约 80 个，`const` 约 130 个），全部处在同一个全局作用域。`elements` 集中存放 251 个 DOM 引用，覆盖所有页面。
-- `app/` 下除 `core` 外有两个普通脚本：`morphology-view.js`（词条侧形态：只读表格、详情区段、词条编辑器）和 `morphology-template-page.js`（“形态表格”页）。它们是形态重做阶段 2 新写的文件，不是从 `app.js` 拆出的；与 `app.js` 共用全局作用域，在它之前加载，等它加载完才运行。
-- 按语法树和作用域统计：`app.js` 用到模板页的 8 个函数、形态视图的 3 个；模板页用到 `app.js` 的 38 个名字、形态视图的 7 个；形态视图用到 `app.js` 的 7 个。两个文件都不给 `app.js` 的变量重新赋值。模板页的 38 个里约一半是基础设施（`t`、`aText`、`escapeHtml`、`api`、`showToast`、`appConfirm`、`showContextMenu`、`showSideDrawer`、边缘渐隐与粘性高度等），另有 `state`、`elements`、`activeDictionary`，其余是跨功能调用（标签用量、分析查询与活动筛选、来源自动补全、词典数据更新、页面跳转）。这些依赖没有任何地方声明，私有函数同样进入全局，命名空间只靠 `morphology*` 前缀区分。
+- `app/` 下除 `core` 外有一个部件 `components/morphology-view.js`（`MorphologyView`，词条侧形态：只读表格、详情区段的 HTML、词条编辑器）和一个页面 `pages/morphology-template-page.js`（“形态表格”页）。它们是形态重做阶段 2 新写的文件，不是从 `app.js` 拆出的；都不引用 `app.js` 的名字，所需的壳层能力经 `init(shell)` 传入（3.1）。其余 10 个页面仍在 `app.js` 中。
 
 ### 1.2 耦合点
 
 **壳层逐页分派。** 应用共有 11 个页面（`editor`、`manager`、`settings`、`docs`、`corpus`、`morphology-functions`、`morphology-tables`、`ipa`、`tags`、`analysis`、`quality`）。渲染、语言刷新、离开检查、保存快捷键和退出处理已经由页面注册表分派（3.2），壳层仍直接处理以下几处：
 
-- 异步结果：`loadAnalysisQuery()` 返回后刷新形态模板页或分析页。
-- 跨页入口：分析页打开指定模板（`openMorphologyTemplateTable()`）；词条详情、完整编辑和质量检查打开指定语料（`openCorpusItem()`）。
+- 异步结果：`loadAnalysisQuery()` 返回后刷新形态模板页（经它的 `commands.renderDerived`）或分析页。
+- 跨页入口：分析页打开指定模板（经模板页的 `commands.openTable`）；词条详情、完整编辑和质量检查打开指定语料（`openCorpusItem()`）。
 - 页面清单与 DOM 切换：`ensureValidAppState()` 的合法页面列表、`renderView()` 的面板切换、`renderAvailability()` 的无词典提示与面板显隐（含文档的保存按钮）、`restoreProcessScroll()` 的滚动恢复（含文档的编辑框和预览）、页面标题。前 6 步不动这些；`activateFilter()` 绕过 `showView()` 直接给 `state.activeView` 赋值，也保持原样。
 
 **测试只能切片。** `scripts/check-editor-saves.js` 用 `app.slice(app.indexOf("function …"), …)` 按函数名切出文档、语料、退出与页面切换的代码，放进 VM 测试；函数换了位置或顺序，测试就要跟着改边界。
@@ -77,9 +76,15 @@ app.js            壳层：启动、导航、词典切换；词条列表、详�
 
 需要 DOM 的两项由 `app.js` 在组装完 `elements` 后立即初始化：`initDialogs({ tooltip, hideTooltip })` 查询对话框和 toast 的节点并绑定按钮，app tooltip 属于壳层（它的显示条件读导航状态），由参数传入，抽屉打开时与 toast 一起移入；`initEdgeFades()` 创建尺寸观察器，并在捕获阶段监听滚动。`showContextMenu()` 在页面滚动时关闭，另由调用方用 `scrollContainers` 给出菜单所在的列表：词条菜单传词条列表，语料菜单传语料列表。测量粘性高度的 `measureStickySidebarHeights()`、`measureStickyViewHeader()` 读工作区和移动端外壳，属于壳层布局，留在 `app.js`。
 
+**现行设计（部件与页面）**：
+
+- `app/components/morphology-view.js` 声明 `MorphologyView`，交出 `init`；给 `app.js` 的 `displayHtml(entry, morphology)`、`createEditor(host, entry, previewEntry)`、`editorFor(host)`；给模板页的 `readonlyTableHtml`、`contextLabeler`、`menuPosition`、`isMenuKey`、`tableChoices`、`tableTitleHtml`、`tableTitleText`。它只从壳层取 `activeDictionary`，由 `app.js` 在 `initEdgeFades()` 之后调用 `MorphologyView.init({ activeDictionary })` 传入。部件只生成详情区段的 HTML，写入 `displayMorphologySection` 的 `renderMorphologyDisplay()` 属于词条详情，留在 `app.js`。
+- `app/pages/morphology-template-page.js` 登记 `morphology-tables`。`init(shell)` 查询本页的面板、页头和页头工具并绑定事件，在 `app.js` 原先绑定本页事件的位置调用。`shell` 有 24 项：`activeDictionary`、`activeView`、`showView`、`confirmLeaveUnsavedConfigView`、`confirmUnsavedChanges`、`activateFilter`、`activeFilterValueTitleDescriptor`、`featureResultActiveFilterAction`、`morphologyFeatureVariant`、`navigateToEntryFromReport`、`applyDictionaryModulePayload`、`resetEntryReadStateAfterSave`、`analysisQueryStateFor`、`loadAnalysisQuery`、`startTagUsageCheck`、`loadedTagUsageRows`（标签用量属于当前词典时返回各行，否则 `null`）、`bindSourceAutocompleteInput`、`measureStickySidebarHeights`、`measureStickyViewHeader`、`mobileShellMode`、`firstSlotPast`、`parseTagListText`、`serializeTagList`、`stableJson`。`commands` 有 `openTable(tableId)`（分析页）和 `renderDerived(dictionary)`（形态分析回包）。
+- 面板和页头工具的显隐仍由壳层的 `renderAvailability()` 设置，所以 `morphologyTablesPanel`、`morphologyTablesHeaderTools` 留在 `elements`；只有本页用的 `morphologyTablesHeader` 已删除。“形态表格”说明按钮的绑定也留在 `app.js`。
+
 ### 3.2 页面注册表
 
-**现行设计**：`app/core/page-registry.js` 提供 `appPages.register(page)`、`appPages.get(id)` 和 `appPages.all()`，重复登记抛出错误。11 个页面在 `app.js` 开头、`state` 声明之后原地登记。渲染（`renderActiveView()`）、语言刷新（`renderLocaleActiveView()`）、标签用量（`renderAfterTagUsageLoad()`）和侧栏高度（`updateListSidebarHeight()`）已由 `render`、`renderLocale`、`onTagUsageLoaded` 和 `updateLayout` 分派；切换页面前的未保存检查、切页时清除标签高亮、重复打开当前页时的表单判断和 `Ctrl`/`Cmd` + `S` 由 `confirmLeave`、`onOtherPageShown`、`formIsDirty` 和 `handleSaveShortcut` 分派；关闭浏览器时的提示（`hasUnsavedChangesOnExit()`）和页面隐藏、卸载时的补发（`flushAutomaticModuleSaves()`）由 `hasUnsavedChangesOnExit` 和 `exitAutosave` 分派，登记的是 `docs`、`corpus` 两项都有，`morphology-tables` 只有前者。语言刷新逐页登记如下：
+**现行设计**：`app/core/page-registry.js` 提供 `appPages.register(page)`、`appPages.get(id)` 和 `appPages.all()`，重复登记抛出错误。形态表格页由自己的页面文件登记，其余 10 个页面在 `app.js` 开头、`state` 声明之后原地登记。渲染（`renderActiveView()`）、语言刷新（`renderLocaleActiveView()`）、标签用量（`renderAfterTagUsageLoad()`）和侧栏高度（`updateListSidebarHeight()`）已由 `render`、`renderLocale`、`onTagUsageLoaded` 和 `updateLayout` 分派；切换页面前的未保存检查、切页时清除标签高亮、重复打开当前页时的表单判断和 `Ctrl`/`Cmd` + `S` 由 `confirmLeave`、`onOtherPageShown`、`formIsDirty` 和 `handleSaveShortcut` 分派；关闭浏览器时的提示（`hasUnsavedChangesOnExit()`）和页面隐藏、卸载时的补发（`flushAutomaticModuleSaves()`）由 `hasUnsavedChangesOnExit` 和 `exitAutosave` 分派，登记的是 `docs`、`corpus` 两项都有，`morphology-tables` 只有前者。语言刷新逐页登记如下：
 
 | 页面 | `renderLocale` |
 | --- | --- |
@@ -125,7 +130,7 @@ appPages.register({
 
 - **标签用量**：`startTagUsageCheck()` 不动，它的三条完成路径也不动：成功时校验请求号和当前词典的查询键，失败时只校验请求号，缓存命中不通知。`renderAfterTagUsageLoad()` 先照旧执行 `renderPartFilter()`，再调用当前页面的 `onTagUsageLoaded()`，不另加词典检查。登记的只有 `morphology-tables`（`renderMorphologyTemplateDerived()`）和 `tags`（`renderTagManagerZones()`）。
 - **侧栏高度**：`updateListSidebarHeight()` 每次都先执行 `updateEntryBrowserHeight()`（离开词条页或窄屏时由它清理旧的高度变量），再调用当前页面的 `updateLayout()`。登记的只有 `corpus` 和 `morphology-tables`。调度时机不变。
-- **分析回包不接管**：`loadAnalysisQuery()` 按请求时的词典 ID 判断归属，却用回包时的 `activeDictionary()` 渲染，中间还会规整分析页的视图状态。它只服务形态模板页和分析页，前 5 步原样保留；第 6 步把其中对形态模板页的调用改为 `commands`，条件和参数不变。
+- **分析回包不接管**：`loadAnalysisQuery()` 按请求时的词典 ID 判断归属，却用回包时的 `activeDictionary()` 渲染，中间还会规整分析页的视图状态。它只服务形态模板页和分析页，判断原样保留，对形态模板页的刷新经 `commands.renderDerived`。
 
 还在 `app.js` 里的页面直接用现有函数原地登记，先替换分派，再迁文件。登记放在 `app.js` 开头、`state` 声明之后：函数声明会提升，描述对象只引用函数或用箭头函数包一层，不在登记时读 `elements` 等后面才初始化的常量。这样任何同步调用都晚于登记。`render` 不能多调用，它会重填设置、IPA 等表单，文档页还可能安排自动保存。
 
@@ -184,17 +189,17 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 ### 3.6 文件形态检查
 
-新增 `scripts/check-app-modules.js`，登记到 `scripts/check-all.js`，只查能可靠判断的约定：
+**现行设计**：`scripts/check-app-modules.js`（登记在 `scripts/check-all.js`）只查能可靠判断的约定：
 
-1. `index.html` 的脚本顺序符合 3.1 的分层，`app/` 下的文件都在静态文件清单中。
-2. 在没有 DOM 的 VM 中依次加载：页面文件恰好登记一次，`id` 不重复、有 `render`；加载后没有新增全局属性。
-3. VM 看不到顶层的 `let`／`const`／`class`：在同一个 VM 中把页面文件运行两次，有这类声明时第二次会报重复声明。部件文件先去掉命名空间常量的声明再这样检查，并确认只声明了那一个名字。
+1. `index.html` 的脚本顺序符合 3.1 的分层，`app.js` 最后加载，`app/` 的文件直接放在所属层的目录里。`app/` 下只有脚本，每个都由 `index.html` 加载，并在静态文件清单中。
+2. 在没有 DOM 的 VM 中按页面顺序加载 `app.js` 之前的全部脚本：页面文件恰好登记一次，`id` 不重复、有 `render`；部件文件不登记，并声明了以文件名命名的命名空间（`morphology-view.js` → `MorphologyView`）；部件和页面加载后都没有新增全局属性。
+3. VM 看不到顶层的 `let`／`const`／`class`：在同一个 VM 中把页面文件运行两次（`appPages` 用桩，两次登记不冲突），有这类声明时第二次会报重复声明。部件文件先确认恰好有一行 `const 命名空间 = (() => {`，去掉这一声明后再这样检查。
 
 它不检查页面是否引用了 `app.js` 的名字，这由审查负责，直到第 8 步用语言本身的作用域保证。
 
 ### 3.7 页面迁出顺序
 
-文档 → 形态函数 → IPA → 其他设置 → 词典管理 → 标签 → 分析与质量 → 语料。先迁文档：规模小，又同时用到 `confirmLeave`、`handleSaveShortcut`、`hasUnsavedChangesOnExit` 和 `exitAutosave`，能先验证整套钩子。几个配置表单页结构相近，随后一起。标签、分析与质量和词条区的筛选、跳转有交叉；语料与词条区的交叉最多（例句连接与解除、例句搜索、从例句打开语料、共用的 Gloss 部件），放在最后。IPA 的 `placeIpaSandbox()` 现在在 `app.js` 加载时移动 DOM 并监听宽度，迁出时改到 `init()`；标签页的显示抽屉同样在 `init()` 中绑定。审计 A30 要改文档、词典管理和 IPA 的窄屏页头，与这些页面的迁出分开提交。形态模板页已在 `app/` 中，第 6 步改成页面文件。每迁一页：移动代码、改为 IIFE 登记、从 `elements` 删掉它的键、组装 `shell`、改写相关测试。
+文档 → 形态函数 → IPA → 其他设置 → 词典管理 → 标签 → 分析与质量 → 语料。先迁文档：规模小，又同时用到 `confirmLeave`、`handleSaveShortcut`、`hasUnsavedChangesOnExit` 和 `exitAutosave`，能先验证整套钩子。几个配置表单页结构相近，随后一起。标签、分析与质量和词条区的筛选、跳转有交叉；语料与词条区的交叉最多（例句连接与解除、例句搜索、从例句打开语料、共用的 Gloss 部件），放在最后。IPA 的 `placeIpaSandbox()` 现在在 `app.js` 加载时移动 DOM 并监听宽度，迁出时改到 `init()`；标签页的显示抽屉同样在 `init()` 中绑定。审计 A30 要改文档、词典管理和 IPA 的窄屏页头，与这些页面的迁出分开提交。形态模板页已是页面文件。每迁一页：移动代码、改为 IIFE 登记、从 `elements` 删掉它的键、组装 `shell`、改写相关测试。
 
 ## 4. 设计取舍
 
@@ -210,7 +215,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 ## 5. 待定事项
 
-- 排期：本计划是架构清理。路线图要求每批不把架构清理、视觉调整和新功能混在一起，同时最多推进功能线和界面线各一条；第 5 步起占哪个位置、何时继续，待开发者决定。
+- 排期：本计划是架构清理。路线图要求每批不把架构清理、视觉调整和新功能混在一起，同时最多推进功能线和界面线各一条；第 7 步起占哪个位置、何时继续，待开发者决定。
 - 第 8 步（词条区是否拆分、`app.js` 是否整体包进 IIFE）在前 7 步完成后再决定。
 - 页面迁出后，个别测试如果无法只通过描述对象的钩子和 DOM 表达，是否允许页面额外暴露测试接口，到对应页面时再定。
 
@@ -225,8 +230,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 3. **退出处理**：已实装，见第 3.2 节“现行设计”。配置表单或词条编辑有改动时，关闭浏览器不提示，与接管前一致。
 4. **浮层栈**：已实装，见第 3.3 节“现行设计”。
 5. **基础设施移入 core**：已实装，见第 3.1 节“现行设计（core）”。
-6. **形态文件与文件形态检查**：`morphology-template-page.js` 移到 `app/pages/`，`morphology-view.js` 移到 `app/components/`，改用 `shell` 和 `commands`，同时删除 `app.js` 中的原地登记；新增 `scripts/check-app-modules.js`。行为不变。
-   验收：形态表格页的两个视图、试算、保存与离开检查；从分析页打开指定模板；词条详情和两种编辑器里的形态部分；用语法树核对两个文件没有对 `app.js` 名字的自由引用。
+6. **形态文件与文件形态检查**：已实装，见第 3.1 节“现行设计（部件与页面）”和第 3.6 节。
 7. **逐页迁出**（3.7 的顺序，每页一次提交）。
    验收：该页面的全部功能和未保存检查；相关测试改为加载页面文件；`elements` 中该页面的键已删除。
 8. **收口**：决定词条区是否继续拆分；页面和部件都不再引用 `app.js` 的名字后，可以把 `app.js` 整体包进 IIFE，此后误引用会在执行到时抛出 `ReferenceError`。
