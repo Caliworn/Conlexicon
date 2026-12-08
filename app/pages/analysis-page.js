@@ -6,7 +6,7 @@
   let shell;
   const dom = {};
   // Entry and entry-list actions of the controls on the current render.
-  let actions;
+  let reportActions;
   const defaultAnalysisViewState = {
     page: "overview",
     subpageByPage: {
@@ -29,7 +29,7 @@
 
   function init(shellApi) {
     shell = shellApi;
-    actions = ReportView.createActionRegistry();
+    reportActions = ReportView.createActionRegistry();
     dom.panel = document.querySelector("#analysisPanel");
     dom.headerTools = document.querySelector("#analysisHeaderTools");
     dom.panel.addEventListener("click", handleAnalysisClick);
@@ -101,7 +101,7 @@
       return;
     }
 
-    actions.clear();
+    reportActions.clear();
     const page = activeAnalysisPage();
     dom.headerTools.innerHTML = analysisHeaderToolsHtml(page);
     const subpage = activeAnalysisSubpage(page);
@@ -634,7 +634,7 @@
       const { entryCount } = row;
       const action = analysisQueryFilterAction(row.action, analysisTagSetTitleDescriptor(tags));
       return `
-        <button type="button" class="analysis-tag-set-row"${actions.attributes(action)}>
+        <button type="button" class="analysis-tag-set-row"${reportActions.attributes(action)}>
           <span class="analysis-tag-set-label">${chips}</span>
           <span class="analysis-bar-track" aria-hidden="true"><span style="width: ${Math.max(4, (entryCount / max) * 100).toFixed(2)}%"></span></span>
           <strong>${escapeHtml(entryCount)}</strong>
@@ -692,7 +692,7 @@
         values: row.parts,
       }));
       return `
-        <button type="button" class="analysis-tag-set-row"${actions.attributes(action)}>
+        <button type="button" class="analysis-tag-set-row"${reportActions.attributes(action)}>
           <span class="analysis-tag-set-label">${chips}</span>
           <span class="analysis-bar-track" aria-hidden="true"><span style="width: ${Math.max(4, (row.entryCount / max) * 100).toFixed(2)}%"></span></span>
           <strong>${escapeHtml(row.entryCount)}</strong>
@@ -1044,7 +1044,7 @@
   }
 
   function analysisCompositionStat(label, value, ratio, action, tone) {
-    const attrs = actions.attributes(action);
+    const attrs = reportActions.attributes(action);
     const tag = attrs ? "button" : "div";
     const type = attrs ? ` type="button"` : "";
     return `
@@ -1057,7 +1057,7 @@
   }
 
   function analysisCompositionSubset(label, value, note, action) {
-    const attrs = actions.attributes(action);
+    const attrs = reportActions.attributes(action);
     const tag = attrs ? "button" : "div";
     const type = attrs ? ` type="button"` : "";
     return `
@@ -1077,7 +1077,7 @@
       : item));
     const max = Math.max(...rows.map((item) => item.value), 1);
     return `<div class="analysis-bars">${rows.map(({ label, value, action, valueText = "", secondaryLabel = "", tag = "", templateTableId = "" }) => {
-      const attrs = actions.attributes(action);
+      const attrs = reportActions.attributes(action);
       const labelTag = attrs ? "button" : "span";
       const labelAttrs = attrs ? ` type="button"` : "";
       const labelContent = secondaryLabel
@@ -1097,7 +1097,7 @@
 
   function analysisCoverageList(rows) {
     return `<div class="analysis-bars analysis-coverage-list">${rows.map(([label, ratio, action, note = ""]) => {
-      const attrs = actions.attributes(action);
+      const attrs = reportActions.attributes(action);
       const labelTag = attrs ? "button" : "span";
       const labelAttrs = attrs ? ` type="button"` : "";
       return `
@@ -1118,7 +1118,7 @@
 
   function analysisFactList(rows) {
     return `<dl class="analysis-fact-list">${rows.map(([label, value, action]) => `
-      <div${actions.attributes(action)}>
+      <div${reportActions.attributes(action)}>
         <dt>${escapeHtml(label)}</dt>
         <dd>${escapeHtml(value)}</dd>
       </div>
@@ -1220,7 +1220,7 @@
     }
     const filterTarget = event.target.closest("[data-active-filter-id]");
     if (filterTarget) {
-      const action = actions.get(filterTarget.dataset.activeFilterId);
+      const action = reportActions.get(filterTarget.dataset.activeFilterId);
       shell.activateFilter(action);
       return;
     }

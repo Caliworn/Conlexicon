@@ -364,7 +364,7 @@
 
     const settings = collectDictionarySettingsFromForm(dictionary.settings);
     if (!settings.docsAutoSave) {
-      appPages.get("docs").commands.cancelScheduledSave();
+      shell.cancelScheduledDocsSave();
     }
     if (!settings.corpusAutoSave) {
       shell.cancelScheduledCorpusSave();
