@@ -76,18 +76,6 @@ let state = {
     exitAutosave: (dictionary) => corpusExitAutosave(dictionary),
   },
   {
-    // applyLocale() covers this page's text; refilling the form would drop unsaved input.
-    id: "morphology-functions",
-    render: (dictionary) => fillMorphologyFunctionsForm(dictionary),
-    formIsDirty: () => Boolean(activeDictionary()) && morphologyFunctionsFormIsDirty(),
-    confirmLeave() {
-      return this.formIsDirty()
-        ? confirmUnsavedChanges(t("unsavedMorphologyConfirm"), { save: () => saveMorphologyFunctions({ preventDefault() {} }) })
-        : true;
-    },
-    handleSaveShortcut: (event) => submitFormFromSaveShortcut(elements.morphologyFunctionsForm, event),
-  },
-  {
     id: "ipa",
     render(dictionary) {
       fillIpaForm(dictionary);
@@ -720,15 +708,11 @@ const elements = {
   corpusItemList: document.querySelector("#corpusItemList"),
   corpusEditor: document.querySelector("#corpusEditor"),
   morphologyFunctionsNoDictionaryNotice: document.querySelector("#morphologyFunctionsNoDictionaryNotice"),
-  morphologyFunctionsOpenDictionaryManagerButton: document.querySelector("#morphologyFunctionsOpenDictionaryManagerButton"),
   morphologyFunctionsPanel: document.querySelector("#morphologyFunctionsPanel"),
-  morphologyFunctionsForm: document.querySelector("#morphologyFunctionsForm"),
   morphologyTablesNoDictionaryNotice: document.querySelector("#morphologyTablesNoDictionaryNotice"),
   morphologyTablesOpenDictionaryManagerButton: document.querySelector("#morphologyTablesOpenDictionaryManagerButton"),
   morphologyTablesPanel: document.querySelector("#morphologyTablesPanel"),
   morphologyTablesHeaderTools: document.querySelector("#morphologyTablesHeaderTools"),
-  morphologyLeftVObjectsInput: document.querySelector("#morphologyLeftVObjectsInput"),
-  morphologyRightVObjectsInput: document.querySelector("#morphologyRightVObjectsInput"),
   morphologyTablesInfoButton: document.querySelector("#morphologyTablesInfoButton"),
   corpusSyntaxButton: document.querySelector("#corpusSyntaxButton"),
   quickEntryDialog: document.querySelector("#quickEntryDialog"),
@@ -8386,9 +8370,6 @@ function renderTagTooltipRow(label, value, chipClasses) {
   `;
 }
 
-function morphologyFunctionConfig(dictionary = activeDictionary()) {
-  return morphologyModel.normalizeMorphologyFunctions(dictionary?.morphology?.functions);
-}
 
 function renderAnalysis(dictionary = activeDictionary()) {
   const focusedTab = elements.analysisPanel.contains(document.activeElement) ? document.activeElement.id : "";
@@ -11980,14 +11961,6 @@ function ipaFormSnapshot() {
   };
 }
 
-function morphologyFunctionsFormSnapshot() {
-  return morphologyModel.normalizeMorphologyFunctions(collectMorphologyFunctions());
-}
-
-function savedMorphologySnapshot(dictionary = activeDictionary()) {
-  return normalizeMorphology(dictionary?.morphology);
-}
-
 function savedIpaSnapshot(dictionary = activeDictionary()) {
   const { ipa, ipaKeyboard } = dictionarySettings(dictionary);
   return {
@@ -12009,10 +11982,6 @@ function ipaFormIsDirty() {
 
 function dictionaryFormIsDirty() {
   return stableJson(dictionaryFormSnapshot()) !== stableJson(savedDictionarySnapshot());
-}
-
-function morphologyFunctionsFormIsDirty() {
-  return stableJson(morphologyFunctionsFormSnapshot()) !== stableJson(savedMorphologySnapshot().functions);
 }
 
 async function confirmLeaveUnsavedDictionaryForm() {
@@ -14519,58 +14488,6 @@ function renderCorpusGlossToken(key, value, settings, attributes = "") {
   return `<span class="${glossStyleClassNames(key, settings)}"${attributes}>${renderGlossInlineHtml(value)}</span>`;
 }
 
-function fillMorphologyFunctionsForm(dictionary) {
-  const functions = morphologyFunctionConfig(dictionary);
-  elements.morphologyLeftVObjectsInput.value = functions.leftV.join("，");
-  elements.morphologyRightVObjectsInput.value = functions.rightV.join("，");
-}
-
-function collectMorphologyFunctions() {
-  return morphologyModel.normalizeMorphologyFunctions({
-    leftV: elements.morphologyLeftVObjectsInput.value,
-    rightV: elements.morphologyRightVObjectsInput.value,
-  });
-}
-
-async function saveMorphologyFunctions(event) {
-  event.preventDefault();
-  const dictionary = activeDictionary();
-  if (!dictionary) {
-    showToast(t("createDictionaryFirstToast"));
-    return false;
-  }
-  if (!morphologyFunctionsFormIsDirty()) {
-    showToast(t("noChangesToSave"));
-    return true;
-  }
-  const morphology = normalizeMorphology({
-    ...dictionary.morphology,
-    functions: collectMorphologyFunctions(),
-  });
-  const functionErrors = morphologyModel.validateMorphologyFunctionUsage(morphology);
-  if (functionErrors.length) {
-    await appConfirm(functionErrors.join("\n"), {
-      title: t("invalidMorphologyFunctionObjects"),
-      alert: true,
-    });
-    return false;
-  }
-  try {
-    const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/morphology`, {
-      method: "PUT",
-      body: JSON.stringify(morphology),
-    });
-    applyDictionaryModulePayload(saved);
-    resetEntryReadStateAfterSave();
-    render();
-    showToast(t("dictionarySaved"));
-    return true;
-  } catch (error) {
-    showApiErrorToast(error, "dictionarySaveFailed");
-    return false;
-  }
-}
-
 function parseIpaDefaultStressInput() {
   const value = elements.ipaDefaultStressInput.value.trim();
   if (!/^[+-]?\d+$/.test(value)) {
@@ -16970,7 +16887,6 @@ elements.settingsOpenDictionaryManagerButton.addEventListener("click", () => sho
 elements.analysisOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.qualityOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.corpusOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
-elements.morphologyFunctionsOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.morphologyTablesOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.ipaOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.tagsOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
@@ -17478,13 +17394,21 @@ window.addEventListener("scroll", () => {
   scheduleListSidebarHeightUpdate();
 }, { passive: true });
 elements.workspace.addEventListener("scroll", scheduleListSidebarHeightUpdate, { passive: true });
-elements.morphologyFunctionsForm.addEventListener("submit", saveMorphologyFunctions);
 appPages.get("docs").init({
   activeDictionary,
   dictionarySettings,
   applyDictionaryModulePayload,
   confirmUnsavedChanges,
   showView,
+});
+appPages.get("morphology-functions").init({
+  activeDictionary,
+  showView,
+  confirmUnsavedChanges,
+  normalizeMorphology,
+  applyDictionaryModulePayload,
+  resetEntryReadStateAfterSave,
+  render,
 });
 appPages.get("morphology-tables").init({
   activeDictionary,
@@ -17727,16 +17651,6 @@ document.addEventListener("input", (event) => {
   field.value = normalizeLineBreaks(field.value);
   field.setSelectionRange(nextStart, nextEnd);
 }, true);
-
-// Ctrl/Cmd+S submits a visible configuration form, so its native validation still runs.
-function submitFormFromSaveShortcut(form, event) {
-  if (form.hidden) {
-    return false;
-  }
-  event.preventDefault();
-  form.requestSubmit();
-  return true;
-}
 
 function isEditableShortcutTarget(target) {
   return Boolean(target?.closest?.("input, textarea, select, [contenteditable='true'], [contenteditable=''], [role='textbox']"));

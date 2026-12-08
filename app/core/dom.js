@@ -1,4 +1,4 @@
-// HTML escaping, the save shortcut test and edge fades, shared by every layer.
+// HTML escaping, the save shortcut and edge fades, shared by every layer.
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -14,6 +14,16 @@ function isSaveShortcutEvent(event) {
     && !event.altKey
     && !event.shiftKey
     && event.key.toLocaleLowerCase() === "s";
+}
+
+// Ctrl/Cmd+S submits a visible configuration form, so its native validation still runs.
+function submitFormFromSaveShortcut(form, event) {
+  if (form.hidden) {
+    return false;
+  }
+  event.preventDefault();
+  form.requestSubmit();
+  return true;
 }
 
 const { scheduleEdgeFade, syncEdgeFades, updateEdgeFade, revealCheckedSegment, initEdgeFades } = (() => {
