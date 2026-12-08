@@ -1603,9 +1603,14 @@ async function runMorphologySave(dictionary, page) {
         return true;
       } catch (error) {
         if (error.code !== "morphology_references_in_use") throw error;
+        // The modal drawer would cover the dialog. page.drawer is kept, so the render below
+        // reopens the drawer, unless the answer leaves the page.
+        const drawer = panel.querySelector(".morphology-drawer[open]");
+        if (drawer) hideSideDrawer(drawer);
         const answer = await openMorphologyDeleteDialog(page, error.details, clearedTemplateReferences);
         if (answer.entryId) {
           navigateTo = answer.entryId;
+          page.drawer = null;
           return false;
         }
         if (!answer.confirmed) return false;
