@@ -301,6 +301,10 @@ let corpusMoveRequests = Promise.resolve();
 let corpusDrag = null;
 let docsDraftState = null;
 let confirmDialogResolver = null;
+let confirmDialogLayer = null;
+// The open right-side drawers (tag display, morphology tables) and their overlay layers.
+const sideDrawerLayers = new Map();
+let infoDialogLayer = null;
 let infoDialogReturnFocus = null;
 let confirmDialogResults = { cancel: false, alternate: false, accept: true };
 // Set while the confirmation shows a text field (appTextPrompt).
@@ -316,7 +320,8 @@ const SOURCE_COMPLETION_DEBOUNCE_MS = 100;
 const SOURCE_COMPLETION_LOADING_DELAY_MS = 200;
 let lastPointerPosition = "";
 let networkEntryId = "";
-let networkOpen = false;
+// Set while the lexical network is open.
+let networkLayer = null;
 let networkPreviousFocusId = "";
 let networkLayoutFrame = 0;
 const networkNodeElements = new Map();
@@ -2385,12 +2390,43 @@ function closeConfirmDialog(result) {
       control.disabled = false;
     });
   }
+  confirmDialogLayer.close();
+  confirmDialogLayer = null;
   const resolver = confirmDialogResolver;
   confirmDialogResolver = null;
   resolver(result);
 }
 
+// Every prompt shares one dialog; a new prompt closes the previous one before it shows.
+function showConfirmDialog() {
+  elements.confirmDialog.hidden = false;
+  confirmDialogLayer = appOverlays.open({
+    element: elements.confirmDialog,
+    trapFocus: true,
+    shortcuts: { newEntry: "swallow", app: "pass", pageSave: "swallow" },
+    onEscape() {
+      if (!confirmDialogPrompt?.busy) {
+        closeConfirmDialog(confirmDialogResults.cancel);
+      }
+    },
+    // In a save / discard / cancel prompt the save shortcut answers Save; in other
+    // confirmations it does nothing, so it never saves the form underneath.
+    onKeydown(event) {
+      if (!isSaveShortcutEvent(event)) {
+        return false;
+      }
+      event.preventDefault();
+      if (confirmDialogResults.accept === "save" && !event.repeat) {
+        closeConfirmDialog("save");
+      }
+      return true;
+    },
+  });
+}
+
 function closeInfoDialog() {
+  infoDialogLayer.close();
+  infoDialogLayer = null;
   elements.infoDialog.hidden = true;
   elements.infoDialogTitle.textContent = "";
   elements.infoDialogBody.innerHTML = "";
@@ -2583,6 +2619,12 @@ function appInfoDialog(title, options = {}) {
   elements.infoDialogTitle.textContent = title;
   elements.infoDialogBody.innerHTML = options.html || infoDialogTextHtml(options.text);
   elements.infoDialog.hidden = false;
+  infoDialogLayer = appOverlays.open({
+    element: elements.infoDialog,
+    trapFocus: true,
+    shortcuts: { newEntry: "swallow", app: "pass", pageSave: "swallow" },
+    onEscape: closeInfoDialog,
+  });
   elements.closeInfoDialogButton.focus();
 }
 
@@ -2601,7 +2643,7 @@ function appConfirm(message, options = {}) {
     confirmDialogResults = { cancel: false, alternate: false, accept: true };
     elements.confirmAcceptButton.dataset.controlTone = options.danger ? "danger" : "accent";
     elements.confirmAcceptButton.dataset.controlEmphasis = "solid";
-    elements.confirmDialog.hidden = false;
+    showConfirmDialog();
     elements.confirmAcceptButton.focus();
   });
 }
@@ -2636,7 +2678,7 @@ function appTextPrompt({ title, label, value = "", maxLength, describe, confirm 
     elements.confirmAcceptButton.dataset.controlTone = "accent";
     elements.confirmAcceptButton.dataset.controlEmphasis = "solid";
     refreshConfirmDialogPrompt();
-    elements.confirmDialog.hidden = false;
+    showConfirmDialog();
     input.focus();
     input.select();
   });
@@ -2694,7 +2736,7 @@ function appEditSwitchPrompt(message) {
     elements.confirmAcceptButton.textContent = t("editSwitchSave");
     elements.confirmAcceptButton.dataset.controlTone = "accent";
     elements.confirmAcceptButton.dataset.controlEmphasis = "solid";
-    elements.confirmDialog.hidden = false;
+    showConfirmDialog();
     elements.confirmAcceptButton.focus();
   });
 }
@@ -9562,7 +9604,13 @@ async function openLexicalNetwork() {
   resetLexicalNetworkScene();
   networkEntryId = entry.id;
   networkPreviousFocusId = "";
-  networkOpen = true;
+  // Two quick clicks both get past the await above; the second must not stack another layer.
+  networkLayer ||= appOverlays.open({
+    element: elements.lexicalNetworkPanel,
+    trapFocus: true,
+    shortcuts: { newEntry: "swallow", app: "pass", pageSave: "pass" },
+    onEscape: closeLexicalNetwork,
+  });
   editorMode = "display";
   renderLexicalNetwork();
   window.requestAnimationFrame(() => elements.lexicalNetworkPanel.focus());
@@ -9577,7 +9625,7 @@ function closeLexicalNetwork() {
     state.selectedEntryId = targetEntryId;
     editorMode = "display";
   }
-  networkOpen = false;
+  closeLexicalNetworkLayer();
   resetLexicalNetworkScene();
   if (targetEntryId) {
     ensureSelectedEntryDetailLoaded();
@@ -9587,6 +9635,11 @@ function closeLexicalNetwork() {
     scheduleEntryCardScroll(targetEntryId, navigationOptions);
   }
   elements.openLexicalNetworkButton.focus();
+}
+
+function closeLexicalNetworkLayer() {
+  networkLayer.close();
+  networkLayer = null;
 }
 
 function navigateLexicalNetwork(entryId) {
@@ -9599,8 +9652,8 @@ function navigateLexicalNetwork(entryId) {
 }
 
 function renderLexicalNetwork() {
-  elements.lexicalNetworkOverlay.hidden = !networkOpen;
-  if (!networkOpen) {
+  elements.lexicalNetworkOverlay.hidden = !networkLayer;
+  if (!networkLayer) {
     return;
   }
 
@@ -9609,7 +9662,7 @@ function renderLexicalNetwork() {
     || selectedEntry();
   if (!dictionary || !entry) {
     elements.lexicalNetworkOverlay.hidden = true;
-    networkOpen = false;
+    closeLexicalNetworkLayer();
     resetLexicalNetworkScene();
     return;
   }
@@ -10029,7 +10082,7 @@ function updateLexicalNetworkEdges(scene) {
 }
 
 function scheduleLexicalNetworkLayout() {
-  if (!networkOpen || networkLayoutFrame) {
+  if (!networkLayer || networkLayoutFrame) {
     return;
   }
   networkLayoutFrame = window.requestAnimationFrame(() => {
@@ -10097,7 +10150,7 @@ function refreshEntryRelationConsumers(entryId, key) {
       renderEntryRelationSections(entry, showEmptySections);
     }
   }
-  if (networkOpen && networkEntryId === entryId) {
+  if (networkLayer && networkEntryId === entryId) {
     renderLexicalNetwork();
   }
   [elements.sourceEntryInput, document.querySelector("#partialSourceEntryInput")].forEach((input) => {
@@ -17330,6 +17383,8 @@ const QUICK_ENTRY_RECENT_PAGE_SIZE = 50;
 // Distance from the list's end, in pixels, at which the next page loads.
 const QUICK_ENTRY_RECENT_LOAD_MARGIN = 160;
 let quickEntryState = null;
+// Set while quick entry is open.
+let quickEntryLayer = null;
 let quickEntryRecentRequestSerial = 0;
 // Tags of the last entry created through the overlay, scoped to its dictionary.
 let quickEntryLastTags = { dictionaryId: "", tags: [] };
@@ -17346,7 +17401,7 @@ function createQuickEntryDraft() {
 }
 
 function quickEntryIsOpen() {
-  return !elements.quickEntryDialog.hidden;
+  return Boolean(quickEntryLayer);
 }
 
 function quickEntryDefinitionHasContent(definition) {
@@ -17937,6 +17992,13 @@ async function openQuickEntry() {
   renderQuickEntryFields();
   updateQuickEntryDefinitionTagsSwitch();
   elements.quickEntryDialog.hidden = false;
+  // The panel handles its own Escape, Enter and save keys while focus is inside it. A second
+  // call that got past the await above reuses the layer instead of stacking another.
+  quickEntryLayer ||= appOverlays.open({
+    element: elements.quickEntryPanel,
+    trapFocus: true,
+    shortcuts: { newEntry: "pass", app: "pass", pageSave: "swallow" },
+  });
   focusQuickEntryField(0);
   ensureQuickEntryRecentLoaded();
   return true;
@@ -17944,6 +18006,8 @@ async function openQuickEntry() {
 
 function hideQuickEntry({ restoreFocus = true } = {}) {
   const returnFocus = quickEntryState?.returnFocus;
+  quickEntryLayer.close();
+  quickEntryLayer = null;
   elements.quickEntryDialog.hidden = true;
   elements.quickEntryFields.replaceChildren();
   elements.quickEntryRecentList.replaceChildren();
@@ -17990,8 +18054,10 @@ async function openQuickEntryCreatedEntry(entryId) {
   }
 }
 
+// The panel's own listener runs before the document's, so it checks that no layer, such as
+// an unsaved-changes prompt, is open above it.
 function handleQuickEntryKeydown(event) {
-  if (event.isComposing || event.keyCode === 229) {
+  if (appOverlays.top() !== quickEntryLayer || event.isComposing || event.keyCode === 229) {
     return;
   }
   const modifier = (event.ctrlKey || event.metaKey) && !event.altKey;
@@ -18056,36 +18122,6 @@ function handleQuickEntryKeydown(event) {
       return;
     }
   }
-  trapFocusWithin(elements.quickEntryPanel, event);
-}
-
-function focusableElementsWithin(container) {
-  return [...container.querySelectorAll("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])")]
-    .filter((node) => !node.disabled && node.getClientRects().length);
-}
-
-// Keeps Tab and Shift+Tab cycling inside a modal surface.
-function trapFocusWithin(container, event) {
-  if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) {
-    return false;
-  }
-  const items = focusableElementsWithin(container);
-  if (!items.length) {
-    return false;
-  }
-  const active = document.activeElement;
-  const outside = !container.contains(active);
-  if (event.shiftKey && (outside || active === items[0])) {
-    event.preventDefault();
-    items.at(-1).focus();
-    return true;
-  }
-  if (!event.shiftKey && (outside || active === items.at(-1))) {
-    event.preventDefault();
-    items[0].focus();
-    return true;
-  }
-  return false;
 }
 
 async function beginEditEntry() {
@@ -18666,16 +18702,25 @@ async function confirmLeaveUnsavedConfigView() {
 }
 
 // A modal dialog is on the top layer, so tooltips and toasts move into it while it is open.
+// Escape reaches the dialog as its native cancel event. The save shortcut still saves the
+// page: the morphology drawer edits the page's draft, and the tag page has no save shortcut.
 function showSideDrawer(drawer) {
   hideAppTooltip();
   drawer.append(elements.appTooltip, elements.toast);
   drawer.showModal();
+  sideDrawerLayers.set(drawer, appOverlays.open({
+    element: drawer,
+    trapFocus: true,
+    shortcuts: { newEntry: "swallow", app: "pass", pageSave: "run" },
+  }));
 }
 
 function hideSideDrawer(drawer) {
   hideAppTooltip();
   document.body.append(elements.appTooltip, elements.toast);
   drawer.close();
+  sideDrawerLayers.get(drawer).close();
+  sideDrawerLayers.delete(drawer);
 }
 
 function showToast(message) {
@@ -19193,9 +19238,6 @@ elements.tagDisplayDrawer.addEventListener("click", (event) => {
 elements.tagDisplayDrawer.addEventListener("cancel", (event) => {
   event.preventDefault();
   closeTagDisplayDrawer();
-});
-elements.tagDisplayDrawer.addEventListener("keydown", (event) => {
-  trapFocusWithin(elements.tagDisplayDrawer, event);
 });
 dockedTagDisplayMediaQuery.addEventListener("change", () => {
   if (dockedTagDisplayMediaQuery.matches && elements.tagDisplayDrawer.open) {
@@ -20001,15 +20043,17 @@ function entryEditFormAt(target) {
   return fullEntryEditIsOpen() && elements.entryForm.contains(target) ? elements.entryForm : null;
 }
 
+// It listens in the capture phase, ahead of the document handler that routes keys through
+// the overlay stack, so it asks the top layer itself.
 function handleNewEntryShortcut(event) {
-  if (!isNewEntryShortcutEvent(event) || quickEntryIsOpen()) {
+  if (!isNewEntryShortcutEvent(event)) {
     return false;
+  }
+  if (appOverlays.blocksShortcut("newEntry", event)) {
+    return true;
   }
   event.preventDefault();
   event.stopPropagation();
-  if (confirmDialogResolver || !elements.infoDialog.hidden || morphologyModalIsOpen() || elements.tagDisplayDrawer.open) {
-    return true;
-  }
   // Inside an open edit the same key saves, as it submits in quick entry.
   const editForm = event.shiftKey ? null : entryEditFormAt(event.target);
   if (editForm) {
@@ -20050,31 +20094,28 @@ function showShortcutHelp() {
 // Ctrl/Cmd+K works while typing, because it only moves focus. Ctrl/Cmd+E and ?
 // wait until focus has left editable fields, like the new-entry shortcuts.
 function handleAppShortcut(event) {
-  const overlayOpen = confirmDialogResolver || !elements.infoDialog.hidden || quickEntryIsOpen() || networkOpen || morphologyModalIsOpen() || elements.tagDisplayDrawer.open;
-  if (overlayOpen || event.isComposing || event.keyCode === 229) {
+  if (event.isComposing || event.keyCode === 229) {
     return false;
   }
-  const run = (action) => {
-    event.preventDefault();
-    if (!event.repeat) {
-      closeEntryContextMenu();
-      Promise.resolve(action()).catch((error) => console.error(error));
-    }
-    return true;
-  };
   const editable = isEditableShortcutTarget(event.target);
   const modifier = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
   const letter = modifier ? event.key.toLocaleLowerCase() : "";
-  if (letter === "k" && backendAvailable && activeDictionary()) {
-    return run(focusEntrySearch);
+  const action = letter === "k" && backendAvailable && activeDictionary() ? focusEntrySearch
+    : letter === "e" && !editable && state.activeView === "editor" && editorMode !== "edit" ? beginEditEntry
+    : event.key === "?" && !event.ctrlKey && !event.metaKey && !event.altKey && !editable ? showShortcutHelp
+    : null;
+  if (!action) {
+    return false;
   }
-  if (letter === "e" && !editable && state.activeView === "editor" && editorMode !== "edit") {
-    return run(beginEditEntry);
+  if (appOverlays.blocksShortcut("app", event)) {
+    return true;
   }
-  if (event.key === "?" && !event.ctrlKey && !event.metaKey && !event.altKey && !editable) {
-    return run(showShortcutHelp);
+  event.preventDefault();
+  if (!event.repeat) {
+    closeEntryContextMenu();
+    Promise.resolve(action()).catch((error) => console.error(error));
   }
-  return false;
+  return true;
 }
 
 document.addEventListener("keydown", (event) => {
@@ -20088,35 +20129,8 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
-  if (event.key === "Escape" && confirmDialogResolver) {
-    if (!confirmDialogPrompt?.busy) {
-      closeConfirmDialog(confirmDialogResults.cancel);
-    }
-    return;
-  }
-
-  // The confirmation is modal: Tab cycles through its buttons and never reaches the page.
-  if (confirmDialogResolver && trapFocusWithin(elements.confirmDialog, event)) {
-    return;
-  }
-
-  // In a save / discard / cancel prompt the save shortcut answers Save; in other
-  // confirmations it does nothing, so it never saves the form underneath.
-  if (confirmDialogResolver && isSaveShortcutEvent(event)) {
-    event.preventDefault();
-    if (confirmDialogResults.accept === "save" && !event.repeat) {
-      closeConfirmDialog("save");
-    }
-    return;
-  }
-
-  if (event.key === "Escape" && !elements.infoDialog.hidden) {
-    closeInfoDialog();
-    return;
-  }
-
-  if (event.key === "Escape" && networkOpen) {
-    closeLexicalNetwork();
+  // An open dialog, drawer or the lexical network takes Tab and Escape before the page does.
+  if (appOverlays.handleKeydown(event)) {
     return;
   }
 
@@ -20143,7 +20157,7 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
-  if (!isSaveShortcutEvent(event)) {
+  if (!isSaveShortcutEvent(event) || appOverlays.blocksShortcut("pageSave", event)) {
     return;
   }
 

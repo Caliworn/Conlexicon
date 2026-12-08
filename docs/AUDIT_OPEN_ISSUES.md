@@ -29,21 +29,6 @@
 - **处理方向**：先做目标词条级的 `updatedAt` 条件和明确的冲突反馈，模块保存随后按模块处理；短期不引入词典级 revision。
 - **计划**：词条部分与 A20 合并设计，见 [Entry Incremental Save Plan](ENTRY_INCREMENTAL_SAVE_PLAN.md)（草案，未实施）。
 
-### A26（P2） 确认框打开时键盘可提交下层草稿
-
-- 在快速录入填入可提交的词形后点「关闭」。确认框默认聚焦「保存」，按三次 `Shift+Tab` 可聚焦下层的「提交」。2026-11-10 用无头 Edge、DevTools 键盘输入和临时词典复现。继续按 `Enter` 实际创建了词条，确认框仍开着。
-- `app.js` 的 `appEditSwitchPrompt()` 设置确认框的初始焦点。现有 `trapFocusWithin()` 只接在 `handleQuickEntryKeydown()`，覆盖快速录入自身。对照 `b602dc4` 确认这条共享交互路径与实测时一致。
-- 验收时 `Tab` 和 `Shift+Tab` 在顶层确认框内循环，键盘激活和保存操作由顶层处理。取消确认后焦点回到快速录入字段，草稿可继续编辑。
-- 2026-11-22 的 `7fe2de4` 给确认框加了 `document` 级焦点循环，2026-11-30 在内置浏览器用真实按键复测：`Shift+Tab` 连按四次和 `Tab` 都留在确认框内，原路径不再复现。用脚本把焦点放回下层时，下层的 `Ctrl+S` 仍会提交，正常操作能否做到未证实。取消确认后的焦点未复测。**计划**：其余由 [Frontend Module Plan](FRONTEND_MODULE_PLAN.md) 第 4 步处理（草案，未实施）。
-
-### A27（P3） 词汇网络打开时全局新建快捷键可叠出三层
-
-- 2026-11-10 在无头 Edge 的临时词典中用 DevTools 键盘输入复现。打开词汇网络后按 `Ctrl+Enter` 会叠上快速录入，填入草稿再点「关闭」会叠上保存确认。确认框的焦点越层另见 A26。
-- 词汇网络声明了 `aria-modal="true"`。`app.js` 的 `handleNewEntryShortcut()` 拦截了确认框和说明弹窗打开时的全局新建，词汇网络打开时仍会进入 `startNewEntry()`。
-- 按现有模态交互，网络打开期间应拦截 `Ctrl/Cmd+Enter` 和带 `Shift` 的完整编辑新建，关闭网络后恢复全局新建。若以后需要在网络内新建词条，应由明确入口启动，并定义关闭后返回的焦点。
-- 2026-11-30 复测：网络打开时 `Ctrl+Shift+Enter` 会在网络下面打开完整编辑，随后 `Ctrl+S` 提交它。
-- **计划**：可以先单独给 `handleNewEntryShortcut()` 补上 `networkOpen`；[Frontend Module Plan](FRONTEND_MODULE_PLAN.md) 第 4 步的浮层栈也覆盖它（草案，未实施）。
-
 ### A28（P2） 词根模式漏掉后续释义的搜索命中片段和词性
 
 - **可能已解决，待验证后删除**：2026-11-16 起衍生词行显示全部释义，每条释义前带它自己的词性（`createDerivedEntryRow()` 经 `definitionSummaryItemHtml()`，代码阅读确认，未在界面中复现下面的场景）。下面描述的是那之前的行为。命中片段与摘要重复显示、片段不带词性，并入交接文档“搜索优化”的命中显示问题一起处理。

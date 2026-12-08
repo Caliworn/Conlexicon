@@ -1,6 +1,6 @@
 # 前端模块化计划
 
-设计日期：2026-11-26。状态：第 1–3 步已实装，第 4–8 步未实施；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
+设计日期：2026-11-26。状态：第 1–4 步已实装，第 5–8 步未实施；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
 
 本计划不换技术栈：保持原生 JS、无构建、无 npm 依赖，不改用 ES modules，不引入框架或自制的组件、响应式系统。目标是给现有代码定下分层、模块和接口，使一个页面的渲染、保存和离开行为只登记一次，跨层依赖在代码里显式可见。
 
@@ -10,7 +10,7 @@
 
 - `app.js` 约 2.02 万行，顶层声明 1,164 个（函数 942 个，`let` 89 个，`const` 133 个），全部处在同一个全局作用域。i18n 表（`const i18n`）约 1,340 行，`elements` 集中存放 263 个 DOM 引用，覆盖所有页面。
 - `app/` 下除 `core` 外有两个普通脚本：`morphology-view.js`（词条侧形态：只读表格、详情区段、词条编辑器）和 `morphology-template-page.js`（“形态表格”页）。它们是形态重做阶段 2 新写的文件，不是从 `app.js` 拆出的；与 `app.js` 共用全局作用域，在它之前加载，等它加载完才运行。
-- 按语法树和作用域统计：`app.js` 用到模板页的 9 个函数、形态视图的 3 个；模板页用到 `app.js` 的 40 个名字、形态视图的 7 个；形态视图用到 `app.js` 的 7 个。两个文件都不给 `app.js` 的变量重新赋值。模板页的 40 个里约一半是基础设施（`t`、`aText`、`escapeHtml`、`api`、`showToast`、`appConfirm`、`showContextMenu`、`showSideDrawer`、`trapFocusWithin`、边缘渐隐与粘性高度等），另有 `state`、`elements`、`activeDictionary`，其余是跨功能调用（标签用量、分析查询与活动筛选、来源自动补全、词典数据更新、页面跳转）。这些依赖没有任何地方声明，私有函数同样进入全局，命名空间只靠 `morphology*` 前缀区分。
+- 按语法树和作用域统计：`app.js` 用到模板页的 8 个函数、形态视图的 3 个；模板页用到 `app.js` 的 38 个名字、形态视图的 7 个；形态视图用到 `app.js` 的 7 个。两个文件都不给 `app.js` 的变量重新赋值。模板页的 38 个里约一半是基础设施（`t`、`aText`、`escapeHtml`、`api`、`showToast`、`appConfirm`、`showContextMenu`、`showSideDrawer`、边缘渐隐与粘性高度等），另有 `state`、`elements`、`activeDictionary`，其余是跨功能调用（标签用量、分析查询与活动筛选、来源自动补全、词典数据更新、页面跳转）。这些依赖没有任何地方声明，私有函数同样进入全局，命名空间只靠 `morphology*` 前缀区分。
 
 ### 1.2 耦合点
 
@@ -19,8 +19,6 @@
 - 异步结果：`loadAnalysisQuery()` 返回后刷新形态模板页或分析页。
 - 跨页入口：分析页打开指定模板（`openMorphologyTemplateTable()`）；词条详情、完整编辑和质量检查打开指定语料（`openCorpusItem()`）。
 - 页面清单与 DOM 切换：`ensureValidAppState()` 的合法页面列表、`renderView()` 的面板切换、`renderAvailability()` 的无词典提示与面板显隐（含文档的保存按钮）、`restoreProcessScroll()` 的滚动恢复（含文档的编辑框和预览）、页面标题。前 6 步不动这些；`activateFilter()` 绕过 `showView()` 直接给 `state.activeView` 赋值，也保持原样。
-
-**浮层判断靠列举。** 全局快捷键自己列出哪些浮层打开时不响应：`handleAppShortcut()` 判断 `confirmDialogResolver || infoDialog || quickEntryIsOpen() || networkOpen || morphologyModalIsOpen() || elements.tagDisplayDrawer.open`，`handleNewEntryShortcut()` 判断确认框、说明弹窗、形态弹窗与抽屉和标签显示抽屉，漏了词汇网络，这就是审计 A27。每加一种浮层，两处都要补一项。`Esc` 由 `document` 级主键盘处理函数按固定顺序判断各浮层。焦点循环由各浮层自己调用 `trapFocusWithin()`：快速录入、确认框、形态弹窗、形态抽屉和标签显示抽屉各接一次，说明弹窗和词汇网络没有。两个右侧抽屉共用 `showSideDrawer()`／`hideSideDrawer()`。保存快捷键只排除确认框，说明弹窗打开时 `Ctrl`/`Cmd` + `S` 仍会保存下层页面。
 
 **测试只能切片。** `scripts/check-editor-saves.js` 用 `app.slice(app.indexOf("function …"), …)` 按函数名切出文档、语料、退出与页面切换的代码，放进 VM 测试；函数换了位置或顺序，测试就要跟着改边界。
 
@@ -119,47 +117,43 @@ appPages.register({
 
 ### 3.3 浮层栈
 
-`app/core/overlays.js` 提供 `appOverlays`：
+**现行设计**：`app/core/overlays.js` 提供 `appOverlays`：
 
 ```js
 const layer = appOverlays.open({
   element,
   trapFocus: true,
   shortcuts: { newEntry: "swallow", app: "pass", pageSave: "swallow" },
-  onEscape() {},       // 省略时栈不处理 Esc
-  onKeydown(event) {}, // 浮层自己的按键
+  onEscape() {},       // 关闭或取消本层
+  onKeydown(event) {}, // 本层自己的按键，先于 Tab 和 Esc；处理了返回 true
 });
-layer.close();
+layer.close();                              // 本层不在栈顶也能移除
 appOverlays.top();
-appOverlays.handleKeydown(event);   // 处理了返回 true
+appOverlays.handleKeydown(event);           // 栈顶处理了返回 true
+appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按键后询问，true 表示不执行
 ```
 
-`shortcuts` 的三个值：`run`，全局处理函数照常执行；`pass`，全局处理函数不执行，事件继续传播；`swallow`，不执行，并阻止默认行为和传播。没有浮层时等同 `run`。只看栈顶：
+`shortcuts` 的三个值：`run`，全局处理函数照常执行；`pass`，全局处理函数不执行，事件继续传播；`swallow`，不执行，并阻止默认行为和传播。省略的类别和没有浮层时等同 `run`。`Esc`：有 `onEscape` 时栈阻止默认行为、停止后续监听再调用它；没有时，模态层仍不让 `Esc` 落到下面的页面，但保留默认行为，原生 `<dialog>` 因此照常收到 `cancel`。只看栈顶：
 
-| 栈顶 | `Tab` 循环 | `Esc` | `newEntry`：`Ctrl`/`Cmd` + `Enter` | `app`：`Ctrl`/`Cmd` + `K`、`E`，`?` | `pageSave`：`Ctrl`/`Cmd` + `S` |
+| 栈顶 | `Tab` 循环 | `Esc` | `newEntry`：`Ctrl`/`Cmd` + `Enter`（含 `Shift`） | `app`：`Ctrl`/`Cmd` + `K`、`E`，`?` | `pageSave`：`Ctrl`/`Cmd` + `S` |
 | --- | --- | --- | --- | --- | --- |
-| 确认框 | 是 | 取消（忙碌时不响应） | swallow | pass | 自己处理：三选一时等同“保存”，其余不做 |
-| 说明弹窗 | 是（变化） | 关闭 | swallow | pass | swallow（变化） |
-| 快速录入 | 是 | 自己处理 | pass，自己处理 | pass | 自己处理；焦点不在面板内时 swallow（变化） |
-| 词汇网络 | 是（变化） | 关闭 | swallow（变化，修 A27） | pass | pass（变化，见下） |
+| 确认框 | 是 | 取消（忙碌时不响应） | swallow | pass | `onKeydown`：三选一时等同“保存”，其余只拦下 |
+| 说明弹窗 | 是 | 关闭 | swallow | pass | swallow |
+| 快速录入 | 是 | 面板自己处理；焦点在面板外时不响应 | pass，面板自己处理 | pass | 面板自己处理；焦点在面板外时 swallow |
+| 词汇网络 | 是 | 关闭 | swallow | pass | pass |
 | 形态删除确认 | 是 | 取消 | swallow | pass | swallow |
 | 右侧抽屉（形态表格、标签显示） | 是 | 原生 `cancel` 事件 | swallow | pass | run：形态抽屉里编辑的就是本页草稿；标签页没有保存快捷键 |
-| 移动端抽屉 | 否 | 关闭 | run | run | run |
 
-标“变化”的是本步预期的行为变化；另外，模态浮层打开时，焦点落到页面主体上的 `Esc` 不再取消下层的完整编辑，确认框叠在快速录入上时 `Ctrl`/`Cmd` + `Enter` 由放行改为拦下。词汇网络现在会把 `Ctrl`/`Cmd` + `S` 交给下层的完整编辑，但完整编辑只能经 A27 的漏洞在网络打开时出现。`Ctrl`/`Cmd` + `Enter` 的规则包括带 `Shift` 的写法。实装时都写入 CHANGELOG；对照中发现表外的差别，先改方案再实装。
+移动端抽屉不进栈：它的开合由每次渲染时的 `syncMobileDrawerBodyState()` 推导，在那里进栈可能落到已打开的模态层之上。它不拦任何快捷键，`Esc` 由主键盘处理函数在栈没有处理时关闭它，效果与位于栈底相同。
 
 按键的先后顺序：
 
 1. `window` 捕获阶段的 `handleNewEntryShortcut()` 最先执行，`document` 冒泡阶段的路由拦不住它，所以由它自己先查栈顶的 `newEntry`。
 2. 浮层内部元素的处理函数，例如快速录入面板自己的 keydown。它早于 `document`，文档级的栈管不到，所以开头先查自己是否在栈顶，不是就不处理。
-3. `document` 主键盘处理函数：保留开头的 `defaultPrevented` 判断和 IPA 输入框的 `Enter`，然后调用 `appOverlays.handleKeydown(event)`，取代现在确认框、说明弹窗、词汇网络和移动抽屉的分支。不新增监听器，它与其他 `document` 监听器的先后不变。
+3. `document` 主键盘处理函数：开头的 `defaultPrevented` 判断和 IPA 输入框的 `Enter` 之后调用 `appOverlays.handleKeydown(event)`，再处理移动端抽屉和词条编辑的 `Esc`。它与其他 `document` 监听器的先后不变。
 4. 之后的 `handleAppShortcut()` 和保存快捷键分别查 `app` 和 `pageSave`。
 
-栈处理 `Esc` 时阻止默认行为并停止后续监听，与形态删除确认现在的做法一致；普通确认框现在只返回、不阻止默认行为，这是另一处变化。
-
-下层浮层不再自己调用 `trapFocusWithin()`；形态删除确认现在挂在 `window` 捕获阶段的处理函数改为浮层的 `onEscape`。右侧抽屉是用 `showModal()` 打开的原生 `<dialog>`，位于浏览器顶层，进栈和出栈放在 `showSideDrawer()`／`hideSideDrawer()` 里，tooltip 和 toast 仍随之移入移出。形态模板页重绘时会先收起再打开抽屉，窗口变宽时抽屉自动收起，所以 `layer.close()` 要能移除不在栈顶的层。抽屉外的确认框会被抽屉盖住，所以抽屉打开时要弹确认的流程先收起抽屉（[应用外壳规范](APP_SHELL_SPEC.md)“右侧抽屉”），确认框不会叠在抽屉上。菜单、popover、来源补全和 tooltip 不进栈。各浮层关闭后的焦点去向保持现状。
-
-A26 记录于 2026-11-10；2026-11-22 的 `7fe2de4` 给确认框加了焦点循环，2026-11-30 用真实按键复测，`Tab` 已不会离开确认框。
+焦点循环只由栈处理（`trapFocusWithin()` 在 `overlays.js` 内部），焦点在浮层容器本身时也算在外面。右侧抽屉是用 `showModal()` 打开的原生 `<dialog>`，位于浏览器顶层，进栈和出栈放在 `showSideDrawer()`／`hideSideDrawer()` 里，tooltip 和 toast 仍随之移入移出。形态模板页重绘时会先收起再打开抽屉，窗口变宽时抽屉自动收起，所以 `layer.close()` 能移除不在栈顶的层。抽屉外的确认框会被抽屉盖住，所以抽屉打开时要弹确认的流程先收起抽屉（[应用外壳规范](APP_SHELL_SPEC.md)“右侧抽屉”），确认框不会叠在抽屉上。词汇网络和快速录入的打开都要先等一次异步检查，两次快速触发都会走到打开这一步，所以只在还没有层时进栈。菜单、popover、来源补全和 tooltip 不进栈。各浮层关闭后的焦点去向保持原样。
 
 ### 3.4 逻辑放 lib，DOM 放页面
 
@@ -202,8 +196,7 @@ A26 记录于 2026-11-10；2026-11-22 的 `7fe2de4` 给确认框加了焦点循�
 
 ## 5. 待定事项
 
-- 排期：本计划是架构清理。路线图要求每批不把架构清理、视觉调整和新功能混在一起，同时最多推进功能线和界面线各一条；第 4 步起占哪个位置、何时继续，待开发者决定。
-- 第 4 步的范围：A27 可以先单独修（`handleNewEntryShortcut()` 补上 `networkOpen`）；是否还要完整的浮层栈，到那时再定。
+- 排期：本计划是架构清理。路线图要求每批不把架构清理、视觉调整和新功能混在一起，同时最多推进功能线和界面线各一条；第 5 步起占哪个位置、何时继续，待开发者决定。
 - 第 8 步（词条区是否拆分、`app.js` 是否整体包进 IIFE）在前 7 步完成后再决定。
 - 页面迁出后，个别测试如果无法只通过描述对象的钩子和 DOM 表达，是否允许页面额外暴露测试接口，到对应页面时再定。
 
@@ -216,8 +209,7 @@ A26 记录于 2026-11-10；2026-11-22 的 `7fe2de4` 给确认框加了焦点循�
 1. **渲染与语言刷新**：已实装，见第 3.2 节“现行设计”。
 2. **离开检查与保存快捷键**：已实装，见第 3.2 节“现行设计”。
 3. **退出处理**：已实装，见第 3.2 节“现行设计”。配置表单或词条编辑有改动时，关闭浏览器不提示，与接管前一致。
-4. **浮层栈**（是否做完整的栈见第 5 节）：按 3.3 实施。
-   验收：3.3 的表逐格对照，与现状的差别只有 3.3 列出的变化；快速录入上叠确认框等两层组合，包括焦点被放回下层时下层不处理按键；抽屉打开时的 `cancel`、确认框忙碌、下层局部编辑、请求期间改变宽度；`Esc` 每次只关最上层；抽屉随重绘和窗口变宽收起后栈里不留残项；各浮层关闭后的焦点去向不变。
+4. **浮层栈**：已实装，见第 3.3 节“现行设计”。
 5. **基础设施移入 core**：i18n（含 `t` 和 `aText`）、HTML 与 DOM 工具、API 客户端、对话框与 toast、右侧抽屉、右键菜单；需要 DOM 的在 `init()` 中查询。`showContextMenu()` 现在直接监听词条列表和语料列表的滚动，改为由调用方传入滚动容器。
    验收：中英文切换、各类确认与说明弹窗、toast（含抽屉打开时）、API 错误提示、右键菜单（含两个列表滚动时关闭）；无 DOM 的 VM 能加载全部 core 文件。
 6. **形态文件与文件形态检查**：`morphology-template-page.js` 移到 `app/pages/`，`morphology-view.js` 移到 `app/components/`，改用 `shell` 和 `commands`，同时删除 `app.js` 中的原地登记；新增 `scripts/check-app-modules.js`。行为不变。

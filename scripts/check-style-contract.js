@@ -379,7 +379,7 @@ for (const [selector, family] of standardButtonShadows) {
   };
   const context = vm.createContext({
     confirmDialogResolver: null, confirmDialogResults: null,
-    closeConfirmDialog() {}, t: (key) => key, liquidGlassOpticalEngine: null,
+    closeConfirmDialog() {}, showConfirmDialog() {}, t: (key) => key, liquidGlassOpticalEngine: null,
     elements: { confirmAcceptButton: accept, confirmDialogTitle: {}, confirmDialogMessage: {},
       confirmCancelButton: {}, confirmAlternateButton: {}, confirmDialog: {} },
   });

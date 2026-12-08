@@ -16,6 +16,7 @@ const CHECK_GROUPS = [
       "check-morphology-draft-model.js",
       "check-dictionary-data-model.js",
       "check-editor-saves.js",
+      "check-overlay-stack.js",
       "check-gloss-model.js",
       "check-quality-model.js",
       "check-search-normalization.js",

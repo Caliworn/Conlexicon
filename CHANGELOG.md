@@ -8,16 +8,25 @@
 
 ### 改进
 
+- 前端模块化第 4 步：新增 `app/core/overlays.js` 的浮层栈 `appOverlays`。确认框、说明弹窗、快速录入、词汇网络、形态删除确认和两个右侧抽屉打开时进栈，按键只由最上层决定：`Tab` 循环、`Esc`，以及新建（`Ctrl`/`Cmd` + `Enter`）、全局快捷键（`Ctrl`/`Cmd` + `K`、`E`，`?`）和页面保存（`Ctrl`/`Cmd` + `S`）是否响应，原先由 `handleNewEntryShortcut()`、`handleAppShortcut()` 和主键盘处理函数各自列举浮层，各浮层各自接焦点循环。`trapFocusWithin()` 移入浮层栈内部，`morphologyModalIsOpen()` 删除；形态删除确认不再在 `window` 捕获阶段监听按键。移动端抽屉不进栈，`Esc` 仍在没有浮层时关闭它。行为变化见本日“修复”。新增 `scripts/check-overlay-stack.js`。新文件已加入 `index.html` 和静态文件清单，更新代码后须重启服务。
 - 前端模块化第 3 步，界面和行为不变：关闭浏览器时是否提示未保存（`hasUnsavedChangesOnExit()`）和页面隐藏、卸载时的自动保存补发（`flushAutomaticModuleSaves()`）改由页面在注册表登记的 `hasUnsavedChangesOnExit` 和 `exitAutosave` 钩子处理，壳层遍历全部页面（不限当前页），另加快速录入草稿；文档和已保存语料返回的片段仍合并成一次 `/autosave` 请求，未首次保存的语料仍走自己的创建请求。文档和语料的判断移入新函数 `docsHasUnsavedChangesOnExit()`、`docsExitAutosave()`、`corpusHasUnsavedChangesOnExit()`、`corpusExitAutosave()`。`scripts/check-editor-saves.js` 改为运行 `app.js` 里真实的页面登记和退出监听，新增文档与语料同时有改动时的请求数、`sendBeacon` 被拒时的 `fetch` 回退、64 KiB 的 `keepalive` 界限和 `beforeunload` 先补发再判断提示的断言。
 - 前端模块化第 2 步，界面和行为不变：切换页面前的未保存检查、`Ctrl`/`Cmd` + `S` 的按页保存、切页时清除标签高亮，以及重复打开当前配置页时的表单判断，改由各页面在注册表登记的钩子处理，原先是 `confirmLeaveUnsavedConfigView()`、保存快捷键处理函数、`showView()` 和 `activeConfigFormIsDirty()` 里的逐页判断。`activeConfigFormIsDirty()` 删除。
 
 ### 修复
 
+- 浮层打开时的按键（随前端模块化第 4 步）：
+  - 词汇网络打开时，`Ctrl`/`Cmd` + `Enter` 和 `Ctrl`/`Cmd` + `Shift` + `Enter` 不再在网络下面打开快速录入或完整编辑（审计 A27）；`Tab` 和 `Shift` + `Tab` 在网络内循环，原先会走到下面的页面。
+  - 确认框叠在快速录入上时，即使焦点被放回快速录入，快速录入也不再处理按键：`Enter`、`Ctrl`/`Cmd` + `Enter` 不再提交下面的草稿，`Ctrl`/`Cmd` + `S` 由确认框按“保存”处理（审计 A26）。确认框打开时 `Ctrl`/`Cmd` + `Enter` 一律拦下，原先快速录入在下面时放行。
+  - 说明弹窗（如快捷键一览）里 `Tab` 在弹窗内循环；`Ctrl`/`Cmd` + `S` 不再保存下面的页面。
+  - 快速录入的焦点落到面板外（如点了空白处）时，`Ctrl`/`Cmd` + `S` 不再保存下面的页面，`Tab` 回到面板内，`Esc` 不再取消下面的完整编辑。
+  - 确认框、说明弹窗和词汇网络处理 `Esc` 后阻止默认行为，后面的按键监听不再收到它。
+  - 窄屏形态表格页的抽屉里打开父表选择时，`Tab` 也在抽屉内循环。
+  - 焦点在词汇网络面板本身（刚打开时）按 `Shift` + `Tab`，焦点移到网络的最后一项，不再离开网络。
 - 窄屏形态表格页在试算或属性抽屉里按 `Ctrl`/`Cmd` + `S`，保存要求确认删除时，删除确认框原先在抽屉下面，按钮点不到也无法聚焦，只能按 `Esc` 取消（审计 A32）。现在抽屉先收起再弹确认框；取消或“删除并保存”后抽屉重新打开，焦点回到原来的字段，草稿保留；点示例词条离开本页时抽屉不再打开，随后的未保存确认框也就不会被盖住。确认框打开期间窗口变宽时，面板回到右栏，不残留抽屉。
 
 ### 文档
 
-- 审计清单新增 A35（删除确认期间窗口变宽，焦点没有回到右栏的字段）。
+- 审计清单新增 A35（删除确认期间窗口变宽，焦点没有回到右栏的字段）；删除已解决的 A26、A27。
 
 ## 2026-12-01
 

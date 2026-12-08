@@ -4,17 +4,12 @@
 
 const morphologyPageStates = new Map();
 let morphologyDragState = null;
-let morphologyModalCleanup = null;
 let morphologyTrialRequestId = 0;
 let morphologyLayoutObserver;
 let morphologyCompactTrial;
 
 function morphologyDraftModel() {
   return window.ConlexiconMorphologyDraft;
-}
-
-function morphologyModalIsOpen() {
-  return Boolean(morphologyModalCleanup || elements.morphologyTablesPanel.querySelector(".morphology-drawer[open]"));
 }
 
 // ---- State ----------------------------------------------------------------------------------
@@ -1707,21 +1702,17 @@ function openMorphologyDeleteDialog(page, details, clearedTemplateReferences) {
   </article>`;
   document.body.append(overlay);
   return new Promise((resolve) => {
+    const layer = appOverlays.open({
+      element: overlay,
+      trapFocus: true,
+      shortcuts: { newEntry: "swallow", app: "pass", pageSave: "swallow" },
+      onEscape: () => finish({ confirmed: false }),
+    });
     const finish = (answer) => {
-      morphologyModalCleanup?.();
+      layer.close();
+      overlay.remove();
+      if (returnFocus?.isConnected) returnFocus.focus();
       resolve(answer);
-    };
-    const onKeydown = (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        finish({ confirmed: false });
-      } else if (isSaveShortcutEvent(event)) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      } else {
-        trapFocusWithin(overlay, event);
-      }
     };
     overlay.addEventListener("click", (event) => {
       const sample = event.target.closest("[data-entry-id]");
@@ -1732,13 +1723,6 @@ function openMorphologyDeleteDialog(page, details, clearedTemplateReferences) {
       const answer = event.target.closest("[data-answer]")?.dataset.answer;
       if (answer) finish({ confirmed: answer === "confirm" });
     });
-    window.addEventListener("keydown", onKeydown, true);
-    morphologyModalCleanup = () => {
-      window.removeEventListener("keydown", onKeydown, true);
-      overlay.remove();
-      morphologyModalCleanup = null;
-      if (returnFocus?.isConnected) returnFocus.focus();
-    };
     overlay.querySelector('[data-answer="cancel"]').focus();
   });
 }
@@ -2194,8 +2178,6 @@ function handleMorphologyPageKeydown(event) {
     return;
   }
   const target = event.target;
-  const drawer = target.closest(".morphology-drawer[open]");
-  if (drawer && trapFocusWithin(drawer, event)) return;
   const draftModel = morphologyDraftModel();
   if (isMorphologyMenuKey(event)) {
     const cell = target.closest(".morphology-grid-cell");
