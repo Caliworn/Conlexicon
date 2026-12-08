@@ -47,18 +47,6 @@ let state = {
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(elements.dictionaryForm, event),
   },
   {
-    id: "settings",
-    render: (dictionary) => fillSettingsForm(dictionary),
-    renderLocale: () => setupMasonryLayout(elements.settingsForm, ".settings-section, .form-actions", 18),
-    formIsDirty: () => Boolean(activeDictionary()) && settingsFormIsDirty(),
-    confirmLeave() {
-      return this.formIsDirty()
-        ? confirmUnsavedChanges(t("unsavedSettingsConfirm"), { save: () => saveSettings({ preventDefault() {} }) })
-        : true;
-    },
-    handleSaveShortcut: (event) => submitFormFromSaveShortcut(elements.settingsForm, event),
-  },
-  {
     id: "corpus",
     render: (dictionary) => renderCorpus(dictionary),
     renderLocale: (dictionary) => renderCorpusLocale(dictionary),
@@ -159,19 +147,10 @@ const sourceReferenceModel = window.ConlexiconSourceReferences;
 const rootGroupLayout = window.ConlexiconRootGroupLayout;
 const dictionaryDataModel = window.ConlexiconDictionaryData;
 const {
-  DEFAULT_ENTRY_SECTION_ORDER,
-  DEFAULT_TOOL_NAV_ORDER,
   ensureEntityId,
   normalizeDefinition,
   normalizeDictionarySettings,
   normalizeDocs,
-  normalizeEditPageSwitchAction,
-  normalizeEntrySectionOrder,
-  normalizeGlossFontFamily,
-  normalizeGlossFontSize,
-  normalizeGlossStyles,
-  normalizeNewEntryButtonAction,
-  normalizeToolNavOrder,
   normalizeUiDensity,
   normalizeUiLanguage,
   normalizeUiSkin,
@@ -559,10 +538,6 @@ const elements = {
   brandTitle: document.querySelector('[data-i18n="appTitle"]'),
   toolList: document.querySelector(".tool-list"),
   toolButtons: document.querySelectorAll(".tool-button"),
-  toolNavOrderList: document.querySelector("#toolNavOrderList"),
-  toolNavOrderResetButton: document.querySelector("#toolNavOrderResetButton"),
-  entrySectionOrderList: document.querySelector("#entrySectionOrderList"),
-  entrySectionOrderResetButton: document.querySelector("#entrySectionOrderResetButton"),
   dictionaryManagerList: document.querySelector("#dictionaryManagerList"),
   dictionaryMeta: document.querySelector("#dictionaryMeta"),
   dictionaryTitle: document.querySelector("#dictionaryTitle"),
@@ -650,7 +625,6 @@ const elements = {
   emptyDictionaryNotice: document.querySelector("#emptyDictionaryNotice"),
   emptyCreateDictionaryButton: document.querySelector("#emptyCreateDictionaryButton"),
   settingsNoDictionaryNotice: document.querySelector("#settingsNoDictionaryNotice"),
-  settingsOpenDictionaryManagerButton: document.querySelector("#settingsOpenDictionaryManagerButton"),
   settingsPanel: document.querySelector("#settingsPanel"),
   analysisNoDictionaryNotice: document.querySelector("#analysisNoDictionaryNotice"),
   analysisOpenDictionaryManagerButton: document.querySelector("#analysisOpenDictionaryManagerButton"),
@@ -660,25 +634,6 @@ const elements = {
   qualityOpenDictionaryManagerButton: document.querySelector("#qualityOpenDictionaryManagerButton"),
   qualityPanel: document.querySelector("#qualityPanel"),
   qualityHeaderTools: document.querySelector("#qualityHeaderTools"),
-  settingsForm: document.querySelector("#settingsForm"),
-  glossStyleRows: [...document.querySelectorAll("[data-gloss-style]")],
-  showEmptyEntrySectionsInput: document.querySelector("#showEmptyEntrySectionsInput"),
-  searchFieldEnabledInputs: [...document.querySelectorAll("[data-search-enabled]")],
-  searchFieldFuzzyInputs: [...document.querySelectorAll("[data-search-fuzzy]")],
-  searchNfcInput: document.querySelector("#searchNfcInput"),
-  searchCaseFoldingInput: document.querySelector("#searchCaseFoldingInput"),
-  searchNormalizationRuleList: document.querySelector("#searchNormalizationRuleList"),
-  addSearchNormalizationRuleButton: document.querySelector("#addSearchNormalizationRuleButton"),
-  sourceFuzzyInput: document.querySelector("#sourceFuzzyInput"),
-  searchHighlightInput: document.querySelector("#searchHighlightInput"),
-  savePartialOnSwitchInput: document.querySelector("#savePartialOnSwitchInput"),
-  saveFullOnSwitchInput: document.querySelector("#saveFullOnSwitchInput"),
-  newEntryButtonActionInput: document.querySelector("#newEntryButtonActionInput"),
-  corpusAutoSaveInput: document.querySelector("#corpusAutoSaveInput"),
-  docsAutoSaveInput: document.querySelector("#docsAutoSaveInput"),
-  allowEmptyPronunciationInput: document.querySelector("#allowEmptyPronunciationInput"),
-  allowEmptyTagsInput: document.querySelector("#allowEmptyTagsInput"),
-  allowEmptyDefinitionsInput: document.querySelector("#allowEmptyDefinitionsInput"),
   docsNoDictionaryNotice: document.querySelector("#docsNoDictionaryNotice"),
   docsPanel: document.querySelector("#docsPanel"),
   saveDocsButton: document.querySelector("#saveDocsButton"),
@@ -2080,18 +2035,6 @@ function refreshEditableSurfaceLocale() {
     elements.dictionaryFormTitle.textContent = t("newDictionary");
   }
 
-  elements.toolNavOrderList.querySelectorAll(".tool-order-card[data-view]").forEach((card) => {
-    const label = card.querySelector("strong");
-    if (label) {
-      label.textContent = toolNavLabel(card.dataset.view);
-    }
-  });
-  elements.entrySectionOrderList.querySelectorAll(".tool-order-card[data-entry-section]").forEach((card) => {
-    const label = card.querySelector("strong");
-    if (label) {
-      label.textContent = entrySectionLabel(card.dataset.entrySection);
-    }
-  });
 
   document.querySelectorAll(".ipa-key").forEach((button) => {
     button.setAttribute("aria-label", formatText("insertSymbol", { symbol: button.textContent || "" }));
@@ -11493,203 +11436,6 @@ function fillDictionaryForm(dictionary) {
   elements.deleteDictionaryButton.hidden = !isExisting;
 }
 
-function fillGlossStyleForm(styles) {
-  const normalized = normalizeGlossStyles(styles);
-  elements.glossStyleRows.forEach((row) => {
-    const key = row.dataset.glossStyle;
-    const style = normalized[key];
-    row.querySelector("[data-gloss-style-font]").value = style.fontFamily;
-    row.querySelector("[data-gloss-style-size]").value = style.fontSize;
-    row.querySelector("[data-gloss-style-bold]").checked = style.bold;
-    row.querySelector("[data-gloss-style-italic]").checked = style.italic;
-  });
-}
-
-function collectGlossStyleForm() {
-  const styles = {};
-  elements.glossStyleRows.forEach((row) => {
-    const key = row.dataset.glossStyle;
-    styles[key] = {
-      fontFamily: normalizeGlossFontFamily(row.querySelector("[data-gloss-style-font]").value),
-      fontSize: normalizeGlossFontSize(row.querySelector("[data-gloss-style-size]").value),
-      bold: row.querySelector("[data-gloss-style-bold]").checked,
-      italic: row.querySelector("[data-gloss-style-italic]").checked,
-    };
-  });
-  return normalizeGlossStyles(styles);
-}
-
-function collectEntrySearchSettingsForm() {
-  const fields = Object.fromEntries(ENTRY_SEARCH_FIELD_KEYS.map((field) => {
-    const enabled = elements.searchFieldEnabledInputs.find((input) => input.dataset.searchEnabled === field);
-    const fuzzy = elements.searchFieldFuzzyInputs.find((input) => input.dataset.searchFuzzy === field);
-    return [field, {
-      enabled: Boolean(enabled?.checked),
-      fuzzy: Boolean(fuzzy?.checked),
-    }];
-  }));
-  return entrySearchModel.normalizeEntrySearchSettings({
-    fields,
-    normalization: {
-      unicodeNormalization: elements.searchNfcInput.checked ? "nfc" : "none",
-      caseFolding: elements.searchCaseFoldingInput.checked,
-      customRules: collectSearchNormalizationRules(),
-    },
-    etymologyAutocomplete: {
-      fuzzy: elements.sourceFuzzyInput.checked,
-    },
-  });
-}
-
-function createSearchNormalizationRuleCard(rule = {}) {
-  const card = document.createElement("div");
-  card.className = "search-normalization-rule-card";
-  card.innerHTML = `
-    <label>
-      <span data-i18n="searchCanonical">${escapeHtml(t("searchCanonical"))}</span>
-      <input type="text" data-search-rule-canonical value="${escapeHtml(rule.canonical || "")}">
-    </label>
-    <label>
-      <span data-i18n="searchVariants">${escapeHtml(t("searchVariants"))}</span>
-      <textarea data-search-rule-variants>${escapeHtml((rule.variants || []).join("\n"))}</textarea>
-    </label>
-    <button class="danger-ghost" data-control-tone="danger" data-control-emphasis="tinted" type="button" data-action="remove-search-normalization-rule" data-i18n="removeSearchNormalizationRule">${escapeHtml(t("removeSearchNormalizationRule"))}</button>
-  `;
-  return card;
-}
-
-function collectSearchNormalizationRules() {
-  return [...elements.searchNormalizationRuleList.children].map((card) => ({
-    canonical: card.querySelector("[data-search-rule-canonical]")?.value.trim() || "",
-    variants: String(card.querySelector("[data-search-rule-variants]")?.value || "")
-      .split(/\r?\n/)
-      .map((value) => value.trim())
-      .filter(Boolean),
-  }));
-}
-
-function fillSearchNormalizationRules(rules = []) {
-  elements.searchNormalizationRuleList.replaceChildren(
-    ...rules.map((rule) => createSearchNormalizationRuleCard(rule)),
-  );
-}
-
-function fillEntrySearchSettingsForm(search) {
-  const normalized = entrySearchModel.normalizeEntrySearchSettings(search);
-  elements.searchFieldEnabledInputs.forEach((input) => {
-    input.checked = normalized.fields[input.dataset.searchEnabled]?.enabled ?? true;
-  });
-  elements.searchFieldFuzzyInputs.forEach((input) => {
-    input.checked = normalized.fields[input.dataset.searchFuzzy]?.fuzzy ?? true;
-  });
-  elements.searchNfcInput.checked = normalized.normalization.unicodeNormalization === "nfc";
-  elements.searchCaseFoldingInput.checked = normalized.normalization.caseFolding;
-  fillSearchNormalizationRules(normalized.normalization.customRules);
-  elements.sourceFuzzyInput.checked = normalized.etymologyAutocomplete.fuzzy;
-  syncEntrySearchSettingsControls();
-}
-
-function validateSearchNormalizationForm(search) {
-  const runtime = searchNormalizationModel.createConfiguredSearchNormalizer(search.normalization);
-  const error = runtime.errors[0];
-  if (!error) {
-    return true;
-  }
-  showToast(searchNormalizationValidationMessage(error));
-  const card = elements.searchNormalizationRuleList.children[error.index];
-  card?.querySelector(error.code.includes("canonical")
-    ? "[data-search-rule-canonical]"
-    : "[data-search-rule-variants]")?.focus();
-  return false;
-}
-
-function syncEntrySearchSettingsControls() {
-  elements.searchFieldEnabledInputs.forEach((enabledInput) => {
-    const field = enabledInput.dataset.searchEnabled;
-    const fuzzyInput = elements.searchFieldFuzzyInputs.find((input) => input.dataset.searchFuzzy === field);
-    const row = enabledInput.closest(".search-field-setting");
-    if (fuzzyInput) {
-      fuzzyInput.disabled = !enabledInput.checked;
-    }
-    row?.classList.toggle("is-search-disabled", !enabledInput.checked);
-  });
-}
-
-function fillSettingsForm(dictionary) {
-  const settings = dictionarySettings(dictionary);
-  fillGlossStyleForm(settings.glossStyles);
-  elements.showEmptyEntrySectionsInput.checked = settings.showEmptyEntrySections;
-  fillEntrySearchSettingsForm(settings.search);
-  elements.searchHighlightInput.checked = settings.searchHighlight;
-  elements.savePartialOnSwitchInput.value = settings.partialEditPageSwitchAction;
-  elements.saveFullOnSwitchInput.value = settings.fullEditPageSwitchAction;
-  elements.newEntryButtonActionInput.value = settings.newEntryButtonAction;
-  elements.corpusAutoSaveInput.checked = settings.corpusAutoSave;
-  elements.docsAutoSaveInput.checked = settings.docsAutoSave;
-  elements.allowEmptyPronunciationInput.checked = settings.allowEmptyPronunciation;
-  elements.allowEmptyTagsInput.checked = settings.allowEmptyTags;
-  elements.allowEmptyDefinitionsInput.checked = settings.allowEmptyDefinitions;
-  renderEntrySectionOrderEditor(settings.entrySectionOrder);
-  renderToolNavOrderEditor(settings.toolNavOrder);
-  setupMasonryLayout(elements.settingsForm, ".settings-section, .form-actions", 18);
-}
-
-function renderToolNavOrderEditor(order = DEFAULT_TOOL_NAV_ORDER) {
-  elements.toolNavOrderList.innerHTML = "";
-  normalizeToolNavOrder(order).forEach((view) => {
-    const card = document.createElement("article");
-    card.className = "tool-order-card";
-    card.draggable = true;
-    card.tabIndex = 0;
-    card.setAttribute("role", "listitem");
-    card.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
-    card.dataset.view = view;
-    card.innerHTML = `
-      <span class="tool-order-handle" aria-hidden="true">⋮⋮</span>
-      <strong>${escapeHtml(toolNavLabel(view))}</strong>
-    `;
-    elements.toolNavOrderList.append(card);
-  });
-  syncToolNavOrderReset();
-}
-
-function renderEntrySectionOrderEditor(order = DEFAULT_ENTRY_SECTION_ORDER) {
-  elements.entrySectionOrderList.innerHTML = "";
-  normalizeEntrySectionOrder(order).forEach((section) => {
-    const card = document.createElement("article");
-    card.className = "tool-order-card";
-    card.draggable = true;
-    card.tabIndex = 0;
-    card.setAttribute("role", "listitem");
-    card.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
-    card.dataset.entrySection = section;
-    card.innerHTML = `
-      <span class="tool-order-handle" aria-hidden="true">⋮⋮</span>
-      <strong>${escapeHtml(entrySectionLabel(section))}</strong>
-    `;
-    elements.entrySectionOrderList.append(card);
-  });
-  syncEntrySectionOrderReset();
-}
-
-function collectToolNavOrder() {
-  return normalizeToolNavOrder([...elements.toolNavOrderList.querySelectorAll(".tool-order-card")]
-    .map((card) => card.dataset.view));
-}
-
-function collectEntrySectionOrder() {
-  return normalizeEntrySectionOrder([...elements.entrySectionOrderList.querySelectorAll(".tool-order-card")]
-    .map((card) => card.dataset.entrySection));
-}
-
-function syncToolNavOrderReset() {
-  elements.toolNavOrderResetButton.disabled = String(collectToolNavOrder()) === String(DEFAULT_TOOL_NAV_ORDER);
-}
-
-function syncEntrySectionOrderReset() {
-  elements.entrySectionOrderResetButton.disabled = String(collectEntrySectionOrder()) === String(DEFAULT_ENTRY_SECTION_ORDER);
-}
-
 function renderIpaKeyboard(dictionary = activeDictionary()) {
   const symbols = dictionarySettings(dictionary).ipaKeyboard;
   elements.ipaKeyboard.innerHTML = "";
@@ -11768,49 +11514,6 @@ function savedDictionarySnapshot(dictionary = selectedDictionaryConfig()) {
   };
 }
 
-function settingsFormSnapshot() {
-  return {
-    glossStyles: collectGlossStyleForm(),
-    corpusAutoSave: elements.corpusAutoSaveInput.checked,
-    docsAutoSave: elements.docsAutoSaveInput.checked,
-    showEmptyEntrySections: elements.showEmptyEntrySectionsInput.checked,
-    entrySectionOrder: collectEntrySectionOrder(),
-    search: collectEntrySearchSettingsForm(),
-    searchHighlight: elements.searchHighlightInput.checked,
-    partialEditPageSwitchAction: normalizeEditPageSwitchAction(elements.savePartialOnSwitchInput.value),
-    fullEditPageSwitchAction: normalizeEditPageSwitchAction(elements.saveFullOnSwitchInput.value),
-    newEntryButtonAction: normalizeNewEntryButtonAction(elements.newEntryButtonActionInput.value),
-    allowEmptyPronunciation: elements.allowEmptyPronunciationInput.checked,
-    allowEmptyTags: elements.allowEmptyTagsInput.checked,
-    allowEmptyDefinitions: elements.allowEmptyDefinitionsInput.checked,
-    toolNavOrder: collectToolNavOrder(),
-  };
-}
-
-function savedSettingsSnapshot(dictionary = activeDictionary()) {
-  const settings = dictionarySettings(dictionary);
-  return {
-    glossStyles: settings.glossStyles,
-    corpusAutoSave: settings.corpusAutoSave,
-    docsAutoSave: settings.docsAutoSave,
-    showEmptyEntrySections: settings.showEmptyEntrySections,
-    entrySectionOrder: settings.entrySectionOrder,
-    search: settings.search,
-    searchHighlight: settings.searchHighlight,
-    partialEditPageSwitchAction: settings.partialEditPageSwitchAction,
-    fullEditPageSwitchAction: settings.fullEditPageSwitchAction,
-    newEntryButtonAction: settings.newEntryButtonAction,
-    allowEmptyPronunciation: settings.allowEmptyPronunciation,
-    allowEmptyTags: settings.allowEmptyTags,
-    allowEmptyDefinitions: settings.allowEmptyDefinitions,
-    toolNavOrder: settings.toolNavOrder,
-  };
-}
-
-function settingsFormIsDirty() {
-  return stableJson(settingsFormSnapshot()) !== stableJson(savedSettingsSnapshot());
-}
-
 function dictionaryFormIsDirty() {
   return stableJson(dictionaryFormSnapshot()) !== stableJson(savedDictionarySnapshot());
 }
@@ -11840,76 +11543,6 @@ async function confirmUnsavedChanges(message, actions = {}) {
     }
   } catch (error) {
     console.error(error);
-    return false;
-  }
-  return true;
-}
-
-function collectDictionarySettingsFromForm(existing = {}) {
-  return {
-    ...(existing || {}),
-    glossStyles: collectGlossStyleForm(),
-    corpusAutoSave: elements.corpusAutoSaveInput.checked,
-    docsAutoSave: elements.docsAutoSaveInput.checked,
-    showEmptyEntrySections: elements.showEmptyEntrySectionsInput.checked,
-    entrySectionOrder: collectEntrySectionOrder(),
-    search: collectEntrySearchSettingsForm(),
-    searchHighlight: elements.searchHighlightInput.checked,
-    partialEditPageSwitchAction: normalizeEditPageSwitchAction(elements.savePartialOnSwitchInput.value),
-    fullEditPageSwitchAction: normalizeEditPageSwitchAction(elements.saveFullOnSwitchInput.value),
-    newEntryButtonAction: normalizeNewEntryButtonAction(elements.newEntryButtonActionInput.value),
-    allowEmptyPronunciation: elements.allowEmptyPronunciationInput.checked,
-    allowEmptyTags: elements.allowEmptyTagsInput.checked,
-    allowEmptyDefinitions: elements.allowEmptyDefinitionsInput.checked,
-    toolNavOrder: collectToolNavOrder(),
-  };
-}
-
-async function saveSettings(event, options = {}) {
-  event.preventDefault();
-  const dictionary = activeDictionary();
-  if (!dictionary) {
-    showToast(t("createDictionaryFirstToast"));
-    return false;
-  }
-
-  if (!settingsFormIsDirty()) {
-    if (options.showToast !== false) {
-      showToast(t("noChangesToSave"));
-    }
-    return true;
-  }
-
-  const entrySearchSettings = collectEntrySearchSettingsForm();
-  if (!entrySearchModel.searchSettingsHaveEnabledField(entrySearchSettings)) {
-    showToast(t("searchFieldRequired"));
-    elements.searchFieldEnabledInputs[0]?.focus();
-    return false;
-  }
-  if (!validateSearchNormalizationForm(entrySearchSettings)) {
-    return false;
-  }
-
-  const settings = collectDictionarySettingsFromForm(dictionary.settings);
-  if (!settings.docsAutoSave) {
-    appPages.get("docs").commands.cancelScheduledSave();
-  }
-  if (!settings.corpusAutoSave) {
-    clearTimeout(corpusSaveTimer);
-  }
-  try {
-    const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/settings`, {
-      method: "PUT",
-      body: JSON.stringify(settings),
-    });
-    applyDictionaryModulePayload(saved);
-    resetEntryReadStateAfterSave();
-    render();
-    if (options.showToast !== false) {
-      showToast(t("dictionarySaved"));
-    }
-  } catch (error) {
-    showApiErrorToast(error, "dictionarySaveFailed");
     return false;
   }
   return true;
@@ -16576,7 +16209,6 @@ elements.mobileNewEntryButton.addEventListener("click", handleNewEntryButtonClic
 elements.mobileDrawerBackdrop.addEventListener("click", closeMobileDrawers);
 elements.addDictionaryButton.addEventListener("click", prepareNewDictionary);
 elements.emptyCreateDictionaryButton.addEventListener("click", () => showView("manager"));
-elements.settingsOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.analysisOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.qualityOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.corpusOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
@@ -16930,24 +16562,6 @@ elements.entryForm.addEventListener("click", (event) => {
   if (event.target.closest('[data-action$="definition"]')) scheduleFullEntryMorphologyRefresh(event);
 });
 elements.dictionaryForm.addEventListener("submit", saveDictionary);
-elements.settingsForm.addEventListener("submit", saveSettings);
-elements.searchFieldEnabledInputs.forEach((input) => {
-  input.addEventListener("change", syncEntrySearchSettingsControls);
-});
-elements.addSearchNormalizationRuleButton.addEventListener("click", () => {
-  const card = createSearchNormalizationRuleCard();
-  elements.searchNormalizationRuleList.append(card);
-  card.querySelector("[data-search-rule-canonical]")?.focus();
-});
-elements.searchNormalizationRuleList.addEventListener("click", (event) => {
-  if (event.target.closest('[data-action="remove-search-normalization-rule"]')) {
-    event.target.closest(".search-normalization-rule-card")?.remove();
-  }
-});
-setupListDragSort(elements.toolNavOrderList, { item: ".tool-order-card", onMove: syncToolNavOrderReset });
-setupListDragSort(elements.entrySectionOrderList, { item: ".tool-order-card", onMove: syncEntrySectionOrderReset });
-elements.toolNavOrderResetButton.addEventListener("click", () => renderToolNavOrderEditor());
-elements.entrySectionOrderResetButton.addEventListener("click", () => renderEntrySectionOrderEditor());
 elements.newCorpusItemButton.addEventListener("click", () => {
   startNewCorpusDraft().catch((error) => console.error(error));
 });
@@ -17114,6 +16728,21 @@ appPages.get("ipa").init({
   stableJson,
   setupListDragSort,
   stickyViewHeaderObserver,
+});
+appPages.get("settings").init({
+  activeDictionary,
+  dictionarySettings,
+  showView,
+  confirmUnsavedChanges,
+  applyDictionaryModulePayload,
+  resetEntryReadStateAfterSave,
+  render,
+  stableJson,
+  setupListDragSort,
+  setupMasonryLayout,
+  toolNavLabel,
+  entrySectionLabel,
+  cancelScheduledCorpusSave: () => clearTimeout(corpusSaveTimer),
 });
 appPages.get("morphology-tables").init({
   activeDictionary,
