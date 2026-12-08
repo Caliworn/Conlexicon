@@ -32,21 +32,6 @@ let state = {
     },
   },
   {
-    id: "manager",
-    render() {
-      renderDictionaryManager();
-      fillDictionaryForm(selectedDictionaryConfig());
-    },
-    renderLocale: () => renderDictionaryManager(),
-    formIsDirty: () => dictionaryFormIsDirty(),
-    confirmLeave() {
-      return this.formIsDirty()
-        ? confirmUnsavedChanges(t("unsavedDictionaryConfirm"), { save: () => saveDictionary({ preventDefault() {} }) })
-        : true;
-    },
-    handleSaveShortcut: (event) => submitFormFromSaveShortcut(elements.dictionaryForm, event),
-  },
-  {
     id: "corpus",
     render: (dictionary) => renderCorpus(dictionary),
     renderLocale: (dictionary) => renderCorpusLocale(dictionary),
@@ -538,7 +523,6 @@ const elements = {
   brandTitle: document.querySelector('[data-i18n="appTitle"]'),
   toolList: document.querySelector(".tool-list"),
   toolButtons: document.querySelectorAll(".tool-button"),
-  dictionaryManagerList: document.querySelector("#dictionaryManagerList"),
   dictionaryMeta: document.querySelector("#dictionaryMeta"),
   dictionaryTitle: document.querySelector("#dictionaryTitle"),
   entryListUpdateFrame: document.querySelector("#entryListUpdateFrame"),
@@ -610,14 +594,6 @@ const elements = {
   notesInput: document.querySelector("#notesInput"),
   deleteEntryButton: document.querySelector("#deleteEntryButton"),
   cancelEditButton: document.querySelector("#cancelEditButton"),
-  dictionaryForm: document.querySelector("#dictionaryForm"),
-  dictionaryId: document.querySelector("#dictionaryId"),
-  dictionaryMode: document.querySelector("#dictionaryMode"),
-  dictionaryFormTitle: document.querySelector("#dictionaryFormTitle"),
-  dictionaryNameInput: document.querySelector("#dictionaryNameInput"),
-  dictionaryLanguageInput: document.querySelector("#dictionaryLanguageInput"),
-  dictionaryDescriptionInput: document.querySelector("#dictionaryDescriptionInput"),
-  deleteDictionaryButton: document.querySelector("#deleteDictionaryButton"),
   backendNotice: document.querySelector("#backendNotice"),
   backendNoticeText: document.querySelector("#backendNoticeText"),
   managerBackendNotice: document.querySelector("#managerBackendNotice"),
@@ -1472,10 +1448,6 @@ async function ensureSelectedEntryDetailLoaded() {
   }
 }
 
-function selectedDictionaryConfig() {
-  return state.dictionaries.find((dictionary) => dictionary.id === state.selectedDictionaryConfigId) || null;
-}
-
 function tagRegistry(dictionary = activeDictionary()) {
   return dictionary?.tagRegistry;
 }
@@ -2027,12 +1999,6 @@ function refreshEditableSurfaceLocale() {
   elements.entryMode.textContent = entryIsExisting ? t("edit") : t("new");
   if (!entryIsExisting) {
     elements.entryFormTitle.textContent = t("entry");
-  }
-
-  const configuredDictionary = selectedDictionaryConfig();
-  elements.dictionaryMode.textContent = configuredDictionary ? t("config") : t("new");
-  if (!configuredDictionary) {
-    elements.dictionaryFormTitle.textContent = t("newDictionary");
   }
 
 
@@ -6957,10 +6923,6 @@ function dictionaryStatsText(dictionary) {
   return `${entryCount ?? "—"} ${t("entries")} · ${rootCount ?? "—"} ${t("roots")}`;
 }
 
-function dictionaryManagerStatsText(dictionary) {
-  return dictionaryStatsText(dictionary);
-}
-
 function dictionaryEntryCount(dictionary) {
   const summaryCount = dictionary?.summary?.entryCount;
   return Number.isFinite(summaryCount) ? summaryCount : null;
@@ -10208,57 +10170,6 @@ function analysisActionAttributes(action) {
   return "";
 }
 
-function renderDictionaryManager() {
-  elements.dictionaryManagerList.innerHTML = "";
-
-  if (!state.dictionaries.length) {
-    elements.dictionaryManagerList.append(emptyState(t("noDictionary")));
-    return;
-  }
-
-  state.dictionaries.forEach((dictionary) => {
-    const card = document.createElement("article");
-    const isActive = dictionary.id === state.activeDictionaryId;
-    const isSelected = dictionary.id === state.selectedDictionaryConfigId;
-    card.className = `dictionary-manager-card${isSelected ? " selected" : ""}`;
-    card.innerHTML = `
-      <div>
-        <strong>${escapeHtml(dictionary.name)}</strong>
-        <small>${escapeHtml(dictionaryManagerStatsText(dictionary))}</small>
-      </div>
-      <p>${escapeHtml(dictionary.description || t("noDescription"))}</p>
-      <div class="card-actions">
-        <button class="secondary-button" type="button" data-control-tone="neutral" data-action="config">${escapeHtml(t("config"))}</button>
-        <button class="secondary-button" type="button" data-control-tone="neutral" data-action="export">${escapeHtml(t("exportJson"))}</button>
-        ${isActive
-          ? `<button class="primary-button current-dictionary-button" data-control-tone="accent" data-control-emphasis="solid" type="button" aria-current="true" disabled>${escapeHtml(t("current"))}</button>`
-          : `<button class="secondary-button" type="button" data-control-tone="neutral" data-action="activate">${escapeHtml(t("setCurrent"))}</button>`}
-      </div>
-    `;
-    card.querySelector('[data-action="config"]').addEventListener("click", async () => {
-      if (dictionary.id === state.selectedDictionaryConfigId) {
-        // Its edited form stays as it is.
-        if (dictionaryFormIsDirty()) {
-          return;
-        }
-      } else if (!(await confirmLeaveUnsavedDictionaryForm())) {
-        return;
-      }
-      state.selectedDictionaryConfigId = dictionary.id;
-      fillDictionaryForm(dictionary);
-      renderDictionaryManager();
-    });
-    card.querySelector('[data-action="activate"]')?.addEventListener("click", async () => {
-      if (!(await confirmLeaveUnsavedDictionaryForm())) {
-        return;
-      }
-      await activateDictionary(dictionary.id);
-    });
-    card.querySelector('[data-action="export"]').addEventListener("click", () => exportDictionary(dictionary.id));
-    elements.dictionaryManagerList.append(card);
-  });
-}
-
 function fillEntryForm(entry) {
   const isEditing = Boolean(entry?.id);
   const blankEntry = {
@@ -11424,18 +11335,6 @@ function sourceSegmentAtCursor(value, cursor) {
   return { start, end, leading, trailing, prefix };
 }
 
-function fillDictionaryForm(dictionary) {
-  const isExisting = Boolean(dictionary);
-
-  elements.dictionaryMode.textContent = isExisting ? t("config") : t("new");
-  elements.dictionaryFormTitle.textContent = isExisting ? dictionary.name : t("newDictionary");
-  elements.dictionaryId.value = dictionary?.id || "";
-  elements.dictionaryNameInput.value = dictionary?.name || "";
-  elements.dictionaryLanguageInput.value = dictionary?.language || "";
-  elements.dictionaryDescriptionInput.value = dictionary?.description || "";
-  elements.deleteDictionaryButton.hidden = !isExisting;
-}
-
 function renderIpaKeyboard(dictionary = activeDictionary()) {
   const symbols = dictionarySettings(dictionary).ipaKeyboard;
   elements.ipaKeyboard.innerHTML = "";
@@ -11494,37 +11393,6 @@ function stableJson(value) {
       .join(",")}}`;
   }
   return JSON.stringify(value);
-}
-
-function dictionaryFormSnapshot() {
-  return {
-    id: elements.dictionaryId.value,
-    name: elements.dictionaryNameInput.value.trim(),
-    language: elements.dictionaryLanguageInput.value.trim(),
-    description: elements.dictionaryDescriptionInput.value.trim(),
-  };
-}
-
-function savedDictionarySnapshot(dictionary = selectedDictionaryConfig()) {
-  return {
-    id: dictionary?.id || "",
-    name: dictionary?.name || "",
-    language: dictionary?.language || "",
-    description: dictionary?.description || "",
-  };
-}
-
-function dictionaryFormIsDirty() {
-  return stableJson(dictionaryFormSnapshot()) !== stableJson(savedDictionarySnapshot());
-}
-
-async function confirmLeaveUnsavedDictionaryForm() {
-  if (!dictionaryFormIsDirty()) {
-    return true;
-  }
-  return confirmUnsavedChanges(t("unsavedDictionaryConfirm"), {
-    save: () => saveDictionary({ preventDefault() {} }),
-  });
 }
 
 async function confirmUnsavedChanges(message, actions = {}) {
@@ -15377,67 +15245,6 @@ async function deleteEntryById(entry) {
   }
 }
 
-async function prepareNewDictionary() {
-  if (!(await confirmLeaveUnsavedDictionaryForm())) {
-    return;
-  }
-  state.selectedDictionaryConfigId = "";
-  fillDictionaryForm(null);
-  renderDictionaryManager();
-  elements.dictionaryNameInput.focus();
-}
-
-async function saveDictionary(event) {
-  event.preventDefault();
-
-  const dictionaryId = elements.dictionaryId.value;
-  const payload = {
-    name: elements.dictionaryNameInput.value.trim(),
-    language: elements.dictionaryLanguageInput.value.trim(),
-    description: elements.dictionaryDescriptionInput.value.trim(),
-  };
-
-  if (!payload.name) {
-    showToast(t("name"));
-    return false;
-  }
-
-  if (dictionaryId && !dictionaryFormIsDirty()) {
-    showToast(t("noChangesToSave"));
-    return true;
-  }
-
-  try {
-    if (dictionaryId) {
-      const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionaryId)}/meta`, {
-        method: "PUT",
-        body: JSON.stringify(payload),
-      });
-      updateDictionaryMetadataInState(saved);
-      state.selectedDictionaryConfigId = dictionaryId;
-      render();
-      showToast(t("dictionarySaved"));
-    } else {
-      const created = await api("/api/dictionaries", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-      state.selectedDictionaryConfigId = created.id;
-      state.activeDictionaryId = created.id;
-      resetRootExpansionState();
-      state.selectedEntryId = "";
-      editorMode = "display";
-      showToast(t("dictionaryCreated"));
-    }
-
-    await refreshState();
-    return true;
-  } catch (error) {
-    showApiErrorToast(error, "dictionarySaveFailed");
-    return false;
-  }
-}
-
 function invalidateDictionaryQueryCache(dictionaryId) {
   queryPageCache.invalidateDictionary(dictionaryId);
   entryDetailCache.invalidateDictionary(dictionaryId);
@@ -15526,6 +15333,46 @@ function resetEntryReadStateAfterSave() {
   }
 }
 
+// Drops what the pages keep for a dictionary that was deleted or overwritten by an import.
+function forgetDictionaryViewStates(dictionaryId) {
+  forgetAnalysisViewState(dictionaryId);
+  forgetQualityViewState(dictionaryId);
+  corpusViewStates.delete(dictionaryId);
+  runtimeEntrySearchProfiles.delete(dictionaryId);
+  if (corpusDraftState?.dictionaryId === dictionaryId) {
+    corpusDraftState = null;
+  }
+  if (corpusListState?.dictionaryId === dictionaryId) {
+    corpusListState = null;
+  }
+  appPages.get("docs").commands.forgetDraft(dictionaryId);
+}
+
+// A created dictionary becomes the current one, with no entry selected; refreshState() loads it.
+function adoptCreatedDictionary(dictionaryId) {
+  state.selectedDictionaryConfigId = dictionaryId;
+  state.activeDictionaryId = dictionaryId;
+  resetRootExpansionState();
+  state.selectedEntryId = "";
+  editorMode = "display";
+}
+
+function forgetDeletedDictionary(dictionaryId) {
+  forgetDictionaryViewStates(dictionaryId);
+  state.selectedDictionaryConfigId = "";
+  state.selectedEntryId = "";
+  resetRootExpansionState();
+  editorMode = "display";
+}
+
+function resetAfterImport(dictionaryId, overwrite) {
+  if (overwrite) {
+    forgetDictionaryViewStates(dictionaryId);
+  }
+  state.selectedEntryId = "";
+  editorMode = "display";
+}
+
 async function activateDictionary(dictionaryId) {
   const dictionary = state.dictionaries.find((item) => item.id === dictionaryId);
   if (!dictionary) {
@@ -15552,154 +15399,6 @@ async function activateDictionary(dictionaryId) {
   } catch (error) {
     showApiErrorToast(error, "dictionarySwitchFailed");
   }
-}
-
-async function deleteSelectedDictionary() {
-  const dictionary = selectedDictionaryConfig();
-  if (!dictionary) {
-    return;
-  }
-
-  const confirmed = await appConfirm(`${t("deleteConfirmDictionary")} “${dictionary.name}” ${t("andItsEntries")} ${dictionaryEntryCount(dictionary)} ${t("entries")}?`, { danger: true });
-  if (!confirmed) {
-    return;
-  }
-
-  try {
-    await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}`, { method: "DELETE" });
-    forgetAnalysisViewState(dictionary.id);
-    forgetQualityViewState(dictionary.id);
-    corpusViewStates.delete(dictionary.id);
-    runtimeEntrySearchProfiles.delete(dictionary.id);
-    if (corpusDraftState?.dictionaryId === dictionary.id) {
-      corpusDraftState = null;
-    }
-    if (corpusListState?.dictionaryId === dictionary.id) {
-      corpusListState = null;
-    }
-    appPages.get("docs").commands.forgetDraft(dictionary.id);
-    state.selectedDictionaryConfigId = "";
-    state.selectedEntryId = "";
-    resetRootExpansionState();
-    editorMode = "display";
-    await refreshState();
-    showToast(t("dictionaryDeleted"));
-  } catch (error) {
-    showApiErrorToast(error, "dictionaryDeleteFailed");
-  }
-}
-
-function exportDictionary(dictionaryId) {
-  if (!dictionaryId) {
-    showToast(t("createDictionaryFirstToast"));
-    return;
-  }
-  window.location.href = `/api/export?dictionaryId=${encodeURIComponent(dictionaryId)}`;
-}
-
-function isDictionaryImportPayload(payload) {
-  if (Array.isArray(payload?.dictionaries)) {
-    return payload.dictionaries.length > 0;
-  }
-  return Boolean(
-    payload
-    && typeof payload === "object"
-    && !Array.isArray(payload)
-    && (payload.id || payload.name || Array.isArray(payload.entries) || payload.settings || payload.docs || payload.corpus || payload.morphology)
-  );
-}
-
-function dictionaryFromImportPayload(payload) {
-  if (Array.isArray(payload?.dictionaries)) {
-    return payload.dictionaries.find((item) => item?.id === payload.activeDictionaryId) || payload.dictionaries[0] || null;
-  }
-  return payload && typeof payload === "object" && !Array.isArray(payload) ? payload : null;
-}
-
-function isValidDictionaryId(id) {
-  return /^dict-[a-z0-9-]+$/i.test(String(id || "").trim());
-}
-
-function importData(event) {
-  const file = event.target.files[0];
-  if (!file) {
-    return;
-  }
-
-  const reader = new FileReader();
-  reader.addEventListener("load", async () => {
-    try {
-      const imported = JSON.parse(reader.result);
-      if (!isDictionaryImportPayload(imported)) {
-        throw new Error("Invalid file");
-      }
-      const dictionary = dictionaryFromImportPayload(imported);
-      const dictionaryId = String(dictionary.id || "").trim();
-      let regenerateId = false;
-      if (dictionaryId && !isValidDictionaryId(dictionaryId)) {
-        regenerateId = await appConfirm(formatText("importInvalidIdMessage", {
-          id: dictionaryId,
-        }), {
-          title: t("importInvalidIdTitle"),
-          confirmText: t("importAndRegenerateId"),
-          cancelText: t("cancel"),
-        });
-        if (!regenerateId) {
-          return;
-        }
-      }
-      const existing = !regenerateId ? state.dictionaries.find((item) => item.id === dictionaryId) : null;
-      let overwrite = false;
-      if (existing) {
-        overwrite = await appConfirm(formatText("importOverwriteMessage", {
-          id: dictionaryId,
-          name: dictionary.name || t("unnamedDictionary"),
-        }), {
-          title: t("importOverwriteTitle"),
-          confirmText: t("importAndOverwrite"),
-          cancelText: t("cancel"),
-          danger: true,
-        });
-        if (!overwrite) {
-          return;
-        }
-      }
-      const query = new URLSearchParams();
-      if (overwrite) {
-        query.set("overwrite", "true");
-      }
-      if (regenerateId) {
-        query.set("regenerateId", "true");
-      }
-      const importUrl = `/api/import${query.toString() ? `?${query}` : ""}`;
-      await api(importUrl, {
-        method: "POST",
-        body: JSON.stringify(imported),
-      });
-      if (overwrite) {
-        corpusViewStates.delete(dictionary.id);
-        forgetAnalysisViewState(dictionary.id);
-        forgetQualityViewState(dictionary.id);
-        runtimeEntrySearchProfiles.delete(dictionary.id);
-        if (corpusDraftState?.dictionaryId === dictionary.id) {
-          corpusDraftState = null;
-        }
-        if (corpusListState?.dictionaryId === dictionary.id) {
-          corpusListState = null;
-        }
-        appPages.get("docs").commands.forgetDraft(dictionary.id);
-      }
-      state.selectedEntryId = "";
-      editorMode = "display";
-      await refreshState();
-      showToast(t("imported"));
-    } catch (error) {
-      showApiErrorToast(error, "importFailed");
-    } finally {
-      elements.importInput.value = "";
-    }
-  });
-  reader.readAsText(file);
 }
 
 async function refreshState() {
@@ -16207,7 +15906,6 @@ elements.mobileEntryListButton.addEventListener("click", () => {
 });
 elements.mobileNewEntryButton.addEventListener("click", handleNewEntryButtonClick);
 elements.mobileDrawerBackdrop.addEventListener("click", closeMobileDrawers);
-elements.addDictionaryButton.addEventListener("click", prepareNewDictionary);
 elements.emptyCreateDictionaryButton.addEventListener("click", () => showView("manager"));
 elements.analysisOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.qualityOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
@@ -16561,7 +16259,6 @@ elements.entryForm.addEventListener("click", (event) => {
   // Adding or removing a definition changes the contexts without an input event.
   if (event.target.closest('[data-action$="definition"]')) scheduleFullEntryMorphologyRefresh(event);
 });
-elements.dictionaryForm.addEventListener("submit", saveDictionary);
 elements.newCorpusItemButton.addEventListener("click", () => {
   startNewCorpusDraft().catch((error) => console.error(error));
 });
@@ -16744,6 +16441,26 @@ appPages.get("settings").init({
   entrySectionLabel,
   cancelScheduledCorpusSave: () => clearTimeout(corpusSaveTimer),
 });
+appPages.get("manager").init({
+  dictionaries: () => state.dictionaries,
+  activeDictionaryId: () => state.activeDictionaryId,
+  selectedDictionaryConfigId: () => state.selectedDictionaryConfigId,
+  selectDictionaryConfig: (dictionaryId) => {
+    state.selectedDictionaryConfigId = dictionaryId;
+  },
+  dictionaryStatsText,
+  dictionaryEntryCount,
+  emptyState,
+  confirmUnsavedChanges,
+  stableJson,
+  render,
+  refreshState,
+  updateDictionaryMetadataInState,
+  activateDictionary,
+  adoptCreatedDictionary,
+  forgetDeletedDictionary,
+  resetAfterImport,
+});
 appPages.get("morphology-tables").init({
   activeDictionary,
   activeView: () => state.activeView,
@@ -16780,8 +16497,6 @@ elements.corpusSyntaxButton.addEventListener("click", () => {
     html: corpusSyntaxInfoHtml(),
   });
 });
-elements.deleteDictionaryButton.addEventListener("click", deleteSelectedDictionary);
-elements.importInput.addEventListener("change", importData);
 elements.themeToggleButton.addEventListener("click", async () => {
   if (themeChangePending) return;
   themeChangePending = true;
