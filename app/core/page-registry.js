@@ -11,5 +11,8 @@ const appPages = (() => {
     get(id) {
       return pages.get(id);
     },
+    all() {
+      return [...pages.values()];
+    },
   };
 })();

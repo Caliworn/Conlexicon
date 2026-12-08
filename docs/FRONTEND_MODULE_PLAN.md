@@ -1,6 +1,6 @@
 # 前端模块化计划
 
-设计日期：2026-11-26。状态：第 1 步已实装，第 2–8 步未实施；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
+设计日期：2026-11-26。状态：第 1–2 步已实装，第 3–8 步未实施；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
 
 本计划不换技术栈：保持原生 JS、无构建、无 npm 依赖，不改用 ES modules，不引入框架或自制的组件、响应式系统。目标是给现有代码定下分层、模块和接口，使一个页面的渲染、保存和离开行为只登记一次，跨层依赖在代码里显式可见。
 
@@ -18,14 +18,11 @@
 
 | 函数 | 作用 | 读到的页面内部状态（举例） |
 | --- | --- | --- |
-| `confirmLeaveUnsavedConfigView()` | 切换页面前的未保存检查 | 各表单的 dirty 判断与保存函数；文档的自动保存分支 |
-| 保存快捷键（`document` 的 keydown 处理） | `Ctrl`/`Cmd` + `S` 按页面保存 | 各页面的表单或保存函数；`docsSaveTimer` |
 | `hasUnsavedChangesOnExit()` | 关闭浏览器时是否提示 | `docsDraftState`、`corpusDraftState`（不限当前页面），以及快速录入和形态模板 |
 | `flushAutomaticModuleSaves()` | 页面隐藏、卸载时补发自动保存 | 文档和语料的草稿；`corpusGroupRenameInFlight`；文档与已保存的语料合并成一次 `/autosave` 请求，未首次保存的语料走自己的 `POST` |
 
 此外还有：
 
-- `showView()` 的页面特例：目标不是标签页时清空 `tagManagerState.highlighted`；目标就是当前页且表单有改动时不重绘（`activeConfigFormIsDirty()` 列举四个配置页）。
 - 异步结果：`loadAnalysisQuery()` 返回后刷新形态模板页或分析页。
 - 跨页入口：分析页打开指定模板（`openMorphologyTemplateTable()`）；词条详情、完整编辑和质量检查打开指定语料（`openCorpusItem()`）。
 - 页面清单与 DOM 切换：`ensureValidAppState()` 的合法页面列表、`renderView()` 的面板切换、`renderAvailability()` 的无词典提示与面板显隐（含文档的保存按钮）、`restoreProcessScroll()` 的滚动恢复（含文档的编辑框和预览）、页面标题。前 6 步不动这些；`activateFilter()` 绕过 `showView()` 直接给 `state.activeView` 赋值，也保持原样。
@@ -77,7 +74,7 @@ app.js            壳层：启动、导航、词典切换；词条列表、详�
 
 ### 3.2 页面注册表
 
-**现行设计**：`app/core/page-registry.js` 提供 `appPages.register(page)` 和 `appPages.get(id)`，重复登记抛出错误。11 个页面在 `app.js` 开头、`state` 声明之后原地登记。渲染（`renderActiveView()`）、语言刷新（`renderLocaleActiveView()`）、标签用量（`renderAfterTagUsageLoad()`）和侧栏高度（`updateListSidebarHeight()`）已由 `render`、`renderLocale`、`onTagUsageLoaded` 和 `updateLayout` 分派。语言刷新逐页登记如下：
+**现行设计**：`app/core/page-registry.js` 提供 `appPages.register(page)`、`appPages.get(id)` 和 `appPages.all()`，重复登记抛出错误。11 个页面在 `app.js` 开头、`state` 声明之后原地登记。渲染（`renderActiveView()`）、语言刷新（`renderLocaleActiveView()`）、标签用量（`renderAfterTagUsageLoad()`）和侧栏高度（`updateListSidebarHeight()`）已由 `render`、`renderLocale`、`onTagUsageLoaded` 和 `updateLayout` 分派；切换页面前的未保存检查、切页时清除标签高亮、重复打开当前页时的表单判断和 `Ctrl`/`Cmd` + `S` 由 `confirmLeave`、`onOtherPageShown`、`formIsDirty` 和 `handleSaveShortcut` 分派。语言刷新逐页登记如下：
 
 | 页面 | `renderLocale` |
 | --- | --- |
@@ -102,6 +99,7 @@ appPages.register({
   renderLocale(dictionary),             // 切换语言时本页专用的刷新；省略时没有这一项，外层流程照旧
   confirmLeave(),                       // 离开本页前的未保存检查，返回 Promise<boolean>
   handleSaveShortcut(event),            // Ctrl/Cmd+S；处理了返回 true
+  formIsDirty(),                        // 配置表单有未保存的改动；showView() 重复打开本页时不重绘
   hasUnsavedChangesOnExit(dictionary),  // 关闭浏览器时是否提示
   exitAutosave(dictionary),             // 页面隐藏、卸载时要补发的内容
   onOtherPageShown(),                   // showView() 的目标是其他页面
@@ -114,7 +112,7 @@ appPages.register({
 除 `id` 和 `render` 外都可以省略；钩子只在有页面用到时才加。
 
 - **语言刷新**：`renderLocale` 不回退到 `render`。普通渲染会用已保存的值回填表单，形态函数页现在切换语言时只更新 `applyLocale()` 的公共文案，回退会静默覆盖未保存的输入。词典管理、设置和 IPA 页登记的也是现在各自的语言刷新，不是 `render`。`renderLocaleChange()` 的外层流程不动，其中 `refreshEditableSurfaceLocale()` 在语料页隐藏时也会刷新语料编辑框，语料页可见时 `renderCorpusLocale()` 会再刷新一次，两次都保留。
-- **离开检查**：`showView()` 调用当前页面的 `confirmLeave`，通过后照旧调用 `closePendingEditsForPageSwitch()`。后者处理词条的局部编辑和完整编辑，不限当前页面，保留为壳层步骤。词典管理的检查先于“没有当前词典就放行”的判断，这一顺序保持不变。`confirmLeaveUnsavedConfigView()` 保留，内部改为调用注册表，形态模板页跳到词条列表时继续用它。
+- **离开检查**：`showView()` 调用当前页面的 `confirmLeave`，通过后照旧调用 `closePendingEditsForPageSwitch()`。后者处理词条的局部编辑和完整编辑，不限当前页面，保留为壳层步骤。词典管理的检查不看有没有当前词典；其余页面的 `confirmLeave` 和 `formIsDirty` 先判断，没有当前词典时放行、视为没有改动。页面钩子的结果原样返回，`undefined` 也一样，只有没登记钩子的页面直接放行。`confirmLeaveUnsavedConfigView()` 保留，内部改为调用注册表，形态模板页跳到词条列表时继续用它。
 - **`onOtherPageShown`** 对目标以外的所有页面调用，条件与现在清空标签高亮的条件一致。只在旧页面上触发的 `onLeave` 不等价：`openTagManager()` 先设置高亮再切页，切页被取消后高亮仍在，要由下一次 `showView()` 清除，而那时旧页面不是标签页。
 - **保存快捷键**：局部编辑和完整编辑的判断在前，之后交给当前页面。返回 `true` 表示已拦下浏览器默认行为，不等于发起了保存：形态模板页在按键重复或正在保存时只拦下。配置表单仍用 `requestSubmit()`，保留原生校验；文档手动保存先清自动保存计时器。
 - **退出提示**：遍历所有页面，再加上 `app.js` 自己的快速录入草稿；现在的判断就不限当前页面。
@@ -211,7 +209,7 @@ A26 记录于 2026-11-10；2026-11-22 的 `7fe2de4` 给确认框加了焦点循�
 
 ## 5. 待定事项
 
-- 排期：本计划是架构清理。路线图要求每批不把架构清理、视觉调整和新功能混在一起，同时最多推进功能线和界面线各一条；第 2 步起占哪个位置、何时继续，待开发者决定。
+- 排期：本计划是架构清理。路线图要求每批不把架构清理、视觉调整和新功能混在一起，同时最多推进功能线和界面线各一条；第 3 步起占哪个位置、何时继续，待开发者决定。
 - 第 4 步的范围：A27 可以先单独修（`handleNewEntryShortcut()` 补上 `networkOpen`）；是否还要完整的浮层栈，到那时再定。
 - 第 8 步（词条区是否拆分、`app.js` 是否整体包进 IIFE）在前 7 步完成后再决定。
 - 页面迁出后，个别测试如果无法只通过描述对象的钩子和 DOM 表达，是否允许页面额外暴露测试接口，到对应页面时再定。
@@ -223,8 +221,7 @@ A26 记录于 2026-11-10；2026-11-22 的 `7fe2de4` 给确认框加了焦点循�
 每一步单独提交。每一步都运行 `node --check`（改动的每个文件）、`node scripts/check-all.js` 和 `git diff --check`，并在临时数据目录的测试实例中做浏览器检查。
 
 1. **渲染与语言刷新**：已实装，见第 3.2 节“现行设计”。
-2. **离开检查与保存快捷键**：接管 `confirmLeave`、`onOtherPageShown`、`handleSaveShortcut`，四个配置页的表单改动判断也改由页面登记（`formIsDirty()`），供 `showView()` 的同页判断使用。行为不变。
-   验收：各页面“保存 / 放弃更改 / 取消”三条路径；没有词典时的词典管理页；各页面的 `Ctrl`/`Cmd` + `S`，包括按住、保存途中和原生校验不通过；保存失败或取消后草稿保留；形态模板页在途保存时离开；标签高亮的清除时机，包括切到标签页被取消之后。
+2. **离开检查与保存快捷键**：已实装，见第 3.2 节“现行设计”。
 3. **退出处理**：接管 `hasUnsavedChangesOnExit` 和 `exitAutosave`。行为不变。
    验收：沿用 `scripts/check-editor-saves.js` 的现有断言，不放宽：重复的退出事件共用首次创建请求，创建期间继续输入后提示未保存并在取得 ID 后补存，分组改名期间不补发；另测文档与已保存语料同时有改动时只发一次 `/autosave`，文档与未首次保存的语料同时有改动时各发一次；`sendBeacon` 失败时的回退、64 KiB 的 `keepalive` 界限、补发先于提示判断。配置表单或词条编辑有改动时，现在关闭浏览器不提示，本步不改变。
 4. **浮层栈**（是否做完整的栈见第 5 节）：先定 A32 的处理方式，再按 3.3 实施。

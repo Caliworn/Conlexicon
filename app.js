@@ -11,7 +11,8 @@ let state = {
 };
 
 // The pages still implemented in this file. Hooks only run after startup, so they may use
-// anything declared below; nothing is read at registration.
+// anything declared below; nothing is read at registration. Except on the dictionary manager,
+// the leave checks and form state only apply while a dictionary is active.
 [
   {
     id: "editor",
@@ -37,27 +38,83 @@ let state = {
       fillDictionaryForm(selectedDictionaryConfig());
     },
     renderLocale: () => renderDictionaryManager(),
+    formIsDirty: () => dictionaryFormIsDirty(),
+    confirmLeave() {
+      return this.formIsDirty()
+        ? confirmUnsavedChanges(t("unsavedDictionaryConfirm"), { save: () => saveDictionary({ preventDefault() {} }) })
+        : true;
+    },
+    handleSaveShortcut: (event) => submitFormFromSaveShortcut(elements.dictionaryForm, event),
   },
   {
     id: "settings",
     render: (dictionary) => fillSettingsForm(dictionary),
     renderLocale: () => setupMasonryLayout(elements.settingsForm, ".settings-section, .form-actions", 18),
+    formIsDirty: () => Boolean(activeDictionary()) && settingsFormIsDirty(),
+    confirmLeave() {
+      return this.formIsDirty()
+        ? confirmUnsavedChanges(t("unsavedSettingsConfirm"), { save: () => saveSettings({ preventDefault() {} }) })
+        : true;
+    },
+    handleSaveShortcut: (event) => submitFormFromSaveShortcut(elements.settingsForm, event),
   },
   {
     id: "docs",
     render: (dictionary) => renderLanguageDocs(dictionary),
     renderLocale: (dictionary) => renderLanguageDocs(dictionary),
+    async confirmLeave() {
+      if (!activeDictionary() || !docsFormIsDirty()) {
+        return true;
+      }
+      if (dictionarySettings().docsAutoSave) {
+        try {
+          return await saveLanguageDocs(false);
+        } catch (error) {
+          console.error(error);
+          return false;
+        }
+      }
+      return confirmUnsavedChanges(t("unsavedDocsConfirm"), {
+        save: () => saveLanguageDocs(false),
+        discard: discardDocsDraft,
+      });
+    },
+    handleSaveShortcut(event) {
+      if (elements.docsPanel.hidden) {
+        return false;
+      }
+      event.preventDefault();
+      clearTimeout(docsSaveTimer);
+      saveLanguageDocs(true).catch((error) => console.error(error));
+      return true;
+    },
   },
   {
     id: "corpus",
     render: (dictionary) => renderCorpus(dictionary),
     renderLocale: (dictionary) => renderCorpusLocale(dictionary),
     updateLayout: () => updateCorpusBrowserHeight(),
+    confirmLeave: () => (activeDictionary() ? resolveCorpusDraft() : true),
+    handleSaveShortcut(event) {
+      if (elements.corpusPanel.hidden) {
+        return false;
+      }
+      event.preventDefault();
+      saveCorpus().catch((error) => console.error(error));
+      return true;
+    },
   },
   {
     // applyLocale() covers this page's text; refilling the form would drop unsaved input.
     id: "morphology-functions",
     render: (dictionary) => fillMorphologyFunctionsForm(dictionary),
+    formIsDirty: () => Boolean(activeDictionary()) && morphologyFunctionsFormIsDirty(),
+    confirmLeave() {
+      return this.formIsDirty()
+        ? confirmUnsavedChanges(t("unsavedMorphologyConfirm"), { save: () => saveMorphologyFunctions({ preventDefault() {} }) })
+        : true;
+    },
+    handleSaveShortcut: (event) => submitFormFromSaveShortcut(elements.morphologyFunctionsForm, event),
   },
   {
     id: "morphology-tables",
@@ -65,6 +122,18 @@ let state = {
     renderLocale: (dictionary) => renderMorphologyTemplatePage(dictionary),
     onTagUsageLoaded: () => renderMorphologyTemplateDerived(),
     updateLayout: () => updateMorphologyTableListHeight(),
+    confirmLeave: () => (activeDictionary() ? confirmLeaveMorphologyTemplates() : true),
+    // Held or repeated presses and presses during a save are only kept from the browser.
+    handleSaveShortcut(event) {
+      if (elements.morphologyTablesPanel.hidden) {
+        return false;
+      }
+      event.preventDefault();
+      if (!event.repeat && !elements.morphologyTablesPanel.inert) {
+        saveMorphologyTemplates().catch((error) => console.error(error));
+      }
+      return true;
+    },
   },
   {
     id: "ipa",
@@ -73,12 +142,23 @@ let state = {
       renderIpaSandbox();
     },
     renderLocale: () => renderIpaSandbox(),
+    formIsDirty: () => Boolean(activeDictionary()) && ipaFormIsDirty(),
+    confirmLeave() {
+      return this.formIsDirty()
+        ? confirmUnsavedChanges(t("unsavedIpaConfirm"), { save: () => saveIpaSettings({ preventDefault() {} }) })
+        : true;
+    },
+    handleSaveShortcut: (event) => submitFormFromSaveShortcut(elements.ipaForm, event),
   },
   {
     id: "tags",
     render: (dictionary) => renderTagManager(dictionary),
     renderLocale: () => renderTagManagerZones(),
     onTagUsageLoaded: () => renderTagManagerZones(),
+    // openTagManager() sets the highlight before switching; any later switch elsewhere clears it.
+    onOtherPageShown() {
+      tagManagerState.highlighted = new Set();
+    },
   },
   {
     id: "analysis",
@@ -18525,11 +18605,13 @@ async function showView(view) {
       return;
     }
   }
-  if (view !== "tags") {
-    tagManagerState.highlighted = new Set();
-  }
+  appPages.all().forEach((page) => {
+    if (page.id !== view) {
+      page.onOtherPageShown?.();
+    }
+  });
   // Rendering a configuration page fills its form with the saved values.
-  if (view === state.activeView && activeConfigFormIsDirty()) {
+  if (view === state.activeView && appPages.get(view).formIsDirty?.()) {
     closeMobileDrawers();
     return;
   }
@@ -18538,64 +18620,9 @@ async function showView(view) {
   closeMobileDrawers();
 }
 
-function activeConfigFormIsDirty() {
-  if (state.activeView === "manager") {
-    return dictionaryFormIsDirty();
-  }
-  if (!activeDictionary()) {
-    return false;
-  }
-  return (state.activeView === "settings" && settingsFormIsDirty())
-    || (state.activeView === "ipa" && ipaFormIsDirty())
-    || (state.activeView === "morphology-functions" && morphologyFunctionsFormIsDirty());
-}
-
 async function confirmLeaveUnsavedConfigView() {
-  if (state.activeView === "manager" && dictionaryFormIsDirty()) {
-    return confirmUnsavedChanges(t("unsavedDictionaryConfirm"), {
-      save: () => saveDictionary({ preventDefault() {} }),
-    });
-  }
-  if (!activeDictionary()) {
-    return true;
-  }
-  if (state.activeView === "settings" && settingsFormIsDirty()) {
-    return confirmUnsavedChanges(t("unsavedSettingsConfirm"), {
-      save: () => saveSettings({ preventDefault() {} }),
-    });
-  }
-  if (state.activeView === "ipa" && ipaFormIsDirty()) {
-    return confirmUnsavedChanges(t("unsavedIpaConfirm"), {
-      save: () => saveIpaSettings({ preventDefault() {} }),
-    });
-  }
-  if (state.activeView === "morphology-functions" && morphologyFunctionsFormIsDirty()) {
-    return confirmUnsavedChanges(t("unsavedMorphologyConfirm"), {
-      save: () => saveMorphologyFunctions({ preventDefault() {} }),
-    });
-  }
-  if (state.activeView === "morphology-tables") {
-    return confirmLeaveMorphologyTemplates();
-  }
-  const settings = dictionarySettings();
-  if (state.activeView === "docs" && docsFormIsDirty()) {
-    if (settings.docsAutoSave) {
-      try {
-        return await saveLanguageDocs(false);
-      } catch (error) {
-        console.error(error);
-        return false;
-      }
-    }
-    return confirmUnsavedChanges(t("unsavedDocsConfirm"), {
-      save: () => saveLanguageDocs(false),
-      discard: discardDocsDraft,
-    });
-  }
-  if (state.activeView === "corpus") {
-    return resolveCorpusDraft();
-  }
-  return true;
+  const page = appPages.get(state.activeView);
+  return page.confirmLeave ? page.confirmLeave() : true;
 }
 
 // A modal dialog is on the top layer, so tooltips and toasts move into it while it is open.
@@ -19898,6 +19925,16 @@ document.addEventListener("input", (event) => {
   field.setSelectionRange(nextStart, nextEnd);
 }, true);
 
+// Ctrl/Cmd+S submits a visible configuration form, so its native validation still runs.
+function submitFormFromSaveShortcut(form, event) {
+  if (form.hidden) {
+    return false;
+  }
+  event.preventDefault();
+  form.requestSubmit();
+  return true;
+}
+
 function isSaveShortcutEvent(event) {
   return (event.ctrlKey || event.metaKey)
     && !event.altKey
@@ -20105,49 +20142,7 @@ document.addEventListener("keydown", (event) => {
     return;
   }
 
-  if (state.activeView === "manager" && !elements.dictionaryForm.hidden) {
-    event.preventDefault();
-    elements.dictionaryForm.requestSubmit();
-    return;
-  }
-
-  if (state.activeView === "settings" && !elements.settingsForm.hidden) {
-    event.preventDefault();
-    elements.settingsForm.requestSubmit();
-    return;
-  }
-
-  if (state.activeView === "ipa" && !elements.ipaForm.hidden) {
-    event.preventDefault();
-    elements.ipaForm.requestSubmit();
-    return;
-  }
-
-  if (state.activeView === "docs" && !elements.docsPanel.hidden) {
-    event.preventDefault();
-    clearTimeout(docsSaveTimer);
-    saveLanguageDocs(true).catch((error) => console.error(error));
-    return;
-  }
-
-  if (state.activeView === "corpus" && !elements.corpusPanel.hidden) {
-    event.preventDefault();
-    saveCorpus().catch((error) => console.error(error));
-    return;
-  }
-
-  if (state.activeView === "morphology-functions" && !elements.morphologyFunctionsForm.hidden) {
-    event.preventDefault();
-    elements.morphologyFunctionsForm.requestSubmit();
-    return;
-  }
-
-  if (state.activeView === "morphology-tables" && !elements.morphologyTablesPanel.hidden) {
-    event.preventDefault();
-    if (!event.repeat && !elements.morphologyTablesPanel.inert) {
-      saveMorphologyTemplates().catch((error) => console.error(error));
-    }
-  }
+  appPages.get(state.activeView).handleSaveShortcut?.(event);
 });
 
 window.addEventListener("beforeunload", (event) => {
