@@ -49,11 +49,6 @@ let state = {
     exitAutosave: (dictionary) => corpusExitAutosave(dictionary),
   },
   {
-    id: "analysis",
-    render: (dictionary) => renderAnalysis(dictionary),
-    renderLocale: (dictionary) => renderAnalysis(dictionary),
-  },
-  {
     id: "quality",
     render: (dictionary) => renderQuality(dictionary),
     renderLocale: (dictionary) => renderQuality(dictionary),
@@ -165,7 +160,6 @@ let corpusMoveRequests = Promise.resolve();
 let corpusDrag = null;
 const viewScrollMemory = {
   docsPage: 0,
-  analysisPage: 0,
 };
 const sourceCompletionControllers = new WeakMap();
 const SOURCE_COMPLETION_DEBOUNCE_MS = 100;
@@ -198,22 +192,11 @@ let entryDraft = null;
 // Summaries for sources prefilled into an unsaved draft, which has no relation DTO yet.
 const entryDraftSourceSummaries = new WeakMap();
 const sourceCreationContexts = new WeakMap();
-const defaultAnalysisViewState = {
-  page: "overview",
-  subpageByPage: {
-    entries: "tags",
-    ipa: "distribution",
-    morphology: "usage",
-    activity: "updated",
-  },
-  scrollByRoute: {},
-};
 const defaultQualityViewState = {
   subpage: "issues",
   subpageBySource: {},
   scrollBySubpage: {},
 };
-const analysisViewStates = new Map();
 const qualityViewStates = new Map();
 const corpusViewStates = new Map();
 let corpusDraftState = null;
@@ -296,16 +279,8 @@ let qualityIssueWindowState = {
 };
 let corpusQualitySummaryState = { key: "", status: "idle", response: null, requestId: 0 };
 let corpusQualityWindowState = { key: "", status: "idle", items: [], total: 0, requestId: 0 };
-let analysisTagSetRenderState = {
-  key: "",
-  visibleCount: 100,
-};
-let analysisPartSetRenderState = {
-  key: "",
-  visibleCount: 100,
-};
-let analysisFilterCounter = 0;
-const analysisFilterRegistry = new Map();
+// Entry and entry-list actions of the quality page's controls.
+const qualityActions = ReportView.createActionRegistry();
 let entryCardScrollRequestId = 0;
 let pendingEntryCardScroll = null;
 let listSidebarHeightFrame = 0;
@@ -1616,8 +1591,7 @@ function rememberProcessScroll() {
   if (state.activeView === "docs") {
     viewScrollMemory.docsPage = pageScrollTop();
   } else if (state.activeView === "analysis") {
-    const analysisViewState = activeAnalysisViewState();
-    analysisViewState.scrollByRoute[analysisRouteKey()] = pageScrollTop();
+    appPages.get("analysis").commands.rememberScroll(pageScrollTop());
   } else if (state.activeView === "quality") {
     const qualityViewState = activeQualityViewState();
     qualityViewState.scrollBySubpage[qualityViewState.subpage] = pageScrollTop();
@@ -1633,35 +1607,12 @@ function restoreProcessScroll() {
       scrollPageTo(viewScrollMemory.docsPage);
       appPages.get("docs").commands.restorePaneScroll();
     } else if (state.activeView === "analysis") {
-      const analysisViewState = activeAnalysisViewState();
-      scrollPageTo(analysisViewState.scrollByRoute[analysisRouteKey()] || 0);
+      scrollPageTo(appPages.get("analysis").commands.rememberedScroll());
     } else if (state.activeView === "quality") {
       const qualityViewState = activeQualityViewState();
       scrollPageTo(qualityViewState.scrollBySubpage[qualityViewState.subpage] || 0);
     }
   });
-}
-
-function createAnalysisViewState() {
-  return {
-    page: defaultAnalysisViewState.page,
-    subpageByPage: { ...defaultAnalysisViewState.subpageByPage },
-    scrollByRoute: {},
-  };
-}
-
-function activeAnalysisViewState() {
-  const dictionaryId = state.activeDictionaryId || "__none__";
-  if (!analysisViewStates.has(dictionaryId)) {
-    analysisViewStates.set(dictionaryId, createAnalysisViewState());
-  }
-  return analysisViewStates.get(dictionaryId);
-}
-
-function forgetAnalysisViewState(dictionaryId) {
-  if (dictionaryId) {
-    analysisViewStates.delete(dictionaryId);
-  }
 }
 
 function createQualityViewState() {
@@ -1684,20 +1635,6 @@ function forgetQualityViewState(dictionaryId) {
   if (dictionaryId) {
     qualityViewStates.delete(dictionaryId);
   }
-}
-
-function analysisRouteKey(page = activeAnalysisViewState().page, subpage = activeAnalysisSubpage(page)) {
-  return `${page}:${subpage || ""}`;
-}
-
-function activeAnalysisSubpage(page = activeAnalysisViewState().page) {
-  const analysisViewState = activeAnalysisViewState();
-  const subpages = analysisSubpages(page);
-  if (!subpages.length) {
-    return "";
-  }
-  const current = analysisViewState.subpageByPage[page];
-  return subpages.some(([subpage]) => subpage === current) ? current : subpages[0][0];
 }
 
 function ensureValidAppState() {
@@ -3909,12 +3846,6 @@ function disconnectMasonryLayoutsWithin(root) {
     layout?.observer?.disconnect();
     masonryLayouts.delete(container);
   });
-}
-
-function setupAnalysisMasonryLayouts() {
-  elements.analysisPanel.querySelectorAll(
-    ".analysis-grid:not(.analysis-overview-grid), .analysis-detail-grid",
-  ).forEach((container) => setupMasonryLayout(container, ".analysis-card", 14));
 }
 
 function setupQualityMasonryLayouts() {
@@ -8165,58 +8096,6 @@ function renderTagTooltipRow(label, value, chipClasses) {
 }
 
 
-function renderAnalysis(dictionary = activeDictionary()) {
-  const focusedTab = elements.analysisPanel.contains(document.activeElement) ? document.activeElement.id : "";
-  const headerFocus = captureFocusKey(elements.analysisHeaderTools);
-  const switchScroll = elements.analysisHeaderTools.querySelector(".view-header-scroll")?.scrollLeft || 0;
-  try {
-    renderAnalysisContent(dictionary);
-  } finally {
-    const switchScroller = elements.analysisHeaderTools.querySelector(".view-header-scroll");
-    if (switchScroller) {
-      switchScroller.scrollLeft = switchScroll;
-      revealCheckedSegment(switchScroller);
-      updateEdgeFade(switchScroller);
-    }
-    syncEdgeFades();
-    // Async query completion and tab switches both replace the navigation DOM.
-    synchronizePageTabs(elements.analysisPanel, focusedTab);
-    restoreFocusKey(elements.analysisHeaderTools, headerFocus);
-    liquidGlassOpticalEngine?.syncMappedSurfaces();
-  }
-}
-
-// Views that replace their controls on render keep focus on the control with the same key.
-function captureFocusKey(root) {
-  return root.contains(document.activeElement) ? document.activeElement.dataset.focusKey || "" : "";
-}
-
-function restoreFocusKey(root, key) {
-  if (key) root.querySelector(`[data-focus-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
-}
-
-function renderAnalysisContent(dictionary) {
-  disconnectMasonryLayoutsWithin(elements.analysisPanel);
-  if (!dictionary) {
-    elements.analysisPanel.innerHTML = "";
-    elements.analysisHeaderTools.innerHTML = "";
-    return;
-  }
-
-  analysisFilterRegistry.clear();
-  analysisFilterCounter = 0;
-  const page = activeAnalysisPage();
-  elements.analysisHeaderTools.innerHTML = analysisHeaderToolsHtml(page);
-  const subpage = activeAnalysisSubpage(page);
-  const view = analysisQueryView(page, subpage);
-  const queryState = analysisQueryStateFor(view.query, dictionary);
-  elements.analysisPanel.innerHTML = view.render(queryState, subpage);
-  setupAnalysisMasonryLayouts();
-  if (queryState.status === "idle") {
-    void loadAnalysisQuery(view.query, dictionary);
-  }
-}
-
 // The analysis pages differ only in the request they send, the cache key and
 // the page that shows the result; everything else is shared.
 function analysisDictionaryQueryKey(dictionary) {
@@ -8291,30 +8170,6 @@ const analysisQueryStates = new Map(Object.keys(ANALYSIS_QUERIES).map((name) => 
   requestId: 0,
 }]));
 
-// Which query and renderer a page uses; also decides whether a finished load
-// is still on screen.
-function analysisQueryView(page, subpage) {
-  if (page === "overview") {
-    return { query: "overview", render: renderAnalysisOverviewQueryPage };
-  }
-  if (page === "entries") {
-    return {
-      tags: { query: "tags", render: renderAnalysisTagsQueryPage },
-      forms: { query: "orthography", render: renderAnalysisOrthographyQueryPage },
-      roots: { query: "rootFamilies", render: renderAnalysisRootFamiliesQueryPage },
-    }[subpage];
-  }
-  if (page === "ipa") {
-    return subpage === "mismatches"
-      ? { query: "ipaCompare", render: renderAnalysisIpaCompareQueryPage }
-      : { query: "ipaDistribution", render: renderAnalysisIpaDistributionQueryPage };
-  }
-  if (page === "morphology") {
-    return { query: "morphology", render: renderAnalysisMorphologyQueryPage };
-  }
-  return { query: "activity", render: renderAnalysisActivityQueryPage };
-}
-
 function analysisQueryStateFor(name, dictionary) {
   const stored = analysisQueryStates.get(name);
   const key = ANALYSIS_QUERIES[name].key(dictionary);
@@ -8360,148 +8215,9 @@ async function loadAnalysisQuery(name, dictionary, { force = false } = {}) {
   if (name === "morphology" && state.activeView === "morphology-tables" && activeDictionary()?.id === dictionary.id) {
     appPages.get("morphology-tables").commands.renderDerived(activeDictionary());
   }
-  const page = activeAnalysisPage();
-  if (
-    state.activeView === "analysis"
-    && analysisQueryView(page, activeAnalysisSubpage(page)).query === name
-    && activeDictionary()?.id === dictionary.id
-  ) {
-    renderAnalysis(activeDictionary());
+  if (state.activeView === "analysis" && activeDictionary()?.id === dictionary.id) {
+    appPages.get("analysis").commands.queryLoaded(name);
   }
-}
-
-function renderAnalysisIpaCompareQueryPage(queryState) {
-  let body = "";
-  if (queryState.status === "ready") {
-    body = `<section class="analysis-detail-grid">${analysisCard(
-      aText("自动生成检查", "Auto Checks"),
-      analysisFactList(analysisIpaCompareRows(queryState.response)),
-    )}</section>`;
-  } else if (queryState.status === "error") {
-    body = `<div class="empty-state">
-      <strong>${escapeHtml(aText("无法完成 IPA 自动生成检查", "Could not complete IPA auto checks"))}</strong>
-      <span>${escapeHtml(aText("请稍后重试。", "Try again shortly."))}</span>
-      <button type="button" class="secondary-button" data-control-tone="neutral" data-analysis-retry="ipaCompare">${escapeHtml(aText("重试", "Retry"))}</button>
-    </div>`;
-  } else {
-    body = `<div class="empty-state"><strong>${escapeHtml(aText("正在检查 IPA 自动生成结果", "Checking generated IPA"))}</strong></div>`;
-  }
-  return `
-    ${analysisSubpageNav("ipa", "mismatches")}
-    <section class="analysis-page-body">${body}</section>
-  `;
-}
-
-function renderAnalysisIpaDistributionQueryPage(queryState, subpage) {
-  let body = "";
-  if (queryState.status === "ready") {
-    body = renderAnalysisIpaDistributionQuery(queryState.response, subpage);
-  } else if (queryState.status === "error") {
-    body = `<div class="empty-state">
-      <strong>${escapeHtml(aText("无法加载 IPA 分布", "Could not load IPA distribution"))}</strong>
-      <span>${escapeHtml(aText("请稍后重试。", "Try again shortly."))}</span>
-      <button type="button" class="secondary-button" data-control-tone="neutral" data-analysis-retry="ipaDistribution">${escapeHtml(aText("重试", "Retry"))}</button>
-    </div>`;
-  } else {
-    body = `<div class="empty-state"><strong>${escapeHtml(aText("正在加载 IPA 分布", "Loading IPA distribution"))}</strong></div>`;
-  }
-  return `
-    ${analysisSubpageNav("ipa", subpage)}
-    <section class="analysis-page-body">${body}</section>
-  `;
-}
-
-function renderAnalysisMorphologyQueryPage(queryState, subpage) {
-  let body = "";
-  if (queryState.status === "ready") {
-    body = renderAnalysisMorphologyQuery(queryState.response, subpage);
-  } else if (queryState.status === "error") {
-    body = `<div class="empty-state">
-      <strong>${escapeHtml(aText("无法加载形态分析", "Could not load morphology analysis"))}</strong>
-      <span>${escapeHtml(aText("请稍后重试。", "Try again shortly."))}</span>
-      <button type="button" class="secondary-button" data-control-tone="neutral" data-analysis-retry="morphology">${escapeHtml(aText("重试", "Retry"))}</button>
-    </div>`;
-  } else {
-    body = `<div class="empty-state"><strong>${escapeHtml(aText("正在加载形态分析", "Loading morphology analysis"))}</strong></div>`;
-  }
-  return `
-    ${analysisSubpageNav("morphology", subpage)}
-    <section class="analysis-page-body">${body}</section>
-  `;
-}
-
-function renderAnalysisActivityQueryPage(queryState, subpage) {
-  let body = "";
-  if (queryState.status === "ready") {
-    body = renderAnalysisActivityQuery(queryState.response, subpage);
-  } else if (queryState.status === "error") {
-    body = `<div class="empty-state">
-      <strong>${escapeHtml(aText("无法加载编辑日期", "Could not load editing dates"))}</strong>
-      <span>${escapeHtml(aText("请稍后重试。", "Try again shortly."))}</span>
-      <button type="button" class="secondary-button" data-control-tone="neutral" data-analysis-retry="activity">${escapeHtml(aText("重试", "Retry"))}</button>
-    </div>`;
-  } else {
-    body = `<div class="empty-state"><strong>${escapeHtml(aText("正在加载编辑日期", "Loading editing dates"))}</strong></div>`;
-  }
-  return `
-    ${analysisSubpageNav("activity", subpage)}
-    <section class="analysis-page-body">${body}</section>
-  `;
-}
-
-function renderAnalysisRootFamiliesQueryPage(queryState) {
-  let body = "";
-  if (queryState.status === "ready") {
-    const widget = queryState.response.widgets.families;
-    const rows = widget.rows.map((row) => [
-      row.lemma || aText("无词形", "No lemma"),
-      row.derivedEntryCount,
-      row.action || directEntryAction(row.rootId),
-    ]);
-    body = `<section class="analysis-detail-grid">${analysisCard(
-      aText("词根家族（按衍生词数）", "Root Families by Derived Entries"),
-      analysisBarList(rows, { empty: aText("暂无衍生关系", "No derivation links yet") }),
-    )}</section>`;
-  } else if (queryState.status === "error") {
-    body = `<div class="empty-state">
-      <strong>${escapeHtml(aText("无法加载词根家族", "Could not load root families"))}</strong>
-      <span>${escapeHtml(aText("请稍后重试。", "Try again shortly."))}</span>
-      <button type="button" class="secondary-button" data-control-tone="neutral" data-analysis-retry="rootFamilies">${escapeHtml(aText("重试", "Retry"))}</button>
-    </div>`;
-  } else {
-    body = `<div class="empty-state"><strong>${escapeHtml(aText("正在加载词根家族", "Loading root families"))}</strong></div>`;
-  }
-  return `
-    ${analysisSubpageNav("entries", "roots")}
-    <section class="analysis-page-body">${body}</section>
-  `;
-}
-
-function renderAnalysisOverviewQueryPage(queryState) {
-  let body = "";
-  if (queryState.status === "ready") {
-    body = renderAnalysisOverviewQuery(queryState.response);
-  } else if (queryState.status === "error") {
-    body = `<div class="empty-state">
-      <strong>${escapeHtml(aText("无法加载数据分析", "Could not load analysis"))}</strong>
-      <span>${escapeHtml(aText("请稍后重试。", "Try again shortly."))}</span>
-      <button type="button" class="secondary-button" data-control-tone="neutral" data-analysis-retry="overview">${escapeHtml(aText("重试", "Retry"))}</button>
-    </div>`;
-  } else {
-    body = `<div class="empty-state"><strong>${escapeHtml(aText("正在加载数据分析", "Loading analysis"))}</strong></div>`;
-  }
-  return `
-    <section class="analysis-page-body">${body}</section>
-  `;
-}
-
-function activeAnalysisPage() {
-  const analysisViewState = activeAnalysisViewState();
-  const page = ["overview", "entries", "ipa", "morphology", "activity"].includes(analysisViewState.page)
-    ? analysisViewState.page
-    : "overview";
-  analysisViewState.page = page;
-  return page;
 }
 
 function renderQuality(dictionary = activeDictionary()) {
@@ -8515,8 +8231,7 @@ function renderQuality(dictionary = activeDictionary()) {
     return;
   }
 
-  analysisFilterRegistry.clear();
-  analysisFilterCounter = 0;
+  qualityActions.clear();
   const subpage = activeQualitySubpage();
   void loadQualitySummary(dictionary);
   void loadCorpusQualitySummary(dictionary);
@@ -8674,36 +8389,6 @@ function retryQuality(dictionary) {
   renderQuality(dictionary);
 }
 
-// Tabs activate manually: arrows move focus, Enter/Space retain native click.
-// Re-rendered selected content is associated with its primary and nested tabs.
-function synchronizePageTabs(host, focusedId = "") {
-  const nav = host.querySelector(".analysis-subpage-tabs");
-  const panel = host.querySelector(".analysis-page-body");
-  if (!nav || !panel) return;
-  nav.setAttribute("role", "tablist");
-  nav.setAttribute("aria-label", aText("分类", "Categories"));
-  panel.id = `${host.id}-sub-panel`;
-  panel.setAttribute("role", "tabpanel");
-  panel.tabIndex = 0;
-  nav.querySelectorAll("button").forEach((button) => {
-    button.id = `${host.id}-sub-${button.dataset.analysisSubpage}`;
-    button.dataset.controlTone = "neutral";
-    button.dataset.controlSelection = "";
-    button.setAttribute("role", "tab");
-    button.setAttribute("aria-selected", String(button.classList.contains("active")));
-    button.setAttribute("aria-controls", panel.id);
-    button.tabIndex = button.classList.contains("active") ? 0 : -1;
-    if (button.classList.contains("active")) panel.setAttribute("aria-labelledby", button.id);
-  });
-  if (focusedId) {
-    const target = document.getElementById(focusedId);
-    if (target && nav.contains(target) && !target.disabled) {
-      nav.querySelectorAll('[role="tab"]').forEach((tab) => { tab.tabIndex = tab === target ? 0 : -1; });
-      target.focus({ preventScroll: true });
-    }
-  }
-}
-
 function handleSelectionKeydown(event) {
   const item = event.target.closest('[role="tab"], [role="radio"]');
   const group = item?.closest('[role="tablist"], [role="radiogroup"]');
@@ -8723,60 +8408,6 @@ function handleSelectionKeydown(event) {
   if (item.getAttribute("role") === "radio") items[next].click();
 }
 document.addEventListener("keydown", handleSelectionKeydown);
-
-// The analysis pages switch in the view header, like the other tool pages' views. Where five
-// segments do not fit, the switch scrolls sideways.
-function analysisHeaderToolsHtml(activePage) {
-  const pages = [
-    ["overview", aText("总览", "Overview")],
-    ["entries", aText("词汇", "Lexicon")],
-    ["ipa", "IPA"],
-    ["morphology", aText("形态学", "Morphology")],
-    ["activity", aText("编辑进度", "Activity")],
-  ];
-  return `<div class="top-actions analysis-page-actions">
-    <div class="view-header-scroll" data-edge-fade="inline"><div class="segmented-control view-header-switch" role="radiogroup" aria-label="${escapeHtml(aText("分析页面", "Analysis pages"))}">
-      ${pages.map(([page, label]) => {
-        const current = page === activePage;
-        return `<button type="button" role="radio" class="${current ? "active" : ""}" data-control-tone="neutral" data-control-selection data-analysis-page="${escapeHtml(page)}" data-focus-key="page:${escapeHtml(page)}" aria-checked="${current}" tabindex="${current ? 0 : -1}">${escapeHtml(label)}</button>`;
-      }).join("")}
-    </div></div>
-  </div>`;
-}
-
-function analysisSubpageNav(page, activeSubpage, report = null) {
-  const subpages = analysisSubpages(page);
-  if (!subpages.length) {
-    return "";
-  }
-  return `<nav class="analysis-subpage-tabs">${subpages.map(([subpage, label]) => `
-    <button type="button" class="${subpage === activeSubpage ? "active" : ""}" data-analysis-subpage="${escapeHtml(subpage)}">${escapeHtml(label)}</button>
-  `).join("")}</nav>`;
-}
-
-function analysisSubpages(page) {
-  const subpages = {
-    entries: [
-      ["tags", aText("标签", "Tags")],
-      ["forms", aText("正写法", "Orthography")],
-      ["roots", aText("词根家族", "Root Families")],
-    ],
-    ipa: [
-      ["distribution", aText("分布", "Distribution")],
-      ["units", aText("音位", "Units")],
-      ["mismatches", aText("自动生成检查", "Auto Checks")],
-    ],
-    morphology: [
-      ["usage", aText("使用情况", "Usage")],
-      ["overrides", aText("覆写", "Overrides")],
-    ],
-    activity: [
-      ["updated", aText("编辑日期", "Updated")],
-      ["created", aText("新增日期", "Created")],
-    ],
-  };
-  return subpages[page] || [];
-}
 
 // The header switches between the dictionary and corpus checks; a side list (a dropdown in the
 // header on narrow pages) picks the category within the current source.
@@ -8902,515 +8533,6 @@ function qualitySubpageGroups() {
   ];
 }
 
-function analysisQueryFilterAction(action, titleDescriptor, options = {}) {
-  if (action?.type !== "entryFilter") {
-    return null;
-  }
-  return entryFilterAction(titleDescriptor, action.filter, {
-    resultCount: action.resultCount,
-    variants: options.variants || [],
-  });
-}
-
-function analysisCoverageFieldMeta(field) {
-  const fields = {
-    definition: {
-      label: aText("释义", "Definitions"),
-      presentTitleDescriptor: activeFilterTitleDescriptor("activeFilterHasDefinitions"),
-      missingTitleDescriptor: activeFilterTitleDescriptor("activeFilterNoDefinitions"),
-    },
-    example: {
-      label: aText("例句", "Examples"),
-      presentTitleDescriptor: activeFilterTitleDescriptor("activeFilterHasExamples"),
-      missingTitleDescriptor: activeFilterTitleDescriptor("activeFilterNoExamples"),
-    },
-    entryNote: {
-      label: aText("备注", "Notes"),
-      presentTitleDescriptor: activeFilterTitleDescriptor("activeFilterHasNotes"),
-      missingTitleDescriptor: activeFilterTitleDescriptor("activeFilterNoNotes"),
-    },
-    source: {
-      label: aText("来源", "Sources"),
-      presentTitleDescriptor: activeFilterTitleDescriptor("activeFilterHasSources"),
-      missingTitleDescriptor: activeFilterTitleDescriptor("activeFilterNoSources"),
-    },
-    ipa: {
-      label: "IPA",
-      presentTitleDescriptor: activeFilterTitleDescriptor("activeFilterHasIpa"),
-      missingTitleDescriptor: activeFilterTitleDescriptor("activeFilterNoIpa"),
-    },
-  };
-  return fields[field] || {
-    label: field,
-    presentTitleDescriptor: activeFilterTitleDescriptor("activeFilterMode"),
-    missingTitleDescriptor: activeFilterTitleDescriptor("activeFilterMode"),
-  };
-}
-
-function analysisCoverageRowAction(row) {
-  const meta = analysisCoverageFieldMeta(row?.field || "");
-  return analysisQueryFilterAction(row?.action, meta.presentTitleDescriptor, {
-    variants: row?.missingAction ? [{
-      titleDescriptor: meta.missingTitleDescriptor,
-      filter: row.missingAction.filter,
-      resultCount: row.missingAction.resultCount,
-    }] : [],
-  });
-}
-
-function analysisNoPartAction(partWidget) {
-  return analysisQueryFilterAction(
-    partWidget?.noPartAction,
-    activeFilterValueTitleDescriptor("activeFilterPartOfSpeech", "", { valueKey: "noPart" }),
-  );
-}
-
-function analysisPartTypeFactRows(partWidget) {
-  return [[aText("词性种类", "Part types"), partWidget.partTypeCount]];
-}
-
-function analysisNoPartFactRows(partWidget) {
-  return [[t("noPart"), partWidget.noPartOfSpeechCount, analysisNoPartAction(partWidget)]];
-}
-
-// Shown on the tag page only; the overview keeps its single no-part row.
-function analysisMultiPartFactRow(partWidget) {
-  return [
-    aText("多词性词条", "Multi-POS entries"),
-    partWidget.multiPartEntryCount,
-    analysisQueryFilterAction(partWidget.multiPartAction, activeFilterTitleDescriptor("activeFilterMultiPartEntries")),
-  ];
-}
-
-function renderAnalysisOverviewQuery(response) {
-  const { widgets } = response;
-  const { lexicon } = widgets;
-  const { entryCount, rootEntryCount, derivedEntryCount, multiSourceEntryCount, isolatedRootEntryCount } = lexicon;
-  const rootAction = analysisQueryFilterAction(
-    lexicon.rootAction,
-    activeFilterTitleDescriptor("activeFilterRoots"),
-    {
-      variants: lexicon.derivedAction ? [{
-        titleDescriptor: activeFilterTitleDescriptor("activeFilterDerivedEntries"),
-        filter: lexicon.derivedAction.filter,
-        resultCount: lexicon.derivedAction.resultCount,
-      }] : [],
-    },
-  );
-  const derivedAction = analysisQueryFilterAction(
-    lexicon.derivedAction,
-    activeFilterTitleDescriptor("activeFilterDerivedEntries"),
-    {
-      variants: lexicon.rootAction ? [{
-        titleDescriptor: activeFilterTitleDescriptor("activeFilterRoots"),
-        filter: lexicon.rootAction.filter,
-        resultCount: lexicon.rootAction.resultCount,
-      }] : [],
-    },
-  );
-  const isolatedRootAction = analysisQueryFilterAction(
-    lexicon.isolatedRootAction,
-    activeFilterTitleDescriptor("activeFilterIsolatedRoots"),
-  );
-  const multiSourceAction = analysisQueryFilterAction(
-    lexicon.multiSourceAction,
-    activeFilterTitleDescriptor("activeFilterMultiSourceEntries"),
-  );
-  const coverageRows = widgets.coverage.rows;
-  const coverageOrder = ["definition", "example", "ipa", "entryNote"];
-  const coverageByField = new Map(coverageRows.map((row) => [row.field, row]));
-  const coverage = coverageOrder.map((field) => coverageByField.get(field)).filter(Boolean).map((row) => {
-    // Only definition and example rows count items.
-    const itemNote = row.itemCount === undefined
-      ? ""
-      : aText(`，共 ${row.itemCount} 项`, `, ${row.itemCount} items`);
-    return [
-      analysisCoverageFieldMeta(row.field).label,
-      row.ratio,
-      analysisCoverageRowAction(row),
-      `${row.coveredEntryCount}/${widgets.coverage.entryTotal}${itemNote}`,
-    ];
-  });
-  const partWidget = widgets.parts;
-  const parts = partWidget.rows
-    .filter((row) => row.part !== NO_PART_FILTER_VALUE)
-    .map((row) => {
-      const identity = activeTagDisplayIdentity(row.part);
-      return {
-        label: identity.label,
-        secondaryLabel: identity.rawLabel,
-        value: row.entryCount,
-        action: analysisQueryFilterAction(
-          row.action,
-          activeFilterValueTitleDescriptor("activeFilterPartOfSpeech", row.part, { valueType: "tag" }),
-        ),
-      };
-    });
-  const activityWidget = widgets.activity;
-  const activity = {
-    created: activityWidget.created.map((row) => [
-      row.day,
-      row.entryCount,
-      analysisQueryFilterAction(
-        row.action,
-        activeFilterValueTitleDescriptor("activeFilterCreatedDate", row.day),
-      ),
-    ]),
-    updated: activityWidget.updated.map((row) => [
-      row.day,
-      row.entryCount,
-      analysisQueryFilterAction(
-        row.action,
-        activeFilterValueTitleDescriptor("activeFilterUpdatedDate", row.day),
-      ),
-    ]),
-  };
-  const rootRatio = entryCount ? rootEntryCount / entryCount : 0;
-  const derivedRatio = entryCount ? derivedEntryCount / entryCount : 0;
-  const isolatedRootRatio = rootEntryCount ? isolatedRootEntryCount / rootEntryCount : 0;
-  const multiSourceRatio = derivedEntryCount ? multiSourceEntryCount / derivedEntryCount : 0;
-  return `
-    <section class="analysis-grid analysis-overview-grid">
-      ${analysisCard(aText("词汇构成", "Lexicon Composition"), `
-        ${analysisOverviewPrimaryStat(entryCount, aText("个词条", "entries"))}
-        <div class="analysis-composition-stats">
-          ${analysisCompositionStat(aText("词根", "Roots"), rootEntryCount, rootRatio, rootAction, "root")}
-          ${analysisCompositionStat(aText("衍生词", "Derived entries"), derivedEntryCount, derivedRatio, derivedAction, "derived")}
-        </div>
-        <div class="analysis-composition" aria-label="${escapeHtml(aText(
-          `词根 ${rootEntryCount}，衍生词 ${derivedEntryCount}`,
-          `${rootEntryCount} roots, ${derivedEntryCount} derived entries`,
-        ))}">
-          <span class="root" style="width: ${(rootRatio * 100).toFixed(2)}%"></span>
-          <span class="derived" style="width: ${(derivedRatio * 100).toFixed(2)}%"></span>
-        </div>
-        ${analysisCompositionSubset(
-          aText("其中孤立词根", "Isolated roots"),
-          isolatedRootEntryCount,
-          aText(
-            `占词根 ${percentText(isolatedRootRatio)}，无来源也无衍生词`,
-            `${percentText(isolatedRootRatio)} of roots, no sources and no derived entries`,
-          ),
-          isolatedRootAction,
-        )}
-        ${analysisCompositionSubset(
-          aText("其中多来源词条", "Multi-source entries"),
-          multiSourceEntryCount,
-          aText(
-            `占衍生词 ${percentText(multiSourceRatio)}`,
-            `${percentText(multiSourceRatio)} of derived entries`,
-          ),
-          multiSourceAction,
-        )}
-      `)}
-      ${analysisCard(aText("资料覆盖", "Data Coverage"), analysisCoverageList(coverage))}
-      ${analysisCard(aText("词性分布", "Part-of-Speech Distribution"), `
-        ${analysisFactList(analysisPartTypeFactRows(partWidget))}
-        ${analysisBarList(parts, { empty: aText("暂无词性标签", "No part-of-speech tags yet") })}
-        ${analysisFactList(analysisNoPartFactRows(partWidget))}
-      `, { destinationPage: "entries", destinationSubpage: "tags" })}
-      ${analysisCard(aText("编辑活动", "Editing Activity"), `
-        ${analysisActivityList(activity)}
-      `, { destinationPage: "activity", destinationSubpage: "updated" })}
-    </section>
-  `;
-}
-
-function analysisTagPageRows(response) {
-  const { widgets } = response;
-  const parts = widgets.parts.rows
-    .filter((row) => row.part !== NO_PART_FILTER_VALUE)
-    .map((row) => {
-      const identity = activeTagDisplayIdentity(row.part);
-      return {
-        label: identity.label,
-        secondaryLabel: identity.rawLabel,
-        value: row.entryCount,
-        tag: row.part,
-        action: analysisQueryFilterAction(
-          row.action,
-          activeFilterValueTitleDescriptor(
-            "activeFilterPartOfSpeech",
-            row.part,
-            { valueType: "tag" },
-          ),
-        ),
-      };
-    });
-  const tags = widgets.tags.rows.map((row) => {
-    const identity = activeTagDisplayIdentity(row.tag);
-    return {
-      label: identity.label,
-      secondaryLabel: identity.rawLabel,
-      value: row.entryCount,
-      tag: row.tag,
-      action: analysisQueryFilterAction(
-        row.action,
-        activeFilterValueTitleDescriptor("tags", row.tag, { valueType: "tag" }),
-      ),
-    };
-  });
-  return { parts, tags };
-}
-
-function analysisTagSetTitleDescriptor(tags) {
-  return activeFilterTitleDescriptor("activeFilterFieldValue", {
-    labelKey: "activeFilterTagCombination",
-    valueType: "tagList",
-    values: tags,
-  });
-}
-
-function analysisTagSetList(widget, queryKey) {
-  const { rows } = widget;
-  if (analysisTagSetRenderState.key !== queryKey) {
-    analysisTagSetRenderState = { key: queryKey, visibleCount: 100 };
-  }
-  const visibleRows = rows.slice(0, analysisTagSetRenderState.visibleCount);
-  const max = Math.max(...rows.map((row) => row.entryCount), 1);
-  const list = visibleRows.map((row) => {
-    const { tags } = row;
-    const chips = tags.map((tag) => {
-      const identity = activeTagDisplayIdentity(tag);
-      return `<span class="analysis-tag-set-chip${tagIsPart(tag) ? " is-part" : ""}">
-        <span>${escapeHtml(identity.label)}</span>
-        ${identity.rawLabel ? `<small>${escapeHtml(identity.rawLabel)}</small>` : ""}
-      </span>`;
-    }).join("");
-    const { entryCount } = row;
-    const action = analysisQueryFilterAction(row.action, analysisTagSetTitleDescriptor(tags));
-    return `
-      <button type="button" class="analysis-tag-set-row"${analysisActionAttributes(action)}>
-        <span class="analysis-tag-set-label">${chips}</span>
-        <span class="analysis-bar-track" aria-hidden="true"><span style="width: ${Math.max(4, (entryCount / max) * 100).toFixed(2)}%"></span></span>
-        <strong>${escapeHtml(entryCount)}</strong>
-      </button>
-    `;
-  }).join("");
-  const remaining = rows.length - visibleRows.length;
-  const taggedAction = analysisQueryFilterAction(
-    widget.taggedAction,
-    activeFilterTitleDescriptor("activeFilterHasTags"),
-  );
-  const untaggedAction = analysisQueryFilterAction(
-    widget.untaggedAction,
-    activeFilterTitleDescriptor("activeFilterNoTags"),
-  );
-  const multiTagAction = analysisQueryFilterAction(
-    widget.multiTagAction,
-    activeFilterTitleDescriptor("activeFilterMultiTagEntries"),
-  );
-  return `
-    ${analysisFactList([
-      [aText("集合种类", "Tag sets"), widget.tagSetCount],
-      [aText("有标签词条", "Tagged entries"), widget.taggedEntryCount, taggedAction],
-      [aText("无标签词条", "Untagged entries"), widget.untaggedEntryCount, untaggedAction],
-      [aText("多标签词条", "Multi-tag entries"), widget.multiTagEntryCount, multiTagAction],
-    ])}
-    ${rows.length
-      ? `<div class="analysis-tag-set-list">${list}</div>`
-      : `<p class="muted-text">${escapeHtml(aText("暂无组合", "No combinations yet"))}</p>`}
-    ${remaining > 0 ? `<button type="button" class="secondary-button analysis-tag-set-more" data-control-tone="neutral" data-analysis-tag-sets-more>${escapeHtml(
-      aText("再显示 {count} 项", "Show {count} more").replace("{count}", Math.min(100, remaining)),
-    )}</button>` : ""}
-  `;
-}
-
-// Parts-of-speech combinations of multi-POS entries, drawn like tag sets.
-function analysisPartSetList(widget, queryKey) {
-  const { rows } = widget;
-  if (analysisPartSetRenderState.key !== queryKey) {
-    analysisPartSetRenderState = { key: queryKey, visibleCount: 100 };
-  }
-  const visibleRows = rows.slice(0, analysisPartSetRenderState.visibleCount);
-  const max = Math.max(...rows.map((row) => row.entryCount), 1);
-  const list = visibleRows.map((row) => {
-    const chips = row.parts.map((part) => {
-      const identity = activeTagDisplayIdentity(part);
-      return `<span class="analysis-tag-set-chip is-part">
-        <span>${escapeHtml(identity.label)}</span>
-        ${identity.rawLabel ? `<small>${escapeHtml(identity.rawLabel)}</small>` : ""}
-      </span>`;
-    }).join("");
-    const action = analysisQueryFilterAction(row.action, activeFilterTitleDescriptor("activeFilterFieldValue", {
-      labelKey: "activeFilterPartCombination",
-      valueType: "tagList",
-      values: row.parts,
-    }));
-    return `
-      <button type="button" class="analysis-tag-set-row"${analysisActionAttributes(action)}>
-        <span class="analysis-tag-set-label">${chips}</span>
-        <span class="analysis-bar-track" aria-hidden="true"><span style="width: ${Math.max(4, (row.entryCount / max) * 100).toFixed(2)}%"></span></span>
-        <strong>${escapeHtml(row.entryCount)}</strong>
-      </button>
-    `;
-  }).join("");
-  const remaining = rows.length - visibleRows.length;
-  return `
-    ${analysisFactList([[aText("组合种类", "Combinations"), widget.partSetCount]])}
-    ${rows.length
-      ? `<div class="analysis-tag-set-list">${list}</div>`
-      : `<p class="muted-text">${escapeHtml(aText("暂无多词性词条", "No multi-POS entries"))}</p>`}
-    ${remaining > 0 ? `<button type="button" class="secondary-button analysis-tag-set-more" data-control-tone="neutral" data-analysis-part-sets-more>${escapeHtml(
-      aText("再显示 {count} 项", "Show {count} more").replace("{count}", Math.min(100, remaining)),
-    )}</button>` : ""}
-  `;
-}
-
-function renderAnalysisTagsQueryPage(queryState) {
-  let body = "";
-  if (queryState.status === "ready") {
-    const rows = analysisTagPageRows(queryState.response);
-    const partWidget = queryState.response.widgets.parts;
-    const partSetWidget = queryState.response.widgets.partSets;
-    const tagSetWidget = queryState.response.widgets.tagSets;
-    body = `<section class="analysis-detail-grid analysis-tags-grid">
-      ${analysisCard(aText("词性分布", "Part-of-Speech Distribution"), `
-        ${analysisFactList(analysisPartTypeFactRows(partWidget))}
-        ${analysisBarList(rows.parts, { empty: aText("暂无词性标签", "No part-of-speech tags yet") })}
-        ${analysisFactList([...analysisNoPartFactRows(partWidget), analysisMultiPartFactRow(partWidget)])}
-      `)}
-      ${analysisCard(
-        aText("词性组合", "Part-of-Speech Combinations"),
-        analysisPartSetList(partSetWidget, queryState.key),
-        { className: "analysis-tag-set-card" },
-      )}
-      ${analysisCard(aText("其他标签分布", "Other Tag Distribution"), analysisBarList(rows.tags, { empty: aText("暂无其他标签", "No other tags yet") }))}
-      ${analysisCard(
-        aText("标签集合分布", "Tag Set Distribution"),
-        analysisTagSetList(tagSetWidget, queryState.key),
-        { className: "analysis-tag-set-card" },
-      )}
-    </section>`;
-  } else if (queryState.status === "error") {
-    body = `<div class="empty-state">
-      <strong>${escapeHtml(aText("无法加载标签统计", "Could not load tag statistics"))}</strong>
-      <span>${escapeHtml(aText("请稍后重试。", "Try again shortly."))}</span>
-      <button type="button" class="secondary-button" data-control-tone="neutral" data-analysis-retry="tags">${escapeHtml(aText("重试", "Retry"))}</button>
-    </div>`;
-  } else {
-    body = `<div class="empty-state"><strong>${escapeHtml(aText("正在加载标签统计", "Loading tag statistics"))}</strong></div>`;
-  }
-  return `
-    ${analysisSubpageNav("entries", "tags")}
-    <section class="analysis-page-body">${body}</section>
-  `;
-}
-
-function analysisOrthographyRows(rows, labelKey, { frequency = false } = {}) {
-  return rows.map((row) => {
-    const rawValue = String(row.value);
-    const label = rawValue || aText("未命名", "Untitled");
-    const { entryCount } = row;
-    const action = analysisQueryFilterAction(
-      row.action,
-      activeFilterValueTitleDescriptor(labelKey, label),
-    );
-    if (!frequency) {
-      return [label, entryCount, action];
-    }
-    const { occurrenceCount } = row;
-    return {
-      label,
-      value: occurrenceCount,
-      valueText: `${occurrenceCount} / ${entryCount}`,
-      action,
-    };
-  });
-}
-
-function renderAnalysisOrthography(response) {
-  const widget = response.widgets.orthography;
-  return `<section class="analysis-detail-grid">
-    ${analysisCard(aText("词长分布", "Word Length Distribution"), analysisBarList(
-      analysisOrthographyRows(widget.wordLengths, "activeFilterWordLength"),
-      { empty: aText("暂无词形", "No lemmas yet") },
-    ))}
-    ${analysisCard(aText("首字母分布", "Initial Letter Distribution"), analysisBarList(
-      analysisOrthographyRows(widget.initials, "activeFilterInitialLetter"),
-      { empty: aText("暂无词形", "No lemmas yet") },
-    ))}
-    ${analysisCard(aText("正写法字符频率（次数 / 词条）", "Orthographic Character Frequency (Occurrences / Entries)"), analysisBarList(
-      analysisOrthographyRows(widget.characters, "activeFilterOrthographicCharacter", { frequency: true }),
-      { empty: aText("暂无词形", "No lemmas yet") },
-    ))}
-    ${analysisCard(aText("正写法双字符频率（次数 / 词条）", "Orthographic Bigram Frequency (Occurrences / Entries)"), analysisBarList(
-      analysisOrthographyRows(widget.bigrams, "activeFilterOrthographicBigram", { frequency: true }),
-      { empty: aText("暂无组合", "No bigrams yet") },
-    ))}
-  </section>`;
-}
-
-function renderAnalysisOrthographyQueryPage(queryState) {
-  let body = "";
-  if (queryState.status === "ready") {
-    body = renderAnalysisOrthography(queryState.response);
-  } else if (queryState.status === "error") {
-    body = `<div class="empty-state">
-      <strong>${escapeHtml(aText("无法加载正写法统计", "Could not load orthography statistics"))}</strong>
-      <span>${escapeHtml(aText("请稍后重试。", "Try again shortly."))}</span>
-      <button type="button" class="secondary-button" data-control-tone="neutral" data-analysis-retry="orthography">${escapeHtml(aText("重试", "Retry"))}</button>
-    </div>`;
-  } else {
-    body = `<div class="empty-state"><strong>${escapeHtml(aText("正在加载正写法统计", "Loading orthography statistics"))}</strong></div>`;
-  }
-  return `
-    ${analysisSubpageNav("entries", "forms")}
-    <section class="analysis-page-body">${body}</section>
-  `;
-}
-
-function ipaDistributionRows(response, facet, category, labelKey) {
-  return response.summary.distributions[facet].map((row) => {
-    const value = String(row.value);
-    const { entryCount: resultCount, occurrenceCount } = row;
-    const titleDescriptor = activeFilterValueTitleDescriptor(labelKey, value);
-    const action = featureResultActiveFilterAction(response?.source, [{
-      key: `${category}:${value}`,
-      category,
-      value,
-      titleDescriptor,
-      resultCount,
-    }], category, value);
-    return category === "unit"
-      ? {
-        label: value,
-        value: occurrenceCount,
-        valueText: `${occurrenceCount} / ${resultCount}`,
-        action,
-      }
-      : [value, resultCount, action];
-  });
-}
-
-function renderAnalysisIpaDistributionQuery(response, subpage) {
-  if (subpage === "units") {
-    return `<section class="analysis-detail-grid">
-      ${analysisCard(aText("IPA 音位频率（次数 / 词条）", "IPA Unit Frequency (Occurrences / Entries)"), analysisBarList(ipaDistributionRows(response, "units", "unit", "activeFilterIpaUnit"), { empty: aText("暂无 IPA", "No IPA yet") }))}
-      ${analysisCard(aText("IPA 首音分布", "IPA Initial Distribution"), analysisBarList(ipaDistributionRows(response, "initials", "initial", "activeFilterIpaInitial"), { empty: aText("暂无 IPA", "No IPA yet") }))}
-      ${analysisCard(aText("IPA 尾音分布", "IPA Final Distribution"), analysisBarList(ipaDistributionRows(response, "finals", "final", "activeFilterIpaFinal"), { empty: aText("暂无 IPA", "No IPA yet") }))}
-    </section>`;
-  }
-  const { dictionaryEntryCount, ipaEntryCount } = response.summary;
-  const noIpaEntryCount = dictionaryEntryCount - ipaEntryCount;
-  const ipaCoverage = dictionaryEntryCount ? ipaEntryCount / dictionaryEntryCount : 0;
-  return `<section class="analysis-detail-grid">
-    ${analysisCard(aText("音节数分布", "Syllable Count Distribution"), analysisBarList(ipaDistributionRows(response, "syllableCounts", "syllableCount", "activeFilterSyllableCount"), { empty: aText("暂无 IPA", "No IPA yet") }))}
-    ${analysisCard(aText("IPA 覆盖", "IPA Coverage"), analysisCoverageList([[
-      "IPA",
-      ipaCoverage,
-      binaryPresenceFilterAction(
-        activeFilterTitleDescriptor("activeFilterHasIpa"),
-        "ipa",
-        ipaEntryCount,
-        activeFilterTitleDescriptor("activeFilterNoIpa"),
-        noIpaEntryCount,
-      ),
-      `${ipaEntryCount}/${dictionaryEntryCount}`,
-    ]]))}
-  </section>`;
-}
-
 function morphologyFeatureVariant(category, value, titleDescriptor, resultCount, scope = "") {
   return {
     key: `${category}:${value}:${scope}`,
@@ -9420,152 +8542,6 @@ function morphologyFeatureVariant(category, value, titleDescriptor, resultCount,
     titleDescriptor,
     resultCount,
   };
-}
-
-function morphologyScopeTitleDescriptor(scope, value) {
-  const labelKeys = {
-    any: "activeFilterMorphologyOverrideTable",
-    active: "activeFilterMorphologyActiveOverrideTable",
-    inactive: "activeFilterMorphologyInactiveOverrideTable",
-  };
-  return activeFilterValueTitleDescriptor(labelKeys[scope], value);
-}
-
-function morphologyOverrideBreakdownRows(response, rows) {
-  return rows.flatMap((row) => {
-    const { tableId } = row;
-    const baseLabel = row.title || aText("未命名表格", "Untitled table");
-    return [
-      ["any", aText("全部", "All"), row.entryCount],
-      ["active", aText("活跃", "Active"), row.activeEntryCount],
-      ["inactive", aText("休眠", "Dormant"), row.inactiveEntryCount],
-    ].filter(([, , resultCount]) => resultCount > 0).map(([scope, scopeLabel, resultCount]) => {
-      const variant = morphologyFeatureVariant(
-        "overrideTable",
-        tableId,
-        morphologyScopeTitleDescriptor(scope, baseLabel),
-        resultCount,
-        scope,
-      );
-      return [
-        `${baseLabel} · ${scopeLabel}`,
-        resultCount,
-        featureResultActiveFilterAction(response.source, [variant], "overrideTable", tableId, scope),
-      ];
-    });
-  });
-}
-
-function renderAnalysisMorphologyQuery(response, subpage) {
-  const { summary } = response;
-  if (subpage === "overrides") {
-    const { overrides } = summary;
-    const overrideVariants = [
-      morphologyFeatureVariant("override", "any", activeFilterTitleDescriptor("activeFilterMorphologyOverrides"), overrides.entryCount),
-      morphologyFeatureVariant("override", "active", activeFilterTitleDescriptor("activeFilterMorphologyActiveOverrides"), overrides.activeEntryCount),
-      morphologyFeatureVariant("override", "inactive", activeFilterTitleDescriptor("activeFilterMorphologyInactiveOverrides"), overrides.inactiveEntryCount),
-    ];
-    const overrideAction = (value) => featureResultActiveFilterAction(
-      response.source,
-      overrideVariants,
-      "override",
-      value,
-    );
-    const topEntries = overrides.topEntries.map((row) => [
-      row.lemma || aText("无词形", "No lemma"),
-      row.storedCellCount,
-      directEntryAction(row.entryId),
-    ]);
-    return `<section class="analysis-detail-grid">
-      ${analysisCard(aText("覆写总览", "Override Overview"), analysisFactList([
-        [aText("有覆写的词条", "Entries with overrides"), overrides.entryCount, overrideAction("any")],
-        [aText("已保存单元格", "Stored cells"), overrides.storedCellCount],
-        [aText("有活跃覆写的词条", "Entries with active overrides"), overrides.activeEntryCount, overrideAction("active")],
-        [aText("活跃覆写单元格", "Active override cells"), overrides.activeCellCount],
-        [aText("有休眠覆写的词条", "Entries with dormant overrides"), overrides.inactiveEntryCount, overrideAction("inactive")],
-        [aText("休眠覆写单元格", "Dormant override cells"), overrides.inactiveCellCount],
-      ]))}
-      ${analysisCard(aText("覆写词条（按单元格数）", "Override Entries by Stored Cells"), analysisBarList(topEntries, { empty: aText("暂无已保存覆写", "No stored overrides") }))}
-      ${analysisCard(aText("覆写词条（按表格）", "Override Entries by Table"), analysisBarList(
-        morphologyOverrideBreakdownRows(response, summary.overrideTables),
-        { empty: aText("暂无表格覆写", "No table overrides") },
-      ))}
-    </section>`;
-  }
-
-  const total = summary.inputEntryCount;
-  const assigned = summary.assignment.assignedEntryCount;
-  const unassigned = summary.assignment.unassignedEntryCount;
-  const assignmentVariants = [
-    morphologyFeatureVariant("assignment", "assigned", activeFilterTitleDescriptor("activeFilterMorphologyAssigned"), assigned),
-    morphologyFeatureVariant("assignment", "unassigned", activeFilterTitleDescriptor("activeFilterMorphologyUnassigned"), unassigned),
-  ];
-  const modeDescriptors = {
-    auto: activeFilterTitleDescriptor("activeFilterMorphologyAuto"),
-    manual: activeFilterTitleDescriptor("activeFilterMorphologyManual"),
-  };
-  const modeVariants = summary.modes.map((row) => morphologyFeatureVariant(
-    "mode",
-    row.mode,
-    modeDescriptors[row.mode],
-    row.entryCount,
-  ));
-  const tableRows = summary.tables.map((row) => {
-    const label = row.title || aText("未命名表格", "Untitled table");
-    const variant = morphologyFeatureVariant(
-      "table",
-      row.tableId,
-      activeFilterValueTitleDescriptor("activeFilterMorphologyTable", label),
-      row.assignedEntryCount,
-    );
-    return {
-      label,
-      value: row.assignedEntryCount,
-      action: featureResultActiveFilterAction(response.source, [variant], "table", row.tableId),
-      templateTableId: row.tableId,
-    };
-  });
-  return `<section class="analysis-detail-grid">
-    ${analysisCard(aText("模板分配", "Template Assignment"), analysisCoverageList([
-      [
-        aText("已分配形态表", "Assigned to a morphology table"),
-        total ? assigned / total : 0,
-        featureResultActiveFilterAction(response.source, assignmentVariants, "assignment", "assigned"),
-        `${assigned}/${total}`,
-      ],
-      [
-        aText("未分配形态表", "No morphology table assigned"),
-        total ? unassigned / total : 0,
-        featureResultActiveFilterAction(response.source, assignmentVariants, "assignment", "unassigned"),
-        `${unassigned}/${total}`,
-      ],
-    ]))}
-    ${analysisCard(aText("分配模式", "Assignment Mode"), analysisFactList(summary.modes.map((row) => [
-      row.mode === "manual" ? aText("手动", "Manual") : aText("自动", "Automatic"),
-      row.entryCount,
-      featureResultActiveFilterAction(response.source, modeVariants, "mode", row.mode),
-    ])))}
-    ${analysisCard(aText("形态表使用", "Morphology Table Usage"), analysisBarList(tableRows, { empty: aText("暂无形态表格", "No morphology tables") }))}
-  </section>`;
-}
-
-function renderAnalysisActivityQuery(response, subpage) {
-  const { activity } = response.widgets;
-  const rowsForField = (rows, field) => rows.map((row) => [
-    row.day,
-    row.entryCount,
-    analysisQueryFilterAction(
-      row.action,
-      activeFilterValueTitleDescriptor(
-        field === "created" ? "activeFilterCreatedDate" : "activeFilterUpdatedDate",
-        row.day,
-      ),
-    ),
-  ]);
-  if (subpage === "created") {
-    return `<section class="analysis-detail-grid">${analysisCard(aText("新增词条（按日期）", "Entries by Creation Date"), analysisBarList(rowsForField(activity.created, "created"), { empty: aText("暂无创建记录", "No creation records") }))}</section>`;
-  }
-  return `<section class="analysis-detail-grid">${analysisCard(aText("编辑词条（按日期）", "Entries by Update Date"), analysisBarList(rowsForField(activity.updated, "updated"), { empty: aText("暂无编辑记录", "No edit records") }))}</section>`;
 }
 
 function isCorpusQualitySubpage(subpage) {
@@ -9689,16 +8665,16 @@ function qualityPageBody(subpage, summary) {
     if (corpusQualitySummaryState.status === "error") {
       return qualityErrorState(aText("无法加载语料质量检查", "Could not load corpus quality checks"));
     }
-    return `<section class="analysis-detail-grid">${analysisCard(qualitySubpageLabel(subpage), renderCorpusQualityWindow())}</section>`;
+    return `<section class="analysis-detail-grid">${ReportView.card(qualitySubpageLabel(subpage), renderCorpusQualityWindow())}</section>`;
   }
   if (qualitySummaryState.status === "error") {
     return qualityErrorState(aText("无法加载质量检查", "Could not load quality checks"));
   }
   // The entry-list action belongs to the list it filters, so it sits in the card header and the
   // header switch stays put when the corpus part, which has no such action, is shown.
-  const attrs = analysisActionAttributes(summary ? qualityFilterAction(summary, subpage) : null);
+  const attrs = qualityActions.attributes(summary ? qualityFilterAction(summary, subpage) : null);
   const actions = `<span class="quality-entry-actions"><button class="secondary-button" data-control-tone="neutral" type="button" data-focus-key="view-entries"${attrs} ${attrs ? "" : "disabled"}>${escapeHtml(t("viewQualityEntries"))}</button><button class="info-button" type="button" data-control-tone="neutral" data-action="quality-filter-info" data-focus-key="filter-info" data-app-tooltip="always" aria-label="${escapeHtml(t("qualityFilterInfo"))}">i</button></span>`;
-  return `<section class="analysis-detail-grid">${analysisCard(qualitySubpageLabel(subpage), renderQualityIssueWindow(), { actions })}</section>`;
+  return `<section class="analysis-detail-grid">${ReportView.card(qualitySubpageLabel(subpage), renderQualityIssueWindow(), { actions })}</section>`;
 }
 
 function qualityErrorState(title) {
@@ -9743,7 +8719,7 @@ function qualityIssueList(items) {
         <strong>${escapeHtml(title)}</strong>
         ${detail ? `<small>${escapeHtml(detail)}</small>` : ""}
       </div>
-      ${tags ? tagManagerLinkHtml(tags, "quality-tag-link") : ""}
+      ${tags ? ReportView.tagManagerLink(tags, "quality-tag-link") : ""}
     </li>
   `;
   }).join("")}</ul>`;
@@ -9878,132 +8854,6 @@ function qualityIssueSeverityLabel(severity) {
   return labels[severity];
 }
 
-function analysisIpaCompareRows(response) {
-  const matchTitleDescriptor = activeFilterTitleDescriptor("activeFilterAutoIpaMatches");
-  const looseTitleDescriptor = activeFilterTitleDescriptor("activeFilterAutoIpaLooseMismatches");
-  const strictTitleDescriptor = activeFilterTitleDescriptor("activeFilterAutoIpaStrictMismatches");
-  const matchTitle = activeFilterTitleText(matchTitleDescriptor);
-  const looseTitle = activeFilterTitleText(looseTitleDescriptor);
-  const strictTitle = activeFilterTitleText(strictTitleDescriptor);
-  const viewCounts = new Map(response.summary.views.map((row) => [row.key, row.entryCount]));
-  const outcomeCounts = new Map(response.summary.outcomes.map((row) => [row.key, row.entryCount]));
-  const variants = [
-    { key: "match", titleDescriptor: matchTitleDescriptor, resultCount: viewCounts.get("match") },
-    { key: "looseMismatch", titleDescriptor: looseTitleDescriptor, resultCount: viewCounts.get("looseMismatch") },
-    { key: "strictMismatch", titleDescriptor: strictTitleDescriptor, resultCount: viewCounts.get("strictMismatch") },
-  ];
-  const ipaFilterAction = (category) => featureResultActiveFilterAction(
-    response.source,
-    variants,
-    category,
-  );
-  return [
-    [matchTitle, viewCounts.get("match"), ipaFilterAction("match")],
-    [looseTitle, viewCounts.get("looseMismatch"), ipaFilterAction("looseMismatch")],
-    [strictTitle, viewCounts.get("strictMismatch"), ipaFilterAction("strictMismatch")],
-    [aText("无法生成", "Unavailable"), outcomeCounts.get("unavailable")],
-    [aText("生成失败", "Failed"), outcomeCounts.get("failed")],
-  ];
-}
-
-
-function analysisCard(title, body, options = {}) {
-  const destination = options.destinationPage
-    ? `<button type="button" class="analysis-card-navigation" data-control-tone="neutral" data-analysis-destination-page="${escapeHtml(options.destinationPage)}"${options.destinationSubpage ? ` data-analysis-destination-subpage="${escapeHtml(options.destinationSubpage)}"` : ""}><span>${escapeHtml(aText("详情", "Details"))}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></button>`
-    : "";
-  const className = ["analysis-card", options.className].filter(Boolean).join(" ");
-  return `<article class="${escapeHtml(className)}" data-surface="content-shell"><header class="analysis-card-header"><h3>${escapeHtml(title)}</h3>${destination}${options.actions || ""}</header>${body}</article>`;
-}
-
-function analysisOverviewPrimaryStat(value, unit) {
-  return `<div class="analysis-overview-primary"><strong>${escapeHtml(value)}</strong><span>${escapeHtml(unit)}</span></div>`;
-}
-
-function analysisCompositionStat(label, value, ratio, action, tone) {
-  const attrs = analysisActionAttributes(action);
-  const tag = attrs ? "button" : "div";
-  const type = attrs ? ` type="button"` : "";
-  return `
-    <${tag} class="analysis-composition-stat ${escapeHtml(tone)}"${type}${attrs}>
-      <span class="analysis-composition-stat-label"><span aria-hidden="true"></span>${escapeHtml(label)}</span>
-      <strong>${escapeHtml(value)}</strong>
-      <small>${escapeHtml(percentText(ratio))}</small>
-    </${tag}>
-  `;
-}
-
-function analysisCompositionSubset(label, value, note, action) {
-  const attrs = analysisActionAttributes(action);
-  const tag = attrs ? "button" : "div";
-  const type = attrs ? ` type="button"` : "";
-  return `
-    <${tag} class="analysis-composition-subset"${type}${attrs}>
-      <span><strong>${escapeHtml(label)}</strong><small>${escapeHtml(note)}</small></span>
-      <b>${escapeHtml(value)}</b>
-    </${tag}>
-  `;
-}
-
-function analysisBarList(items, options = {}) {
-  if (!items.length) {
-    return `<p class="muted-text">${escapeHtml(options.empty || aText("暂无数据", "No data"))}</p>`;
-  }
-  const rows = items.map((item) => (Array.isArray(item)
-    ? { label: item[0], value: item[1], action: item[2], valueText: "", secondaryLabel: "" }
-    : item));
-  const max = Math.max(...rows.map((item) => item.value), 1);
-  return `<div class="analysis-bars">${rows.map(({ label, value, action, valueText = "", secondaryLabel = "", tag = "", templateTableId = "" }) => {
-    const attrs = analysisActionAttributes(action);
-    const labelTag = attrs ? "button" : "span";
-    const labelAttrs = attrs ? ` type="button"` : "";
-    const labelContent = secondaryLabel
-      ? `<span>${escapeHtml(label)}</span><small>${escapeHtml(secondaryLabel)}</small>`
-      : escapeHtml(label);
-    return `
-    <div class="analysis-bar-row${valueText ? " has-wide-value" : ""}${tag ? " has-tag-link" : ""}"${attrs}>
-      <${labelTag} class="analysis-bar-label${secondaryLabel ? " has-secondary" : ""}"${labelAttrs}>${labelContent}</${labelTag}>
-      <div class="analysis-bar-track"><span style="width: ${Math.max(4, (value / max) * 100).toFixed(2)}%"></span></div>
-      <strong>${escapeHtml(valueText || value)}</strong>
-      ${tag ? tagManagerLinkHtml([tag], "analysis-tag-link") : ""}
-      ${templateTableId ? `<button type="button" class="text-link-button analysis-template-link" data-morphology-template-table="${escapeHtml(templateTableId)}">${escapeHtml(aText("编辑模板", "Edit template"))}</button>` : ""}
-    </div>
-  `;
-  }).join("")}</div>`;
-}
-
-function tagManagerLinkHtml(tags, className) {
-  return `<button type="button" class="${className}" data-tag-manager-tags="${escapeHtml(JSON.stringify(tags))}" data-app-tooltip="always" aria-label="${escapeHtml(t("tagManagerViewInManager"))}"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4Z"></path><circle cx="7.5" cy="7.5" r="1"></circle></svg></button>`;
-}
-
-function analysisCoverageList(rows) {
-  return `<div class="analysis-bars analysis-coverage-list">${rows.map(([label, ratio, action, note = ""]) => {
-    const attrs = analysisActionAttributes(action);
-    const labelTag = attrs ? "button" : "span";
-    const labelAttrs = attrs ? ` type="button"` : "";
-    return `
-    <div class="analysis-bar-row analysis-coverage-row"${attrs}>
-      <${labelTag} class="analysis-bar-label"${labelAttrs}>${escapeHtml(label)}</${labelTag}>
-      <div class="analysis-bar-track"><span style="width: ${(ratio * 100).toFixed(2)}%"></span></div>
-      <strong><span>${percentText(ratio)}</span>${note ? `<small>${escapeHtml(note)}</small>` : ""}</strong>
-    </div>
-  `;
-  }).join("")}</div>`;
-}
-
-function analysisActivityList(activity) {
-  const created = analysisBarList(activity.created, { empty: aText("暂无创建记录", "No creation records") });
-  const updated = analysisBarList(activity.updated, { empty: aText("暂无编辑记录", "No edit records") });
-  return `<h4>${escapeHtml(aText("新增", "Created"))}</h4>${created}<h4>${escapeHtml(aText("编辑", "Updated"))}</h4>${updated}`;
-}
-
-function analysisFactList(rows) {
-  return `<dl class="analysis-fact-list">${rows.map(([label, value, action]) => `
-    <div${analysisActionAttributes(action)}>
-      <dt>${escapeHtml(label)}</dt>
-      <dd>${escapeHtml(value)}</dd>
-    </div>
-  `).join("")}</dl>`;
-}
 
 
 function cleanIpaText(value) {
@@ -10012,10 +8862,6 @@ function cleanIpaText(value) {
 
 function normalizeIpaCompare(value) {
   return ipaModel.normalizeIpaCompare(value);
-}
-
-function percentText(value) {
-  return `${Math.round((Number(value) || 0) * 100)}%`;
 }
 
 function entryFilterAction(titleDescriptor, filter, options = {}) {
@@ -10059,19 +8905,6 @@ function entryFilterAction(titleDescriptor, filter, options = {}) {
   };
 }
 
-function binaryPresenceFilterAction(activeTitleDescriptor, field, activeCount, alternateTitleDescriptor, alternateCount) {
-  return entryFilterAction(activeTitleDescriptor, {
-    presence: [{ field, present: true }],
-  }, {
-    resultCount: activeCount,
-    variants: [{
-      titleDescriptor: alternateTitleDescriptor,
-      filter: { presence: [{ field, present: false }] },
-      resultCount: alternateCount,
-    }],
-  });
-}
-
 
 function featureResultActiveFilterAction(source, variants, activeCategory, activeValue = "", activeScope = "") {
   const normalizedVariants = (variants || []).map((variant) => ({
@@ -10106,36 +8939,6 @@ function featureResultActiveFilterAction(source, variants, activeCategory, activ
       sourceType: source?.type || "",
     },
   };
-}
-
-function directEntryAction(entryId) {
-  return entryId ? { type: "entry", entryId } : null;
-}
-
-function normalizeAnalysisAction(action) {
-  if (!action) {
-    return null;
-  }
-  if (typeof action === "string") {
-    return directEntryAction(action);
-  }
-  return action;
-}
-
-function analysisActionAttributes(action) {
-  const normalized = normalizeAnalysisAction(action);
-  if (!normalized) {
-    return "";
-  }
-  if (normalized.type === "entry" && normalized.entryId) {
-    return ` data-entry-id="${escapeHtml(normalized.entryId)}"`;
-  }
-  if (normalized.type === "active-filter" && normalized.variants?.length) {
-    const id = `filter-${analysisFilterCounter += 1}`;
-    analysisFilterRegistry.set(id, normalized);
-    return ` data-active-filter-id="${escapeHtml(id)}"`;
-  }
-  return "";
 }
 
 function fillEntryForm(entry) {
@@ -14723,7 +13526,7 @@ function resetEntryReadStateAfterSave() {
 
 // Drops what the pages keep for a dictionary that was deleted or overwritten by an import.
 function forgetDictionaryViewStates(dictionaryId) {
-  forgetAnalysisViewState(dictionaryId);
+  appPages.get("analysis").commands.forgetViewState(dictionaryId);
   forgetQualityViewState(dictionaryId);
   corpusViewStates.delete(dictionaryId);
   runtimeEntrySearchProfiles.delete(dictionaryId);
@@ -15346,91 +14149,6 @@ elements.closeQuickEntryButton.addEventListener("click", () => requestCloseQuick
 elements.quickEntryFullEditButton.addEventListener("click", () => transferQuickEntryToFullEditor());
 elements.quickEntrySubmitButton.addEventListener("click", () => submitQuickEntry());
 elements.editEntryButton.addEventListener("click", beginEditEntry);
-function selectAnalysisPage(page) {
-  rememberProcessScroll();
-  const analysisViewState = activeAnalysisViewState();
-  analysisViewState.page = page;
-  const firstSubpage = analysisSubpages(page)[0]?.[0] || "";
-  if (firstSubpage && !analysisViewState.subpageByPage[page]) {
-    analysisViewState.subpageByPage[page] = firstSubpage;
-  }
-  renderAnalysis(activeDictionary());
-  restoreProcessScroll();
-}
-
-function handleAnalysisClick(event) {
-  const tagManagerLink = event.target.closest("[data-tag-manager-tags]");
-  if (tagManagerLink) {
-    event.preventDefault();
-    appPages.get("tags").commands.open(JSON.parse(tagManagerLink.dataset.tagManagerTags));
-    return;
-  }
-  const tagSetsMoreButton = event.target.closest("[data-analysis-tag-sets-more]");
-  if (tagSetsMoreButton) {
-    analysisTagSetRenderState.visibleCount += 100;
-    renderAnalysis(activeDictionary());
-    return;
-  }
-  const partSetsMoreButton = event.target.closest("[data-analysis-part-sets-more]");
-  if (partSetsMoreButton) {
-    analysisPartSetRenderState.visibleCount += 100;
-    renderAnalysis(activeDictionary());
-    return;
-  }
-  const retryButton = event.target.closest("[data-analysis-retry]");
-  if (retryButton) {
-    void loadAnalysisQuery(retryButton.dataset.analysisRetry, activeDictionary(), { force: true });
-    renderAnalysis(activeDictionary());
-    return;
-  }
-  const destinationButton = event.target.closest("[data-analysis-destination-page]");
-  if (destinationButton) {
-    rememberProcessScroll();
-    const analysisViewState = activeAnalysisViewState();
-    const page = destinationButton.dataset.analysisDestinationPage || "overview";
-    const requestedSubpage = destinationButton.dataset.analysisDestinationSubpage || "";
-    analysisViewState.page = page;
-    if (requestedSubpage && analysisSubpages(page).some(([subpage]) => subpage === requestedSubpage)) {
-      analysisViewState.subpageByPage[page] = requestedSubpage;
-    }
-    renderAnalysis(activeDictionary());
-    restoreProcessScroll();
-    return;
-  }
-  const pageButton = event.target.closest("[data-analysis-page]");
-  if (pageButton) {
-    selectAnalysisPage(pageButton.dataset.analysisPage);
-    return;
-  }
-  const subpageButton = event.target.closest("[data-analysis-subpage]");
-  if (subpageButton) {
-    rememberProcessScroll();
-    const analysisViewState = activeAnalysisViewState();
-    analysisViewState.subpageByPage[analysisViewState.page] = subpageButton.dataset.analysisSubpage || "";
-    renderAnalysis(activeDictionary());
-    restoreProcessScroll();
-    return;
-  }
-  const templateLink = event.target.closest("[data-morphology-template-table]");
-  if (templateLink) {
-    void appPages.get("morphology-tables").commands.openTable(templateLink.dataset.morphologyTemplateTable);
-    return;
-  }
-  const filterTarget = event.target.closest("[data-active-filter-id]");
-  if (filterTarget) {
-    const action = analysisFilterRegistry.get(filterTarget.dataset.activeFilterId);
-    activateFilter(action);
-    return;
-  }
-  const target = event.target.closest("[data-entry-id]");
-  if (!target) {
-    return;
-  }
-  void navigateToEntryFromReport(target.dataset.entryId);
-}
-elements.analysisPanel.addEventListener("click", handleAnalysisClick);
-elements.analysisHeaderTools.addEventListener("click", handleAnalysisClick);
-
 function handleQualityClick(event) {
   const tagManagerLink = event.target.closest("[data-tag-manager-tags]");
   if (tagManagerLink) {
@@ -15477,7 +14195,7 @@ function handleQualityClick(event) {
   }
   const filterTarget = event.target.closest("[data-active-filter-id]");
   if (filterTarget) {
-    const action = analysisFilterRegistry.get(filterTarget.dataset.activeFilterId);
+    const action = qualityActions.get(filterTarget.dataset.activeFilterId);
     activateFilter(action);
     return;
   }
@@ -15730,6 +14448,30 @@ appPages.get("tags").init({
   showView,
   openTagEntries,
   firstSlotPast,
+});
+appPages.get("analysis").init({
+  activeDictionary,
+  activeDictionaryId: () => state.activeDictionaryId,
+  NO_PART_FILTER_VALUE,
+  analysisQueryStateFor,
+  loadAnalysisQuery,
+  activateFilter,
+  entryFilterAction,
+  featureResultActiveFilterAction,
+  morphologyFeatureVariant,
+  activeFilterTitleDescriptor,
+  activeFilterTitleText,
+  activeFilterValueTitleDescriptor,
+  activeTagDisplayIdentity,
+  tagIsPart,
+  navigateToEntryFromReport,
+  openTagManager: (tags) => appPages.get("tags").commands.open(tags),
+  openTemplateTable: (tableId) => appPages.get("morphology-tables").commands.openTable(tableId),
+  rememberProcessScroll,
+  restoreProcessScroll,
+  setupMasonryLayout,
+  disconnectMasonryLayoutsWithin,
+  syncOpticalSurfaces: () => liquidGlassOpticalEngine?.syncMappedSurfaces(),
 });
 appPages.get("morphology-tables").init({
   activeDictionary,

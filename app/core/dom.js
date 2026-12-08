@@ -1,4 +1,5 @@
-// HTML escaping, the save shortcut and edge fades, shared by every layer.
+// HTML escaping, the save shortcut, keeping focus across a re-render and edge fades, shared by
+// every layer.
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -24,6 +25,15 @@ function submitFormFromSaveShortcut(form, event) {
   event.preventDefault();
   form.requestSubmit();
   return true;
+}
+
+// Views that replace their controls on render keep focus on the control with the same key.
+function captureFocusKey(root) {
+  return root.contains(document.activeElement) ? document.activeElement.dataset.focusKey || "" : "";
+}
+
+function restoreFocusKey(root, key) {
+  if (key) root.querySelector(`[data-focus-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
 }
 
 const { scheduleEdgeFade, syncEdgeFades, updateEdgeFade, revealCheckedSegment, initEdgeFades } = (() => {
