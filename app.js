@@ -76,21 +76,6 @@ let state = {
     exitAutosave: (dictionary) => corpusExitAutosave(dictionary),
   },
   {
-    id: "ipa",
-    render(dictionary) {
-      fillIpaForm(dictionary);
-      renderIpaSandbox();
-    },
-    renderLocale: () => renderIpaSandbox(),
-    formIsDirty: () => Boolean(activeDictionary()) && ipaFormIsDirty(),
-    confirmLeave() {
-      return this.formIsDirty()
-        ? confirmUnsavedChanges(t("unsavedIpaConfirm"), { save: () => saveIpaSettings({ preventDefault() {} }) })
-        : true;
-    },
-    handleSaveShortcut: (event) => submitFormFromSaveShortcut(elements.ipaForm, event),
-  },
-  {
     id: "tags",
     render: (dictionary) => renderTagManager(dictionary),
     renderLocale: () => renderTagManagerZones(),
@@ -141,7 +126,6 @@ const shellState = {
 let activeAppTooltipTarget = null;
 const desktopNavMediaQuery = window.matchMedia("(min-width: 800px)");
 const stackedCorpusMediaQuery = window.matchMedia("(max-width: 980px)");
-const stackedIpaMediaQuery = window.matchMedia("(max-width: 980px)");
 const dockedTagDisplayMediaQuery = window.matchMedia("(min-width: 1025px)");
 const wideNavMediaQuery = window.matchMedia("(min-width: 1280px)");
 // The "auto" density is compact in desktop windows up to 920px tall.
@@ -695,7 +679,6 @@ const elements = {
   allowEmptyPronunciationInput: document.querySelector("#allowEmptyPronunciationInput"),
   allowEmptyTagsInput: document.querySelector("#allowEmptyTagsInput"),
   allowEmptyDefinitionsInput: document.querySelector("#allowEmptyDefinitionsInput"),
-  ipaKeyboardInput: document.querySelector("#ipaKeyboardInput"),
   docsNoDictionaryNotice: document.querySelector("#docsNoDictionaryNotice"),
   docsPanel: document.querySelector("#docsPanel"),
   saveDocsButton: document.querySelector("#saveDocsButton"),
@@ -730,12 +713,8 @@ const elements = {
   quickEntryFullEditButton: document.querySelector("#quickEntryFullEditButton"),
   quickEntrySubmitButton: document.querySelector("#quickEntrySubmitButton"),
   ipaNoDictionaryNotice: document.querySelector("#ipaNoDictionaryNotice"),
-  ipaOpenDictionaryManagerButton: document.querySelector("#ipaOpenDictionaryManagerButton"),
   ipaPanel: document.querySelector("#ipaPanel"),
-  ipaHeader: document.querySelector("#ipaHeader"),
   ipaSandboxRow: document.querySelector("#ipaSandboxRow"),
-  ipaSandboxPanel: document.querySelector("#ipaSandboxPanel"),
-  ipaSandboxToggle: document.querySelector("#ipaSandboxToggle"),
   tagsView: document.querySelector("#tagsView"),
   tagsPanel: document.querySelector("#tagsPanel"),
   tagsNoDictionaryNotice: document.querySelector("#tagsNoDictionaryNotice"),
@@ -750,22 +729,6 @@ const elements = {
   tagDisplayCloseButton: document.querySelector("#tagDisplayCloseButton"),
   tagManagerZones: document.querySelector("#tagManagerZones"),
   entryListTagDisplayLimitHint: document.querySelector("#entryListTagDisplayLimitHint"),
-  ipaForm: document.querySelector("#ipaForm"),
-  ipaMappingList: document.querySelector("#ipaMappingList"),
-  addIpaMappingButton: document.querySelector("#addIpaMappingButton"),
-  ipaMappingHelpButton: document.querySelector("#ipaMappingHelpButton"),
-  ipaSyllableHelpButton: document.querySelector("#ipaSyllableHelpButton"),
-  ipaVowelsInput: document.querySelector("#ipaVowelsInput"),
-  ipaSyllableSeparatorInput: document.querySelector("#ipaSyllableSeparatorInput"),
-  ipaOnsetClustersInput: document.querySelector("#ipaOnsetClustersInput"),
-  ipaCodaClustersInput: document.querySelector("#ipaCodaClustersInput"),
-  ipaComplexPhonemesInput: document.querySelector("#ipaComplexPhonemesInput"),
-  ipaDefaultStressInput: document.querySelector("#ipaDefaultStressInput"),
-  ipaUnstressMonosyllablesInput: document.querySelector("#ipaUnstressMonosyllablesInput"),
-  ipaSandboxInput: document.querySelector("#ipaSandboxInput"),
-  ipaSandboxMapped: document.querySelector("#ipaSandboxMapped"),
-  ipaSandboxSyllables: document.querySelector("#ipaSandboxSyllables"),
-  ipaSandboxFinal: document.querySelector("#ipaSandboxFinal"),
   contentGrid: document.querySelector(".content-grid"),
   managerGrid: document.querySelector("#managerGrid"),
   lexicalNetworkOverlay: document.querySelector("#lexicalNetworkOverlay"),
@@ -1378,20 +1341,8 @@ function normalizeMorphology(morphology = {}) {
   return morphologyModel.normalizeMorphology(morphology, { ensureEntityId });
 }
 
-function normalizeIpaKeyboard(symbols) {
-  return ipaModel.normalizeIpaKeyboard(symbols);
-}
-
-function splitSymbolList(value) {
-  return ipaModel.splitSymbolList(value);
-}
-
 function normalizeIpaSettings(ipa = {}) {
   return ipaModel.normalizeIpaSettings(ipa);
-}
-
-function normalizeClusterList(value) {
-  return ipaModel.normalizeClusterList(value);
 }
 
 function normalizeOnsetClusters(value) {
@@ -1400,10 +1351,6 @@ function normalizeOnsetClusters(value) {
 
 function hasStressOutput(value) {
   return ipaModel.hasStressOutput(value);
-}
-
-function normalizeIpaRule(rule = {}) {
-  return ipaModel.normalizeIpaRule(rule);
 }
 
 function activeDictionary() {
@@ -2607,32 +2554,6 @@ const stickyViewHeaderObserver = new ResizeObserver((entries) => {
   for (const { target } of entries) measureStickyViewHeader(target);
 });
 document.querySelectorAll(".top-bar[data-sticky-header]").forEach((header) => stickyViewHeaderObserver.observe(header));
-
-// The sandbox shows what the rules being edited produce. In one column it would come after every
-// rule, so it becomes a row of the page header, which then sticks; the panel itself moves.
-function placeIpaSandbox() {
-  const { ipaHeader: header, ipaSandboxPanel: sandbox, ipaSandboxInput: input } = elements;
-  const focused = sandbox.contains(document.activeElement) ? document.activeElement : null;
-  header.toggleAttribute("data-sticky-header", stackedIpaMediaQuery.matches);
-  if (stackedIpaMediaQuery.matches) {
-    sandbox.removeAttribute("data-surface");
-    input.dataset.i18nPlaceholder = "ipaSandbox";
-    input.placeholder = t("ipaSandbox");
-    elements.ipaSandboxRow.append(sandbox);
-    stickyViewHeaderObserver.observe(header);
-  } else {
-    sandbox.dataset.surface = "content-shell";
-    delete input.dataset.i18nPlaceholder;
-    input.placeholder = "";
-    elements.ipaPanel.append(sandbox);
-    stickyViewHeaderObserver.unobserve(header);
-    header.style.removeProperty("--sticky-header-offset");
-    header.parentElement.style.removeProperty("--sticky-header-height");
-  }
-  focused?.focus({ preventScroll: true });
-}
-placeIpaSandbox();
-stackedIpaMediaQuery.addEventListener("change", placeIpaSandbox);
 
 function updateEntryBrowserHeight() {
   const browser = elements.entryBrowser;
@@ -11816,58 +11737,6 @@ function insertSymbolIntoInput(symbol, input) {
   input.setSelectionRange(nextCursor, nextCursor);
 }
 
-function fillIpaForm(dictionary) {
-  const ipa = dictionarySettings(dictionary).ipa;
-  renderIpaRuleList(elements.ipaMappingList, ipa.mappings);
-  elements.ipaVowelsInput.value = ipa.syllable.vowels.join(" ");
-  elements.ipaSyllableSeparatorInput.value = ipa.syllable.separator;
-  elements.ipaOnsetClustersInput.value = ipa.syllable.onsetClusters.join(" ");
-  elements.ipaCodaClustersInput.value = ipa.syllable.codaClusters.join(" ");
-  elements.ipaComplexPhonemesInput.value = ipa.syllable.complexPhonemes.join(" ");
-  elements.ipaDefaultStressInput.value = ipa.defaultStress;
-  elements.ipaUnstressMonosyllablesInput.checked = ipa.unstressMonosyllables;
-  elements.ipaKeyboardInput.value = dictionarySettings(dictionary).ipaKeyboard.join(" ");
-}
-
-function renderIpaRuleList(container, rules) {
-  container.innerHTML = "";
-  rules.forEach((rule) => {
-    container.append(createIpaRuleCard(rule));
-  });
-}
-
-function createIpaRuleCard(rule = normalizeIpaRule()) {
-  const card = document.createElement("article");
-  card.className = "ipa-rule-card";
-  card.innerHTML = `
-    <div class="ipa-rule-grid">
-      <button class="ipa-rule-drag-handle" type="button" draggable="true" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" data-app-tooltip="always" data-i18n-aria-label="reorderIpaRule" aria-label="${escapeHtml(t("reorderIpaRule"))}">⋮⋮</button>
-      <textarea class="ipa-single-line" rows="1" data-field="from" data-i18n-aria-label="ruleFrom" data-i18n-placeholder="ruleFrom" aria-label="${escapeHtml(t("ruleFrom"))}" placeholder="${escapeHtml(t("ruleFrom"))}">${escapeHtml(rule.from)}</textarea>
-      <textarea class="ipa-single-line" rows="1" data-field="to" data-i18n-aria-label="ruleTo" data-i18n-placeholder="ruleTo" aria-label="${escapeHtml(t("ruleTo"))}" placeholder="${escapeHtml(t("ruleTo"))}">${escapeHtml(rule.to)}</textarea>
-      <textarea class="ipa-single-line" rows="1" data-field="before" data-i18n-aria-label="ruleBefore" data-i18n-placeholder="ruleBefore" aria-label="${escapeHtml(t("ruleBefore"))}" placeholder="${escapeHtml(t("ruleBefore"))}">${escapeHtml(rule.before)}</textarea>
-      <textarea class="ipa-single-line" rows="1" data-field="after" data-i18n-aria-label="ruleAfter" data-i18n-placeholder="ruleAfter" aria-label="${escapeHtml(t("ruleAfter"))}" placeholder="${escapeHtml(t("ruleAfter"))}">${escapeHtml(rule.after)}</textarea>
-      <button class="icon-danger-button" data-control-tone="danger" data-control-emphasis="tinted" type="button" data-action="remove-ipa-rule" data-app-tooltip="always" data-i18n-aria-label="removeRule" aria-label="${escapeHtml(t("removeRule"))}">🗑</button>
-    </div>
-  `;
-  return card;
-}
-
-function collectIpaRuleList(container) {
-  return [...container.querySelectorAll(".ipa-rule-card")]
-    .map((card) => normalizeIpaRule({
-      from: card.querySelector('[data-field="from"]').value.trim(),
-      to: card.querySelector('[data-field="to"]').value.trim(),
-      before: card.querySelector('[data-field="before"]').value.trim(),
-      after: card.querySelector('[data-field="after"]').value.trim(),
-    }))
-    .filter((rule) => rule.from || rule.to || rule.before || rule.after);
-}
-
-function addIpaRule(container) {
-  container.append(createIpaRuleCard());
-  container.querySelector('.ipa-rule-card:last-child [data-field="from"]')?.focus();
-}
-
 function stableJson(value) {
   if (Array.isArray(value)) {
     return `[${value.map(stableJson).join(",")}]`;
@@ -11938,46 +11807,8 @@ function savedSettingsSnapshot(dictionary = activeDictionary()) {
   };
 }
 
-function ipaFormSnapshot() {
-  const defaultStressRaw = elements.ipaDefaultStressInput.value.trim();
-  const ipa = normalizeIpaSettings({
-    mappings: collectIpaRuleList(elements.ipaMappingList),
-    syllable: {
-      vowels: elements.ipaVowelsInput.value,
-      separator: elements.ipaSyllableSeparatorInput.value.trim() || ".",
-      onsetClusters: normalizeClusterList(elements.ipaOnsetClustersInput.value),
-      codaClusters: normalizeClusterList(elements.ipaCodaClustersInput.value),
-      complexPhonemes: normalizeClusterList(elements.ipaComplexPhonemesInput.value),
-    },
-    defaultStress: defaultStressRaw,
-    unstressMonosyllables: elements.ipaUnstressMonosyllablesInput.checked,
-  });
-  return {
-    mappings: ipa.mappings,
-    syllable: ipa.syllable,
-    defaultStress: defaultStressRaw,
-    unstressMonosyllables: ipa.unstressMonosyllables,
-    ipaKeyboard: normalizeIpaKeyboard(elements.ipaKeyboardInput.value),
-  };
-}
-
-function savedIpaSnapshot(dictionary = activeDictionary()) {
-  const { ipa, ipaKeyboard } = dictionarySettings(dictionary);
-  return {
-    mappings: ipa.mappings,
-    syllable: ipa.syllable,
-    defaultStress: String(ipa.defaultStress),
-    unstressMonosyllables: ipa.unstressMonosyllables,
-    ipaKeyboard,
-  };
-}
-
 function settingsFormIsDirty() {
   return stableJson(settingsFormSnapshot()) !== stableJson(savedSettingsSnapshot());
-}
-
-function ipaFormIsDirty() {
-  return stableJson(ipaFormSnapshot()) !== stableJson(savedIpaSnapshot());
 }
 
 function dictionaryFormIsDirty() {
@@ -14488,88 +14319,12 @@ function renderCorpusGlossToken(key, value, settings, attributes = "") {
   return `<span class="${glossStyleClassNames(key, settings)}"${attributes}>${renderGlossInlineHtml(value)}</span>`;
 }
 
-function parseIpaDefaultStressInput() {
-  const value = elements.ipaDefaultStressInput.value.trim();
-  if (!/^[+-]?\d+$/.test(value)) {
-    return null;
-  }
-  return Number.parseInt(value, 10);
-}
-
-async function saveIpaSettings(event, options = {}) {
-  event.preventDefault();
-  const dictionary = activeDictionary();
-  if (!dictionary) {
-    showToast(t("createDictionaryFirstToast"));
-    return false;
-  }
-
-  const defaultStress = parseIpaDefaultStressInput();
-  if (!Number.isInteger(defaultStress)) {
-    showToast(t("ipaDefaultStressInvalid"));
-    elements.ipaDefaultStressInput.focus();
-    return false;
-  }
-
-  if (!ipaFormIsDirty()) {
-    if (options.showToast !== false) {
-      showToast(t("noChangesToSave"));
-    }
-    return true;
-  }
-
-  const ipa = ipaSettingsFromForm();
-  try {
-    const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/settings/ipa`, {
-      method: "PUT",
-      body: JSON.stringify({ ...ipa, ipaKeyboard: normalizeIpaKeyboard(elements.ipaKeyboardInput.value) }),
-    });
-    applyDictionaryModulePayload(saved);
-    resetEntryReadStateAfterSave();
-    render();
-    if (options.showToast !== false) {
-      showToast(t("ipaSaved"));
-    }
-    return true;
-  } catch (error) {
-    showApiErrorToast(error, "dictionarySaveFailed");
-    return false;
-  }
-}
-
 function generateIpaFromLemma(lemma, ipaSettings = activeDictionary()?.settings?.ipa) {
   return ipaModel.generateIpaFromLemma(lemma, ipaSettings);
 }
 
-function ipaSettingsFromForm() {
-  const defaultStress = parseIpaDefaultStressInput();
-  return normalizeIpaSettings({
-    mappings: collectIpaRuleList(elements.ipaMappingList),
-    syllable: {
-      vowels: elements.ipaVowelsInput.value,
-      separator: elements.ipaSyllableSeparatorInput.value.trim() || ".",
-      onsetClusters: normalizeClusterList(elements.ipaOnsetClustersInput.value),
-      codaClusters: normalizeClusterList(elements.ipaCodaClustersInput.value),
-      complexPhonemes: normalizeClusterList(elements.ipaComplexPhonemesInput.value),
-    },
-    defaultStress: Number.isInteger(defaultStress) ? defaultStress : -2,
-    unstressMonosyllables: elements.ipaUnstressMonosyllablesInput.checked,
-  });
-}
-
-function ipaPipelinePreview(source, ipa = ipaSettingsFromForm()) {
-  return ipaModel.ipaPipelinePreview(source, ipa);
-}
-
 function displayIpaStage(value) {
   return ipaModel.displayIpaStage(value);
-}
-
-function renderIpaSandbox() {
-  const preview = ipaPipelinePreview(elements.ipaSandboxInput.value);
-  elements.ipaSandboxMapped.textContent = preview.mapped || "—";
-  elements.ipaSandboxSyllables.textContent = preview.syllables || "—";
-  elements.ipaSandboxFinal.textContent = preview.final || "—";
 }
 
 function applyIpaMappings(source, ipa) {
@@ -14624,68 +14379,6 @@ function applyAutoIpa(targetInput = elements.pronunciationInput, lemmaInput = el
   }
   targetInput.value = generateIpaFromLemma(lemma);
   showToast(t("ipaGenerated"));
-}
-
-async function batchGenerateIpa(mode) {
-  let dictionary = activeDictionary();
-  if (!dictionary) {
-    showToast(t("createDictionaryFirstToast"));
-    return;
-  }
-  const defaultStress = parseIpaDefaultStressInput();
-  if (!Number.isInteger(defaultStress)) {
-    showToast(t("ipaDefaultStressInvalid"));
-    elements.ipaDefaultStressInput.focus();
-    return;
-  }
-  if (ipaFormIsDirty()) {
-    const shouldSave = await appConfirm(t("batchIpaUnsavedSettingsConfirm"), {
-      title: t("autoIpa"),
-      confirmText: t("saveAndGenerate"),
-      cancelText: t("cancel"),
-    });
-    if (!shouldSave) {
-      return;
-    }
-    const saved = await saveIpaSettings({ preventDefault() {} }, { showToast: false });
-    if (!saved) {
-      return;
-    }
-    dictionary = activeDictionary();
-  }
-  const overwrite = mode === "all";
-  try {
-    // A dry run counts the targets so an empty run needs no confirmation.
-    const { targetCount } = await runEntryBatch(dictionary, { operation: "generateIpa", mode, dryRun: true });
-    if (!targetCount) {
-      showToast(overwrite ? `${t("batchIpaUpdated")} 0` : t("batchIpaNoMissing"));
-      return;
-    }
-    const confirmed = await appConfirm(overwrite ? t("batchIpaAllConfirm") : t("batchIpaMissingConfirm"), {
-      danger: overwrite,
-    });
-    if (!confirmed) {
-      return;
-    }
-    const saved = await runEntryBatch(dictionary, { operation: "generateIpa", mode });
-    showToast(`${t("batchIpaUpdated")} ${saved.targetCount}`);
-  } catch (error) {
-    showApiErrorToast(error, "saveFailed");
-  }
-}
-
-// Runs a whole-dictionary edit on the server from its saved settings.
-async function runEntryBatch(dictionary, body) {
-  const result = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/entries/batch`, {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-  if (!body.dryRun && result.targetCount) {
-    applyEntryWriteToDictionary(dictionary.id, result);
-    resetEntryReadStateAfterSave();
-    render();
-  }
-  return result;
 }
 
 function emptyState(title, body) {
@@ -16888,7 +16581,6 @@ elements.analysisOpenDictionaryManagerButton.addEventListener("click", () => sho
 elements.qualityOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.corpusOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.morphologyTablesOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
-elements.ipaOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.tagsOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.tagManagerSearchInput.addEventListener("input", () => {
   tagManagerState.query = elements.tagManagerSearchInput.value;
@@ -17410,6 +17102,19 @@ appPages.get("morphology-functions").init({
   resetEntryReadStateAfterSave,
   render,
 });
+appPages.get("ipa").init({
+  activeDictionary,
+  dictionarySettings,
+  showView,
+  confirmUnsavedChanges,
+  applyDictionaryModulePayload,
+  applyEntryWriteToDictionary,
+  resetEntryReadStateAfterSave,
+  render,
+  stableJson,
+  setupListDragSort,
+  stickyViewHeaderObserver,
+});
 appPages.get("morphology-tables").init({
   activeDictionary,
   activeView: () => state.activeView,
@@ -17445,53 +17150,6 @@ elements.corpusSyntaxButton.addEventListener("click", () => {
   appInfoDialog(t("corpusSyntaxTitle"), {
     html: corpusSyntaxInfoHtml(),
   });
-});
-elements.ipaForm.addEventListener("submit", saveIpaSettings);
-[
-  elements.ipaVowelsInput,
-  elements.ipaOnsetClustersInput,
-  elements.ipaCodaClustersInput,
-  elements.ipaComplexPhonemesInput,
-].forEach((input) => {
-  input.addEventListener("blur", () => {
-    input.value = splitSymbolList(input.value).join(" ");
-  });
-});
-
-elements.ipaMappingHelpButton.addEventListener("click", () => {
-  appInfoDialog(t("ipaMappingHelpTitle"), {
-    text: t("ipaMappingHelpBody"),
-  });
-});
-elements.ipaSyllableHelpButton.addEventListener("click", () => {
-  appInfoDialog(t("ipaSyllableHelpTitle"), {
-    text: t("ipaSyllableHelpBody"),
-  });
-});
-elements.batchIpaAllButton.addEventListener("click", () => batchGenerateIpa("all"));
-elements.batchIpaMissingButton.addEventListener("click", () => batchGenerateIpa("missing"));
-elements.addIpaMappingButton.addEventListener("click", () => {
-  addIpaRule(elements.ipaMappingList);
-  renderIpaSandbox();
-});
-setupListDragSort(elements.ipaMappingList, {
-  item: ".ipa-rule-card",
-  handle: ".ipa-rule-drag-handle",
-  onMove: renderIpaSandbox,
-});
-elements.ipaSandboxInput.addEventListener("input", renderIpaSandbox);
-elements.ipaSandboxToggle.addEventListener("click", () => {
-  const expanded = elements.ipaSandboxToggle.getAttribute("aria-expanded") !== "true";
-  elements.ipaSandboxToggle.setAttribute("aria-expanded", String(expanded));
-});
-elements.ipaForm.addEventListener("input", renderIpaSandbox);
-elements.ipaForm.addEventListener("click", (event) => {
-  const button = event.target.closest('[data-action="remove-ipa-rule"]');
-  if (!button) {
-    return;
-  }
-  button.closest(".ipa-rule-card").remove();
-  renderIpaSandbox();
 });
 elements.deleteDictionaryButton.addEventListener("click", deleteSelectedDictionary);
 elements.importInput.addEventListener("change", importData);

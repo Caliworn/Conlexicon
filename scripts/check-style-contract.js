@@ -22,7 +22,13 @@ const liquidGlassGeometryApi = require(liquidGlassGeometryPath);
 const liquidGlassEngineApi = require(liquidGlassEnginePath);
 const styles = fs.readFileSync(stylesPath, "utf8");
 const index = fs.readFileSync(indexPath, "utf8");
-const app = fs.readFileSync(appPath, "utf8");
+// The front-end scripts: app.js and every file under app/, whose components and pages build
+// their own controls.
+const app = [appPath, ...["core", "components", "pages"].flatMap((layer) => fs.readdirSync(path.join(ROOT_DIR, "app", layer))
+  .sort()
+  .map((file) => path.join(ROOT_DIR, "app", layer, file)))]
+  .map((file) => fs.readFileSync(file, "utf8"))
+  .join("\n");
 
 const liquidGlassGeometryScriptPosition = index.indexOf('src="lib/liquid-glass-geometry.js"');
 const liquidGlassEngineScriptPosition = index.indexOf('src="lib/liquid-glass-engine.js"');
@@ -317,6 +323,8 @@ assert(mailControlProperties["--control-hover-background"].includes("--control-t
 for (const match of `${app}\n${index}`.matchAll(/<[^>]+\bdata-control-(?:tone|emphasis)="[^"]*"[^>]*>/g)) {
   const tone = match[0].match(/data-control-tone="([^"]+)"/)?.[1];
   const emphasis = match[0].match(/data-control-emphasis="([^"]+)"/)?.[1];
+  // A recipe chosen inside a template expression cannot be read from the source.
+  if (`${tone}${emphasis}`.includes("${")) continue;
   assert(supportsControlRecipe(tone, emphasis),
     `Controls must use a supported semantic recipe: ${tone}/${emphasis}`);
 }
@@ -332,7 +340,9 @@ for (const match of `${app}\n${index}`.matchAll(/<button\b([^>]*class="([^"]+)"[
   const [, attributes, classList] = match;
   const classes = new Set(classList.split(/\s+/));
   let expected;
-  if (classes.has("primary-button")) expected = ["accent", "solid"];
+  // A confirmation of a deletion paints its primary button danger, as the shared confirmation
+  // dialog does with options.danger.
+  if (classes.has("primary-button")) expected = attributes.includes('data-control-tone="danger"') ? ["danger", "solid"] : ["accent", "solid"];
   else if (classes.has("danger-button")) expected = ["danger", "solid"];
   else if (classes.has("additive-button")) expected = ["accent", "outline"];
   else if (classes.has("icon-danger-button") || classes.has("danger-ghost")) {
