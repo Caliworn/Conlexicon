@@ -8,6 +8,10 @@ const vm = require("node:vm");
 // Reordering app.js or adding functions inside those ranges makes this check
 // fail loudly; update the boundaries (or the stubs) rather than the behaviour.
 const app = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
+const pageRegistry = fs.readFileSync(path.join(__dirname, "..", "app", "core", "page-registry.js"), "utf8");
+const registrationEnd = "].forEach((page) => appPages.register(page));";
+const pageRegistrations = app.slice(app.indexOf("// The pages still implemented in this file."), app.indexOf(registrationEnd) + registrationEnd.length);
+const exitListeners = app.slice(app.indexOf('window.addEventListener("beforeunload"'), app.indexOf('desktopNavMediaQuery.addEventListener("change"'));
 const docsFunctions = app.slice(app.indexOf("function ensureDocsDraft("), app.indexOf("function createCorpusViewState("));
 const corpusFunctions = app.slice(app.indexOf("function corpusTextOf("), app.indexOf("function corpusLinkSummary("));
 const exitFunctions = app.slice(app.indexOf("function hasUnsavedChangesOnExit("), app.indexOf("function escapeHtml("));
@@ -112,8 +116,10 @@ async function checkDocsSaves() {
   assert.equal(failed.context.docsFormIsDirty(), false);
 }
 
-function corpusHarness(corpusAutoSave = false) {
-  const dictionary = { id: "one", settings: { corpusAutoSave } };
+// Runs the real page registrations and exit listeners; pages other than docs and corpus are
+// reduced to the stubs below.
+function corpusHarness({ corpusAutoSave = false, docsAutoSave = false } = {}) {
+  const dictionary = { id: "one", docs: { markdown: "saved docs" }, settings: { corpusAutoSave, docsAutoSave } };
   const view = { selectedItemId: "", query: "", collapsedGroups: new Set() };
   let form = null;
   const editor = {
@@ -138,6 +144,11 @@ function corpusHarness(corpusAutoSave = false) {
   };
   const requests = [];
   const errors = [];
+  const beacons = [];
+  const fetches = [];
+  const listeners = new Map();
+  const flags = { beaconAccepted: true, quickEntryDraft: false, morphologyDirty: false };
+  const listen = (type, listener) => listeners.set(type, listener);
   const context = vm.createContext({
     activeDictionary: () => dictionary,
     activeCorpusViewState: () => view,
@@ -159,9 +170,21 @@ function corpusHarness(corpusAutoSave = false) {
     corpusGroupLabel: (group) => group,
     escapeHtml: (text) => text,
     observeAutoHeightTextareas() {},
-    docsFormIsDirty: () => false,
-    quickEntryHasDraft: () => false,
-    morphologyTemplatesAreDirty: () => false,
+    quickEntryHasDraft: () => flags.quickEntryDraft,
+    morphologyTemplatesAreDirty: () => flags.morphologyDirty,
+    navigator: {
+      sendBeacon(url, blob) {
+        beacons.push({ url, blob });
+        return flags.beaconAccepted;
+      },
+    },
+    fetch(url, options) {
+      fetches.push({ url, ...options });
+      return Promise.resolve();
+    },
+    window: { addEventListener: listen },
+    document: { addEventListener: listen, visibilityState: "visible" },
+    console: { error: (error) => errors.push(error) },
     confirmUnsavedChanges: (_, { discard }) => { discard(); return true; },
     showToast() {},
     showApiErrorToast: (error) => errors.push(error),
@@ -169,15 +192,26 @@ function corpusHarness(corpusAutoSave = false) {
     t: (key) => key,
     Blob,
   });
+  vm.runInContext(pageRegistry + pageRegistrations, context);
   vm.runInContext("let corpusDraftState = null; let corpusSaveTimer = null; let corpusSavePromise = null; let corpusListState = null; let corpusGroupRenameInFlight = false;", context);
-  vm.runInContext(corpusFunctions + exitFunctions, context);
+  vm.runInContext("let docsDraftState = null; let docsSaveTimer = null; let docsSavePromise = null; let docsSaveRequested = false;", context);
+  vm.runInContext(docsFunctions + corpusFunctions + exitFunctions + exitListeners, context);
   context.renderCorpusContentHtml = (content) => content;
   context.refreshCorpusDraftRow = () => {};
   const draft = () => vm.runInContext("corpusDraftState", context);
   const content = () => form.querySelector('[data-field="content"]');
   return {
-    context, dictionary, draft, requests, errors, view, content,
+    context, dictionary, draft, requests, errors, view, content, beacons, fetches, flags,
     form: () => form,
+    editDocs(markdown) { context.ensureDocsDraft().markdown = markdown; },
+    beforeUnload() {
+      const event = { returnValue: undefined, preventDefault() { this.prompted = true; } };
+      listeners.get("beforeunload")(event);
+      return Boolean(event.prompted);
+    },
+    async beaconBodies() {
+      return Promise.all(beacons.map(async ({ url, blob }) => ({ url, body: JSON.parse(await blob.text()) })));
+    },
     edit(text) {
       content().value = text;
       context.syncCorpusEditorToDraft();
@@ -231,7 +265,7 @@ async function checkCorpusSaves() {
   manual.resolve(2);
   assert.equal(await next, true);
 
-  const automatic = corpusHarness(true);
+  const automatic = corpusHarness({ corpusAutoSave: true });
   await automatic.context.startNewCorpusDraft();
   const liveInput = automatic.content();
   automatic.edit("first snapshot");
@@ -263,6 +297,79 @@ async function checkCorpusSaves() {
   automatic.context.scheduleCorpusSave();
   automatic.context.flushAutomaticModuleSaves();
   assert.equal(automatic.requests.length, 2);
+}
+
+async function checkExitHandling() {
+  const autosavePath = "/api/dictionaries/one/autosave";
+
+  // Docs and a saved corpus item share one /autosave request.
+  const saved = corpusHarness({ corpusAutoSave: true, docsAutoSave: true });
+  saved.context.setCorpusDraft(saved.dictionary, { id: "existing", name: "", group: "story", content: "saved" });
+  saved.edit("edited item");
+  saved.editDocs("edited docs");
+  saved.context.flushAutomaticModuleSaves();
+  assert.equal(saved.requests.length, 0, "A saved item is not sent through the save queue on exit");
+  const [beacon] = await saved.beaconBodies();
+  assert.equal(saved.beacons.length, 1, "Docs and a saved item must share one /autosave request");
+  assert.equal(beacon.url, autosavePath);
+  assert.equal(beacon.body.docs.markdown, "edited docs");
+  assert.deepEqual(beacon.body.corpusItem, { id: "existing", name: "", group: "story", content: "edited item" });
+  assert.equal(typeof beacon.body.updatedAt, "string");
+  assert.equal(saved.context.hasUnsavedChangesOnExit(), false, "Auto-saved drafts do not prompt");
+
+  // A new corpus item is created by its own request; the docs still go to /autosave.
+  const created = corpusHarness({ corpusAutoSave: true, docsAutoSave: true });
+  await created.context.startNewCorpusDraft();
+  created.edit("new item");
+  created.editDocs("edited docs");
+  created.context.flushAutomaticModuleSaves();
+  assert.equal(created.requests.length, 1);
+  assert.equal(created.requests[0].method, "POST");
+  const bodies = await created.beaconBodies();
+  assert.equal(bodies.length, 1, "Docs and a new item take one request each");
+  assert.equal(bodies[0].body.docs.markdown, "edited docs");
+  assert.equal(bodies[0].body.corpusItem, undefined);
+
+  // When the browser refuses the beacon, a keepalive fetch carries the same body.
+  const refused = corpusHarness({ docsAutoSave: true });
+  refused.flags.beaconAccepted = false;
+  refused.editDocs("edited docs");
+  refused.context.flushAutomaticModuleSaves();
+  assert.equal(refused.beacons.length, 1);
+  assert.equal(refused.fetches.length, 1, "A refused beacon falls back to fetch");
+  assert.equal(refused.fetches[0].url, autosavePath);
+  assert.equal(refused.fetches[0].method, "POST");
+  assert.equal(refused.fetches[0].keepalive, true);
+  assert.equal(JSON.parse(refused.fetches[0].body).docs.markdown, "edited docs");
+
+  // Manual saving keeps drafts out of the exit request and prompts instead; every page is
+  // asked, and the quick entry draft is the shell's own.
+  const manual = corpusHarness();
+  manual.editDocs("edited docs");
+  manual.context.flushAutomaticModuleSaves();
+  assert.equal(manual.beacons.length + manual.fetches.length, 0);
+  assert.equal(manual.context.hasUnsavedChangesOnExit(), true, "Unsaved docs prompt on exit");
+  manual.editDocs("saved docs");
+  assert.equal(manual.context.hasUnsavedChangesOnExit(), false);
+  manual.flags.morphologyDirty = true;
+  assert.equal(manual.context.hasUnsavedChangesOnExit(), true, "Unsaved morphology tables prompt on exit");
+  manual.flags.morphologyDirty = false;
+  manual.flags.quickEntryDraft = true;
+  assert.equal(manual.context.hasUnsavedChangesOnExit(), true, "A quick entry draft prompts on exit");
+
+  // beforeunload sends the exit saves before it decides on the prompt: the input is synced
+  // into the draft, and a first save over 64 KiB is not kept alive, so it must prompt.
+  const unsynced = corpusHarness();
+  unsynced.context.setCorpusDraft(unsynced.dictionary, { id: "existing", name: "", group: "story", content: "saved" });
+  unsynced.content().value = "typed but not synced";
+  assert.equal(unsynced.beforeUnload(), true, "Input must be synced before the prompt check");
+
+  const large = corpusHarness({ corpusAutoSave: true });
+  await large.context.startNewCorpusDraft();
+  large.content().value = "x".repeat(64 * 1024);
+  assert.equal(large.beforeUnload(), true, "A create request too large to keep alive must prompt");
+  assert.equal(large.requests.length, 1);
+  assert.equal(large.requests[0].keepalive, false, "Bodies over 64 KiB are not sent with keepalive");
 }
 
 async function checkEditSwitchErrors() {
@@ -347,6 +454,7 @@ async function checkFullEditCancel() {
 async function main() {
   await checkDocsSaves();
   await checkCorpusSaves();
+  await checkExitHandling();
   await checkEditSwitchErrors();
   await checkFullEditCancel();
   console.log("Editor save and navigation checks passed.");

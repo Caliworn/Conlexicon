@@ -88,6 +88,8 @@ let state = {
       saveLanguageDocs(true).catch((error) => console.error(error));
       return true;
     },
+    hasUnsavedChangesOnExit: (dictionary) => docsHasUnsavedChangesOnExit(dictionary),
+    exitAutosave: (dictionary) => docsExitAutosave(dictionary),
   },
   {
     id: "corpus",
@@ -103,6 +105,8 @@ let state = {
       saveCorpus().catch((error) => console.error(error));
       return true;
     },
+    hasUnsavedChangesOnExit: (dictionary) => corpusHasUnsavedChangesOnExit(dictionary),
+    exitAutosave: (dictionary) => corpusExitAutosave(dictionary),
   },
   {
     // applyLocale() covers this page's text; refilling the form would drop unsaved input.
@@ -134,6 +138,7 @@ let state = {
       }
       return true;
     },
+    hasUnsavedChangesOnExit: (dictionary) => morphologyTemplatesAreDirty(dictionary),
   },
   {
     id: "ipa",
@@ -14774,6 +14779,19 @@ function docsFormIsDirty(dictionary = activeDictionary()) {
   return docsDraftState.markdown !== String(dictionary.docs?.markdown || "");
 }
 
+// Without auto-save, closing the page would drop the draft, so the browser asks first.
+function docsHasUnsavedChangesOnExit(dictionary) {
+  return !dictionarySettings(dictionary).docsAutoSave && docsFormIsDirty(dictionary);
+}
+
+// With auto-save, the draft goes into the shell's exit /autosave request.
+function docsExitAutosave(dictionary) {
+  if (!dictionarySettings(dictionary).docsAutoSave || !docsFormIsDirty(dictionary)) {
+    return null;
+  }
+  return { docs: { ...(dictionary.docs || {}), markdown: docsDraftState.markdown } };
+}
+
 async function runDocsSaveQueue() {
   let savedAny = false;
   while (docsSaveRequested) {
@@ -16265,6 +16283,28 @@ function scheduleCorpusSave() {
   corpusSaveTimer = setTimeout(() => {
     saveCorpus(false).catch((error) => showApiErrorToast(error, "saveFailed"));
   }, 700);
+}
+
+function corpusHasUnsavedChangesOnExit(dictionary) {
+  const creation = corpusDraftState?.dictionaryId === dictionary.id ? corpusDraftState.creating : null;
+  return (!dictionarySettings(dictionary).corpusAutoSave && corpusFormIsDirty(dictionary))
+    // A first save needs its response before any newer edits can be sent by ID.
+    || Boolean(creation && (!creation.keepalive || !corpusTextsEqual(creation.snapshot, corpusDraftState.draft)));
+}
+
+// A saved item goes into the shell's exit /autosave request. An item without an ID is
+// created through the save queue instead, so repeated exit events share one request.
+function corpusExitAutosave(dictionary) {
+  syncCorpusEditorToDraft();
+  // A rename in flight saved the draft before it started.
+  if (!dictionarySettings(dictionary).corpusAutoSave || !corpusFormIsDirty(dictionary) || corpusGroupRenameInFlight) {
+    return null;
+  }
+  if (corpusDraftState.itemId) {
+    return { corpusItem: { id: corpusDraftState.itemId, ...corpusDraftState.draft } };
+  }
+  saveCorpus(false).catch((error) => showApiErrorToast(error, "saveFailed"));
+  return null;
 }
 
 // A new item follows the current one in its group, so a text can be entered
@@ -18648,48 +18688,26 @@ function showToast(message) {
   }, 2200);
 }
 
+// Every page is asked, not only the visible one: a draft outlives switching away from its page.
 function hasUnsavedChangesOnExit() {
   const dictionary = activeDictionary();
   if (!dictionary) {
     return false;
   }
-  const settings = dictionarySettings(dictionary);
-  const creation = corpusDraftState?.dictionaryId === dictionary.id ? corpusDraftState.creating : null;
-  return (
-    (!settings.docsAutoSave && docsFormIsDirty(dictionary))
-    || (!settings.corpusAutoSave && corpusFormIsDirty(dictionary))
-    // A first save needs its response before any newer edits can be sent by ID.
-    || Boolean(creation && (!creation.keepalive || !corpusTextsEqual(creation.snapshot, corpusDraftState.draft)))
-    || quickEntryHasDraft()
-    || morphologyTemplatesAreDirty(dictionary)
-  );
+  return quickEntryHasDraft() || appPages.all().some((page) => page.hasUnsavedChangesOnExit?.(dictionary));
 }
 
+// Page fragments for the active dictionary are merged into one /autosave request.
 function flushAutomaticModuleSaves() {
   const dictionary = activeDictionary();
   if (!dictionary) {
     return;
   }
-  syncCorpusEditorToDraft();
-  const settings = dictionarySettings(dictionary);
-  const body = { updatedAt: new Date().toISOString() };
-  if (settings.docsAutoSave && docsFormIsDirty(dictionary)) {
-    body.docs = {
-      ...(dictionary.docs || {}),
-      markdown: docsDraftState.markdown,
-    };
-  }
-  // A rename in flight saved the draft before it started.
-  if (settings.corpusAutoSave && corpusFormIsDirty(dictionary) && !corpusGroupRenameInFlight) {
-    if (corpusDraftState.itemId) {
-      body.corpusItem = { id: corpusDraftState.itemId, ...corpusDraftState.draft };
-    } else {
-      saveCorpus(false).catch((error) => showApiErrorToast(error, "saveFailed"));
-    }
-  }
-  if (!body.docs && !body.corpusItem) {
+  const fragments = appPages.all().map((page) => page.exitAutosave?.(dictionary)).filter(Boolean);
+  if (!fragments.length) {
     return;
   }
+  const body = Object.assign({ updatedAt: new Date().toISOString() }, ...fragments);
   const payload = JSON.stringify(body);
   const autosavePath = `/api/dictionaries/${encodeURIComponent(dictionary.id)}/autosave`;
   const queued = typeof navigator.sendBeacon === "function"

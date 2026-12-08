@@ -8,6 +8,7 @@
 
 ### 改进
 
+- 前端模块化第 3 步，界面和行为不变：关闭浏览器时是否提示未保存（`hasUnsavedChangesOnExit()`）和页面隐藏、卸载时的自动保存补发（`flushAutomaticModuleSaves()`）改由页面在注册表登记的 `hasUnsavedChangesOnExit` 和 `exitAutosave` 钩子处理，壳层遍历全部页面（不限当前页），另加快速录入草稿；文档和已保存语料返回的片段仍合并成一次 `/autosave` 请求，未首次保存的语料仍走自己的创建请求。文档和语料的判断移入新函数 `docsHasUnsavedChangesOnExit()`、`docsExitAutosave()`、`corpusHasUnsavedChangesOnExit()`、`corpusExitAutosave()`。`scripts/check-editor-saves.js` 改为运行 `app.js` 里真实的页面登记和退出监听，新增文档与语料同时有改动时的请求数、`sendBeacon` 被拒时的 `fetch` 回退、64 KiB 的 `keepalive` 界限和 `beforeunload` 先补发再判断提示的断言。
 - 前端模块化第 2 步，界面和行为不变：切换页面前的未保存检查、`Ctrl`/`Cmd` + `S` 的按页保存、切页时清除标签高亮，以及重复打开当前配置页时的表单判断，改由各页面在注册表登记的钩子处理，原先是 `confirmLeaveUnsavedConfigView()`、保存快捷键处理函数、`showView()` 和 `activeConfigFormIsDirty()` 里的逐页判断。`activeConfigFormIsDirty()` 删除。
 
 ## 2026-12-01

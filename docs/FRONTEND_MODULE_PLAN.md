@@ -1,6 +1,6 @@
 # 前端模块化计划
 
-设计日期：2026-11-26。状态：第 1–2 步已实装，第 3–8 步未实施；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
+设计日期：2026-11-26。状态：第 1–3 步已实装，第 4–8 步未实施；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
 
 本计划不换技术栈：保持原生 JS、无构建、无 npm 依赖，不改用 ES modules，不引入框架或自制的组件、响应式系统。目标是给现有代码定下分层、模块和接口，使一个页面的渲染、保存和离开行为只登记一次，跨层依赖在代码里显式可见。
 
@@ -14,14 +14,7 @@
 
 ### 1.2 耦合点
 
-**壳层逐页分派。** 应用共有 11 个页面（`editor`、`manager`、`settings`、`docs`、`corpus`、`morphology-functions`、`morphology-tables`、`ipa`、`tags`、`analysis`、`quality`）。以下函数各有一串按 `state.activeView` 或按页面的判断，壳层也因此要读各页面的内部状态：
-
-| 函数 | 作用 | 读到的页面内部状态（举例） |
-| --- | --- | --- |
-| `hasUnsavedChangesOnExit()` | 关闭浏览器时是否提示 | `docsDraftState`、`corpusDraftState`（不限当前页面），以及快速录入和形态模板 |
-| `flushAutomaticModuleSaves()` | 页面隐藏、卸载时补发自动保存 | 文档和语料的草稿；`corpusGroupRenameInFlight`；文档与已保存的语料合并成一次 `/autosave` 请求，未首次保存的语料走自己的 `POST` |
-
-此外还有：
+**壳层逐页分派。** 应用共有 11 个页面（`editor`、`manager`、`settings`、`docs`、`corpus`、`morphology-functions`、`morphology-tables`、`ipa`、`tags`、`analysis`、`quality`）。渲染、语言刷新、离开检查、保存快捷键和退出处理已经由页面注册表分派（3.2），壳层仍直接处理以下几处：
 
 - 异步结果：`loadAnalysisQuery()` 返回后刷新形态模板页或分析页。
 - 跨页入口：分析页打开指定模板（`openMorphologyTemplateTable()`）；词条详情、完整编辑和质量检查打开指定语料（`openCorpusItem()`）。
@@ -74,7 +67,7 @@ app.js            壳层：启动、导航、词典切换；词条列表、详�
 
 ### 3.2 页面注册表
 
-**现行设计**：`app/core/page-registry.js` 提供 `appPages.register(page)`、`appPages.get(id)` 和 `appPages.all()`，重复登记抛出错误。11 个页面在 `app.js` 开头、`state` 声明之后原地登记。渲染（`renderActiveView()`）、语言刷新（`renderLocaleActiveView()`）、标签用量（`renderAfterTagUsageLoad()`）和侧栏高度（`updateListSidebarHeight()`）已由 `render`、`renderLocale`、`onTagUsageLoaded` 和 `updateLayout` 分派；切换页面前的未保存检查、切页时清除标签高亮、重复打开当前页时的表单判断和 `Ctrl`/`Cmd` + `S` 由 `confirmLeave`、`onOtherPageShown`、`formIsDirty` 和 `handleSaveShortcut` 分派。语言刷新逐页登记如下：
+**现行设计**：`app/core/page-registry.js` 提供 `appPages.register(page)`、`appPages.get(id)` 和 `appPages.all()`，重复登记抛出错误。11 个页面在 `app.js` 开头、`state` 声明之后原地登记。渲染（`renderActiveView()`）、语言刷新（`renderLocaleActiveView()`）、标签用量（`renderAfterTagUsageLoad()`）和侧栏高度（`updateListSidebarHeight()`）已由 `render`、`renderLocale`、`onTagUsageLoaded` 和 `updateLayout` 分派；切换页面前的未保存检查、切页时清除标签高亮、重复打开当前页时的表单判断和 `Ctrl`/`Cmd` + `S` 由 `confirmLeave`、`onOtherPageShown`、`formIsDirty` 和 `handleSaveShortcut` 分派；关闭浏览器时的提示（`hasUnsavedChangesOnExit()`）和页面隐藏、卸载时的补发（`flushAutomaticModuleSaves()`）由 `hasUnsavedChangesOnExit` 和 `exitAutosave` 分派，登记的是 `docs`、`corpus` 两项都有，`morphology-tables` 只有前者。语言刷新逐页登记如下：
 
 | 页面 | `renderLocale` |
 | --- | --- |
@@ -209,7 +202,7 @@ A26 记录于 2026-11-10；2026-11-22 的 `7fe2de4` 给确认框加了焦点循�
 
 ## 5. 待定事项
 
-- 排期：本计划是架构清理。路线图要求每批不把架构清理、视觉调整和新功能混在一起，同时最多推进功能线和界面线各一条；第 3 步起占哪个位置、何时继续，待开发者决定。
+- 排期：本计划是架构清理。路线图要求每批不把架构清理、视觉调整和新功能混在一起，同时最多推进功能线和界面线各一条；第 4 步起占哪个位置、何时继续，待开发者决定。
 - 第 4 步的范围：A27 可以先单独修（`handleNewEntryShortcut()` 补上 `networkOpen`）；是否还要完整的浮层栈，到那时再定。
 - 第 8 步（词条区是否拆分、`app.js` 是否整体包进 IIFE）在前 7 步完成后再决定。
 - 页面迁出后，个别测试如果无法只通过描述对象的钩子和 DOM 表达，是否允许页面额外暴露测试接口，到对应页面时再定。
@@ -222,8 +215,7 @@ A26 记录于 2026-11-10；2026-11-22 的 `7fe2de4` 给确认框加了焦点循�
 
 1. **渲染与语言刷新**：已实装，见第 3.2 节“现行设计”。
 2. **离开检查与保存快捷键**：已实装，见第 3.2 节“现行设计”。
-3. **退出处理**：接管 `hasUnsavedChangesOnExit` 和 `exitAutosave`。行为不变。
-   验收：沿用 `scripts/check-editor-saves.js` 的现有断言，不放宽：重复的退出事件共用首次创建请求，创建期间继续输入后提示未保存并在取得 ID 后补存，分组改名期间不补发；另测文档与已保存语料同时有改动时只发一次 `/autosave`，文档与未首次保存的语料同时有改动时各发一次；`sendBeacon` 失败时的回退、64 KiB 的 `keepalive` 界限、补发先于提示判断。配置表单或词条编辑有改动时，现在关闭浏览器不提示，本步不改变。
+3. **退出处理**：已实装，见第 3.2 节“现行设计”。配置表单或词条编辑有改动时，关闭浏览器不提示，与接管前一致。
 4. **浮层栈**（是否做完整的栈见第 5 节）：先定 A32 的处理方式，再按 3.3 实施。
    验收：3.3 的表逐格对照，与现状的差别只有 3.3 列出的变化；快速录入上叠确认框等两层组合，包括焦点被放回下层时下层不处理按键；抽屉打开时的 `cancel`、确认框忙碌、下层局部编辑、请求期间改变宽度；`Esc` 每次只关最上层；抽屉随重绘和窗口变宽收起后栈里不留残项；各浮层关闭后的焦点去向不变。
 5. **基础设施移入 core**：i18n（含 `t` 和 `aText`）、HTML 与 DOM 工具、API 客户端、对话框与 toast、右侧抽屉、右键菜单；需要 DOM 的在 `init()` 中查询。`showContextMenu()` 现在直接监听词条列表和语料列表的滚动，改为由调用方传入滚动容器。

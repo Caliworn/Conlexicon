@@ -17,7 +17,7 @@
 - **现状**：`POST /api/dictionaries/:id/autosave` 依次调用 `saveDocs()` 和 `saveCorpusItem()`，两者各自开启并提交事务（`lib/api-routes.js` 约 144–163 行）。
 - **影响**：docs 成功而语料失败时，请求报错但 docs 已保存，结果既不是全部成功，也不是全部失败。
 - **证据级别**：路由和事务边界已确认；日常界面是否显示错误状态不能仅由此推断。该端点也用于退出时的 beacon／keepalive 保存，验收需覆盖这种调用方式。
-- **定位**：上述路由；repository 的 `saveDocs()`、`saveCorpusItem()`；`app.js` 的 `flushAutomaticModuleSaves()`。
+- **定位**：上述路由；repository 的 `saveDocs()`、`saveCorpusItem()`；`app.js` 的 `flushAutomaticModuleSaves()`（合并 `docsExitAutosave()`、`corpusExitAutosave()` 返回的片段）。
 - **处理方向**：先明确联合请求的成功契约，再选择单事务保存或拆成两个独立请求；响应和前端状态必须能表达实际结果。
 
 ### A05：普通编辑没有版本条件，多窗口旧草稿会覆盖新修改
