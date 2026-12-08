@@ -1,6 +1,6 @@
 # 前端模块化计划
 
-设计日期：2026-11-26。状态：第 1–6 步已实装，第 7 步进行中（文档页、形态函数页、IPA 页、其他设置页、词典管理页已迁出），第 8 步未实施；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
+设计日期：2026-11-26。状态：第 1–6 步已实装，第 7 步进行中（文档页、形态函数页、IPA 页、其他设置页、词典管理页、标签页已迁出），第 8 步未实施；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
 
 本计划不换技术栈：保持原生 JS、无构建、无 npm 依赖，不改用 ES modules，不引入框架或自制的组件、响应式系统。目标是给现有代码定下分层、模块和接口，使一个页面的渲染、保存和离开行为只登记一次，跨层依赖在代码里显式可见。
 
@@ -8,8 +8,8 @@
 
 ### 1.1 现状
 
-- `app.js` 约 1.7 万行，顶层声明约 1,120 个（函数约 910 个，`let` 约 80 个，`const` 约 130 个），全部处在同一个全局作用域。`elements` 集中存放 188 个 DOM 引用，覆盖所有页面。
-- `app/` 下除 `core` 外有一个部件 `components/morphology-view.js`（`MorphologyView`，词条侧形态：只读表格、详情区段的 HTML、词条编辑器）和六个页面：`pages/morphology-template-page.js`（“形态表格”页）与形态视图同是形态重做阶段 2 新写的文件，`pages/docs-page.js`（“语言文档”页）、`pages/morphology-functions-page.js`（“形态函数”页）、`pages/ipa-page.js`（“IPA”页）、`pages/settings-page.js`（“其他设置”页）和 `pages/manager-page.js`（“词典管理”页）在第 7 步从 `app.js` 迁出。它们都不引用 `app.js` 的名字，所需的壳层能力经 `init(shell)` 传入（3.1）。其余 5 个页面仍在 `app.js` 中。
+- `app.js` 约 1.6 万行，顶层声明约 985 个（函数约 805 个，`let` 约 75 个，`const` 约 105 个），全部处在同一个全局作用域。`elements` 集中存放 182 个 DOM 引用，覆盖所有页面。
+- `app/` 下除 `core` 外有一个部件 `components/morphology-view.js`（`MorphologyView`，词条侧形态：只读表格、详情区段的 HTML、词条编辑器）和七个页面：`pages/morphology-template-page.js`（“形态表格”页）与形态视图同是形态重做阶段 2 新写的文件，`pages/docs-page.js`（“语言文档”页）、`pages/morphology-functions-page.js`（“形态函数”页）、`pages/ipa-page.js`（“IPA”页）、`pages/settings-page.js`（“其他设置”页）、`pages/manager-page.js`（“词典管理”页）和 `pages/tags-page.js`（“标签”页）在第 7 步从 `app.js` 迁出。它们都不引用 `app.js` 的名字，所需的壳层能力经 `init(shell)` 传入（3.1）。其余 4 个页面仍在 `app.js` 中。
 
 ### 1.2 耦合点
 
@@ -86,10 +86,11 @@ app.js            壳层：启动、导航、词典切换；词条列表、详�
 - `app/pages/ipa-page.js` 登记 `ipa`。`init(shell)` 按元素 ID 查询本页的节点，创建宽度媒体查询并放置沙盒（单栏时沙盒移入页头一行，页头随之吸顶），再绑定表单、规则卡片的增删与拖动排序、沙盒、说明按钮、批量生成和无词典提示里的“打开词典管理”按钮；在形态函数页的 `init` 之后调用。页面文件加载时不碰 DOM 和 `window` 的接口，这些都在 `init` 里做（3.6 的检查在没有 DOM 的 VM 中加载页面）。`shell` 有 11 项：`activeDictionary`、`dictionarySettings`、`showView`、`confirmUnsavedChanges`、`applyDictionaryModulePayload`、`applyEntryWriteToDictionary`、`resetEntryReadStateAfterSave`、`render`、`stableJson`、`setupListDragSort`、`stickyViewHeaderObserver`（单栏时观察页头高度）。IPA 规则、音节和键盘的规范化直接用 `window.ConlexiconIpa`，`app.js` 中只有本页用的 `splitSymbolList`、`normalizeClusterList`、`normalizeIpaRule`、`normalizeIpaKeyboard` 包装已删除。批量生成用的 `runEntryBatch()` 只有本页用，随页面移入。没有 `commands`。词条编辑器的 IPA 键盘和自动生成（`renderIpaKeyboard()`、`renderPartialIpaKeyboard()`、`applyAutoIpa()`、`generateIpaFromLemma()`）属于词条区，留在 `app.js`。`renderAvailability()` 仍用 `ipaNoDictionaryNotice`、`ipaPanel`、`ipaSandboxRow` 和两个批量生成按钮，`renderView()` 仍用 `ipaView`，这六个键留在 `elements`；其余 21 个只有本页用的键已删除。
 - `app/pages/settings-page.js` 登记 `settings`。`init(shell)` 查询本页的表单、各项输入、搜索规范化规则列表和两个排序编辑器，绑定表单提交、搜索字段开关、规则的增删、排序卡片的拖动与恢复默认，以及无词典提示里的“打开词典管理”按钮；在 IPA 页的 `init` 之后调用。`shell` 有 13 项：`activeDictionary`、`dictionarySettings`、`showView`、`confirmUnsavedChanges`、`applyDictionaryModulePayload`、`resetEntryReadStateAfterSave`、`render`、`stableJson`、`setupListDragSort`、`setupMasonryLayout`、`toolNavLabel`、`entrySectionLabel`、`cancelScheduledCorpusSave()`（关闭语料自动保存时清除计时器；语料页迁出后改为它的 `commands`）。关闭文档自动保存时直接调用文档页的 `commands.cancelScheduledSave()`。默认顺序、Gloss 样式和各项设置的规范化直接用 `window.ConlexiconDictionaryData`，搜索设置用 `window.ConlexiconEntrySearch` 和 `window.ConlexiconSearchNormalization`；`app.js` 顶部解构里只有本页用的 `DEFAULT_ENTRY_SECTION_ORDER`、`DEFAULT_TOOL_NAV_ORDER` 和七个规范化函数已删除。`applyLocale()` 原先给排序卡片换语言，现在由本页的 `renderLocale` 先换卡片标签、再重排 masonry；本页不显示时卡片不必换，打开时 `render` 会按当前语言重建。没有 `commands`。`renderAvailability()` 和 `renderView()` 仍用 `settingsView`、`settingsNoDictionaryNotice`、`settingsPanel`，留在 `elements`；其余 24 个只有本页用的键已删除。
 - `app/pages/manager-page.js` 登记 `manager`。页面负责词典列表、资料表单与改动判断、新建、保存资料、删除前的确认、导出和导入（读文件、校验、无效 ID 与覆盖的确认、请求）；`init(shell)` 查询列表、表单和页头按钮，绑定新建、提交、删除和导入。切换当前词典（`activateDictionary()`）和新建、删除、导入之后对工作区的改动仍在壳层：`adoptCreatedDictionary(id)` 让新词典成为当前词典并清空词条选择，`forgetDeletedDictionary(id)` 丢弃各页为该词典保留的状态并清空选择，`resetAfterImport(id, overwrite)` 在覆盖时丢弃这些状态并清空词条选择；页面随后调用 `refreshState()`。删除和覆盖导入原先各写一遍的“丢弃各页状态”合并为壳层的 `forgetDictionaryViewStates(id)`。正在配置的词典仍是 `state.selectedDictionaryConfigId`，由壳层在载入和 `ensureValidAppState()` 时校正，页面经 `selectedDictionaryConfigId()` 读、经 `selectDictionaryConfig(id)` 写。`shell` 共 16 项：`dictionaries`、`activeDictionaryId`、`selectedDictionaryConfigId`、`selectDictionaryConfig`、`dictionaryStatsText`、`dictionaryEntryCount`、`emptyState`、`confirmUnsavedChanges`、`stableJson`、`render`、`refreshState`、`updateDictionaryMetadataInState`、`activateDictionary`、`adoptCreatedDictionary`、`forgetDeletedDictionary`、`resetAfterImport`。`applyLocale()` 原先给表单的“配置／新建”标签换语言，现在由本页的 `renderLocale` 先换、再重绘列表。没有 `commands`。`renderAvailability()` 仍设置 `managerBackendNotice`、`managerGrid` 的显隐和 `addDictionaryButton`、`importInput` 的禁用，`renderView()` 仍用 `dictionaryManagerView`，这些键留在 `elements`；列表、表单和删除按钮的 9 个键已删除。
+- `app/pages/tags-page.js` 登记 `tags`。页面负责两个分区的行与压缩视图、搜索、添加、显示名、红色、移动（拖动、`Alt` + 方向键、行菜单）、删除、显示面板的偏好和窄屏的显示抽屉，以及这些操作的保存；页面状态（搜索词、视图、添加行、各分区的当前行、高亮、拖动）是页面的私有变量。`init(shell)` 查询本页的分区、摘要、搜索框、视图切换、添加按钮、显示面板与抽屉，绑定它们的事件，并在这里创建判断显示面板是否停靠的媒体查询。标签用量（`tagUsageState`）由词条筛选菜单、标签页和形态模板页共用，仍在壳层：页面经 `tagUsage()` 读，经 `startTagUsageCheck()`、`setTagUsageRows()`、`resetTagUsageState()` 请求和更新。点数量或行菜单的“查看词条”打开按该标签筛选的词条列表，这一步仍是壳层的 `openTagEntries(tag)`。`shell` 共 15 项：`activeDictionary`、`dictionarySettings`、`normalize`、`stableJson`、`tagUsage`、`startTagUsageCheck`、`setTagUsageRows`、`resetTagUsageState`、`updateLoadedDictionary`、`applyDictionaryModulePayload`、`resetEntryReadStateAfterSave`、`render`、`showView`、`openTagEntries`、`firstSlotPast`。`commands.open(tags)` 高亮这些标签、清空搜索、切到本页并滚到第一个；分析和质量检查里的标签链接调用它，链接的 HTML（`tagManagerLinkHtml()`）仍随分析留在 `app.js`。显示上限的范围读标签模型的 `MIN_`／`MAX_ENTRY_LIST_TAG_DISPLAY_LIMIT`，`app.js` 里重复定义的两个常量删除。`renderAvailability()` 仍设置 `tagsNoDictionaryNotice`、`tagsPanel` 的显隐和搜索框、视图切换、添加按钮、显示按钮的禁用，`renderView()` 仍用 `tagsView`，无词典提示里的“打开词典管理”按钮仍与其他页面的同类按钮一起在 `app.js` 绑定，这些键留在 `elements`；分区、摘要、显示面板、抽屉及其关闭按钮和上限提示的 6 个键已删除。
 
 ### 3.2 页面注册表
 
-**现行设计**：`app/core/page-registry.js` 提供 `appPages.register(page)`、`appPages.get(id)` 和 `appPages.all()`，重复登记抛出错误。形态表格页、文档页、形态函数页、IPA 页、其他设置页和词典管理页由自己的页面文件登记，其余 5 个页面在 `app.js` 开头、`state` 声明之后原地登记。渲染（`renderActiveView()`）、语言刷新（`renderLocaleActiveView()`）、标签用量（`renderAfterTagUsageLoad()`）和侧栏高度（`updateListSidebarHeight()`）已由 `render`、`renderLocale`、`onTagUsageLoaded` 和 `updateLayout` 分派；切换页面前的未保存检查、切页时清除标签高亮、重复打开当前页时的表单判断和 `Ctrl`/`Cmd` + `S` 由 `confirmLeave`、`onOtherPageShown`、`formIsDirty` 和 `handleSaveShortcut` 分派；关闭浏览器时的提示（`hasUnsavedChangesOnExit()`）和页面隐藏、卸载时的补发（`flushAutomaticModuleSaves()`）由 `hasUnsavedChangesOnExit` 和 `exitAutosave` 分派，登记的是 `docs`、`corpus` 两项都有，`morphology-tables` 只有前者。语言刷新逐页登记如下：
+**现行设计**：`app/core/page-registry.js` 提供 `appPages.register(page)`、`appPages.get(id)` 和 `appPages.all()`，重复登记抛出错误。形态表格页、文档页、形态函数页、IPA 页、其他设置页、词典管理页和标签页由自己的页面文件登记，其余 4 个页面在 `app.js` 开头、`state` 声明之后原地登记。渲染（`renderActiveView()`）、语言刷新（`renderLocaleActiveView()`）、标签用量（`renderAfterTagUsageLoad()`）和侧栏高度（`updateListSidebarHeight()`）已由 `render`、`renderLocale`、`onTagUsageLoaded` 和 `updateLayout` 分派；切换页面前的未保存检查、切页时清除标签高亮、重复打开当前页时的表单判断和 `Ctrl`/`Cmd` + `S` 由 `confirmLeave`、`onOtherPageShown`、`formIsDirty` 和 `handleSaveShortcut` 分派；关闭浏览器时的提示（`hasUnsavedChangesOnExit()`）和页面隐藏、卸载时的补发（`flushAutomaticModuleSaves()`）由 `hasUnsavedChangesOnExit` 和 `exitAutosave` 分派，登记的是 `docs`、`corpus` 两项都有，`morphology-tables` 只有前者。语言刷新逐页登记如下：
 
 | 页面 | `renderLocale` |
 | --- | --- |
@@ -128,7 +129,7 @@ appPages.register({
 
 - **语言刷新**：`renderLocale` 不回退到 `render`。普通渲染会用已保存的值回填表单，形态函数页现在切换语言时只更新 `applyLocale()` 的公共文案，回退会静默覆盖未保存的输入。词典管理、设置和 IPA 页登记的也是现在各自的语言刷新，不是 `render`。`renderLocaleChange()` 的外层流程不动，其中 `refreshEditableSurfaceLocale()` 在语料页隐藏时也会刷新语料编辑框，语料页可见时 `renderCorpusLocale()` 会再刷新一次，两次都保留。
 - **离开检查**：`showView()` 调用当前页面的 `confirmLeave`，通过后照旧调用 `closePendingEditsForPageSwitch()`。后者处理词条的局部编辑和完整编辑，不限当前页面，保留为壳层步骤。词典管理的检查不看有没有当前词典；其余页面的 `confirmLeave` 和 `formIsDirty` 先判断，没有当前词典时放行、视为没有改动。页面钩子的结果原样返回，`undefined` 也一样，只有没登记钩子的页面直接放行。`confirmLeaveUnsavedConfigView()` 保留，内部改为调用注册表，形态模板页跳到词条列表时继续用它。
-- **`onOtherPageShown`** 对目标以外的所有页面调用，条件与现在清空标签高亮的条件一致。只在旧页面上触发的 `onLeave` 不等价：`openTagManager()` 先设置高亮再切页，切页被取消后高亮仍在，要由下一次 `showView()` 清除，而那时旧页面不是标签页。
+- **`onOtherPageShown`** 对目标以外的所有页面调用，条件与现在清空标签高亮的条件一致。只在旧页面上触发的 `onLeave` 不等价：标签页的 `commands.open()` 先设置高亮再切页，切页被取消后高亮仍在，要由下一次 `showView()` 清除，而那时旧页面不是标签页。
 - **保存快捷键**：局部编辑和完整编辑的判断在前，之后交给当前页面。返回 `true` 表示已拦下浏览器默认行为，不等于发起了保存：形态模板页在按键重复或正在保存时只拦下。配置表单仍用 `requestSubmit()`，保留原生校验；文档手动保存先清自动保存计时器。
 - **退出提示**：遍历所有页面，再加上 `app.js` 自己的快速录入草稿；现在的判断就不限当前页面。
 - **退出补发**：遍历所有页面的 `exitAutosave(dictionary)`，钩子返回要并入 `/autosave` 的片段（`{ docs }`、`{ corpusItem }`）或 `null`，壳层合并后发一次。未首次保存的语料由钩子发起自己的 `POST` 并返回 `null`，所以同时有文档改动时仍是两个请求，与现在一致。全过程保持同步：`beforeunload` 先补发再判断是否提示，语料先把表单同步进草稿，并复用 `saveCorpus(false)` 的保存队列（重复的退出事件共用首次创建，请求体不超过 64 KiB 才用 `keepalive`）。只处理当前词典。
@@ -206,7 +207,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 ### 3.7 页面迁出顺序
 
-文档 → 形态函数 → IPA → 其他设置 → 词典管理 → 标签 → 分析与质量 → 语料。先迁文档：规模小，又同时用到 `confirmLeave`、`handleSaveShortcut`、`hasUnsavedChangesOnExit` 和 `exitAutosave`，能先验证整套钩子。几个配置表单页结构相近，随后一起。标签、分析与质量和词条区的筛选、跳转有交叉；语料与词条区的交叉最多（例句连接与解除、例句搜索、从例句打开语料、共用的 Gloss 部件），放在最后。标签页的显示抽屉在 `init()` 中绑定，与 IPA 页放置沙盒的做法相同。审计 A30 要改文档、词典管理和 IPA 的窄屏页头，与这些页面的迁出分开提交。形态模板页已是页面文件，文档页、形态函数页、IPA 页、其他设置页和词典管理页已迁出。每迁一页：移动代码、改为 IIFE 登记、从 `elements` 删掉它的键、组装 `shell`、改写相关测试。
+文档 → 形态函数 → IPA → 其他设置 → 词典管理 → 标签 → 分析与质量 → 语料。先迁文档：规模小，又同时用到 `confirmLeave`、`handleSaveShortcut`、`hasUnsavedChangesOnExit` 和 `exitAutosave`，能先验证整套钩子。几个配置表单页结构相近，随后一起。标签、分析与质量和词条区的筛选、跳转有交叉；语料与词条区的交叉最多（例句连接与解除、例句搜索、从例句打开语料、共用的 Gloss 部件），放在最后。审计 A30 要改文档、词典管理和 IPA 的窄屏页头，与这些页面的迁出分开提交。形态模板页已是页面文件，文档页、形态函数页、IPA 页、其他设置页、词典管理页和标签页已迁出。每迁一页：移动代码、改为 IIFE 登记、从 `elements` 删掉它的键、组装 `shell`、改写相关测试。
 
 ## 4. 设计取舍
 
@@ -237,6 +238,6 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 4. **浮层栈**：已实装，见第 3.3 节“现行设计”。
 5. **基础设施移入 core**：已实装，见第 3.1 节“现行设计（core）”。
 6. **形态文件与文件形态检查**：已实装，见第 3.1 节“现行设计（部件与页面）”和第 3.6 节。
-7. **逐页迁出**（3.7 的顺序，每页一次提交；由 Claude 实装，2026-12-08 开始）：文档页、形态函数页、IPA 页、其他设置页和词典管理页已迁出，见第 3.1 节“现行设计（部件与页面）”。
+7. **逐页迁出**（3.7 的顺序，每页一次提交；由 Claude 实装，2026-12-08 开始）：文档页、形态函数页、IPA 页、其他设置页、词典管理页和标签页已迁出，见第 3.1 节“现行设计（部件与页面）”。
    验收：该页面的全部功能和未保存检查；相关测试改为加载页面文件；`elements` 中该页面的键已删除。
 8. **收口**：决定词条区是否继续拆分；页面和部件都不再引用 `app.js` 的名字后，可以把 `app.js` 整体包进 IIFE，此后误引用会在执行到时抛出 `ReferenceError`。
