@@ -14,7 +14,7 @@ const pageRegistrations = app.slice(app.indexOf("// The pages still implemented 
 const exitListeners = app.slice(app.indexOf('window.addEventListener("beforeunload"'), app.indexOf('desktopNavMediaQuery.addEventListener("change"'));
 const docsFunctions = app.slice(app.indexOf("function ensureDocsDraft("), app.indexOf("function createCorpusViewState("));
 const corpusFunctions = app.slice(app.indexOf("function corpusTextOf("), app.indexOf("function corpusLinkSummary("));
-const exitFunctions = app.slice(app.indexOf("function hasUnsavedChangesOnExit("), app.indexOf("function escapeHtml("));
+const exitFunctions = app.slice(app.indexOf("function hasUnsavedChangesOnExit("), app.indexOf('elements.searchInput.addEventListener("input"'));
 const switchFunction = app.slice(app.indexOf("async function closePendingEditsForPageSwitch("), app.indexOf("function activeFilterVariantUsesEntryQuery("));
 const fullEditCancelFunction = app.slice(app.indexOf("async function requestFullEditCancel("), app.indexOf("async function saveEntry("));
 const tick = () => new Promise((resolve) => setImmediate(resolve));

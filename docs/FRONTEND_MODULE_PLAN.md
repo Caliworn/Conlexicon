@@ -1,6 +1,6 @@
 # 前端模块化计划
 
-设计日期：2026-11-26。状态：第 1–4 步已实装，第 5–8 步未实施；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
+设计日期：2026-11-26。状态：第 1–5 步已实装，第 6–8 步未实施；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
 
 本计划不换技术栈：保持原生 JS、无构建、无 npm 依赖，不改用 ES modules，不引入框架或自制的组件、响应式系统。目标是给现有代码定下分层、模块和接口，使一个页面的渲染、保存和离开行为只登记一次，跨层依赖在代码里显式可见。
 
@@ -8,7 +8,7 @@
 
 ### 1.1 现状
 
-- `app.js` 约 2.02 万行，顶层声明 1,164 个（函数 942 个，`let` 89 个，`const` 133 个），全部处在同一个全局作用域。i18n 表（`const i18n`）约 1,340 行，`elements` 集中存放 263 个 DOM 引用，覆盖所有页面。
+- `app.js` 约 1.82 万行，顶层声明约 1,120 个（函数约 910 个，`let` 约 80 个，`const` 约 130 个），全部处在同一个全局作用域。`elements` 集中存放 251 个 DOM 引用，覆盖所有页面。
 - `app/` 下除 `core` 外有两个普通脚本：`morphology-view.js`（词条侧形态：只读表格、详情区段、词条编辑器）和 `morphology-template-page.js`（“形态表格”页）。它们是形态重做阶段 2 新写的文件，不是从 `app.js` 拆出的；与 `app.js` 共用全局作用域，在它之前加载，等它加载完才运行。
 - 按语法树和作用域统计：`app.js` 用到模板页的 8 个函数、形态视图的 3 个；模板页用到 `app.js` 的 38 个名字、形态视图的 7 个；形态视图用到 `app.js` 的 7 个。两个文件都不给 `app.js` 的变量重新赋值。模板页的 38 个里约一半是基础设施（`t`、`aText`、`escapeHtml`、`api`、`showToast`、`appConfirm`、`showContextMenu`、`showSideDrawer`、边缘渐隐与粘性高度等），另有 `state`、`elements`、`activeDictionary`，其余是跨功能调用（标签用量、分析查询与活动筛选、来源自动补全、词典数据更新、页面跳转）。这些依赖没有任何地方声明，私有函数同样进入全局，命名空间只靠 `morphology*` 前缀区分。
 
@@ -62,6 +62,20 @@ app.js            壳层：启动、导航、词典切换；词条列表、详�
 - 所有 `app/` 文件在加载时只做声明和登记，不访问 DOM、不调用 `app.js`。DOM 查询和事件绑定放在 `init(shell)` 里，由 `app.js` 启动时调用。`scripts/check-dictionary-data-model.js` 已在没有 DOM 的 VM 中按页面顺序加载 `app.js` 之前的全部脚本，这条约束因此会被现有检查覆盖。
 - 每个新文件加入 `lib/static-server.js` 的公开静态文件清单。
 - 迁出的页面在 `init()` 里从自己的根节点查询 DOM 并自己保存引用，对应的键从 `elements` 删除。
+
+**现行设计（core）**：`app/core/` 按加载顺序是：
+
+| 文件 | 接口 |
+| --- | --- |
+| `i18n.js` | `currentLanguage`、`t`、`formatText`、`aText`；文案表在闭包内。`currentLanguage` 由壳层在读入偏好和切换语言时赋值 |
+| `dom.js` | `escapeHtml`、`isSaveShortcutEvent`；边缘渐隐 `scheduleEdgeFade`、`syncEdgeFades`、`updateEdgeFade`、`revealCheckedSegment`、`initEdgeFades` |
+| `page-registry.js` | `appPages`（3.2） |
+| `overlays.js` | `appOverlays`（3.3） |
+| `dialogs.js` | `appConfirm`、`appTextPrompt`、`appEditSwitchPrompt`、`appInfoDialog`、`showToast`、`showSideDrawer`、`hideSideDrawer`、`initDialogs` |
+| `api.js` | `api`、`apiErrorToastMessage`、`showApiErrorToast`、`searchNormalizationValidationMessage` |
+| `context-menu.js` | `showContextMenu`、`closeContextMenu` |
+
+需要 DOM 的两项由 `app.js` 在组装完 `elements` 后立即初始化：`initDialogs({ tooltip, hideTooltip })` 查询对话框和 toast 的节点并绑定按钮，app tooltip 属于壳层（它的显示条件读导航状态），由参数传入，抽屉打开时与 toast 一起移入；`initEdgeFades()` 创建尺寸观察器，并在捕获阶段监听滚动。`showContextMenu()` 在页面滚动时关闭，另由调用方用 `scrollContainers` 给出菜单所在的列表：词条菜单传词条列表，语料菜单传语料列表。测量粘性高度的 `measureStickySidebarHeights()`、`measureStickyViewHeader()` 读工作区和移动端外壳，属于壳层布局，留在 `app.js`。
 
 ### 3.2 页面注册表
 
@@ -210,8 +224,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 2. **离开检查与保存快捷键**：已实装，见第 3.2 节“现行设计”。
 3. **退出处理**：已实装，见第 3.2 节“现行设计”。配置表单或词条编辑有改动时，关闭浏览器不提示，与接管前一致。
 4. **浮层栈**：已实装，见第 3.3 节“现行设计”。
-5. **基础设施移入 core**：i18n（含 `t` 和 `aText`）、HTML 与 DOM 工具、API 客户端、对话框与 toast、右侧抽屉、右键菜单；需要 DOM 的在 `init()` 中查询。`showContextMenu()` 现在直接监听词条列表和语料列表的滚动，改为由调用方传入滚动容器。
-   验收：中英文切换、各类确认与说明弹窗、toast（含抽屉打开时）、API 错误提示、右键菜单（含两个列表滚动时关闭）；无 DOM 的 VM 能加载全部 core 文件。
+5. **基础设施移入 core**：已实装，见第 3.1 节“现行设计（core）”。
 6. **形态文件与文件形态检查**：`morphology-template-page.js` 移到 `app/pages/`，`morphology-view.js` 移到 `app/components/`，改用 `shell` 和 `commands`，同时删除 `app.js` 中的原地登记；新增 `scripts/check-app-modules.js`。行为不变。
    验收：形态表格页的两个视图、试算、保存与离开检查；从分析页打开指定模板；词条详情和两种编辑器里的形态部分；用语法树核对两个文件没有对 `app.js` 名字的自由引用。
 7. **逐页迁出**（3.7 的顺序，每页一次提交）。

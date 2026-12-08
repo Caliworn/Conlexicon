@@ -373,22 +373,23 @@ for (const [selector, family] of standardButtonShadows) {
 // button has no classList: prompts switch only the semantic attributes.
 {
   const vm = require("node:vm");
-  const accept = {
-    dataset: {},
-    focus() {},
-  };
+  const node = () => ({ dataset: {}, focus() {}, addEventListener() {} });
+  const nodes = new Map();
+  const accept = node();
+  nodes.set("#confirmAcceptButton", accept);
   const context = vm.createContext({
-    confirmDialogResolver: null, confirmDialogResults: null,
-    closeConfirmDialog() {}, showConfirmDialog() {}, t: (key) => key, liquidGlassOpticalEngine: null,
-    elements: { confirmAcceptButton: accept, confirmDialogTitle: {}, confirmDialogMessage: {},
-      confirmCancelButton: {}, confirmAlternateButton: {}, confirmDialog: {} },
+    document: { querySelector: (selector) => nodes.get(selector) || nodes.set(selector, node()).get(selector) },
+    appOverlays: { open: () => ({ close() {} }) },
+    t: (key) => key,
   });
-  vm.runInContext(app.slice(app.indexOf("function appConfirm("), app.indexOf("const API_ERROR_TOAST_KEYS")), context);
+  const dialogs = fs.readFileSync(path.join(ROOT_DIR, "app", "core", "dialogs.js"), "utf8");
+  vm.runInContext(`${dialogs}\nthis.dialogs = { appConfirm, appEditSwitchPrompt, initDialogs };`, context);
+  context.dialogs.initDialogs({ tooltip: node(), hideTooltip() {} });
   for (const [call, tone] of [
-    ['appConfirm("delete", { danger: true })', "danger"],
-    ['appConfirm("confirm")', "accent"],
-    ['appConfirm("delete", { danger: true })', "danger"],
-    ['appEditSwitchPrompt("save")', "accent"],
+    ['dialogs.appConfirm("delete", { danger: true })', "danger"],
+    ['dialogs.appConfirm("confirm")', "accent"],
+    ['dialogs.appConfirm("delete", { danger: true })', "danger"],
+    ['dialogs.appEditSwitchPrompt("save")', "accent"],
   ]) {
     vm.runInContext(call, context);
     assert.equal(accept.dataset.controlTone, tone, "Reused dialog must update its semantic tone");
