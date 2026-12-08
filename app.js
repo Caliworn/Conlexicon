@@ -59,39 +59,6 @@ let state = {
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(elements.settingsForm, event),
   },
   {
-    id: "docs",
-    render: (dictionary) => renderLanguageDocs(dictionary),
-    renderLocale: (dictionary) => renderLanguageDocs(dictionary),
-    async confirmLeave() {
-      if (!activeDictionary() || !docsFormIsDirty()) {
-        return true;
-      }
-      if (dictionarySettings().docsAutoSave) {
-        try {
-          return await saveLanguageDocs(false);
-        } catch (error) {
-          console.error(error);
-          return false;
-        }
-      }
-      return confirmUnsavedChanges(t("unsavedDocsConfirm"), {
-        save: () => saveLanguageDocs(false),
-        discard: discardDocsDraft,
-      });
-    },
-    handleSaveShortcut(event) {
-      if (elements.docsPanel.hidden) {
-        return false;
-      }
-      event.preventDefault();
-      clearTimeout(docsSaveTimer);
-      saveLanguageDocs(true).catch((error) => console.error(error));
-      return true;
-    },
-    hasUnsavedChangesOnExit: (dictionary) => docsHasUnsavedChangesOnExit(dictionary),
-    exitAutosave: (dictionary) => docsExitAutosave(dictionary),
-  },
-  {
     id: "corpus",
     render: (dictionary) => renderCorpus(dictionary),
     renderLocale: (dictionary) => renderCorpusLocale(dictionary),
@@ -260,10 +227,6 @@ if (liquidGlassOpticalEngine) {
 }
 const entryFilterFactsByDictionaryVersion = new Map();
 const entryFilterFactsInFlight = new Map();
-let docsViewMode = "split";
-let docsSaveTimer = null;
-let docsSavePromise = null;
-let docsSaveRequested = false;
 let corpusSaveTimer = null;
 let corpusSavePromise = null;
 let corpusSearchTimer = null;
@@ -277,11 +240,8 @@ let corpusGroupRenameInFlight = false;
 let corpusMoveInput = Promise.resolve();
 let corpusMoveRequests = Promise.resolve();
 let corpusDrag = null;
-let docsDraftState = null;
 const viewScrollMemory = {
   docsPage: 0,
-  docsEditor: 0,
-  docsPreview: 0,
   analysisPage: 0,
 };
 const sourceCompletionControllers = new WeakMap();
@@ -749,11 +709,7 @@ const elements = {
   allowEmptyDefinitionsInput: document.querySelector("#allowEmptyDefinitionsInput"),
   ipaKeyboardInput: document.querySelector("#ipaKeyboardInput"),
   docsNoDictionaryNotice: document.querySelector("#docsNoDictionaryNotice"),
-  docsOpenDictionaryManagerButton: document.querySelector("#docsOpenDictionaryManagerButton"),
   docsPanel: document.querySelector("#docsPanel"),
-  docsModeControl: document.querySelector("#docsModeControl"),
-  docsMarkdownInput: document.querySelector("#docsMarkdownInput"),
-  docsPreview: document.querySelector("#docsPreview"),
   saveDocsButton: document.querySelector("#saveDocsButton"),
   corpusNoDictionaryNotice: document.querySelector("#corpusNoDictionaryNotice"),
   corpusOpenDictionaryManagerButton: document.querySelector("#corpusOpenDictionaryManagerButton"),
@@ -1849,8 +1805,7 @@ function restoreProcessScroll() {
   requestAnimationFrame(() => {
     if (state.activeView === "docs") {
       scrollPageTo(viewScrollMemory.docsPage);
-      elements.docsMarkdownInput.scrollTop = viewScrollMemory.docsEditor;
-      elements.docsPreview.scrollTop = viewScrollMemory.docsPreview;
+      appPages.get("docs").commands.restorePaneScroll();
     } else if (state.activeView === "analysis") {
       const analysisViewState = activeAnalysisViewState();
       scrollPageTo(analysisViewState.scrollByRoute[analysisRouteKey()] || 0);
@@ -1859,11 +1814,6 @@ function restoreProcessScroll() {
       scrollPageTo(qualityViewState.scrollBySubpage[qualityViewState.subpage] || 0);
     }
   });
-}
-
-function rememberDocsPaneScroll() {
-  viewScrollMemory.docsEditor = elements.docsMarkdownInput.scrollTop;
-  viewScrollMemory.docsPreview = elements.docsPreview.scrollTop;
 }
 
 function createAnalysisViewState() {
@@ -12095,13 +12045,6 @@ async function confirmUnsavedChanges(message, actions = {}) {
   return true;
 }
 
-function discardDocsDraft() {
-  clearTimeout(docsSaveTimer);
-  docsSaveTimer = null;
-  docsSaveRequested = false;
-  docsDraftState = null;
-}
-
 function collectDictionarySettingsFromForm(existing = {}) {
   return {
     ...(existing || {}),
@@ -12149,7 +12092,7 @@ async function saveSettings(event, options = {}) {
 
   const settings = collectDictionarySettingsFromForm(dictionary.settings);
   if (!settings.docsAutoSave) {
-    clearTimeout(docsSaveTimer);
+    appPages.get("docs").commands.cancelScheduledSave();
   }
   if (!settings.corpusAutoSave) {
     clearTimeout(corpusSaveTimer);
@@ -12886,137 +12829,6 @@ function handleTagZoneKeydown(event) {
   if (target) {
     revealTagRow(target.dataset.tag);
   }
-}
-
-function renderLanguageDocs(dictionary) {
-  const markdown = ensureDocsDraft(dictionary)?.markdown || "";
-  elements.docsPanel.dataset.mode = docsViewMode;
-  elements.docsModeControl.querySelectorAll("[data-doc-mode]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.docMode === docsViewMode);
-    button.setAttribute("aria-checked", String(button.dataset.docMode === docsViewMode));
-    button.tabIndex = button.dataset.docMode === docsViewMode ? 0 : -1;
-  });
-
-  if (document.activeElement !== elements.docsMarkdownInput && elements.docsMarkdownInput.value !== markdown) {
-    elements.docsMarkdownInput.value = markdown;
-  }
-  elements.docsPreview.innerHTML = renderMarkdown(markdown);
-  if (dictionary && dictionarySettings(dictionary).docsAutoSave && docsFormIsDirty(dictionary)) {
-    scheduleDocsSave();
-  }
-}
-
-function ensureDocsDraft(dictionary = activeDictionary()) {
-  if (!dictionary) {
-    return null;
-  }
-  if (!docsDraftState || docsDraftState.dictionaryId !== dictionary.id) {
-    docsDraftState = {
-      dictionaryId: dictionary.id,
-      markdown: String(dictionary.docs?.markdown || ""),
-    };
-  }
-  return docsDraftState;
-}
-
-function docsFormIsDirty(dictionary = activeDictionary()) {
-  if (!dictionary || docsDraftState?.dictionaryId !== dictionary.id) {
-    return false;
-  }
-  return docsDraftState.markdown !== String(dictionary.docs?.markdown || "");
-}
-
-// Without auto-save, closing the page would drop the draft, so the browser asks first.
-function docsHasUnsavedChangesOnExit(dictionary) {
-  return !dictionarySettings(dictionary).docsAutoSave && docsFormIsDirty(dictionary);
-}
-
-// With auto-save, the draft goes into the shell's exit /autosave request.
-function docsExitAutosave(dictionary) {
-  if (!dictionarySettings(dictionary).docsAutoSave || !docsFormIsDirty(dictionary)) {
-    return null;
-  }
-  return { docs: { ...(dictionary.docs || {}), markdown: docsDraftState.markdown } };
-}
-
-async function runDocsSaveQueue() {
-  let savedAny = false;
-  while (docsSaveRequested) {
-    docsSaveRequested = false;
-    const dictionary = activeDictionary();
-    if (!dictionary) {
-      return savedAny;
-    }
-    const draft = ensureDocsDraft(dictionary);
-    const docs = {
-      ...(dictionary.docs || {}),
-      markdown: draft.markdown,
-    };
-    const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/docs`, {
-      method: "PUT",
-      body: JSON.stringify(docs),
-    });
-    applyDictionaryModulePayload(saved);
-    savedAny = true;
-
-    // Preserve the live editor and save input made while the request was pending.
-    if (docsDraftState === draft && activeDictionary()?.id === dictionary.id) {
-      clearTimeout(docsSaveTimer);
-      docsSaveTimer = null;
-      if (docsFormIsDirty()) {
-        docsSaveRequested = true;
-      }
-    }
-  }
-  return savedAny;
-}
-
-async function saveLanguageDocs(showSavedToast = true) {
-  const dictionary = activeDictionary();
-  if (!dictionary) {
-    showToast(t("createDictionaryFirstToast"));
-    return false;
-  }
-  clearTimeout(docsSaveTimer);
-  docsSaveTimer = null;
-  if (!docsSavePromise && !docsFormIsDirty(dictionary)) {
-    if (showSavedToast) {
-      showToast(t("noChangesToSave"));
-    }
-    return true;
-  }
-  ensureDocsDraft(dictionary);
-  docsSaveRequested = true;
-  if (!docsSavePromise) {
-    docsSavePromise = runDocsSaveQueue().finally(() => {
-      docsSavePromise = null;
-    });
-  }
-  try {
-    await docsSavePromise;
-    if (showSavedToast) {
-      showToast(t("docsSaved"));
-    }
-    return true;
-  } catch (error) {
-    if (showSavedToast) {
-      showApiErrorToast(error, "saveFailed");
-    } else {
-      console.error(error);
-    }
-    return false;
-  }
-}
-
-function scheduleDocsSave() {
-  clearTimeout(docsSaveTimer);
-  const dictionary = activeDictionary();
-  if (!dictionary || !dictionarySettings(dictionary).docsAutoSave || !docsFormIsDirty(dictionary)) {
-    return;
-  }
-  docsSaveTimer = setTimeout(() => {
-    saveLanguageDocs(false).catch((error) => console.error(error));
-  }, 700);
 }
 
 function createCorpusViewState() {
@@ -14757,99 +14569,6 @@ async function saveMorphologyFunctions(event) {
     showApiErrorToast(error, "dictionarySaveFailed");
     return false;
   }
-}
-
-function renderMarkdown(markdown) {
-  const lines = String(markdown || "").replace(/\r\n/g, "\n").split("\n");
-  const html = [];
-  let paragraph = [];
-  let list = [];
-  let inCode = false;
-  let codeLines = [];
-
-  const flushParagraph = () => {
-    if (!paragraph.length) {
-      return;
-    }
-    html.push(`<p>${renderInlineMarkdown(paragraph.join(" "))}</p>`);
-    paragraph = [];
-  };
-  const flushList = () => {
-    if (!list.length) {
-      return;
-    }
-    html.push(`<ul>${list.map((item) => `<li>${renderInlineMarkdown(item)}</li>`).join("")}</ul>`);
-    list = [];
-  };
-
-  lines.forEach((line) => {
-    if (line.trim().startsWith("```")) {
-      if (inCode) {
-        html.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
-        codeLines = [];
-        inCode = false;
-      } else {
-        flushParagraph();
-        flushList();
-        inCode = true;
-      }
-      return;
-    }
-
-    if (inCode) {
-      codeLines.push(line);
-      return;
-    }
-
-    if (!line.trim()) {
-      flushParagraph();
-      flushList();
-      return;
-    }
-
-    const heading = line.match(/^(#{1,4})\s+(.+)$/);
-    if (heading) {
-      flushParagraph();
-      flushList();
-      const level = heading[1].length;
-      html.push(`<h${level}>${renderInlineMarkdown(heading[2])}</h${level}>`);
-      return;
-    }
-
-    const listItem = line.match(/^\s*[-*]\s+(.+)$/);
-    if (listItem) {
-      flushParagraph();
-      list.push(listItem[1]);
-      return;
-    }
-
-    const quote = line.match(/^\s*>\s+(.+)$/);
-    if (quote) {
-      flushParagraph();
-      flushList();
-      html.push(`<blockquote>${renderInlineMarkdown(quote[1])}</blockquote>`);
-      return;
-    }
-
-    flushList();
-    paragraph.push(line.trim());
-  });
-
-  if (inCode) {
-    html.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
-  }
-  flushParagraph();
-  flushList();
-  return html.join("") || `<p class="muted-text">${escapeHtml(t("docsPreviewEmpty"))}</p>`;
-}
-
-function renderInlineMarkdown(value) {
-  let text = escapeHtml(value);
-  text = text.replace(/`([^`]+)`/g, "<code>$1</code>");
-  text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  text = text.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
-  return text;
 }
 
 function parseIpaDefaultStressInput() {
@@ -16615,9 +16334,7 @@ async function deleteSelectedDictionary() {
     if (corpusListState?.dictionaryId === dictionary.id) {
       corpusListState = null;
     }
-    if (docsDraftState?.dictionaryId === dictionary.id) {
-      docsDraftState = null;
-    }
+    appPages.get("docs").commands.forgetDraft(dictionary.id);
     state.selectedDictionaryConfigId = "";
     state.selectedEntryId = "";
     resetRootExpansionState();
@@ -16727,9 +16444,7 @@ function importData(event) {
         if (corpusListState?.dictionaryId === dictionary.id) {
           corpusListState = null;
         }
-        if (docsDraftState?.dictionaryId === dictionary.id) {
-          docsDraftState = null;
-        }
+        appPages.get("docs").commands.forgetDraft(dictionary.id);
       }
       state.selectedEntryId = "";
       editorMode = "display";
@@ -17254,7 +16969,6 @@ elements.emptyCreateDictionaryButton.addEventListener("click", () => showView("m
 elements.settingsOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.analysisOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.qualityOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
-elements.docsOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.corpusOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.morphologyFunctionsOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
 elements.morphologyTablesOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
@@ -17759,24 +17473,19 @@ elements.corpusEditor.addEventListener("click", (event) => {
     navigateToEntryFromReport(entryButton.dataset.corpusOpenEntry).catch((error) => console.error(error));
   }
 });
-elements.docsMarkdownInput.addEventListener("input", () => {
-  const draft = ensureDocsDraft();
-  if (draft) {
-    draft.markdown = elements.docsMarkdownInput.value;
-  }
-  elements.docsPreview.innerHTML = renderMarkdown(elements.docsMarkdownInput.value);
-  elements.docsPreview.scrollTop = viewScrollMemory.docsPreview;
-  scheduleDocsSave();
-});
 window.addEventListener("scroll", () => {
   rememberProcessScroll();
   scheduleListSidebarHeightUpdate();
 }, { passive: true });
 elements.workspace.addEventListener("scroll", scheduleListSidebarHeightUpdate, { passive: true });
-elements.docsMarkdownInput.addEventListener("scroll", rememberDocsPaneScroll, { passive: true });
-elements.docsPreview.addEventListener("scroll", rememberDocsPaneScroll, { passive: true });
-elements.saveDocsButton.addEventListener("click", () => saveLanguageDocs(true));
 elements.morphologyFunctionsForm.addEventListener("submit", saveMorphologyFunctions);
+appPages.get("docs").init({
+  activeDictionary,
+  dictionarySettings,
+  applyDictionaryModulePayload,
+  confirmUnsavedChanges,
+  showView,
+});
 appPages.get("morphology-tables").init({
   activeDictionary,
   activeView: () => state.activeView,
@@ -17812,14 +17521,6 @@ elements.corpusSyntaxButton.addEventListener("click", () => {
   appInfoDialog(t("corpusSyntaxTitle"), {
     html: corpusSyntaxInfoHtml(),
   });
-});
-elements.docsModeControl.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-doc-mode]");
-  if (!button) {
-    return;
-  }
-  docsViewMode = button.dataset.docMode;
-  renderLanguageDocs(activeDictionary());
 });
 elements.ipaForm.addEventListener("submit", saveIpaSettings);
 [

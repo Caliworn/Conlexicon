@@ -3,21 +3,45 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-// Run the editor save and navigation functions from app.js in a VM with
-// stubbed browser globals.
-// Reordering app.js or adding functions inside those ranges makes this check
-// fail loudly; update the boundaries (or the stubs) rather than the behaviour.
+// Run the editor save and navigation functions in a VM with stubbed browser globals. Page
+// files are loaded whole and driven through their descriptors; the code still in app.js is
+// cut out by function name. Reordering app.js or adding functions inside those ranges makes
+// this check fail loudly; update the boundaries (or the stubs) rather than the behaviour.
 const app = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
 const pageRegistry = fs.readFileSync(path.join(__dirname, "..", "app", "core", "page-registry.js"), "utf8");
 const registrationEnd = "].forEach((page) => appPages.register(page));";
 const pageRegistrations = app.slice(app.indexOf("// The pages still implemented in this file."), app.indexOf(registrationEnd) + registrationEnd.length);
 const exitListeners = app.slice(app.indexOf('window.addEventListener("beforeunload"'), app.indexOf('desktopNavMediaQuery.addEventListener("change"'));
-const docsFunctions = app.slice(app.indexOf("function ensureDocsDraft("), app.indexOf("function createCorpusViewState("));
+const docsPage = fs.readFileSync(path.join(__dirname, "..", "app", "pages", "docs-page.js"), "utf8");
 const corpusFunctions = app.slice(app.indexOf("function corpusTextOf("), app.indexOf("function corpusLinkSummary("));
 const exitFunctions = app.slice(app.indexOf("function hasUnsavedChangesOnExit("), app.indexOf('elements.searchInput.addEventListener("input"'));
 const switchFunction = app.slice(app.indexOf("async function closePendingEditsForPageSwitch("), app.indexOf("function activeFilterVariantUsesEntryQuery("));
 const fullEditCancelFunction = app.slice(app.indexOf("async function requestFullEditCancel("), app.indexOf("async function saveEntry("));
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+// The docs page's DOM, reduced to the fields it reads and the listeners it binds; type() fills
+// the editor and fires its input listener.
+function docsDom() {
+  const listeners = new Map();
+  const node = (selector) => ({
+    value: "",
+    scrollTop: 0,
+    hidden: false,
+    dataset: {},
+    innerHTML: "",
+    addEventListener: (type, listener) => listeners.set(`${selector} ${type}`, listener),
+    querySelectorAll: () => [],
+  });
+  const selectors = ["#docsPanel", "#docsModeControl", "#docsMarkdownInput", "#docsPreview", "#saveDocsButton", "#docsOpenDictionaryManagerButton"];
+  const nodes = new Map(selectors.map((selector) => [selector, node(selector)]));
+  return {
+    querySelector: (selector) => nodes.get(selector),
+    type(markdown) {
+      nodes.get("#docsMarkdownInput").value = markdown;
+      listeners.get("#docsMarkdownInput input")();
+    },
+  };
+}
 
 function docsHarness() {
   const dictionaries = new Map([
@@ -27,30 +51,42 @@ function docsHarness() {
   let activeId = "one";
   const requests = [];
   const errors = [];
+  const dom = docsDom();
+  let page = null;
   const context = vm.createContext({
-    activeDictionary: () => dictionaries.get(activeId),
+    appPages: { register: (descriptor) => { page = descriptor; } },
+    document: { querySelector: dom.querySelector, activeElement: null },
     api: (url, options) => new Promise((resolve, reject) => {
       requests.push({ url, docs: JSON.parse(options.body), resolve, reject });
     }),
+    clearTimeout() {},
+    setTimeout() { return 1; },
+    showToast() {},
+    showApiErrorToast: (error) => errors.push(error),
+    escapeHtml: (text) => text,
+    t: (key) => key,
+    console: { error: (error) => errors.push(error) },
+  });
+  vm.runInContext(docsPage, context, { filename: "app/pages/docs-page.js" });
+  page.init({
+    activeDictionary: () => dictionaries.get(activeId),
+    dictionarySettings: (dictionary = dictionaries.get(activeId)) => dictionary.settings,
     applyDictionaryModulePayload: (saved) => {
       const dictionary = dictionaries.get(saved.id);
       dictionary.docs = saved.docs;
       return dictionary;
     },
-    clearTimeout() {},
-    setTimeout() { return 1; },
-    dictionarySettings: (dictionary) => dictionary.settings,
-    showToast() {},
-    showApiErrorToast: (error) => errors.push(error),
-    t: (key) => key,
-    console: { error: (error) => errors.push(error) },
+    confirmUnsavedChanges() { throw new Error("Auto-saved docs never prompt"); },
+    showView() {},
   });
-  vm.runInContext("let docsDraftState = null; let docsSaveTimer = null; let docsSavePromise = null; let docsSaveRequested = false;", context);
-  vm.runInContext(docsFunctions, context);
   return {
-    context, requests, errors, dictionaries,
-    edit(markdown) { context.ensureDocsDraft().markdown = markdown; },
-    draft() { return context.ensureDocsDraft(); },
+    requests, errors, dictionaries,
+    edit: dom.type,
+    // Leaving the page saves an auto-saved draft and resolves to the result of the save.
+    save: () => page.confirmLeave(),
+    // With auto-save on, the exit request carries the draft exactly while it differs from
+    // the saved text.
+    unsaved: (id = activeId) => page.exitAutosave(dictionaries.get(id))?.docs.markdown ?? null,
     switchTo(id) { activeId = id; },
     resolve(index) {
       const request = requests[index];
@@ -63,24 +99,22 @@ function docsHarness() {
 async function checkDocsSaves() {
   const h = docsHarness();
   h.edit("first input");
-  const draft = h.draft();
-  const first = h.context.saveLanguageDocs(false);
+  const first = h.save();
   h.edit("input during request");
-  const second = h.context.saveLanguageDocs(false);
+  const second = h.save();
   assert.equal(h.requests.length, 1, "Overlapping saves must serialize requests");
   h.resolve(0);
   await tick();
-  assert.equal(h.draft(), draft, "Save must retain the live draft object");
-  assert.equal(h.draft().markdown, "input during request");
+  assert.equal(h.unsaved(), "input during request", "Input typed during a save stays in the draft");
   assert.equal(h.requests.length, 2, "New input must be saved after the pending request");
   assert.equal(h.requests[1].docs.markdown, "input during request");
   h.resolve(1);
   assert.deepEqual(await Promise.all([first, second]), [true, true]);
-  assert.equal(h.context.docsFormIsDirty(), false);
+  assert.equal(h.unsaved(), null);
 
   // Returning to the previous baseline while a save is pending is still an edit.
   h.edit("temporary");
-  const revert = h.context.saveLanguageDocs(false);
+  const revert = h.save();
   h.edit("input during request");
   h.resolve(2);
   await tick();
@@ -90,30 +124,26 @@ async function checkDocsSaves() {
 
   const switched = docsHarness();
   switched.edit("one update");
-  const oldSave = switched.context.saveLanguageDocs(false);
+  const oldSave = switched.save();
   switched.switchTo("two");
   switched.edit("two unsaved");
-  const otherDraft = switched.draft();
   switched.resolve(0);
   assert.equal(await oldSave, true);
-  assert.equal(switched.draft(), otherDraft);
-  assert.equal(switched.draft().markdown, "two unsaved");
+  assert.equal(switched.unsaved(), "two unsaved", "An old response must keep the other dictionary's draft");
   assert.equal(switched.requests.length, 1, "An old response must not start saving another dictionary");
-  assert.equal(switched.context.docsFormIsDirty(), true);
 
   const failed = docsHarness();
   failed.edit("retry me");
-  const pending = failed.context.saveLanguageDocs(false);
+  const pending = failed.save();
   const error = new Error("save failed");
   failed.requests[0].reject(error);
   assert.equal(await pending, false);
   assert.equal(failed.errors[0], error);
-  assert.equal(failed.draft().markdown, "retry me");
-  assert.equal(failed.context.docsFormIsDirty(), true);
-  const retry = failed.context.saveLanguageDocs(false);
+  assert.equal(failed.unsaved(), "retry me");
+  const retry = failed.save();
   failed.resolve(1);
   assert.equal(await retry, true);
-  assert.equal(failed.context.docsFormIsDirty(), false);
+  assert.equal(failed.unsaved(), null);
 }
 
 // Runs the real page registrations and exit listeners; pages other than docs and corpus are
@@ -149,6 +179,7 @@ function corpusHarness({ corpusAutoSave = false, docsAutoSave = false } = {}) {
   const listeners = new Map();
   const flags = { beaconAccepted: true, quickEntryDraft: false, morphologyDirty: false };
   const listen = (type, listener) => listeners.set(type, listener);
+  const docs = docsDom();
   const context = vm.createContext({
     activeDictionary: () => dictionary,
     activeCorpusViewState: () => view,
@@ -183,21 +214,28 @@ function corpusHarness({ corpusAutoSave = false, docsAutoSave = false } = {}) {
       return Promise.resolve();
     },
     window: { addEventListener: listen },
-    document: { addEventListener: listen, visibilityState: "visible" },
+    document: { addEventListener: listen, visibilityState: "visible", querySelector: docs.querySelector, activeElement: null },
     console: { error: (error) => errors.push(error) },
     confirmUnsavedChanges: (_, { discard }) => { discard(); return true; },
     showToast() {},
     showApiErrorToast: (error) => errors.push(error),
     clearTimeout() {},
+    setTimeout() { return 1; },
     t: (key) => key,
     Blob,
   });
-  vm.runInContext(pageRegistry + pageRegistrations, context);
+  vm.runInContext(pageRegistry + docsPage + pageRegistrations, context);
+  vm.runInContext('appPages.get("docs")', context).init({
+    activeDictionary: context.activeDictionary,
+    dictionarySettings: context.dictionarySettings,
+    applyDictionaryModulePayload() {},
+    confirmUnsavedChanges: context.confirmUnsavedChanges,
+    showView() {},
+  });
   // The morphology tables page registers itself from its own file; a stub stands in for it.
   vm.runInContext('appPages.register({ id: "morphology-tables", render() {}, hasUnsavedChangesOnExit: () => morphologyTemplatesAreDirty() });', context);
   vm.runInContext("let corpusDraftState = null; let corpusSaveTimer = null; let corpusSavePromise = null; let corpusListState = null; let corpusGroupRenameInFlight = false;", context);
-  vm.runInContext("let docsDraftState = null; let docsSaveTimer = null; let docsSavePromise = null; let docsSaveRequested = false;", context);
-  vm.runInContext(docsFunctions + corpusFunctions + exitFunctions + exitListeners, context);
+  vm.runInContext(corpusFunctions + exitFunctions + exitListeners, context);
   context.renderCorpusContentHtml = (content) => content;
   context.refreshCorpusDraftRow = () => {};
   const draft = () => vm.runInContext("corpusDraftState", context);
@@ -205,7 +243,7 @@ function corpusHarness({ corpusAutoSave = false, docsAutoSave = false } = {}) {
   return {
     context, dictionary, draft, requests, errors, view, content, beacons, fetches, flags,
     form: () => form,
-    editDocs(markdown) { context.ensureDocsDraft().markdown = markdown; },
+    editDocs: docs.type,
     beforeUnload() {
       const event = { returnValue: undefined, preventDefault() { this.prompted = true; } };
       listeners.get("beforeunload")(event);
