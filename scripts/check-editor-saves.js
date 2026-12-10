@@ -38,6 +38,7 @@ const appFunctions = (start, end) => sourceFunctions(app, "app.js", start, end);
 const editorPageFunctions = (start, end) => sourceFunctions(editorPage, "editor-page.js", start, end);
 const switchFunction = editorPageFunctions("  async function closePendingEditsForPageSwitch(", "  function renderDetail(");
 const fullEditCancelFunction = editorPageFunctions("  async function requestFullEditCancel(", "  async function saveEntry(");
+const discardEditFunctions = editorPageFunctions("  function discardEntryEdit(", "  // Escape is an explicit cancel");
 const detailLoadFunction = appFunctions("async function ensureSelectedEntryDetailLoaded(", "function tagRegistry(");
 const filterResultFunction = appFunctions("function selectFirstFilterResult(", "function entryQueryPageCacheKey(");
 const filterRenderFunctions = [
@@ -546,6 +547,29 @@ async function checkFullEditCancel() {
   );
 }
 
+// Cancelling a new entry shows the entry that was shown before it; cancelling an edit keeps the
+// entry, and a new entry started with nothing selected leaves nothing selected.
+async function checkNewEntryCancel() {
+  const run = ({ draft, returnTo, selected }) => {
+    const context = vm.createContext({
+      entryDraft: draft,
+      editorMode: "edit",
+      newEntryReturnIds: new WeakMap(draft && returnTo ? [[draft, returnTo]] : []),
+      shell: {
+        selected,
+        setSelectedEntryId(id) { this.selected = id; },
+        render() {},
+      },
+    });
+    vm.runInContext(discardEditFunctions, context);
+    context.cancelEntryEdit();
+    return { selected: context.shell.selected, editorMode: context.editorMode, draft: context.entryDraft };
+  };
+  assert.deepEqual(run({ draft: {}, returnTo: "a", selected: "" }), { selected: "a", editorMode: "display", draft: null }, "A cancelled new entry goes back to the entry shown before it");
+  assert.deepEqual(run({ draft: {}, returnTo: "", selected: "" }), { selected: "", editorMode: "display", draft: null }, "A new entry started without a selection leaves none");
+  assert.deepEqual(run({ draft: null, returnTo: "", selected: "b" }), { selected: "b", editorMode: "display", draft: null }, "A cancelled edit keeps its entry");
+}
+
 // "Edit" in an entry card's menu switches to the entry and then edits it; a cancelled switch
 // must end both steps, also for the entry already selected.
 async function checkContextMenuEdit() {
@@ -702,6 +726,7 @@ async function main() {
   await checkExitHandling();
   await checkEditSwitchErrors();
   await checkFullEditCancel();
+  await checkNewEntryCancel();
   await checkContextMenuEdit();
   await checkDetailResponseGuard();
   await checkFilterFirstResult();

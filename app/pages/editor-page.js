@@ -17,6 +17,8 @@
   // Summaries for sources prefilled into an unsaved draft, which has no relation DTO yet.
   const entryDraftSourceSummaries = new WeakMap();
   const sourceCreationContexts = new WeakMap();
+  // The entry shown before a new entry was started, for going back to it when the draft is dropped.
+  const newEntryReturnIds = new WeakMap();
   let fullEntryMorphologyRefreshTimer = 0;
 
   function init(shellApi) {
@@ -224,12 +226,10 @@
               return false;
             }
           } else if (action === "discard") {
-            entryDraft = null;
-            editorMode = "display";
+            discardEntryEdit();
           }
         } else {
-          entryDraft = null;
-          editorMode = "display";
+          discardEntryEdit();
         }
       }
     } catch (error) {
@@ -1113,8 +1113,12 @@
     }
 
     cancelPartialEdit();
+    const returnEntryId = shell.selectedEntryId();
     shell.setSelectedEntryId("");
     entryDraft = shell.createEntryDraft(draft || {});
+    if (returnEntryId) {
+      newEntryReturnIds.set(entryDraft, returnEntryId);
+    }
     if (sourceSummaries.length) {
       entryDraftSourceSummaries.set(entryDraft, new Map(sourceSummaries.map((summary) => [summary.id, summary])));
     }
@@ -1155,9 +1159,19 @@
     return true;
   }
 
-  function cancelEntryEdit() {
+  // Dropping a new entry goes back to the entry shown before it was started; dropping an edit
+  // keeps the entry.
+  function discardEntryEdit() {
+    const returnEntryId = entryDraft ? newEntryReturnIds.get(entryDraft) : "";
     entryDraft = null;
     editorMode = "display";
+    if (returnEntryId) {
+      shell.setSelectedEntryId(returnEntryId);
+    }
+  }
+
+  function cancelEntryEdit() {
+    discardEntryEdit();
     shell.render();
   }
 
@@ -1281,6 +1295,10 @@
         cancelPartialEdit();
       } else if (preservedSelectedEntry?.id === shell.selectedEntryId()) {
         shell.cacheSavedEntryDetail(dictionary.id, preservedSelectedEntry);
+      }
+      // A new entry started from the deleted one no longer goes back to it.
+      if (entryDraft && newEntryReturnIds.get(entryDraft) === entry.id) {
+        newEntryReturnIds.delete(entryDraft);
       }
       shell.resetEntryReadStateAfterSave();
       shell.render({ preserveEditorSurface });
