@@ -330,7 +330,7 @@
     syncEdgeFades();
     const entryPicker = panel.querySelector('[data-mtp-trial="entry"]');
     if (entryPicker) {
-      shell.bindSourceAutocompleteInput(entryPicker, {
+      SourceEditor.bind(entryPicker, {
         label: aText("词条", "Entries"),
         onPick: (summary) => void morphologyPickTrialEntry(summary),
       });
