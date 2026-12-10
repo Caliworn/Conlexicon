@@ -1,0 +1,154 @@
+// The dictionary manager: create, configure, switch, delete, export and import dictionaries.
+// The dictionary list is read back through /api/state.
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const { test, expect } = require("./support/fixtures");
+const { api, openView } = require("./support/app");
+
+const confirmDialog = (page) => page.getByRole("dialog", { name: "确认操作" });
+const toast = (page, text) => page.locator(".toast").filter({ hasText: text });
+const cards = (page) => page.locator("#dictionaryManagerList .dictionary-manager-card");
+const cardFor = (page, name) => cards(page).filter({ has: page.locator("strong", { hasText: new RegExp(`^${name}$`) }) });
+const shownName = (page) => page.locator("#tagsView [data-active-dictionary-name]");
+
+function state(app) {
+  return api(app, "GET", "/api/state");
+}
+
+async function createDictionary(page, name) {
+  await page.getByRole("button", { name: "新建词典" }).click();
+  await expect(page.locator("#dictionaryMode")).toHaveText("新建");
+  await page.locator("#dictionaryNameInput").fill(name);
+  await page.locator("#dictionaryLanguageInput").fill("Testish");
+  await page.locator("#dictionaryDescriptionInput").fill("made by a test");
+  const created = page.waitForResponse((response) => response.request().method() === "POST"
+    && new URL(response.url()).pathname === "/api/dictionaries" && response.ok());
+  await page.locator("#dictionaryForm").getByRole("button", { name: "保存配置" }).click();
+  await created;
+  await expect(toast(page, "词典已创建")).toBeVisible();
+}
+
+test("a new dictionary becomes current, and the old one can be made current again", async ({ page, app }) => {
+  const original = (await state(app)).dictionaries[0].name;
+  await openView(page, "manager");
+  await createDictionary(page, "Second Dictionary");
+
+  const after = await state(app);
+  const created = after.dictionaries.find((item) => item.name === "Second Dictionary");
+  expect(created).toMatchObject({ language: "Testish", description: "made by a test" });
+  expect(after.activeDictionaryId).toBe(created.id);
+  await expect(cardFor(page, "Second Dictionary").getByRole("button", { name: "当前" })).toBeDisabled();
+
+  await openView(page, "editor");
+  await expect(page.locator("#entryList")).toContainText("还没有词条");
+  await openView(page, "tags");
+  await expect(shownName(page)).toHaveText("Second Dictionary");
+
+  await openView(page, "manager");
+  await cardFor(page, original).getByRole("button", { name: "设为当前" }).click();
+  await expect(cardFor(page, original).getByRole("button", { name: "当前" })).toBeVisible();
+  expect((await state(app)).activeDictionaryId).toBe(app.dictionaryId);
+  await openView(page, "editor");
+  await expect(page.locator("#entryList .entry-card").first()).toBeVisible();
+});
+
+test("the configuration saves the name, and an empty name is refused", async ({ page, app }) => {
+  await openView(page, "manager");
+  await expect(page.locator("#dictionaryMode")).toHaveText("配置");
+  let writes = 0;
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && request.url().endsWith("/meta")) writes += 1;
+  });
+
+  // The name field is required, so the browser's own validation stops the submit.
+  await page.locator("#dictionaryNameInput").fill("");
+  await page.locator("#dictionaryForm").getByRole("button", { name: "保存配置" }).click();
+  await expect(page.locator("#dictionaryNameInput")).toHaveJSProperty("validity.valueMissing", true);
+  await expect(page.locator("#dictionaryNameInput")).toBeFocused();
+  expect(writes).toBe(0);
+
+  await page.locator("#dictionaryNameInput").fill("Renamed Dictionary");
+  const saved = page.waitForResponse((response) => response.url().endsWith("/meta") && response.ok());
+  await page.locator("#dictionaryForm").getByRole("button", { name: "保存配置" }).click();
+  await saved;
+  await expect(toast(page, "词典配置已保存")).toBeVisible();
+  await expect(cardFor(page, "Renamed Dictionary")).toHaveCount(1);
+  expect((await state(app)).dictionaries.find((item) => item.id === app.dictionaryId).name).toBe("Renamed Dictionary");
+  await openView(page, "tags");
+  await expect(shownName(page)).toHaveText("Renamed Dictionary");
+});
+
+test("a dictionary is deleted after confirming", async ({ page, app }) => {
+  await openView(page, "manager");
+  await createDictionary(page, "Doomed Dictionary");
+  const created = (await state(app)).dictionaries.find((item) => item.name === "Doomed Dictionary");
+
+  await cardFor(page, "Doomed Dictionary").getByRole("button", { name: "配置" }).click();
+  await page.getByRole("button", { name: "删除词典" }).click();
+  await expect(confirmDialog(page)).toContainText("删除词典 “Doomed Dictionary” 及其中 0 个词条?");
+  await confirmDialog(page).getByRole("button", { name: "取消" }).click();
+  expect((await state(app)).dictionaries.map((item) => item.id)).toContain(created.id);
+
+  await page.getByRole("button", { name: "删除词典" }).click();
+  await confirmDialog(page).getByRole("button", { name: "确认" }).click();
+  await expect(toast(page, "词典已删除")).toBeVisible();
+  await expect(cardFor(page, "Doomed Dictionary")).toHaveCount(0);
+  expect((await state(app)).dictionaries.map((item) => item.id)).not.toContain(created.id);
+});
+
+test("an exported dictionary imports as a new one or over the old one", async ({ page, app }, testInfo) => {
+  const original = (await state(app)).dictionaries[0];
+  await openView(page, "manager");
+
+  const downloading = page.waitForEvent("download");
+  await cardFor(page, original.name).getByRole("button", { name: "导出 JSON" }).click();
+  const download = await downloading;
+  const exported = JSON.parse(await fs.readFile(await download.path(), "utf8"));
+  const dictionary = exported.dictionaries?.[0] ?? exported;
+  expect(dictionary.entries).toHaveLength(original.summary.entryCount);
+
+  // Overwriting asks first; cancel imports nothing.
+  const file = testInfo.outputPath("export.json");
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  dictionary.name = "Imported Over";
+  await fs.writeFile(file, JSON.stringify(exported));
+  await page.locator("#importInput").setInputFiles(file);
+  const overwrite = page.getByRole("dialog", { name: "词典 ID 已存在" });
+  await expect(overwrite).toContainText("导入“Imported Over”将覆盖现有词典及其全部数据。");
+  await overwrite.getByRole("button", { name: "取消" }).click();
+  expect((await state(app)).dictionaries.map((item) => item.name)).toEqual([original.name]);
+
+  await page.locator("#importInput").setInputFiles(file);
+  await overwrite.getByRole("button", { name: "导入并覆盖" }).click();
+  await expect(toast(page, "数据已导入")).toBeVisible();
+  expect((await state(app)).dictionaries.map((item) => item.name)).toEqual(["Imported Over"]);
+
+  // Without an ID the import is a new dictionary.
+  delete dictionary.id;
+  dictionary.name = "Imported Copy";
+  await fs.writeFile(file, JSON.stringify(exported));
+  await page.locator("#importInput").setInputFiles(file);
+  await expect(toast(page, "数据已导入")).toBeVisible();
+  await expect(cardFor(page, "Imported Copy")).toHaveCount(1);
+  const copy = (await state(app)).dictionaries.find((item) => item.name === "Imported Copy");
+  expect(copy.id).not.toBe(original.id);
+  expect(copy.summary.entryCount).toBe(original.summary.entryCount);
+});
+
+test("leaving an edited configuration asks first", async ({ page, app }) => {
+  await openView(page, "manager");
+  await createDictionary(page, "Other Dictionary");
+  await page.locator("#dictionaryNameInput").fill("Unsaved Name");
+
+  const original = (await state(app)).dictionaries.find((item) => item.id === app.dictionaryId).name;
+  await cardFor(page, original).getByRole("button", { name: "设为当前" }).click();
+  await expect(confirmDialog(page)).toContainText("词典设置中有未保存的更改。");
+  await confirmDialog(page).getByRole("button", { name: "取消" }).click();
+  await expect(page.locator("#dictionaryNameInput")).toHaveValue("Unsaved Name");
+  expect((await state(app)).activeDictionaryId).not.toBe(app.dictionaryId);
+
+  await cardFor(page, original).getByRole("button", { name: "设为当前" }).click();
+  await confirmDialog(page).getByRole("button", { name: "放弃更改" }).click();
+  await expect(cardFor(page, original).getByRole("button", { name: "当前" })).toBeVisible();
+  expect((await state(app)).dictionaries.map((item) => item.name)).toContain("Other Dictionary");
+});
