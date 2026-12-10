@@ -218,7 +218,7 @@ function corpusHarness({ corpusAutoSave = false, docsAutoSave = false } = {}) {
       });
     },
     escapeHtml: (text) => text,
-    quickEntryHasDraft: () => flags.quickEntryDraft,
+    QuickEntry: { hasDraft: () => flags.quickEntryDraft },
     morphologyTemplatesAreDirty: () => flags.morphologyDirty,
     navigator: {
       sendBeacon(url, blob) {

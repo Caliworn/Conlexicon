@@ -1,6 +1,6 @@
 # 前端模块化计划
 
-设计日期：2026-11-26。状态：第 1–7 步已实装，第 8 步的 `app.js` 包进 IIFE 已实装，词条区是否拆分未定；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
+设计日期：2026-11-26。状态：第 1–7 步已实装；第 8 步进行中（`app.js` 已包进 IIFE，词条区按 8 的顺序拆分，快速录入已拆出）；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
 
 本计划不换技术栈：保持原生 JS、无构建、无 npm 依赖，不改用 ES modules，不引入框架或自制的组件、响应式系统。目标是给现有代码定下分层、模块和接口，使一个页面的渲染、保存和离开行为只登记一次，跨层依赖在代码里显式可见。
 
@@ -8,8 +8,8 @@
 
 ### 1.1 现状
 
-- `app.js` 约 1.2 万行，顶层声明约 755 个（函数约 610 个，`let` 约 55 个，`const` 约 90 个），整个文件包在一个 IIFE 里，这些名字不进入全局作用域。`elements` 集中存放 176 个 DOM 引用，覆盖所有页面。
-- `app/` 下除 `core` 外有三个部件，`components/morphology-view.js`（`MorphologyView`，词条侧形态：只读表格、详情区段的 HTML、词条编辑器）、`components/report-view.js`（`ReportView`，分析页与质量检查共用的卡片、标签链接和动作登记）和 `components/gloss-view.js`（`GlossView`，语料页与词条例句共用的 Gloss 渲染与输入），以及十个页面：`pages/morphology-template-page.js`（“形态表格”页）与形态视图同是形态重做阶段 2 新写的文件，`pages/docs-page.js`（“语言文档”页）、`pages/morphology-functions-page.js`（“形态函数”页）、`pages/ipa-page.js`（“IPA”页）、`pages/settings-page.js`（“其他设置”页）、`pages/manager-page.js`（“词典管理”页）、`pages/tags-page.js`（“标签”页）、`pages/analysis-page.js`（“数据分析”页）、`pages/quality-page.js`（“质量检查”页）和 `pages/corpus-page.js`（“语料库”页）在第 7 步从 `app.js` 迁出。它们都不引用 `app.js` 的名字，所需的壳层能力经 `init(shell)` 传入（3.1）。词条编辑页仍在 `app.js` 中，是否拆分留待第 8 步。
+- `app.js` 约 1.1 万行，顶层声明约 700 个（函数约 560 个，`let` 约 50 个，`const` 约 85 个），整个文件包在一个 IIFE 里，这些名字不进入全局作用域。`elements` 集中存放 162 个 DOM 引用，覆盖所有页面。
+- `app/` 下除 `core` 外有四个部件，`components/morphology-view.js`（`MorphologyView`，词条侧形态：只读表格、详情区段的 HTML、词条编辑器）、`components/report-view.js`（`ReportView`，分析页与质量检查共用的卡片、标签链接和动作登记）、`components/gloss-view.js`（`GlossView`，语料页与词条例句共用的 Gloss 渲染与输入）和 `components/quick-entry.js`（`QuickEntry`，快速录入浮层，第 8 步从 `app.js` 拆出），以及十个页面：`pages/morphology-template-page.js`（“形态表格”页）与形态视图同是形态重做阶段 2 新写的文件，`pages/docs-page.js`（“语言文档”页）、`pages/morphology-functions-page.js`（“形态函数”页）、`pages/ipa-page.js`（“IPA”页）、`pages/settings-page.js`（“其他设置”页）、`pages/manager-page.js`（“词典管理”页）、`pages/tags-page.js`（“标签”页）、`pages/analysis-page.js`（“数据分析”页）、`pages/quality-page.js`（“质量检查”页）和 `pages/corpus-page.js`（“语料库”页）在第 7 步从 `app.js` 迁出。它们都不引用 `app.js` 的名字，所需的壳层能力经 `init(shell)` 传入（3.1）。词条编辑页仍在 `app.js` 中，是否拆分留待第 8 步。
 
 ### 1.2 耦合点
 
@@ -32,7 +32,7 @@
 
 不做：
 
-- 不一次性重写 `app.js`，词条列表、详情和编辑器暂不拆（第 8 步再决定）。
+- 不一次性重写 `app.js`；词条区在第 8 步按边界清楚的程度逐块拆出，词条列表与筛选是否拆出最后再定。
 - 不改用 ES modules，不引入构建、TypeScript 工具链或 npm 依赖。
 - 不建通用事件总线、响应式 store、虚拟 DOM、快捷键注册表或源码依赖扫描器（理由见第 4 节）。
 - 不拆 `styles.css`。`scripts/check-style-contract.js` 直接读取它，样式分文件另做。
@@ -48,7 +48,7 @@ app/core/         基础设施：i18n、HTML 与 DOM 工具、API 客户端、�
                   页面注册表、浮层栈
 app/components/   多处共用的界面部件，例如形态视图（词条详情、编辑器和模板页试算都用）
 app/pages/        每个页面一个文件，加载时向注册表登记
-app.js            壳层：启动、导航、词典切换；词条列表、详情、编辑器和快速录入
+app.js            壳层：启动、导航、词典切换；词条列表、详情和编辑器
 ```
 
 `index.html` 按 lib → `app/core` → `app/components` → `app/pages` → `app.js` 的顺序加载。依赖只能指向更早加载的层；页面和部件要用 `app.js` 的能力时，通过 `init(shell)` 传入的接口（3.5）。
@@ -81,6 +81,7 @@ app.js            壳层：启动、导航、词典切换；词条列表、详�
 - `app/components/morphology-view.js` 声明 `MorphologyView`，交出 `init`；给 `app.js` 的 `displayHtml(entry, morphology)`、`createEditor(host, entry, previewEntry)`、`editorFor(host)`；给模板页的 `readonlyTableHtml`、`contextLabeler`、`menuPosition`、`isMenuKey`、`tableChoices`、`tableTitleHtml`、`tableTitleText`。它只从壳层取 `activeDictionary`，由 `app.js` 在 `initEdgeFades()` 之后调用 `MorphologyView.init({ activeDictionary })` 传入。部件只生成详情区段的 HTML，写入 `displayMorphologySection` 的 `renderMorphologyDisplay()` 属于词条详情，留在 `app.js`。
 - `app/components/report-view.js` 声明 `ReportView`，交出 `card(title, body, options)`（分析卡片；`destinationPage` 加“详情”按钮，`actions` 放进卡片标题行）、`tagManagerLink(tags, className)`（在标签页打开这些标签的图标按钮）、`entryAction(entryId)` 和 `createActionRegistry()`。登记表把控件要执行的动作写进 HTML：词条动作写成 `data-entry-id`，筛选动作留在登记表里、控件带 `data-active-filter-id`，点击时由页面用 `get(id)` 取回，每次重绘前 `clear()`。分析页与质量检查各有一份登记表，原先共用的一个 `Map` 和计数器删除。部件不需要壳层能力，没有 `init`。
 - `app/components/gloss-view.js` 声明 `GlossView`，是语料页、词条详情与完整编辑的例句共用的 Gloss 渲染与输入：`exampleHtml(content, settings)`（例句；解析不完整时按原文显示并附第一条原因）、`bodyHtml(gloss, settings, { marked })`（序言、按项对齐的 `\gla`／`\glb`／`\glc` 和自由翻译；`marked` 给每一项和每个词标上来源位置，供语料预览的 `Ctrl`/`Cmd` + 点击定位）、`markedWordsHtml()`、`styleClassNames(key, settings)`、`inlineHtml()`、`sourceLines()`、`issueText(issue)`（质量检查的问题文案也用）、`parseHintHtml(issues)`、`formatToolsHtml()`（格式按钮）、`applyInlineMark(textarea, command)`，以及 `app.js` 挂在 `document` 的 `beforeinput` 上的 `handleBraceInput(event)`（成对花括号）和主键盘处理里的 `handleFormatShortcut(event)`（`Ctrl`/`Cmd` + `B`／`I`／`K`）；后两项只作用于带 `data-gloss-format` 的输入框。解析用 `window.ConlexiconGloss`。部件不需要壳层能力，没有 `init`；Gloss 样式由调用方传入，词条区渲染例句时传 `dictionarySettings()`。
+- `app/components/quick-entry.js` 声明 `QuickEntry`，交出 `init(shell)`、`open()`（新建词条按钮和 `Ctrl`/`Cmd` + `Enter` 经 `startNewEntry()` 调用）和 `hasDraft()`（关闭浏览器时的提示）。部件负责浮层的字段、提示与建议（IPA、上次的标签）、释义标签行、按键、提交、转到完整编辑、关闭时的未提交检查，以及“最近创建”列表的分页加载；草稿、浮层栈的层和最近列表的状态是部件的私有变量。`init(shell)` 创建决定“最近创建”是否并排显示的媒体查询，查询浮层的 14 个节点并绑定事件；`app.js` 在页面的 `init` 之前调用它。`shell` 共 25 项：`activeDictionary`、`activeDictionaryId`、`activeView`、`backendAvailable`、`dictionarySettings`、`showView`、`closeMobileDrawers`、`confirmUnsavedChanges`、`ENTRY_QUERY_WINDOW_PAGE_SIZE`、`parseTagListText`、`serializeTagList`、`arrangedTags`、`generateIpaFromLemma`、`createEntryDraft`、`entrySaveRequirementMessage`、`entryApiPayload`、`applySavedEntryResponse`、`resetEntryReadStateAfterSave`、`renderAfterEntryCreated`（提交后重绘，完整编辑或局部编辑打开时保留编辑区）、`beginNewEntry`、`focusLemmaInput`、`switchToEntry`、`definitionSummaryItemHtml`、`entryDefinitionSummaryItems`、`entryOwnPartText`。浮层的 14 个键已从 `elements` 删除。
 - `app/pages/morphology-template-page.js` 登记 `morphology-tables`。`init(shell)` 查询本页的面板、页头和页头工具并绑定事件，在 `app.js` 原先绑定本页事件的位置调用。`shell` 有 24 项：`activeDictionary`、`activeView`、`showView`、`confirmLeaveUnsavedConfigView`、`confirmUnsavedChanges`、`activateFilter`、`activeFilterValueTitleDescriptor`、`featureResultActiveFilterAction`、`morphologyFeatureVariant`、`navigateToEntryFromReport`、`applyDictionaryModulePayload`、`resetEntryReadStateAfterSave`、`analysisQueryStateFor`、`loadAnalysisQuery`、`startTagUsageCheck`、`loadedTagUsageRows`（标签用量属于当前词典时返回各行，否则 `null`）、`bindSourceAutocompleteInput`、`measureStickySidebarHeights`、`measureStickyViewHeader`、`mobileShellMode`、`firstSlotPast`、`parseTagListText`、`serializeTagList`、`stableJson`。`commands` 有 `openTable(tableId)`（分析页）和 `renderDerived(dictionary)`（形态分析回包）。
 - 面板和页头工具的显隐仍由壳层的 `renderAvailability()` 设置，所以 `morphologyTablesPanel`、`morphologyTablesHeaderTools` 留在 `elements`；只有本页用的 `morphologyTablesHeader` 已删除。“形态表格”说明按钮的绑定也留在 `app.js`。
 - `app/pages/docs-page.js` 登记 `docs`。`init(shell)` 查询本页的面板、模式切换、编辑框、预览和保存按钮并绑定事件，无词典提示里的“打开词典管理”按钮也在这里绑定；在 `app.js` 原先绑定本页事件的位置、形态表格页的 `init` 之前调用。`shell` 有 5 项：`activeDictionary`、`dictionarySettings`、`applyDictionaryModulePayload`、`confirmUnsavedChanges`、`showView`。Markdown 渲染只有本页用，随页面移入。`commands` 有 `restorePaneScroll()`（壳层恢复页面滚动时，恢复编辑框和预览各自的滚动；页面滚动仍记在壳层）、`cancelScheduledSave()`（其他设置关闭文档自动保存时清除计时器）和 `forgetDraft(dictionaryId)`（删除词典、覆盖导入后丢弃该词典的草稿）。`renderAvailability()` 仍设置无词典提示、面板和保存按钮的显隐，`renderView()` 仍切换 `docsView`，这四个键留在 `elements`；只有本页用的 `docsModeControl`、`docsMarkdownInput`、`docsPreview`、`docsOpenDictionaryManagerButton` 已删除。
@@ -136,7 +137,7 @@ appPages.register({
 - **离开检查**：`showView()` 调用当前页面的 `confirmLeave`，通过后照旧调用 `closePendingEditsForPageSwitch()`。后者处理词条的局部编辑和完整编辑，不限当前页面，保留为壳层步骤。词典管理的检查不看有没有当前词典；其余页面的 `confirmLeave` 和 `formIsDirty` 先判断，没有当前词典时放行、视为没有改动。页面钩子的结果原样返回，`undefined` 也一样，只有没登记钩子的页面直接放行。`confirmLeaveUnsavedConfigView()` 保留，内部改为调用注册表，形态模板页跳到词条列表时继续用它。
 - **`onOtherPageShown`** 对目标以外的所有页面调用，条件与现在清空标签高亮的条件一致。只在旧页面上触发的 `onLeave` 不等价：标签页的 `commands.open()` 先设置高亮再切页，切页被取消后高亮仍在，要由下一次 `showView()` 清除，而那时旧页面不是标签页。
 - **保存快捷键**：局部编辑和完整编辑的判断在前，之后交给当前页面。返回 `true` 表示已拦下浏览器默认行为，不等于发起了保存：形态模板页在按键重复或正在保存时只拦下。配置表单仍用 `requestSubmit()`，保留原生校验；文档手动保存先清自动保存计时器。
-- **退出提示**：遍历所有页面，再加上 `app.js` 自己的快速录入草稿；现在的判断就不限当前页面。
+- **退出提示**：遍历所有页面，再加上快速录入的草稿（`QuickEntry.hasDraft()`）；现在的判断就不限当前页面。
 - **退出补发**：遍历所有页面的 `exitAutosave(dictionary)`，钩子返回要并入 `/autosave` 的片段（`{ docs }`、`{ corpusItem }`）或 `null`，壳层合并后发一次。未首次保存的语料由钩子发起自己的 `POST` 并返回 `null`，所以同时有文档改动时仍是两个请求，与现在一致。全过程保持同步：`beforeunload` 先补发再判断是否提示，语料先把表单同步进草稿，并复用 `saveCorpus(false)` 的保存队列（重复的退出事件共用首次创建，请求体不超过 64 KiB 才用 `keepalive`）。只处理当前词典。
 
 - **标签用量**：`startTagUsageCheck()` 不动，它的三条完成路径也不动：成功时校验请求号和当前词典的查询键，失败时只校验请求号，缓存命中不通知。`renderAfterTagUsageLoad()` 先照旧执行 `renderPartFilter()`，再调用当前页面的 `onTagUsageLoaded()`，不另加词典检查。登记的只有 `morphology-tables`（`renderMorphologyTemplateDerived()`）和 `tags`（`renderTagManagerZones()`）。
@@ -228,7 +229,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 ## 5. 待定事项
 
-- 第 8 步的词条区是否拆分，待开发者决定。
+- 词条列表与筛选是否拆出，前四块拆完后再定。
 - 测试需要页面内部的函数时，现在由测试拼接页面源码取出（语料页，见 3.4），页面不暴露测试接口；是否改为页面正式暴露测试接口，待开发者确认。
 
 ## 6. 实施步骤与验收
@@ -244,4 +245,9 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 5. **基础设施移入 core**：已实装，见第 3.1 节“现行设计（core）”。
 6. **形态文件与文件形态检查**：已实装，见第 3.1 节“现行设计（部件与页面）”和第 3.6 节。
 7. **逐页迁出**（3.7 的顺序，每页一次提交；由 Claude 实装，2026-12-08）：已实装，见第 3.1 节“现行设计（部件与页面）”。
-8. **收口**：`app.js` 整体包进 IIFE 已实装（2026-12-10 开发者决定），正文不缩进，3.6 检查它的首尾；core、部件和页面误引用它的名字会在执行到时抛出 `ReferenceError`。词条区是否继续拆分仍待决定。
+8. **收口**：`app.js` 整体包进 IIFE 已实装（2026-12-10 开发者决定），正文不缩进，3.6 检查它的首尾；core、部件和页面误引用它的名字会在执行到时抛出 `ReferenceError`。词条区按以下顺序逐块拆出，每块一次提交（2026-12-10 开发者决定）：
+   1. 快速录入 → 部件 `QuickEntry`：已实装，见第 3.1 节。
+   2. 词汇网络 → 部件 `components/lexical-network.js`：自带状态，只读词条关系，入口在词条详情。
+   3. 来源补全与词源编辑 → 部件 `components/source-editor.js`：完整编辑、局部编辑和快速录入共用，先抽成部件，拆编辑页时不必跟着搬。
+   4. 词条详情、局部编辑和完整编辑 → 页面文件 `pages/editor-page.js`，接手 `editor` 的描述对象；当前词条的读写和编辑模式经 `shell` 传入。
+   5. 词条列表与筛选：被分析、质量检查和标签页从外面驱动（按筛选打开词条列表），留在壳层最自然；前四块完成后再决定是否拆成共用的词条查询模块。
