@@ -186,97 +186,24 @@
     paneScroll.preview = dom.preview.scrollTop;
   }
 
-  function renderMarkdown(markdown) {
-    const lines = String(markdown || "").replace(/\r\n/g, "\n").split("\n");
-    const html = [];
-    let paragraph = [];
-    let list = [];
-    let inCode = false;
-    let codeLines = [];
+  // CommonMark with tables and strikethrough. Raw HTML shows as text; links and images take
+  // http or https addresses only, and links open in a new window. Built on first use.
+  let markdownRenderer = null;
 
-    const flushParagraph = () => {
-      if (!paragraph.length) {
-        return;
-      }
-      html.push(`<p>${renderInlineMarkdown(paragraph.join(" "))}</p>`);
-      paragraph = [];
+  function createMarkdownRenderer() {
+    const renderer = markdownit({ html: false, linkify: false, typographer: false });
+    renderer.validateLink = (url) => /^https?:\/\//i.test(url.trim());
+    renderer.renderer.rules.link_open = (tokens, index, options, env, self) => {
+      tokens[index].attrSet("target", "_blank");
+      tokens[index].attrSet("rel", "noreferrer");
+      return self.renderToken(tokens, index, options);
     };
-    const flushList = () => {
-      if (!list.length) {
-        return;
-      }
-      html.push(`<ul>${list.map((item) => `<li>${renderInlineMarkdown(item)}</li>`).join("")}</ul>`);
-      list = [];
-    };
-
-    lines.forEach((line) => {
-      if (line.trim().startsWith("```")) {
-        if (inCode) {
-          html.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
-          codeLines = [];
-          inCode = false;
-        } else {
-          flushParagraph();
-          flushList();
-          inCode = true;
-        }
-        return;
-      }
-
-      if (inCode) {
-        codeLines.push(line);
-        return;
-      }
-
-      if (!line.trim()) {
-        flushParagraph();
-        flushList();
-        return;
-      }
-
-      const heading = line.match(/^(#{1,4})\s+(.+)$/);
-      if (heading) {
-        flushParagraph();
-        flushList();
-        const level = heading[1].length;
-        html.push(`<h${level}>${renderInlineMarkdown(heading[2])}</h${level}>`);
-        return;
-      }
-
-      const listItem = line.match(/^\s*[-*]\s+(.+)$/);
-      if (listItem) {
-        flushParagraph();
-        list.push(listItem[1]);
-        return;
-      }
-
-      const quote = line.match(/^\s*>\s+(.+)$/);
-      if (quote) {
-        flushParagraph();
-        flushList();
-        html.push(`<blockquote>${renderInlineMarkdown(quote[1])}</blockquote>`);
-        return;
-      }
-
-      flushList();
-      paragraph.push(line.trim());
-    });
-
-    if (inCode) {
-      html.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
-    }
-    flushParagraph();
-    flushList();
-    return html.join("") || `<p class="muted-text">${escapeHtml(t("docsPreviewEmpty"))}</p>`;
+    return renderer;
   }
 
-  function renderInlineMarkdown(value) {
-    let text = escapeHtml(value);
-    text = text.replace(/`([^`]+)`/g, "<code>$1</code>");
-    text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    text = text.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-    text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
-    return text;
+  function renderMarkdown(markdown) {
+    markdownRenderer ??= createMarkdownRenderer();
+    return markdownRenderer.render(String(markdown || "")) || `<p class="muted-text">${escapeHtml(t("docsPreviewEmpty"))}</p>`;
   }
 
   function restorePaneScroll() {

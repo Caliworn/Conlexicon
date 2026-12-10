@@ -80,6 +80,7 @@ function docsHarness() {
     setTimeout() { return 1; },
     showToast() {},
     showApiErrorToast: (error) => errors.push(error),
+    markdownit: require("../lib/vendor/markdown-it.min.js"),
     escapeHtml: (text) => text,
     t: (key) => key,
     console: { error: (error) => errors.push(error) },
@@ -221,6 +222,7 @@ function corpusHarness({ corpusAutoSave = false, docsAutoSave = false } = {}) {
         requests.push({ url, method: options.method, keepalive: options.keepalive, item, afterItemId, resolve, reject });
       });
     },
+    markdownit: require("../lib/vendor/markdown-it.min.js"),
     escapeHtml: (text) => text,
     observeAutoHeightTextareas() {},
     QuickEntry: { hasDraft: () => flags.quickEntryDraft },

@@ -7196,19 +7196,47 @@ button.analysis-bar-label:hover,
   line-height: 1.7;
 }
 
-.markdown-preview h1,
-.markdown-preview h2,
-.markdown-preview h3,
-.markdown-preview h4 {
+.markdown-preview :is(h1, h2, h3, h4, h5, h6) {
   margin: 0 0 12px;
   line-height: 1.25;
 }
 
-.markdown-preview p,
-.markdown-preview ul,
-.markdown-preview blockquote,
-.markdown-preview pre {
+.markdown-preview :is(p, ul, ol, blockquote, pre, table, hr) {
   margin: 0 0 14px;
+}
+
+.markdown-preview li > :is(ul, ol, p) {
+  margin-bottom: 0;
+}
+
+.markdown-preview blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-preview table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.markdown-preview :is(th, td) {
+  border: 1px solid var(--ui-border);
+  padding: 6px 10px;
+}
+
+.markdown-preview th {
+  background: var(--material-inset-background);
+  text-align: start;
+}
+
+.markdown-preview hr {
+  border: 0;
+  border-top: 1px solid var(--ui-border);
+}
+
+.markdown-preview img {
+  max-width: 100%;
 }
 
 .markdown-preview blockquote {

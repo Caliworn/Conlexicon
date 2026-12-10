@@ -232,6 +232,40 @@ test.describe("language docs", () => {
     await expect(preview).toBeVisible();
   });
 
+  test("the preview keeps reconstructed forms, code and whole link addresses", async ({ page }) => {
+    await openView(page, "docs");
+    const preview = page.locator("#docsPreview");
+
+    await page.locator("#docsMarkdownInput").fill([
+      "Reflexes of *kʷe and *dʰeh₁ differ.",
+      "",
+      "Template `C*V*`, see [Foo](https://en.wikipedia.org/wiki/Foo_(bar)).",
+      "",
+      "<b>raw</b> [local](notes.md) **bold**",
+    ].join("\n"));
+    const paragraphs = preview.locator("p");
+    await expect(paragraphs.nth(0)).toHaveText("Reflexes of *kʷe and *dʰeh₁ differ.");
+    await expect(paragraphs.nth(0).locator("em")).toHaveCount(0);
+    await expect(preview.locator("code")).toHaveText("C*V*");
+    const link = preview.getByRole("link", { name: "Foo" });
+    await expect(link).toHaveAttribute("href", "https://en.wikipedia.org/wiki/Foo_(bar)");
+    await expect(link).toHaveAttribute("target", "_blank");
+    // Raw HTML shows as text and only http or https addresses become links.
+    await expect(paragraphs.nth(2)).toContainText("<b>raw</b> [local](notes.md)");
+    await expect(preview.getByRole("link")).toHaveCount(1);
+    await expect(preview.locator("strong")).toHaveText("bold");
+  });
+
+  test("the preview shows tables and numbered lists", async ({ page }) => {
+    await openView(page, "docs");
+    const preview = page.locator("#docsPreview");
+
+    await page.locator("#docsMarkdownInput").fill("| Case | Ending |\n|---|---|\n| nom | -s |\n\n1. first\n2. second");
+    await expect(preview.getByRole("columnheader", { name: "Ending" })).toBeVisible();
+    await expect(preview.getByRole("cell", { name: "-s" })).toBeVisible();
+    await expect(preview.locator("ol > li")).toHaveText(["first", "second"]);
+  });
+
   test("saving by button and by Ctrl+S", async ({ page, app }) => {
     await openView(page, "docs");
     const input = page.locator("#docsMarkdownInput");

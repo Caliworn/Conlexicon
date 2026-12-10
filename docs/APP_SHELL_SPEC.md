@@ -138,6 +138,7 @@ app.js            壳层：启动、导航、词典切换、词条选择、列�
 - `app/` 的文件加载时只做声明和登记，不访问 DOM、不调用 `app.js`，`window` 上的库只取对象引用、不解构（检查在没有 DOM 的 VM 中加载它们）。DOM 查询和事件绑定放在 `init(shell)` 里，由 `app.js` 启动时调用；页面和部件从自己的节点查询 DOM、自己保存引用，`elements` 只放壳层用的节点。
 - 新文件加入 `index.html` 和 `lib/static-server.js` 的公开静态文件清单。清单在服务启动时读入，`index.html` 实时读取，所以加了新文件的代码要重启服务，否则新文件返回 404，应用打不开。
 - 能写成纯函数的部分（草稿变换、校验、排序、撤销、请求体构造）放进 `lib/` 并在 Node 中测试，页面和部件只留 DOM、事件和请求；`lib/morphology-draft-model.js` 是这样的例子。
+- **第三方库**放在 `lib/vendor/`，用上游发布的浏览器单文件（UMD），只删掉末尾的 source map 注释，旁边附上游许可证；运行时仍然不需要 `npm install`。现有的是语言文档预览用的 markdown-it（`markdown-it.min.js`，15.0.3，全局名 `markdownit`），页面在第一次渲染时才创建渲染器，加载时不调用它。
 
 ### 5.2 core
 
