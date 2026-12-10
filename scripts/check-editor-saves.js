@@ -3,15 +3,15 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-// Run the editor save and navigation functions in a VM with stubbed browser globals. Page
-// files are loaded whole and driven through their descriptors (the corpus page also through
-// the internals named below); the code still in app.js is cut out by function name.
-// Reordering app.js or adding functions inside those ranges makes this check fail loudly;
+// Run the editor save and navigation functions in a VM with stubbed browser globals. The docs
+// and corpus pages are loaded whole and driven through their descriptors (the corpus page also
+// through the internals named below). The shell code in app.js and the editor page's leave and
+// cancel steps are cut out by function name and run against stubs of what they call.
+// Reordering those files or adding functions inside those ranges makes this check fail loudly;
 // update the boundaries (or the stubs) rather than the behaviour.
 const app = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
 const pageRegistry = fs.readFileSync(path.join(__dirname, "..", "app", "core", "page-registry.js"), "utf8");
-const registrationEnd = "].forEach((page) => appPages.register(page));";
-const pageRegistrations = app.slice(app.indexOf("// The pages still implemented in this file."), app.indexOf(registrationEnd) + registrationEnd.length);
+const editorPage = fs.readFileSync(path.join(__dirname, "..", "app", "pages", "editor-page.js"), "utf8");
 const exitListeners = app.slice(app.indexOf('window.addEventListener("beforeunload"'), app.indexOf('desktopNavMediaQuery.addEventListener("change"'));
 const docsPage = fs.readFileSync(path.join(__dirname, "..", "app", "pages", "docs-page.js"), "utf8");
 const glossView = fs.readFileSync(path.join(__dirname, "..", "app", "components", "gloss-view.js"), "utf8");
@@ -28,14 +28,16 @@ const corpusPage = corpusPageSource.replace(corpusRegistration, () => `
     set renameInFlight(value) { corpusGroupRenameInFlight = value; },
   });${corpusRegistration}`);
 const exitFunctions = app.slice(app.indexOf("function hasUnsavedChangesOnExit("), app.indexOf('elements.searchInput.addEventListener("input"'));
-const switchFunction = app.slice(app.indexOf("async function closePendingEditsForPageSwitch("), app.indexOf("function activeFilterVariantUsesEntryQuery("));
-const fullEditCancelFunction = app.slice(app.indexOf("async function requestFullEditCancel("), app.indexOf("async function saveEntry("));
-function appFunctions(start, end) {
-  const from = app.indexOf(start);
-  const to = app.indexOf(end, from);
-  assert.ok(from >= 0 && to > from, `app.js has ${start.trim()} before ${end.trim()}`);
-  return app.slice(from, to);
+function sourceFunctions(source, file, start, end) {
+  const from = source.indexOf(start);
+  const to = source.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, `${file} has ${start.trim()} before ${end.trim()}`);
+  return source.slice(from, to);
 }
+const appFunctions = (start, end) => sourceFunctions(app, "app.js", start, end);
+const editorPageFunctions = (start, end) => sourceFunctions(editorPage, "editor-page.js", start, end);
+const switchFunction = editorPageFunctions("  async function closePendingEditsForPageSwitch(", "  function renderDetail(");
+const fullEditCancelFunction = editorPageFunctions("  async function requestFullEditCancel(", "  async function saveEntry(");
 const detailLoadFunction = appFunctions("async function ensureSelectedEntryDetailLoaded(", "function tagRegistry(");
 const filterResultFunction = appFunctions("function selectFirstFilterResult(", "function entryQueryPageCacheKey(");
 const filterRenderFunctions = [
@@ -264,7 +266,7 @@ function corpusHarness({ corpusAutoSave = false, docsAutoSave = false } = {}) {
     formatText: (key) => key,
     Blob,
   });
-  vm.runInContext(pageRegistry + glossView + docsPage + corpusPage + pageRegistrations, context);
+  vm.runInContext(pageRegistry + glossView + docsPage + corpusPage + editorPage, context);
   vm.runInContext('appPages.get("docs")', context).init({
     activeDictionary,
     dictionarySettings,
@@ -467,8 +469,10 @@ async function checkEditSwitchErrors() {
   const errors = [];
   const error = new Error("unexpected dirty check error");
   const context = vm.createContext({
-    activeDictionary: () => ({ settings: { partialEditPageSwitchAction: "prompt" } }),
-    dictionarySettings: (dictionary) => dictionary.settings,
+    shell: {
+      activeDictionary: () => ({ settings: { partialEditPageSwitchAction: "prompt" } }),
+      dictionarySettings: (dictionary) => dictionary.settings,
+    },
     partialEditForm: () => ({}),
     partialEntryFormIsDirty: () => { throw error; },
     console: { error: (value) => errors.push(value) },
@@ -491,7 +495,7 @@ async function checkFullEditCancel() {
     const context = vm.createContext({
       editorMode: "edit",
       document: { activeElement: { focus: () => { focused = "field"; } } },
-      elements: { editEntryButton: { focus: () => { focused = "edit button"; } } },
+      dom: { editEntryButton: { focus: () => { focused = "edit button"; } } },
       fullEntryFormIsDirty: () => dirty,
       appEditSwitchPrompt: async () => {
         calls.push("prompt");
@@ -550,8 +554,6 @@ async function checkContextMenuEdit() {
     const context = vm.createContext({
       state: { activeDictionaryId: "d", selectedEntryId: selected },
       rootNavigationContextId: "",
-      entryDraft: null,
-      editorMode: "display",
       selectedEntryDetailState: {},
       activeDictionary: () => ({ id: "d" }),
       selectedEntry: () => ({ id: context.state.selectedEntryId }),
@@ -559,7 +561,10 @@ async function checkContextMenuEdit() {
         calls.push("leave check");
         return ready;
       },
-      beginEditEntry: async () => calls.push("edit"),
+      editorCommands: () => ({
+        closeEditor() {},
+        beginEditEntry: async () => calls.push("edit"),
+      }),
       prepareRootModeEntryNavigation: () => ({}),
       ensureSelectedEntryDetailLoaded: async () => ({ id: context.state.selectedEntryId }),
       renderEditorEntrySelection: () => {},
@@ -605,7 +610,7 @@ async function checkDetailResponseGuard() {
       entryDetailCacheKey: () => "d:a",
       entryDetailCache: { load: () => new Promise((_, failed) => { reject = failed; }) },
       api: () => {},
-      renderDetail: () => { renders += 1; },
+      editorCommands: () => ({ refreshDetail: () => { renders += 1; } }),
       console: { error: () => {} },
       encodeURIComponent,
     });
@@ -628,13 +633,11 @@ async function checkDetailResponseGuard() {
 async function checkFilterFirstResult() {
   const run = ({ editing, items }) => {
     const calls = [];
-    const draft = { lemma: "new" };
     const context = vm.createContext({
       activeFilter: { selectFirstOnLoad: true },
       state: { selectedEntryId: "" },
-      editorMode: editing ? "edit" : "display",
-      entryDraft: draft,
       editorSurfaceIsOpen: () => editing,
+      editorCommands: () => ({ closeEditor: () => calls.push("close editor") }),
       ensureSelectedEntryDetailLoaded: () => calls.push("load detail"),
       renderEditorEntrySelection: () => calls.push("render selection"),
       scheduleEntryCardScroll: (id) => calls.push(`scroll ${id}`),
@@ -644,25 +647,23 @@ async function checkFilterFirstResult() {
     return {
       pending: context.activeFilter.selectFirstOnLoad,
       selected: context.state.selectedEntryId,
-      editorMode: context.editorMode,
-      draftKept: context.entryDraft === draft,
       calls,
     };
   };
 
   assert.deepEqual(
     run({ editing: true, items: [{ id: "a" }] }),
-    { pending: false, selected: "", editorMode: "edit", draftKept: true, calls: [] },
+    { pending: false, selected: "", calls: [] },
     "An edit started while the filter loaded keeps its draft and the selection",
   );
   assert.deepEqual(
     run({ editing: false, items: [{ id: "a" }] }),
-    { pending: false, selected: "a", editorMode: "display", draftKept: false, calls: ["load detail", "render selection", "scroll a"] },
+    { pending: false, selected: "a", calls: ["close editor", "load detail", "render selection", "scroll a"] },
     "Without an edit the first result is selected",
   );
   assert.deepEqual(
     run({ editing: false, items: [] }),
-    { pending: true, selected: "", editorMode: "display", draftKept: true, calls: [] },
+    { pending: true, selected: "", calls: [] },
     "An empty first page leaves the request for a later page",
   );
 }
