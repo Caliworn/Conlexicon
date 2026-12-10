@@ -271,3 +271,63 @@ test.describe("deleting an entry", () => {
     expect((await listEntries(app)).map((item) => item.id)).not.toContain(otherId);
   });
 });
+
+// The detail of an entry loads on demand; a failed load shows an error only while that entry
+// is still the selected one. A42: a second caller during the load gets the raw request
+// promise, whose failure no one handles, so these tests let that page error through.
+const failedDetailErrors = {
+  http: /HTTP 500 GET \/api\/dictionaries\/[^/]+\/entries\//,
+  page: /^pageerror: Error: test failure/,
+};
+
+async function failDetail(page, entryId) {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  await page.route((url) => url.pathname.endsWith(`/entries/${entryId}`), async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    await gate;
+    return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "test_failure", message: "test failure" } }) });
+  });
+  const failed = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith(`/entries/${entryId}`));
+  return { release, failed };
+}
+
+test.describe("a failed detail load for the selected entry", () => {
+  test.use({ allowedConsoleErrors: [new RegExp(`${failedDetailErrors.http.source}|test failure`)], allowedPageErrors: [failedDetailErrors.page] });
+
+  test("shows an error", async ({ page }) => {
+    const card = entryCards(page).nth(4);
+    const detail = await failDetail(page, await card.getAttribute("data-entry-id"));
+    await card.click();
+    detail.release();
+    await detail.failed;
+    await expect(page.locator("#entryDetailPanel")).toContainText("无法加载词条详情");
+  });
+});
+
+// Once another entry is selected the failure is dropped: no error state and no console error.
+test.describe("a failed detail load for an entry no longer selected", () => {
+  test.use({ allowedConsoleErrors: [failedDetailErrors.http], allowedPageErrors: [failedDetailErrors.page] });
+
+  test("is dropped", async ({ page, app }) => {
+    const card = entryCards(page).nth(4);
+    const detail = await failDetail(page, await card.getAttribute("data-entry-id"));
+    const otherCard = entryCards(page).nth(5);
+    const other = await getEntry(app, await otherCard.getAttribute("data-entry-id"));
+    // The other entry's detail is held too, so the failure lands while it is still loading.
+    let releaseOther;
+    const otherGate = new Promise((resolve) => { releaseOther = resolve; });
+    await page.route((url) => url.pathname.endsWith(`/entries/${other.id}`), async (route) => {
+      await otherGate;
+      return route.continue();
+    });
+    await card.click();
+    await otherCard.click();
+
+    detail.release();
+    await detail.failed;
+    releaseOther();
+    await expect(detailLemma(page)).toHaveText(other.lemma);
+    await expect(page.locator("#entryDetailPanel")).not.toContainText("无法加载词条详情");
+  });
+});

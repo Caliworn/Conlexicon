@@ -57,3 +57,59 @@ test("a new entry started while filter results load stays open", async ({ page }
   await expect(page.locator("#lemmaInput")).toBeVisible();
   await expect(page.locator("#lemmaInput")).toHaveValue("newwhileloading");
 });
+
+test("without an edit, the filter shows its first result", async ({ page }) => {
+  await openNounFilterFromTags(page);
+  await expect(entryCards(page)).toHaveCount(8);
+  const first = entryCards(page).first();
+  await expect(first).toHaveClass(/\bactive\b/);
+  const lemma = (await first.locator(".entry-card-header strong").textContent()).trim();
+  await expect(page.locator("#entryDisplay h3").first()).toHaveText(lemma);
+});
+
+// Cycling, clearing and retrying the filter update the list around an open edit.
+test("cycling and clearing the filter keep an open edit", async ({ page }) => {
+  await openView(page, "analysis");
+  await page.locator("#analysisView .analysis-coverage-row").filter({ hasText: "例句" }).click();
+  await expect(page.locator("#editorView")).toHaveClass(/\bactive\b/);
+  const cycle = page.locator("#activeFilterCycleButton");
+  await expect(cycle).toBeVisible();
+
+  await page.getByRole("button", { name: "编辑词条" }).click();
+  await page.locator("#lemmaInput").fill("keptacrossfilters");
+  const label = await page.locator("#activeFilterLabel").textContent();
+
+  await cycle.click();
+  await expect(page.locator("#activeFilterLabel")).not.toHaveText(label);
+  await expect(page.locator("#lemmaInput")).toHaveValue("keptacrossfilters");
+
+  await page.getByRole("button", { name: "清除筛选" }).click();
+  await expect(page.locator("#activeFilterLabel")).toBeHidden();
+  await expect(page.locator("#lemmaInput")).toBeVisible();
+  await expect(page.locator("#lemmaInput")).toHaveValue("keptacrossfilters");
+});
+
+test.describe("a failed filter query", () => {
+  test.use({ allowedConsoleErrors: [/HTTP 500 GET \/api\/dictionaries\/[^/]+\/entries$|test failure/] });
+
+  test("retrying it keeps an open edit", async ({ page }) => {
+    let failures = 1;
+    await page.route((url) => url.pathname.endsWith("/entries") && url.searchParams.has("filter"), (route) => {
+      if (failures > 0) {
+        failures -= 1;
+        return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "test_failure", message: "test failure" } }) });
+      }
+      return route.continue();
+    });
+    await openNounFilterFromTags(page);
+    const retry = page.locator("#activeFilterRefreshButton");
+    await expect(retry).toBeVisible();
+
+    await page.getByRole("button", { name: "编辑词条" }).click();
+    await page.locator("#lemmaInput").fill("keptacrossretry");
+    await retry.click();
+    await expect(entryCards(page)).toHaveCount(8);
+    await expect(page.locator("#lemmaInput")).toBeVisible();
+    await expect(page.locator("#lemmaInput")).toHaveValue("keptacrossretry");
+  });
+});

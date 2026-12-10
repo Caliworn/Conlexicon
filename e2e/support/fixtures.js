@@ -7,6 +7,8 @@ const { startServer } = require("./server");
 const test = base.test.extend({
   entryCount: [60, { option: true }],
   allowedConsoleErrors: [[], { option: true }],
+  // Only for a known app bug, named in docs/AUDIT_OPEN_ISSUES.md next to the test that uses it.
+  allowedPageErrors: [[], { option: true }],
 
   app: async ({ entryCount }, use) => {
     const server = await startServer({ entryCount });
@@ -14,9 +16,13 @@ const test = base.test.extend({
     await server.stop();
   },
 
-  page: async ({ page, app, allowedConsoleErrors }, use) => {
+  page: async ({ page, app, allowedConsoleErrors, allowedPageErrors }, use) => {
     const errors = [];
-    page.on("pageerror", (error) => errors.push(`pageerror: ${error.stack || error.message}`));
+    page.on("pageerror", (error) => {
+      const text = `pageerror: ${error.stack || error.message}`;
+      if (allowedPageErrors.some((pattern) => pattern.test(text))) return;
+      errors.push(text);
+    });
     // A failed request also logs a console error without its URL; record the response instead.
     // The skipped console messages also cover the browser's own /favicon.ico request, which
     // the app does not serve and which is not a page request.

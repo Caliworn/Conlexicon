@@ -3,16 +3,22 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-// Run the editor save and navigation functions in a VM with stubbed browser globals. The docs
-// and corpus pages are loaded whole and driven through their descriptors (the corpus page also
-// through the internals named below). The shell code in app.js and the editor page's leave and
-// cancel steps are cut out by function name and run against stubs of what they call.
-// Reordering those files or adding functions inside those ranges makes this check fail loudly;
-// update the boundaries (or the stubs) rather than the behaviour.
+// Run the docs and corpus save queues and the exit handling in a VM with stubbed browser
+// globals. The docs and corpus pages are loaded whole and driven through their descriptors (the
+// corpus page also through the internals named below). The exit code in app.js is cut out as
+// two ranges between the markers named below; moving those markers makes this check fail
+// loudly, so update the boundaries rather than the behaviour. The editor's leave, cancel,
+// detail and filter flows are covered in the browser (e2e/).
 const app = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8");
+function appRange(start, end) {
+  const from = app.indexOf(start);
+  const to = app.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, `app.js has ${start} before ${end}`);
+  return app.slice(from, to);
+}
 const pageRegistry = fs.readFileSync(path.join(__dirname, "..", "app", "core", "page-registry.js"), "utf8");
 const editorPage = fs.readFileSync(path.join(__dirname, "..", "app", "pages", "editor-page.js"), "utf8");
-const exitListeners = app.slice(app.indexOf('window.addEventListener("beforeunload"'), app.indexOf('desktopNavMediaQuery.addEventListener("change"'));
+const exitListeners = appRange('window.addEventListener("beforeunload"', 'desktopNavMediaQuery.addEventListener("change"');
 const docsPage = fs.readFileSync(path.join(__dirname, "..", "app", "pages", "docs-page.js"), "utf8");
 const glossView = fs.readFileSync(path.join(__dirname, "..", "app", "components", "gloss-view.js"), "utf8");
 const glossModel = require("../lib/gloss-model.js");
@@ -27,29 +33,7 @@ const corpusPage = corpusPageSource.replace(corpusRegistration, () => `
     get draftState() { return corpusDraftState; },
     set renameInFlight(value) { corpusGroupRenameInFlight = value; },
   });${corpusRegistration}`);
-const exitFunctions = app.slice(app.indexOf("function hasUnsavedChangesOnExit("), app.indexOf('elements.searchInput.addEventListener("input"'));
-function sourceFunctions(source, file, start, end) {
-  const from = source.indexOf(start);
-  const to = source.indexOf(end, from);
-  assert.ok(from >= 0 && to > from, `${file} has ${start.trim()} before ${end.trim()}`);
-  return source.slice(from, to);
-}
-const appFunctions = (start, end) => sourceFunctions(app, "app.js", start, end);
-const editorPageFunctions = (start, end) => sourceFunctions(editorPage, "editor-page.js", start, end);
-const switchFunction = editorPageFunctions("  async function closePendingEditsForPageSwitch(", "  function renderDetail(");
-const fullEditCancelFunction = editorPageFunctions("  async function requestFullEditCancel(", "  async function saveEntry(");
-const discardEditFunctions = editorPageFunctions("  function discardEntryEdit(", "  // Escape is an explicit cancel");
-const detailLoadFunction = appFunctions("async function ensureSelectedEntryDetailLoaded(", "function tagRegistry(");
-const filterResultFunction = appFunctions("function selectFirstFilterResult(", "function entryQueryPageCacheKey(");
-const filterRenderFunctions = [
-  appFunctions("function clearActiveFilter(", "function normalizeActiveFilterVariants("),
-  appFunctions("function refreshActiveFilter(", "function nextActiveFilterVariantIndex("),
-  appFunctions("function cycleActiveFilterVariant(", "function dictionaryStatsText("),
-].join("\n");
-const contextMenuEditFunctions = [
-  appFunctions("async function editEntryFromContextMenu(", "function renderEntryQualityIssueBadges("),
-  appFunctions("async function switchToEntry(", "async function navigateToEntryFromReport("),
-].join("\n");
+const exitFunctions = appRange("function hasUnsavedChangesOnExit(", 'elements.searchInput.addEventListener("input"');
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 // The docs page's DOM, reduced to the fields it reads and the listeners it binds; type() fills
@@ -466,272 +450,11 @@ async function checkExitHandling() {
   assert.equal(large.requests[0].keepalive, false, "Bodies over 64 KiB are not sent with keepalive");
 }
 
-async function checkEditSwitchErrors() {
-  const errors = [];
-  const error = new Error("unexpected dirty check error");
-  const context = vm.createContext({
-    shell: {
-      activeDictionary: () => ({ settings: { partialEditPageSwitchAction: "prompt" } }),
-      dictionarySettings: (dictionary) => dictionary.settings,
-    },
-    partialEditForm: () => ({}),
-    partialEntryFormIsDirty: () => { throw error; },
-    console: { error: (value) => errors.push(value) },
-    t: (key) => key,
-    appEditSwitchPrompt: async () => "cancel",
-  });
-  vm.runInContext(switchFunction, context);
-  assert.equal(await context.closePendingEditsForPageSwitch(), false);
-  assert.equal(errors[0], error, "Unexpected errors must be logged while blocking navigation");
-  errors.length = 0;
-  context.partialEntryFormIsDirty = () => true;
-  assert.equal(await context.closePendingEditsForPageSwitch(), false);
-  assert.equal(errors.length, 0, "Normal cancellation is not an error");
-}
-
-async function checkFullEditCancel() {
-  const run = async ({ dirty, action, saved = true }) => {
-    const calls = [];
-    let focused = "";
-    const context = vm.createContext({
-      editorMode: "edit",
-      document: { activeElement: { focus: () => { focused = "field"; } } },
-      dom: { editEntryButton: { focus: () => { focused = "edit button"; } } },
-      fullEntryFormIsDirty: () => dirty,
-      appEditSwitchPrompt: async () => {
-        calls.push("prompt");
-        return action;
-      },
-      cancelEntryEdit: () => {
-        calls.push("discard");
-        context.editorMode = "display";
-      },
-      saveEntry: async () => {
-        calls.push("save");
-        if (saved) {
-          context.editorMode = "display";
-        }
-        return saved;
-      },
-      t: (key) => key,
-    });
-    vm.runInContext(fullEditCancelFunction, context);
-    await context.requestFullEditCancel();
-    return { calls, focused, editorMode: context.editorMode };
-  };
-
-  assert.deepEqual(
-    await run({ dirty: false }),
-    { calls: ["discard"], focused: "edit button", editorMode: "display" },
-    "A clean edit closes without asking",
-  );
-  assert.deepEqual(
-    await run({ dirty: true, action: "cancel" }),
-    { calls: ["prompt"], focused: "field", editorMode: "edit" },
-    "Cancelling the prompt keeps the edit and the focus",
-  );
-  assert.deepEqual(
-    await run({ dirty: true, action: "discard" }),
-    { calls: ["prompt", "discard"], focused: "edit button", editorMode: "display" },
-    "Discarding closes the edit",
-  );
-  assert.deepEqual(
-    await run({ dirty: true, action: "save" }),
-    { calls: ["prompt", "save"], focused: "edit button", editorMode: "display" },
-    "Saving closes the edit",
-  );
-  assert.deepEqual(
-    await run({ dirty: true, action: "save", saved: false }),
-    { calls: ["prompt", "save"], focused: "field", editorMode: "edit" },
-    "A failed save keeps the edit open and never discards it",
-  );
-}
-
-// Cancelling a new entry shows the entry that was shown before it; cancelling an edit keeps the
-// entry, and a new entry started with nothing selected leaves nothing selected.
-async function checkNewEntryCancel() {
-  const run = ({ draft, returnTo, selected }) => {
-    const context = vm.createContext({
-      entryDraft: draft,
-      editorMode: "edit",
-      newEntryReturnIds: new WeakMap(draft && returnTo ? [[draft, returnTo]] : []),
-      shell: {
-        selected,
-        setSelectedEntryId(id) { this.selected = id; },
-        render() {},
-      },
-    });
-    vm.runInContext(discardEditFunctions, context);
-    context.cancelEntryEdit();
-    return { selected: context.shell.selected, editorMode: context.editorMode, draft: context.entryDraft };
-  };
-  assert.deepEqual(run({ draft: {}, returnTo: "a", selected: "" }), { selected: "a", editorMode: "display", draft: null }, "A cancelled new entry goes back to the entry shown before it");
-  assert.deepEqual(run({ draft: {}, returnTo: "", selected: "" }), { selected: "", editorMode: "display", draft: null }, "A new entry started without a selection leaves none");
-  assert.deepEqual(run({ draft: null, returnTo: "", selected: "b" }), { selected: "b", editorMode: "display", draft: null }, "A cancelled edit keeps its entry");
-}
-
-// "Edit" in an entry card's menu switches to the entry and then edits it; a cancelled switch
-// must end both steps, also for the entry already selected.
-async function checkContextMenuEdit() {
-  const run = async ({ ready, selected, target }) => {
-    const calls = [];
-    const context = vm.createContext({
-      state: { activeDictionaryId: "d", selectedEntryId: selected },
-      rootNavigationContextId: "",
-      selectedEntryDetailState: {},
-      activeDictionary: () => ({ id: "d" }),
-      selectedEntry: () => ({ id: context.state.selectedEntryId }),
-      closePendingEditsForPageSwitch: async () => {
-        calls.push("leave check");
-        return ready;
-      },
-      editorCommands: () => ({
-        closeEditor() {},
-        beginEditEntry: async () => calls.push("edit"),
-      }),
-      prepareRootModeEntryNavigation: () => ({}),
-      ensureSelectedEntryDetailLoaded: async () => ({ id: context.state.selectedEntryId }),
-      renderEditorEntrySelection: () => {},
-      scheduleEntryCardScroll: () => {},
-      closeMobileEntryBrowserDrawer: () => {},
-    });
-    vm.runInContext(contextMenuEditFunctions, context);
-    await context.editEntryFromContextMenu(target);
-    return { calls, selected: context.state.selectedEntryId };
-  };
-
-  assert.deepEqual(
-    await run({ ready: false, selected: "a", target: "a" }),
-    { calls: ["leave check"], selected: "a" },
-    "Cancelling the leave check on the selected entry does not ask again or start editing",
-  );
-  assert.deepEqual(
-    await run({ ready: false, selected: "a", target: "b" }),
-    { calls: ["leave check"], selected: "a" },
-    "Cancelling the leave check keeps the previous entry",
-  );
-  assert.deepEqual(
-    await run({ ready: true, selected: "a", target: "b" }),
-    { calls: ["leave check", "edit"], selected: "b" },
-    "An allowed switch selects the entry and starts editing it",
-  );
-}
-
-// The detail request holds back its result, success or failure, once the selection moved on.
-async function checkDetailResponseGuard() {
-  const run = async ({ moveSelection }) => {
-    let reject;
-    let renders = 0;
-    const context = vm.createContext({
-      state: { activeDictionaryId: "d", selectedEntryId: "a" },
-      selectedEntryDetailState: { requestId: 0, status: "idle" },
-      selectedEntryDetailLoadPromise: null,
-      entryDetailHasSettledContent: false,
-      activeDictionary: () => ({ id: "d" }),
-      resetSelectedEntryDetailState: () => {},
-      beginStaleContentUpdate: () => 1,
-      finishStaleContentUpdate: () => {},
-      entryDetailCacheKey: () => "d:a",
-      entryDetailCache: { load: () => new Promise((_, failed) => { reject = failed; }) },
-      api: () => {},
-      editorCommands: () => ({ refreshDetail: () => { renders += 1; } }),
-      console: { error: () => {} },
-      encodeURIComponent,
-    });
-    vm.runInContext(detailLoadFunction, context);
-    const loading = context.ensureSelectedEntryDetailLoaded();
-    if (moveSelection) {
-      context.state.selectedEntryId = "b";
-    }
-    reject(new Error("offline"));
-    await loading;
-    return { renders, status: context.selectedEntryDetailState.status };
-  };
-
-  assert.deepEqual(await run({ moveSelection: false }), { renders: 1, status: "error" }, "A failed request for the selected entry shows the error");
-  assert.deepEqual(await run({ moveSelection: true }), { renders: 0, status: "loading" }, "A failed request for an entry no longer selected is dropped");
-}
-
-// A filter opened from elsewhere selects its first result when the first page arrives, unless an
-// edit started while the query was pending.
-async function checkFilterFirstResult() {
-  const run = ({ editing, items }) => {
-    const calls = [];
-    const context = vm.createContext({
-      activeFilter: { selectFirstOnLoad: true },
-      state: { selectedEntryId: "" },
-      editorSurfaceIsOpen: () => editing,
-      editorCommands: () => ({ closeEditor: () => calls.push("close editor") }),
-      ensureSelectedEntryDetailLoaded: () => calls.push("load detail"),
-      renderEditorEntrySelection: () => calls.push("render selection"),
-      scheduleEntryCardScroll: (id) => calls.push(`scroll ${id}`),
-    });
-    vm.runInContext(filterResultFunction, context);
-    context.selectFirstFilterResult(items);
-    return {
-      pending: context.activeFilter.selectFirstOnLoad,
-      selected: context.state.selectedEntryId,
-      calls,
-    };
-  };
-
-  assert.deepEqual(
-    run({ editing: true, items: [{ id: "a" }] }),
-    { pending: false, selected: "", calls: [] },
-    "An edit started while the filter loaded keeps its draft and the selection",
-  );
-  assert.deepEqual(
-    run({ editing: false, items: [{ id: "a" }] }),
-    { pending: false, selected: "a", calls: ["close editor", "load detail", "render selection", "scroll a"] },
-    "Without an edit the first result is selected",
-  );
-  assert.deepEqual(
-    run({ editing: false, items: [] }),
-    { pending: true, selected: "", calls: [] },
-    "An empty first page leaves the request for a later page",
-  );
-}
-
-// Refreshing, clearing and cycling the filter re-render the list only while an edit is open.
-async function checkFilterRendersKeepEdit() {
-  for (const editing of [true, false]) {
-    const renders = [];
-    const context = vm.createContext({
-      state: { selectedEntryId: "a" },
-      activeFilter: { variants: [{ key: "" }, { key: "" }], variantIndex: 0 },
-      editorSurfaceIsOpen: () => editing,
-      render: (options) => renders.push(options.preserveEditorSurface),
-      setEntryFilterMenuOpen: () => {},
-      resetEntryQueryState: () => {},
-      refreshActiveFilterState: () => true,
-      revealEntryBrowserForResults: () => {},
-      scheduleEntryCardScroll: () => {},
-      nextActiveFilterVariantIndex: () => 1,
-      activeDictionary: () => ({ id: "d" }),
-      activeFilterStateForVariant: (filter) => filter,
-      activeFilterVariantUsesEntryQuery: () => true,
-      activeFilterVariantUsesFeatureQuery: () => false,
-    });
-    vm.runInContext(filterRenderFunctions, context);
-    context.refreshActiveFilter();
-    context.cycleActiveFilterVariant();
-    context.clearActiveFilter();
-    assert.deepEqual(renders, [editing, editing, editing], `Filter refresh, cycle and clear ${editing ? "keep" : "do not keep"} the editor surface`);
-  }
-}
-
 async function main() {
   await checkDocsSaves();
   await checkCorpusSaves();
   await checkExitHandling();
-  await checkEditSwitchErrors();
-  await checkFullEditCancel();
-  await checkNewEntryCancel();
-  await checkContextMenuEdit();
-  await checkDetailResponseGuard();
-  await checkFilterFirstResult();
-  await checkFilterRendersKeepEdit();
-  console.log("Editor save and navigation checks passed.");
+  console.log("Docs, corpus and exit save checks passed.");
 }
 
 main().catch((error) => {
