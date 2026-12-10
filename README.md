@@ -78,9 +78,9 @@ Press `?` outside a text field to see every shortcut in the app. `Ctrl` and `Cmd
 
 ## Run Locally / 本地运行
 
-Conlexicon uses a small Node.js backend with no npm dependencies. SQLite is the runtime storage.
+Conlexicon uses a small Node.js backend; running it needs no npm install. SQLite is the runtime storage.
 
-Conlexicon 使用一个小型 Node.js 后端，不需要安装 npm 依赖；运行时存储为 SQLite。
+Conlexicon 使用一个小型 Node.js 后端，运行时不需要安装 npm 依赖；运行时存储为 SQLite。
 
 ```bash
 node server.js
@@ -115,6 +115,15 @@ node scripts/check-all.js
 runs the complete model, SQLite, API, and integration suite. Focused checks and benchmarks live in `scripts/`, for example `check-query-page-cache.js`, `check-query-session-cache.js`, and `benchmark-query-session-cache.js --data /path/to/sqlite-data --query bdy --runs 5`.
 
 运行完整的模型、SQLite、API 与集成检查。定向检查和性能基准位于 `scripts/`，例如 `check-query-page-cache.js`、`check-query-session-cache.js` 和 `benchmark-query-session-cache.js --data /path/to/sqlite-data --query bdy --runs 5`。
+
+```bash
+npm install
+npm run check:e2e
+```
+
+runs the browser checks in `e2e/` with Playwright, the only development dependency. They drive the installed Microsoft Edge (no browser is downloaded) against servers that each test starts on a temporary data directory, and cover opening every page under each skin, the unsaved-changes prompts, autosave, filter results arriving during an edit, overlay keys and the virtual lists. Without Edge the run fails. `node scripts/check-all.js` does not run them and still needs no npm install.
+
+用 Playwright（唯一的开发依赖）运行 `e2e/` 下的浏览器检查。它驱动本机已安装的 Microsoft Edge（不下载浏览器），每个测试各自启动一个使用临时数据目录的服务，覆盖各皮肤下打开全部页面、未保存提示、自动保存、编辑期间到达的筛选结果、浮层按键和虚拟列表。没有 Edge 时直接失败。`node scripts/check-all.js` 不包含这些检查，仍然不需要 npm install。
 
 ### Liquid Glass Lab / 液态玻璃实验页
 
@@ -176,6 +185,7 @@ theme-*.css    Skins / 皮肤样式
 lib/           Models shared by frontend and backend, SQLite repository, API routes / 前后端共享模型、SQLite 仓储与 API 路由
 server.js      Local HTTP server / 本地 HTTP 服务
 scripts/       Checks, benchmarks, and migration tools / 检查、基准与迁移工具
+e2e/           Browser checks (Playwright) / 浏览器检查（Playwright）
 docs/          Technical documentation / 技术文档
 ```
 

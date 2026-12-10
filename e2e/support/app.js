@@ -1,0 +1,56 @@
+// Small helpers that act on the test server through its API or read the page's state.
+const { expect } = require("@playwright/test");
+
+async function api(app, method, pathname, body) {
+  const response = await fetch(new URL(pathname, app.url), {
+    method,
+    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const payload = await response.json();
+  if (!response.ok) {
+    throw new Error(`${method} ${pathname} returned ${response.status}: ${JSON.stringify(payload)}`);
+  }
+  return payload;
+}
+
+function putPreferences(app, preferences) {
+  return api(app, "PUT", "/api/preferences", preferences);
+}
+
+async function putSettings(app, changes) {
+  const dictionary = await api(app, "GET", `/api/dictionaries/${app.dictionaryId}`);
+  return api(app, "PUT", `/api/dictionaries/${app.dictionaryId}/settings`, { settings: { ...dictionary.settings, ...changes } });
+}
+
+// Reload after changing preferences or settings through the API, which the open page does
+// not see.
+async function reloadApp(page) {
+  await page.reload();
+  await expect(page.locator("#entryList .entry-card").first()).toBeVisible();
+}
+
+function getEntry(app, entryId) {
+  return api(app, "GET", `/api/dictionaries/${app.dictionaryId}/entries/${entryId}`);
+}
+
+// Appearance as the page applied it: classic sets no skin attribute.
+async function expectAppearance(page, { uiSkin, uiTheme }) {
+  const body = page.locator("body");
+  if (uiSkin === "classic") {
+    await expect(body).not.toHaveAttribute("data-ui-skin");
+  } else {
+    await expect(body).toHaveAttribute("data-ui-skin", uiSkin);
+  }
+  if (uiTheme === "dark") {
+    await expect(body).toHaveClass(/\bdark-theme\b/);
+  } else {
+    await expect(body).not.toHaveClass(/\bdark-theme\b/);
+  }
+}
+
+async function openView(page, view) {
+  await page.locator(`.tool-button[data-view="${view}"]`).click();
+}
+
+module.exports = { api, expectAppearance, getEntry, openView, putPreferences, putSettings, reloadApp };

@@ -1,0 +1,11 @@
+{
+  "name": "conlexicon",
+  "private": true,
+  "description": "Running Conlexicon needs no npm install; these dev dependencies are only for the browser checks.",
+  "scripts": {
+    "check:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  }
+}
