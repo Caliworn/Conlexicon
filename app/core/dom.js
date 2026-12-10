@@ -1,5 +1,5 @@
-// HTML escaping, the save shortcut, keeping focus across a re-render and edge fades, shared by
-// every layer.
+// HTML escaping, the save shortcut, keeping focus across a re-render, edge fades and auto-height
+// text boxes, shared by every layer.
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -116,4 +116,65 @@ const { scheduleEdgeFade, syncEdgeFades, updateEdgeFade, revealCheckedSegment, i
   }
 
   return { scheduleEdgeFade, syncEdgeFades, updateEdgeFade, revealCheckedSegment, initEdgeFades };
+})();
+
+const { observeAutoHeightTextareas, initAutoHeightTextareas } = (() => {
+  // Text boxes marked data-auto-height grow with their content between the CSS
+  // min-height and max-height, then scroll inside. Wrapping depends on the width,
+  // so a box is fitted again whenever its width changes.
+  const autoHeightWidths = new WeakMap();
+  let autoHeightObserver = null;
+
+  // Fitted at once, so a box opened with long content has its height before the
+  // first paint; a box still hidden is fitted by the observer when it shows.
+  function observeAutoHeightTextareas(root) {
+    root.querySelectorAll("textarea[data-auto-height]").forEach((textarea) => {
+      fitAutoHeight(textarea);
+      autoHeightObserver.observe(textarea);
+    });
+  }
+
+  // Measuring needs the box at its natural height for a moment; the scroll
+  // positions around it are put back so the page does not jump.
+  function fitAutoHeight(textarea) {
+    if (!textarea.clientWidth) {
+      return;
+    }
+    const scrolled = [];
+    for (let node = textarea.parentElement; node; node = node.parentElement) {
+      if (node.scrollTop) {
+        scrolled.push([node, node.scrollTop]);
+      }
+    }
+    textarea.style.height = "auto";
+    textarea.style.height = `${textarea.scrollHeight + textarea.offsetHeight - textarea.clientHeight}px`;
+    scrolled.forEach(([node, top]) => {
+      node.scrollTop = top;
+    });
+  }
+
+  // Called once at startup, before the first render: one observer for every box, and typing
+  // refits the box it changed.
+  function initAutoHeightTextareas() {
+    autoHeightObserver = new ResizeObserver((records) => {
+      records.forEach(({ target, contentRect }) => {
+        if (!target.isConnected) {
+          autoHeightObserver.unobserve(target);
+          return;
+        }
+        if (autoHeightWidths.get(target) === contentRect.width) {
+          return;
+        }
+        autoHeightWidths.set(target, contentRect.width);
+        fitAutoHeight(target);
+      });
+    });
+    document.addEventListener("input", (event) => {
+      if (event.target.matches?.("textarea[data-auto-height]")) {
+        fitAutoHeight(event.target);
+      }
+    });
+  }
+
+  return { observeAutoHeightTextareas, initAutoHeightTextareas };
 })();

@@ -1398,7 +1398,7 @@
     form.querySelector('[data-field="name"]').value = draftState.draft.name;
     form.querySelector('[data-field="group"]').value = draftState.draft.group;
     form.querySelector('[data-field="content"]').value = draftState.draft.content;
-    shell.observeAutoHeightTextareas(form);
+    observeAutoHeightTextareas(form);
     renderCorpusLinks();
   }
 

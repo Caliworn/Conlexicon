@@ -11,7 +11,7 @@
 ## 2. 仓库速览
 
 - 仓库：`Caliworn/Conlexicon`；本地路径：`C:\Users\scheh\Documents\Conlexicon`。
-- 前端：`index.html`、`styles.css`、三套皮肤 `theme-*.css`、`app.js`。`app/` 放 `app.js` 之外的脚本，都在 `app.js` 之前加载，等它加载完才运行：`app/core/` 是基础设施（i18n、HTML 与 DOM 工具、页面注册表、浮层栈、对话框与 toast、API 客户端、右键菜单），普通脚本，名字是全局的，`app.js` 直接使用；`app/components/` 的部件（形态的词条侧 `MorphologyView`，分析页与质量检查共用的 `ReportView`，语料页与词条例句共用的 `GlossView`，快速录入浮层 `QuickEntry`，词汇网络浮层 `LexicalNetwork`，来源卡片与来源补全 `SourceEditor`）和 `app/pages/` 的页面（形态表格页、文档页、形态函数页、IPA 页、其他设置页、词典管理页、标签页、分析页、质量检查页、语料库页）是 IIFE，只交出命名空间或向页面注册表登记，需要的 `app.js` 能力经 `init(shell)` 传入，`scripts/check-app-modules.js` 检查这些文件形态。`app.js` 整体包在一个 IIFE 里（正文不缩进），它的名字不是全局的，别的脚本引用会抛出 `ReferenceError`，浏览器控制台里也读不到 `state`、`elements` 等。`lib/` 只放自成一体的模块，由工厂函数包裹，经 `module.exports` 或 `window.Conlexicon…` 暴露，不依赖 `app.js`；共享模型由前后端共用。
+- 前端：`index.html`、`styles.css`、三套皮肤 `theme-*.css`、`app.js`。`app/` 放 `app.js` 之外的脚本，都在 `app.js` 之前加载，等它加载完才运行：`app/core/` 是基础设施（i18n、HTML 与 DOM 工具（含边缘渐隐与文本框自动增高）、页面注册表、浮层栈、对话框与 toast、API 客户端、右键菜单），普通脚本，名字是全局的，`app.js` 直接使用；`app/components/` 的部件（形态的词条侧 `MorphologyView`，分析页与质量检查共用的 `ReportView`，语料页与词条例句共用的 `GlossView`，快速录入浮层 `QuickEntry`，词汇网络浮层 `LexicalNetwork`，来源卡片与来源补全 `SourceEditor`，释义表单 `DefinitionForm`）和 `app/pages/` 的页面（形态表格页、文档页、形态函数页、IPA 页、其他设置页、词典管理页、标签页、分析页、质量检查页、语料库页）是 IIFE，只交出命名空间或向页面注册表登记，需要的 `app.js` 能力经 `init(shell)` 传入，`scripts/check-app-modules.js` 检查这些文件形态。`app.js` 整体包在一个 IIFE 里（正文不缩进），它的名字不是全局的，别的脚本引用会抛出 `ReferenceError`，浏览器控制台里也读不到 `state`、`elements` 等。`lib/` 只放自成一体的模块，由工厂函数包裹，经 `module.exports` 或 `window.Conlexicon…` 暴露，不依赖 `app.js`；共享模型由前后端共用。
 - 后端：无外部依赖的 Node HTTP 服务（`server.js` + `lib/api-routes.js` + `lib/sqlite-dictionary-repository.js`）。
 - 存储：`data/index.json` 加每词典一个 `data/dictionaries/*.sqlite`；旧 JSON 只用于显式导入、导出和目录迁移。
 - 已完成的主要能力及其规范：应用外壳（[APP_SHELL_SPEC](docs/APP_SHELL_SPEC.md)）、SQLite 主存储、查询会话与窗口化（[SQLite 后端规范](docs/SQLITE_BACKEND_SPEC.md)）、JSON 导入导出（[导入导出规范](docs/IMPORT_EXPORT_SPEC.md)）、高级筛选、功能结果与质量查询（[API 契约](docs/API_CONTRACT.md#分析功能结果与质量查询)）、样式皮肤（[STYLE_SKIN_PLAN](docs/STYLE_SKIN_PLAN.md) 及两份玻璃皮肤规范）、语料库（[语料库规范](docs/CORPUS_SPEC.md)）、来源自动补全（[API 契约](docs/API_CONTRACT.md#输入补全与唯一性)，2026-09-30 实装）。
@@ -114,7 +114,7 @@
   - 一格以另一格的结果为起点（例如复数各格建立在复数主格上），需检测循环。参考 Qonlang 的 `SlotBase`。
   - 词干槽开发者另有计划，不在此列。
 
-**前端模块化**（架构清理，[计划](docs/FRONTEND_MODULE_PLAN.md)）：由 Claude 按第 8 步第 4 块实装 4a 释义表单部件和 4b 词条详情与编辑页。第 4 块完成后再决定是否拆出词条列表与筛选。
+**前端模块化**（架构清理，[计划](docs/FRONTEND_MODULE_PLAN.md)）：由 Claude 按第 8 步第 4 块实装 4b 词条详情与编辑页（4a 释义表单部件已完成）。第 4 块完成后再决定是否拆出词条列表与筛选。
 
 **形态界面触屏确认**（[形态规范](docs/MORPHOLOGY_SPEC.md)）：需要在触屏上确认先点格再点 `⋯` 打开格的菜单。
 

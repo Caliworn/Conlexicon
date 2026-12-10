@@ -235,6 +235,7 @@ function corpusHarness({ corpusAutoSave = false, docsAutoSave = false } = {}) {
       });
     },
     escapeHtml: (text) => text,
+    observeAutoHeightTextareas() {},
     QuickEntry: { hasDraft: () => flags.quickEntryDraft },
     morphologyTemplatesAreDirty: () => flags.morphologyDirty,
     navigator: {
@@ -279,7 +280,6 @@ function corpusHarness({ corpusAutoSave = false, docsAutoSave = false } = {}) {
     confirmUnsavedChanges,
     updateLoadedDictionary: () => dictionary,
     createVirtualListState: () => ({ items: [] }),
-    observeAutoHeightTextareas() {},
     corpusApiPath: (_, suffix) => `/corpus${suffix}`,
     corpusGroupLabel: (group) => group,
   });
