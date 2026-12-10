@@ -3,7 +3,8 @@
 // app/core, app/components and app/pages, then app.js; every app/ file is loaded and served.
 // Loading a component declares only its namespace and loading a page declares nothing, so their
 // private functions stay out of the global scope; a page registers exactly one descriptor.
-// Whether a page refers to names from app.js is left to review.
+// app.js runs inside one IIFE, so a file that refers to its names throws a ReferenceError when
+// that code runs.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -18,6 +19,14 @@ const html = read("index.html");
 const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((match) => match[1]);
 const appIndex = scripts.indexOf("app.js");
 assert.equal(appIndex, scripts.length - 1, "index.html loads app.js after every other script");
+
+// The body of app.js is not indented, so the IIFE must open on the first code line, close on the
+// last, and no line in between may close it early.
+const appLines = read("app.js").trimEnd().split("\n");
+const firstCodeLine = appLines.findIndex((line) => !line.startsWith("//"));
+assert.equal(appLines[firstCodeLine], "(() => {", "app.js opens its IIFE on its first code line");
+assert.equal(appLines[appLines.length - 1], "})();", "app.js closes its IIFE on its last line");
+assert.equal(appLines.filter((line) => line === "})();").length, 1, "app.js closes its IIFE only once");
 
 function layerOf(script) {
   const layer = LAYERS.findIndex((prefix) => script.startsWith(prefix));

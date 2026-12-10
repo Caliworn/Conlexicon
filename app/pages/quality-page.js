@@ -582,7 +582,7 @@
   function qualityFilterAction(summary, subpage) {
     const keys = shell.QUALITY_MODULE_SUBPAGES.includes(subpage)
       ? shell.QUALITY_MODULE_SUBPAGES
-      : ["issues", ...QUALITY_SEVERITY_SUBPAGES];
+      : ["issues", ...shell.QUALITY_SEVERITY_SUBPAGES];
     const variants = keys.map((key) => {
       const selector = qualitySubpageSelector(key);
       return {

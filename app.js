@@ -1,3 +1,8 @@
+// app.js runs inside one function scope, so its names stay out of the global scope: a core,
+// component or page file that refers to one of them throws a ReferenceError when that code
+// runs (docs/FRONTEND_MODULE_PLAN.md 3.6). The body is not indented, to keep the history
+// readable.
+(() => {
 let state = {
   activeDictionaryId: "",
   selectedEntryId: "",
@@ -12220,3 +12225,4 @@ hydrateInitialUiPreferences();
 applyLocale();
 applyAppearance();
 loadState();
+})();

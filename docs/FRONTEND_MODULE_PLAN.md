@@ -1,6 +1,6 @@
 # 前端模块化计划
 
-设计日期：2026-11-26。状态：第 1–7 步已实装，第 8 步未实施；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
+设计日期：2026-11-26。状态：第 1–7 步已实装，第 8 步的 `app.js` 包进 IIFE 已实装，词条区是否拆分未定；已有两轮只读复评，意见已并入正文。全部完成后，把仍然有效的约定（目录分层、页面描述对象、浮层栈、文件形态检查）迁入 [App Shell Specification](APP_SHELL_SPEC.md) 和交接文档的仓库速览，删除本文。
 
 本计划不换技术栈：保持原生 JS、无构建、无 npm 依赖，不改用 ES modules，不引入框架或自制的组件、响应式系统。目标是给现有代码定下分层、模块和接口，使一个页面的渲染、保存和离开行为只登记一次，跨层依赖在代码里显式可见。
 
@@ -8,7 +8,7 @@
 
 ### 1.1 现状
 
-- `app.js` 约 1.2 万行，顶层声明约 755 个（函数约 610 个，`let` 约 55 个，`const` 约 90 个），全部处在同一个全局作用域。`elements` 集中存放 176 个 DOM 引用，覆盖所有页面。
+- `app.js` 约 1.2 万行，顶层声明约 755 个（函数约 610 个，`let` 约 55 个，`const` 约 90 个），整个文件包在一个 IIFE 里，这些名字不进入全局作用域。`elements` 集中存放 176 个 DOM 引用，覆盖所有页面。
 - `app/` 下除 `core` 外有三个部件，`components/morphology-view.js`（`MorphologyView`，词条侧形态：只读表格、详情区段的 HTML、词条编辑器）、`components/report-view.js`（`ReportView`，分析页与质量检查共用的卡片、标签链接和动作登记）和 `components/gloss-view.js`（`GlossView`，语料页与词条例句共用的 Gloss 渲染与输入），以及十个页面：`pages/morphology-template-page.js`（“形态表格”页）与形态视图同是形态重做阶段 2 新写的文件，`pages/docs-page.js`（“语言文档”页）、`pages/morphology-functions-page.js`（“形态函数”页）、`pages/ipa-page.js`（“IPA”页）、`pages/settings-page.js`（“其他设置”页）、`pages/manager-page.js`（“词典管理”页）、`pages/tags-page.js`（“标签”页）、`pages/analysis-page.js`（“数据分析”页）、`pages/quality-page.js`（“质量检查”页）和 `pages/corpus-page.js`（“语料库”页）在第 7 步从 `app.js` 迁出。它们都不引用 `app.js` 的名字，所需的壳层能力经 `init(shell)` 传入（3.1）。词条编辑页仍在 `app.js` 中，是否拆分留待第 8 步。
 
 ### 1.2 耦合点
@@ -202,11 +202,11 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 **现行设计**：`scripts/check-app-modules.js`（登记在 `scripts/check-all.js`）只查能可靠判断的约定：
 
-1. `index.html` 的脚本顺序符合 3.1 的分层，`app.js` 最后加载，`app/` 的文件直接放在所属层的目录里。`app/` 下只有脚本，每个都由 `index.html` 加载，并在静态文件清单中。
+1. `index.html` 的脚本顺序符合 3.1 的分层，`app.js` 最后加载，`app/` 的文件直接放在所属层的目录里。`app.js` 的正文不缩进，所以 IIFE 必须在第一行代码打开、在最后一行 `})();` 关闭，中间没有别的 `})();` 行把它提前关掉。`app/` 下只有脚本，每个都由 `index.html` 加载，并在静态文件清单中。
 2. 在没有 DOM 的 VM 中按页面顺序加载 `app.js` 之前的全部脚本：页面文件恰好登记一次，`id` 不重复、有 `render`；部件文件不登记，并声明了以文件名命名的命名空间（`morphology-view.js` → `MorphologyView`）；部件和页面加载后都没有新增全局属性。
 3. VM 看不到顶层的 `let`／`const`／`class`：在同一个 VM 中把页面文件运行两次（`appPages` 用桩，两次登记不冲突），有这类声明时第二次会报重复声明。部件文件先确认恰好有一行 `const 命名空间 = (() => {`，去掉这一声明后再这样检查。
 
-它不检查页面是否引用了 `app.js` 的名字，这由审查负责，直到第 8 步用语言本身的作用域保证。
+它不检查 core、部件和页面是否引用了 `app.js` 的名字：`app.js` 包进 IIFE 后，这样的引用在执行到时抛出 `ReferenceError`，由浏览器检查和日常使用发现。
 
 `scripts/check-style-contract.js` 检查按钮的语义配色时扫描 `index.html`、`app.js` 和 `app/` 下的全部脚本，部件和页面自己生成的按钮也在检查之内；配色写在模板表达式里、无法从源码读出的控件跳过。
 
@@ -228,7 +228,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 ## 5. 待定事项
 
-- 第 8 步（词条区是否拆分、`app.js` 是否整体包进 IIFE）在前 7 步完成后再决定。
+- 第 8 步的词条区是否拆分，待开发者决定。
 - 测试需要页面内部的函数时，现在由测试拼接页面源码取出（语料页，见 3.4），页面不暴露测试接口；是否改为页面正式暴露测试接口，待开发者确认。
 
 ## 6. 实施步骤与验收
@@ -244,4 +244,4 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 5. **基础设施移入 core**：已实装，见第 3.1 节“现行设计（core）”。
 6. **形态文件与文件形态检查**：已实装，见第 3.1 节“现行设计（部件与页面）”和第 3.6 节。
 7. **逐页迁出**（3.7 的顺序，每页一次提交；由 Claude 实装，2026-12-08）：已实装，见第 3.1 节“现行设计（部件与页面）”。
-8. **收口**：决定词条区是否继续拆分；页面和部件都不再引用 `app.js` 的名字后，可以把 `app.js` 整体包进 IIFE，此后误引用会在执行到时抛出 `ReferenceError`。
+8. **收口**：`app.js` 整体包进 IIFE 已实装（2026-12-10 开发者决定），正文不缩进，3.6 检查它的首尾；core、部件和页面误引用它的名字会在执行到时抛出 `ReferenceError`。词条区是否继续拆分仍待决定。
