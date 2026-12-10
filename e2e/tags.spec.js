@@ -11,11 +11,17 @@ const more = (scope, tag) => scope.getByRole("button", { name: `${tag} 的更多
 
 // The menu closes when the page scrolls, and the scroll that brings a control into view is
 // reported a frame later, so scroll first and let that frame pass before opening the menu.
+// Right after a move the page can also jump to the top and close the menu
+// (docs/AUDIT_OPEN_ISSUES.md, A38); these tests are about the menu, so it is opened again.
 async function openMenu(page, trigger, tag, options = {}) {
-  await trigger.scrollIntoViewIfNeeded();
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await trigger.click(options);
-  await expect(menu(page, tag)).toBeVisible();
+  await expect(async () => {
+    await trigger.scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await trigger.click(options);
+    await expect(menu(page, tag)).toBeVisible({ timeout: 1000 });
+    await page.waitForTimeout(300);
+    await expect(menu(page, tag)).toBeVisible({ timeout: 100 });
+  }).toPass({ timeout: 10000 });
   return menu(page, tag);
 }
 
