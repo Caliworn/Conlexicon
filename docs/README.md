@@ -20,6 +20,7 @@
 | [List Navigator Specification](LIST_NAVIGATOR_SPEC.md) | 现行规范 | 词条列表普通模式与词根模式的自定义导航条：外观与交互、按结果下标与估算高度定位、窗口加载与缩放、拖动时的加载与立即测高、分段与排序单位、隐藏原生滚动条与滚轮转发、模块接口与设计取舍；概览接口见 API 契约“列表概览”。 |
 | [App Shell Specification](APP_SHELL_SPEC.md) | 现行规范 | 响应式应用外壳：布局、外壳状态模型、DOM/CSS 边界、断点、词条列表与工具栏、交互与可访问性；前端代码结构：`app/` 的 core／部件／页面分层、页面注册表、浮层栈、跨层接口、测试与文件形态检查。 |
 | [Tags Framework Pilot Plan](TAGS_FRAMEWORK_PILOT_PLAN.md) | 设计草案 | 用 React + Vite 改写标签页，与现有命令式实现对照：浏览器基线、与页面注册表和 `shell` 的契约、构建与检查、对照指标和两种结论。 |
+| [Docs Split Scroll Plan](DOCS_SPLIT_SCROLL_PLAN.md) | 设计草案 | 语言文档页：面板铺满视口、窄屏取消分栏、按源码行同步编辑区与预览的滚动。 |
 | [Touch, Focus and Accessibility Plan](TOUCH_FOCUS_A11Y_PLAN.md) | 计划，未开始 | 触摸替代交互、输入能力判定、命中区域、焦点管理与无障碍验收。 |
 | [Corpus Specification](CORPUS_SPEC.md) | 现行规范 | 语料库的范围、Gloss 格式与渲染、ExPex 复制、语料页（保存、分组、排序、在当前句后新建）、释义例句区、语料库质量、文本框快捷键与设计取舍。 |
 | [Style Skin Plan](STYLE_SKIN_PLAN.md) | 现行规范 | 样式文件边界、皮肤 token 与材质角色；词条详情分区与编辑表单结构、控件颜色语义、焦点、工作页宽度、拖动排序与开关；控件对照页与待实施的视觉定稿。 |
