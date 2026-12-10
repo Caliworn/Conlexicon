@@ -1120,7 +1120,12 @@ async function ensureSelectedEntryDetailLoaded() {
     renderDetail();
     return entry;
   } catch (error) {
-    if (selectedEntryDetailState.requestId === requestId) {
+    // Like a success, a failure only lands while this request still belongs to the selection.
+    if (
+      selectedEntryDetailState.requestId === requestId
+      && state.activeDictionaryId === dictionary.id
+      && state.selectedEntryId === entryId
+    ) {
       selectedEntryDetailState = {
         dictionaryId: dictionary.id,
         entryId,
@@ -4889,6 +4894,26 @@ function maybeSelectInitialEditorEntry(entries = []) {
   return true;
 }
 
+// A filter opened from elsewhere selects its first result when the first page arrives. An edit
+// started while the query was pending keeps its entry and form: the request is used up and
+// only the list changes.
+function selectFirstFilterResult(items) {
+  const firstEntry = items[0];
+  if (!activeFilter.selectFirstOnLoad || !firstEntry) {
+    return;
+  }
+  activeFilter.selectFirstOnLoad = false;
+  if (editorSurfaceIsOpen()) {
+    return;
+  }
+  state.selectedEntryId = firstEntry.id;
+  editorMode = "display";
+  entryDraft = null;
+  ensureSelectedEntryDetailLoaded();
+  renderEditorEntrySelection();
+  scheduleEntryCardScroll(firstEntry.id);
+}
+
 function entryQueryPageCacheKey(key, cursor = "") {
   return queryPageCacheKey("entries", `${key}\u0000${cursor}`);
 }
@@ -4975,18 +5000,7 @@ function loadEntryQueryWindowPage(dictionary, page) {
       syncEntryQueryWindowState();
       if (page.index === 0) {
         if (activeFilterUsesRemoteQuery()) {
-          if (activeFilter.selectFirstOnLoad) {
-            const firstEntry = result.items[0];
-            if (firstEntry) {
-              activeFilter.selectFirstOnLoad = false;
-              state.selectedEntryId = firstEntry.id;
-              editorMode = "display";
-              entryDraft = null;
-              ensureSelectedEntryDetailLoaded();
-              renderEditorEntrySelection();
-              scheduleEntryCardScroll(firstEntry.id);
-            }
-          }
+          selectFirstFilterResult(result.items);
           renderPartFilter();
         }
         entryQueryState.updateToken = 0;
@@ -5476,9 +5490,10 @@ function showEntryContextMenu(event, entry, options = {}) {
   ], { scrollContainers: [elements.entryList] });
 }
 
+// A cancelled switch ends the whole action, also when the entry was already selected.
 async function editEntryFromContextMenu(entryId, options = {}) {
-  await switchToEntry(entryId, options);
-  if (state.selectedEntryId === entryId) {
+  const switched = await switchToEntry(entryId, options);
+  if (switched && state.selectedEntryId === entryId) {
     await beginEditEntry();
   }
 }
@@ -5603,19 +5618,21 @@ function definitionSummaryItemHtml({ meaning, number, parts }, { meaningHtml = e
   ].filter(Boolean).join(" ");
 }
 
+// Resolves to whether the entry ended up selected; false when the switch was cancelled, the
+// entry no longer exists or another selection came first.
 async function switchToEntry(entryId, options = {}) {
   if (!entryId) {
-    return;
+    return false;
   }
 
   const dictionary = activeDictionary();
   if (!dictionary) {
-    return;
+    return false;
   }
 
   const ready = await closePendingEditsForPageSwitch();
   if (!ready) {
-    return;
+    return false;
   }
 
   const previousEntryId = state.selectedEntryId;
@@ -5629,7 +5646,7 @@ async function switchToEntry(entryId, options = {}) {
   renderEditorEntrySelection();
   const entry = await detailLoadPromise;
   if (state.selectedEntryId !== entryId) {
-    return;
+    return false;
   }
   if (!entry && selectedEntryDetailState.error?.code === "entry_not_found") {
     const restoreEntryId = previousEntryId !== entryId ? previousEntryId : "";
@@ -5643,10 +5660,11 @@ async function switchToEntry(entryId, options = {}) {
     }
     renderEditorEntrySelection();
     showToast(t("apiErrorEntryNotFound"));
-    return;
+    return false;
   }
   scheduleEntryCardScroll(entryId, navigationOptions);
   closeMobileEntryBrowserDrawer();
+  return true;
 }
 
 async function navigateToEntryFromReport(entryId) {
@@ -6319,7 +6337,8 @@ function clearActiveFilter() {
   activeFilter = null;
   setEntryFilterMenuOpen(false);
   resetEntryQueryState();
-  render();
+  // Refreshing, clearing or cycling the filter only changes the list; an open edit stays.
+  render({ preserveEditorSurface: editorSurfaceIsOpen() });
 }
 
 function normalizeActiveFilterVariants(action) {
@@ -6467,7 +6486,7 @@ function refreshActiveFilter() {
     return;
   }
   revealEntryBrowserForResults();
-  render();
+  render({ preserveEditorSurface: editorSurfaceIsOpen() });
   scheduleEntryCardScroll(state.selectedEntryId);
 }
 
@@ -6508,7 +6527,7 @@ function cycleActiveFilterVariant() {
   }, next, nextIndex);
   resetEntryQueryState();
   revealEntryBrowserForResults();
-  render();
+  render({ preserveEditorSurface: editorSurfaceIsOpen() });
 }
 
 
@@ -8680,6 +8699,12 @@ function partialEditForm() {
   return partialEditHost?.querySelector(".inline-partial-edit-form") || null;
 }
 
+// Whether a full or partial edit is open. Renders that only change the list keep it in place
+// (preserveEditorSurface), and an automatic selection leaves it alone.
+function editorSurfaceIsOpen() {
+  return editorMode === "edit" || Boolean(partialEditForm());
+}
+
 // Escape is an explicit cancel, so unsaved changes always ask instead of
 // following the dictionary's page-switch action.
 async function requestPartialEditCancel() {
@@ -8954,7 +8979,7 @@ async function deleteEntryById(entry) {
   const deletingSelectedEntry = state.selectedEntryId === entry.id;
   const replacementEntryId = deletingSelectedEntry ? adjacentLoadedEntryId(entry.id) : state.selectedEntryId;
   const preservedSelectedEntry = deletingSelectedEntry ? null : selectedEntry();
-  const preserveEditorSurface = !deletingSelectedEntry && Boolean(editorMode === "edit" || partialEditForm());
+  const preserveEditorSurface = !deletingSelectedEntry && editorSurfaceIsOpen();
   try {
     const deleted = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/entries/${encodeURIComponent(entry.id)}`, {
       method: "DELETE",
@@ -9683,7 +9708,7 @@ QuickEntry.init({
   applySavedEntryResponse,
   resetEntryReadStateAfterSave,
   // A full or partial edit stays open while an entry is created through the overlay.
-  renderAfterEntryCreated: () => render({ preserveEditorSurface: Boolean(editorMode === "edit" || partialEditForm()) }),
+  renderAfterEntryCreated: () => render({ preserveEditorSurface: editorSurfaceIsOpen() }),
   beginNewEntry,
   focusLemmaInput: () => elements.lemmaInput.focus(),
   switchToEntry,
