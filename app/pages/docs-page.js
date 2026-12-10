@@ -1,5 +1,5 @@
 // The "Language docs" page: a Markdown editor with a live preview, saved by hand or
-// automatically per the dictionary settings (docs/FRONTEND_MODULE_PLAN.md 3.1).
+// automatically per the dictionary settings (docs/APP_SHELL_SPEC.md 5.3).
 (() => {
   let shell;
   const dom = {};

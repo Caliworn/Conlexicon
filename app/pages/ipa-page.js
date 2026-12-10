@@ -1,5 +1,5 @@
 // The "IPA" page: the rules that turn a lemma into its pronunciation, a sandbox that runs the
-// rules being edited, and the batch generation of pronunciations (docs/FRONTEND_MODULE_PLAN.md 3.1).
+// rules being edited, and the batch generation of pronunciations (docs/APP_SHELL_SPEC.md 5.3).
 (() => {
   const ipaModel = window.ConlexiconIpa;
   let shell;

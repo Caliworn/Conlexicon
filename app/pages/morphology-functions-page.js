@@ -1,5 +1,5 @@
 // The "Morphology functions" page: the objects the leftV and rightV functions of morphology
-// rules recognize, saved with the dictionary's morphology (docs/FRONTEND_MODULE_PLAN.md 3.1).
+// rules recognize, saved with the dictionary's morphology (docs/APP_SHELL_SPEC.md 5.3).
 (() => {
   let shell;
   const dom = {};

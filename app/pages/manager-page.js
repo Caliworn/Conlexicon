@@ -1,7 +1,7 @@
 // The "Dictionary manager" page: the list of dictionaries, the form for a dictionary's name,
 // language and description, and creating, switching, exporting, importing and deleting
 // dictionaries. Switching and what creating, deleting or importing changes in the rest of the
-// workspace stay in the shell (docs/FRONTEND_MODULE_PLAN.md 3.1).
+// workspace stay in the shell (docs/APP_SHELL_SPEC.md 5.3).
 (() => {
   let shell;
   const dom = {};

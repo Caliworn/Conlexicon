@@ -2,7 +2,7 @@
 // editor, with their drafts, forms and events. The shell keeps the selection, the list and
 // filters, the detail and relation caches, the stale content placeholders, the hover cards, the
 // write-back after saving and the root mode navigation; the page reads and changes the
-// selection and uses those through init(shell) (docs/FRONTEND_MODULE_PLAN.md 3.1).
+// selection and uses those through init(shell) (docs/APP_SHELL_SPEC.md 5.3).
 (() => {
   const dictionaryData = window.ConlexiconDictionaryData;
   const tagModel = window.ConlexiconTags;

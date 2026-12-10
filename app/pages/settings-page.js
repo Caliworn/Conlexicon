@@ -1,5 +1,5 @@
 // The "Other settings" page: the dictionary's display, search, editing and navigation
-// preferences, saved together (docs/FRONTEND_MODULE_PLAN.md 3.1).
+// preferences, saved together (docs/APP_SHELL_SPEC.md 5.3).
 (() => {
   const dictionaryData = window.ConlexiconDictionaryData;
   const entrySearchModel = window.ConlexiconEntrySearch;

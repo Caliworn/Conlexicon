@@ -1,7 +1,7 @@
 // The "Analytics" page: overview, lexicon, IPA, morphology and activity pages, each drawn from an
 // analysis query. The query states and their loading stay in the shell, because the morphology
 // template page reads the morphology query too; the shell tells this page when a query it may be
-// showing has loaded (docs/FRONTEND_MODULE_PLAN.md 3.1).
+// showing has loaded (docs/APP_SHELL_SPEC.md 5.3).
 (() => {
   let shell;
   const dom = {};

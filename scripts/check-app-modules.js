@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// File shapes of the front end (docs/FRONTEND_MODULE_PLAN.md 3.6). index.html loads lib, then
+// File shapes of the front end (docs/APP_SHELL_SPEC.md 5.7). index.html loads lib, then
 // app/core, app/components and app/pages, then app.js; every app/ file is loaded and served.
 // Loading a component declares only its namespace and loading a page declares nothing, so their
 // private functions stay out of the global scope; a page registers exactly one descriptor.

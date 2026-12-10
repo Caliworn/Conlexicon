@@ -1,6 +1,6 @@
 // Parts the analysis and quality pages share: cards, the link that opens tags on the tags page, and
 // a registry that lets a rendered control carry an entry or entry-list filter action
-// (docs/FRONTEND_MODULE_PLAN.md 3.1).
+// (docs/APP_SHELL_SPEC.md 5.3).
 const ReportView = (() => {
   function card(title, body, options = {}) {
     const destination = options.destinationPage

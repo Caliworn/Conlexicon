@@ -1,6 +1,6 @@
 # 应用外壳规范
 
-状态：现行规范。完整触摸替代、焦点陷阱与无障碍专项见 [触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)（阶段 A+）；矮窗口的紧凑密度见 [笔记本紧凑密度设计草案](LAPTOP_DENSITY_PLAN.md)。
+状态：现行规范。完整触摸替代、焦点陷阱与无障碍专项见 [触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)（阶段 A+）；矮窗口的紧凑密度见 [笔记本紧凑密度设计草案](LAPTOP_DENSITY_PLAN.md)。前端代码的分层、页面注册表和浮层栈见第 5 节。
 
 ## 1. 目标布局
 
@@ -114,6 +114,179 @@ data-browser-state="expanded|drawer"
 - 接入同一检查的入口包括：模块切换、词条切换、抽屉内操作、词汇网络跳转、高级筛选跳转、右键菜单操作和快捷键触发的新建词条。新增入口一律接入。打开或关闭抽屉本身不是页面切换，不触发检查。
 - 删除、批量重写、标签自动排序等风险操作使用独立的确认弹窗，不归入“保存 / 放弃更改 / 取消”流程。所有确认都用应用内弹窗，不用浏览器原生 `confirm` / `alert`。确认弹窗是模态的：打开时焦点落在确认按钮，`Tab` 只在弹窗内循环，`Esc` 和点击遮罩等同取消。带输入框的确认弹窗（`appTextPrompt()`，如分组重命名）焦点落在输入框并全选，确认后的处理期间不响应 `Esc`、取消和点击遮罩。
 
-## 5. 设计取舍
+## 5. 前端代码结构
+
+前端保持原生 JS、无构建、无 npm 依赖，不用 ES modules，不引入框架或自制的组件、响应式系统。代码按层分开，一个页面的渲染、保存和离开行为只登记一次，跨层依赖在调用处看得见。
+
+### 5.1 分层与文件形态
+
+```
+lib/              纯模型与自成一体的浏览器模块：不依赖 app，可在 Node 中测试
+app/core/         基础设施：i18n、HTML 与 DOM 工具、页面注册表、浮层栈、对话框与 toast、
+                  API 客户端、右键菜单
+app/components/   多处共用的界面部件
+app/pages/        每个页面一个文件，加载时向注册表登记
+app.js            壳层：启动、导航、词典切换、词条选择、列表与筛选、详情与关系缓存
+```
+
+`index.html` 按 lib → `app/core` → `app/components` → `app/pages` → `app.js` 的顺序加载，依赖只能指向更早加载的层。部件和页面要用 `app.js` 的能力时，经 `init(shell)` 传入的接口（5.6）。
+
+- **`app.js`** 整体包在一个 IIFE 里，正文不缩进，它的名字不进入全局作用域：core、部件或页面引用了它的名字，会在执行到时抛出 `ReferenceError`。
+- **core 文件**是普通脚本，顶层声明就是它提供的接口，名字是全局的；只供内部用的辅助函数放进闭包。core 不引用 `app.js`、部件或页面的名字，它依赖的状态（如当前语言）也放在 core 里。
+- **部件文件**是 IIFE，顶层只声明一个与文件名对应的命名空间对象（`morphology-view.js` → `const MorphologyView = (() => { …; return { … }; })();`）。
+- **页面文件**是不声明顶层名字的 IIFE，只经 `appPages.register()` 交出页面描述对象（5.4）。
+- `app/` 的文件加载时只做声明和登记，不访问 DOM、不调用 `app.js`，`window` 上的库只取对象引用、不解构（检查在没有 DOM 的 VM 中加载它们）。DOM 查询和事件绑定放在 `init(shell)` 里，由 `app.js` 启动时调用；页面和部件从自己的节点查询 DOM、自己保存引用，`elements` 只放壳层用的节点。
+- 新文件加入 `index.html` 和 `lib/static-server.js` 的公开静态文件清单。清单在服务启动时读入，`index.html` 实时读取，所以加了新文件的代码要重启服务，否则新文件返回 404，应用打不开。
+- 能写成纯函数的部分（草稿变换、校验、排序、撤销、请求体构造）放进 `lib/` 并在 Node 中测试，页面和部件只留 DOM、事件和请求；`lib/morphology-draft-model.js` 是这样的例子。
+
+### 5.2 core
+
+按加载顺序：
+
+| 文件 | 接口 |
+| --- | --- |
+| `i18n.js` | `currentLanguage`、`t`、`formatText`、`aText`；文案表在闭包内。`currentLanguage` 由壳层在读入偏好和切换语言时赋值 |
+| `dom.js` | `escapeHtml`、`isSaveShortcutEvent`、`submitFormFromSaveShortcut`（配置表单页的 `handleSaveShortcut` 共用）；重绘后按 `data-focus-key` 找回焦点的 `captureFocusKey`、`restoreFocusKey`；边缘渐隐 `scheduleEdgeFade`、`syncEdgeFades`、`updateEdgeFade`、`revealCheckedSegment`、`initEdgeFades`；文本框自动增高 `observeAutoHeightTextareas`、`initAutoHeightTextareas` |
+| `page-registry.js` | `appPages`（5.4） |
+| `overlays.js` | `appOverlays`（5.5） |
+| `dialogs.js` | `appConfirm`、`appTextPrompt`、`appEditSwitchPrompt`、`appInfoDialog`、`showToast`、`showSideDrawer`、`hideSideDrawer`、`initDialogs` |
+| `api.js` | `api`、`apiErrorToastMessage`、`showApiErrorToast`、`searchNormalizationValidationMessage` |
+| `context-menu.js` | `showContextMenu`、`closeContextMenu` |
+
+需要 DOM 的三项由 `app.js` 在组装完 `elements` 后立即初始化：`initDialogs({ tooltip, hideTooltip })` 查询对话框和 toast 的节点（app tooltip 的显示条件读导航状态，属于壳层，由参数传入，抽屉打开时与 toast 一起移入）；`initEdgeFades()` 创建尺寸观察器并在捕获阶段监听滚动；`initAutoHeightTextareas()` 给带 `data-auto-height` 的文本框建共用的尺寸观察器（只在宽度变化时重算高度），并在 `document` 上委托它们的输入。文本框渲染后由渲染方调用 `observeAutoHeightTextareas(root)`。`showContextMenu()` 在页面滚动时关闭，菜单所在的列表由调用方用 `scrollContainers` 给出。测量粘性高度的 `measureStickySidebarHeights()`、`measureStickyViewHeader()` 读工作区和移动端外壳，属于壳层布局，留在 `app.js`。
+
+### 5.3 部件与页面
+
+部件：
+
+| 部件 | 职责 | 留在别处的 |
+| --- | --- | --- |
+| `MorphologyView` | 词条侧形态：只读表格、详情区段的 HTML、词条编辑器，以及模板页用的表格标题、菜单定位和表格选项 | 写入详情区段在编辑页 |
+| `ReportView` | 分析页与质量检查共用的卡片、在标签页打开标签的链接、动作登记表（词条动作写成 `data-entry-id`，筛选动作留在登记表里、控件带 `data-active-filter-id`，每次重绘前 `clear()`；两页各有一份） | — |
+| `GlossView` | 语料页与词条例句共用的 Gloss 渲染与输入：例句、按项对齐的正文、格式按钮与行内标记、成对花括号（`handleBraceInput`）和 `Ctrl`/`Cmd` + `B`／`I`／`K`（`handleFormatShortcut`），只作用于带 `data-gloss-format` 的输入框；Gloss 样式由调用方传入 | — |
+| `QuickEntry` | 快速录入浮层：字段、提示与建议、释义标签行、提交、转到完整编辑、关闭时的未提交检查、“最近创建”列表；`open()`、`hasDraft()`（关闭浏览器时的提示） | 草稿构造、保存要求、请求体和 IPA 生成与完整编辑共用，在壳层 |
+| `LexicalNetwork` | 词汇网络浮层：打开与关闭、在相邻词条间移动、SVG 场景的构建、布局与过渡；`render()`、`scheduleLayout()`、`relationLoaded(entryId)` | 关系缓存与请求、词条悬停卡片在壳层 |
+| `SourceEditor` | 完整编辑、局部编辑词源和形态表格页试算选词共用的来源输入：来源卡片（删除、拖动与 `Alt` + 方向键排序、悬停卡片）、按光标所在片段补全；每个输入框的状态存在部件私有的 `WeakMap` 里 | 从待建来源新建词条在编辑页 |
+| `DefinitionForm` | 完整编辑和局部编辑共用的释义表单：`render`、`states`、`definitions`、`showOptionalField`；例句的写入、语料搜索与连接、解除连接、打开语料和排序，事件在 `document` 上委托 | 增删释义的入口和整份表单的提交在编辑页 |
+
+页面（`id` 与 `state.activeView` 的值相同）：
+
+| 文件 | `id` | 职责 | `commands` | 留在壳层的 |
+| --- | --- | --- | --- | --- |
+| `editor-page.js` | `editor` | 词条详情、局部编辑、完整编辑（含 IPA 键盘与自动 IPA、形态预览）、新建、新建衍生词和从待建来源新建；编辑模式、草稿和局部编辑的宿主是页面的私有变量 | `refreshDetail`、`relationLoaded`、`closePendingEdits`、`closeEditor`、`mode`、`editorSurfaceIsOpen`、`beginNewEntry`、`beginEditEntry`、`beginDerivedEntry`、`deleteEntry`、`focusLemmaInput`、`fullEditEntryId`、`draftSourceSummaries`、`editFormAt`、`handleEscape`、`refreshFormLocale` | 词条选择、列表与筛选、详情与关系缓存、旧内容占位、悬停卡片、保存后的写回与失效、根模式跳转；`ipa-single-line` 文本框的换行处理（IPA 页和快速录入也用） |
+| `manager-page.js` | `manager` | 词典列表、资料表单、新建、删除、导出和导入 | — | 切换当前词典和新建、删除、导入之后对工作区的改动（`adoptCreatedDictionary`、`forgetDeletedDictionary`、`resetAfterImport`、`forgetDictionaryViewStates`）；正在配置的词典 `state.selectedDictionaryConfigId` |
+| `settings-page.js` | `settings` | 显示、搜索、编辑和导航设置 | — | — |
+| `docs-page.js` | `docs` | Markdown 编辑与预览、手动和自动保存 | `restorePaneScroll`、`cancelScheduledSave`、`forgetDraft` | 页面滚动 |
+| `corpus-page.js` | `corpus` | 语料列表（分组、搜索、虚拟滚动、排序）、编辑器、保存队列与自动保存 | `openItem`、`refreshEditorLocale`、`cancelScheduledSave`、`forgetViewState` | 语料的接口路径和标签（例句搜索和质量检查也用） |
+| `morphology-functions-page.js` | `morphology-functions` | `leftV`／`rightV` 的识别对象 | — | — |
+| `morphology-template-page.js` | `morphology-tables` | 形态表格的结构视图、表格视图、试算和保存 | `openTable`、`renderDerived` | 分析查询（分析页也用）、标签用量 |
+| `ipa-page.js` | `ipa` | IPA 规则、沙盒和批量生成 | — | 词条编辑器的 IPA 键盘和自动生成在编辑页 |
+| `tags-page.js` | `tags` | 两个分区的行与压缩视图、搜索、添加、移动、删除、显示偏好 | `open(tags)` | 标签用量（筛选菜单和形态表格页也用）、按标签打开词条列表 |
+| `analysis-page.js` | `analysis` | 五个分析页及子页、按词典保存的视图状态 | `queryLoaded`、`rememberScroll`、`rememberedScroll`、`forgetViewState` | 分析查询的定义、状态和加载；生成筛选动作的函数（词条区、质量检查和形态表格页也用） |
+| `quality-page.js` | `quality` | 词典检查与语料检查的摘要、问题列表和分页、分类选择与视图状态 | `rememberScroll`、`rememberedScroll`、`forgetViewState` | 检查来源与分类名、问题文案和分类的词条数（词条卡片的质量标记和按质量筛选也用） |
+
+壳层仍直接负责面板显隐和无词典提示（`renderAvailability()`）、面板切换（`renderView()`）、合法页面列表（`ensureValidAppState()`）、页面标题，以及无词典提示里“打开词典管理”按钮的绑定，这些节点留在 `elements`。新增页面要在页面清单、导航和 `index.html` 中登记。
+
+### 5.4 页面注册表
+
+`app/core/page-registry.js` 提供 `appPages.register(page)`、`appPages.get(id)` 和 `appPages.all()`，重复登记抛出错误。页面描述对象：
+
+```js
+appPages.register({
+  id: "morphology-tables",              // 与 state.activeView 的值相同
+  init(shell),                          // 启动时调用一次：保存接口、查询 DOM、绑定事件
+  render(dictionary, options),          // renderActiveView()
+  renderLocale(dictionary),             // 切换语言时本页专用的刷新
+  confirmLeave(),                       // 离开本页前的未保存检查，返回 Promise<boolean>
+  handleSaveShortcut(event),            // Ctrl/Cmd+S；处理了返回 true
+  formIsDirty(),                        // 配置表单有未保存的改动；showView() 重复打开本页时不重绘
+  hasUnsavedChangesOnExit(dictionary),  // 关闭浏览器时是否提示
+  exitAutosave(dictionary),             // 页面隐藏、卸载时要补发的内容
+  onOtherPageShown(),                   // showView() 的目标是其他页面
+  onTagUsageLoaded(),                   // 本页正在显示时，renderAfterTagUsageLoad() 的后半段
+  updateLayout(),                       // 本页正在显示时，每次 updateListSidebarHeight() 的后半段
+  commands: { openTable(tableId) {} },  // 供 app.js 调用的跨页入口
+});
+```
+
+除 `id` 和 `render` 外都可以省略，钩子只在有页面用到时才加。`render` 不多调用：它会用已保存的值重填设置、IPA 等表单，文档页还可能安排自动保存。
+
+- **语言刷新**：`renderLocale` 不回退到 `render`，回退会静默覆盖未保存的输入；没登记的页面只更新 `applyLocale()` 的公共文案。`refreshEditableSurfaceLocale()` 在页面隐藏时也刷新词条编辑的模式与标题和语料编辑框，语料页可见时它的 `renderLocale` 会再刷新一次，两次都保留。
+- **离开检查**：`showView()` 先调用当前页面的 `confirmLeave`，通过后调用 `closePendingEditsForPageSwitch()`（转给编辑页的 `commands.closePendingEdits()`），它按局部表单是否打开、完整编辑是否在词条页显示来检查词条编辑。词典管理的检查不看有没有当前词典；其余页面的 `confirmLeave` 和 `formIsDirty` 在没有当前词典时放行、视为没有改动。钩子的结果原样返回，只有没登记钩子的页面直接放行。
+- **`onOtherPageShown`** 对目标以外的所有页面调用。不用只在旧页面上触发的 `onLeave`：标签页的 `commands.open()` 先设置高亮再切页，切页被取消后高亮仍在，要由下一次 `showView()` 清除，而那时旧页面不是标签页。
+- **保存快捷键**：`Ctrl`/`Cmd` + `S` 交给当前页面的 `handleSaveShortcut`，编辑页先提交打开的局部表单，其次是完整编辑。返回 `true` 表示已拦下浏览器默认行为，不等于发起了保存：形态表格页在按键重复或正在保存时只拦下。配置表单用 `requestSubmit()`，保留原生校验。
+- **退出提示**：遍历所有页面的 `hasUnsavedChangesOnExit`，再加上快速录入的草稿；不限当前页面。配置表单和词条编辑有改动时不提示。
+- **退出补发**：遍历所有页面的 `exitAutosave(dictionary)`，钩子返回要并入 `/autosave` 的片段（`{ docs }`、`{ corpusItem }`）或 `null`，壳层合并后发一次。未首次保存的语料由钩子发起自己的 `POST` 并返回 `null`。全过程同步：`beforeunload` 先补发再判断是否提示；语料复用保存队列，请求体不超过 64 KiB 才用 `keepalive`。只处理当前词典。
+- **标签用量**：`renderAfterTagUsageLoad()` 先执行 `renderPartFilter()`，再调用当前页面的 `onTagUsageLoaded()`。
+- **侧栏高度**：`updateListSidebarHeight()` 每次先执行 `updateEntryBrowserHeight()`（离开词条页或窄屏时由它清理旧的高度变量），再调用当前页面的 `updateLayout()`。
+- **分析回包**：`loadAnalysisQuery()` 按请求时的词典 ID 判断归属，当前页面是形态表格页时经 `commands.renderDerived` 刷新，是分析页时经 `commands.queryLoaded(name)`，由分析页判断当前视图是否用这项查询。
+
+### 5.5 浮层栈
+
+`app/core/overlays.js` 提供 `appOverlays`：
+
+```js
+const layer = appOverlays.open({
+  element,
+  trapFocus: true,
+  shortcuts: { newEntry: "swallow", app: "pass", pageSave: "swallow" },
+  onEscape() {},       // 关闭或取消本层
+  onKeydown(event) {}, // 本层自己的按键，先于 Tab 和 Esc；处理了返回 true
+});
+layer.close();                              // 本层不在栈顶也能移除
+appOverlays.top();
+appOverlays.handleKeydown(event);           // 栈顶处理了返回 true
+appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按键后询问，true 表示不执行
+```
+
+`shortcuts` 的三个值：`run`，全局处理函数照常执行；`pass`，不执行，事件继续传播；`swallow`，不执行，并阻止默认行为和传播。省略的类别和没有浮层时等同 `run`。`Esc`：有 `onEscape` 时栈阻止默认行为、停止后续监听再调用它；没有时，模态层仍不让 `Esc` 落到下面的页面，但保留默认行为，原生 `<dialog>` 因此照常收到 `cancel`。只看栈顶：
+
+| 栈顶 | `Tab` 循环 | `Esc` | `newEntry`：`Ctrl`/`Cmd` + `Enter`（含 `Shift`） | `app`：`Ctrl`/`Cmd` + `K`、`E`，`?` | `pageSave`：`Ctrl`/`Cmd` + `S` |
+| --- | --- | --- | --- | --- | --- |
+| 确认框 | 是 | 取消（忙碌时不响应） | swallow | pass | `onKeydown`：三选一时等同“保存”，其余只拦下 |
+| 说明弹窗 | 是 | 关闭 | swallow | pass | swallow |
+| 快速录入 | 是 | 面板自己处理；焦点在面板外时不响应 | pass，面板自己处理 | pass | 面板自己处理；焦点在面板外时 swallow |
+| 词汇网络 | 是 | 关闭 | swallow | pass | pass |
+| 形态删除确认 | 是 | 取消 | swallow | pass | swallow |
+| 右侧抽屉（形态表格、标签显示） | 是 | 原生 `cancel` 事件 | swallow | pass | run：形态抽屉里编辑的就是本页草稿；标签页没有保存快捷键 |
+
+移动端抽屉不进栈：它的开合由每次渲染时的 `syncMobileDrawerBodyState()` 推导，在那里进栈可能落到已打开的模态层之上。它不拦快捷键，`Esc` 由主键盘处理函数在栈没有处理时关闭它，效果与位于栈底相同。菜单、popover、来源补全和 tooltip 也不进栈。
+
+按键的先后：
+
+1. `window` 捕获阶段的 `handleNewEntryShortcut()` 最先执行，自己先查栈顶的 `newEntry`。
+2. 浮层内部元素的处理函数（如快速录入面板的 keydown）早于 `document`，开头先查自己是否在栈顶。
+3. `document` 主键盘处理函数：`defaultPrevented` 判断和 IPA 输入框的 `Enter` 之后调用 `appOverlays.handleKeydown(event)`，再处理移动端抽屉和词条编辑的 `Esc`（编辑页的 `commands.handleEscape()`）。
+4. 之后的 `handleAppShortcut()` 和保存快捷键分别查 `app` 和 `pageSave`。
+
+焦点循环只由栈处理，焦点在浮层容器本身时也算在外面。右侧抽屉的进栈和出栈放在 `showSideDrawer()`／`hideSideDrawer()` 里；形态表格页重绘时会先收起再打开抽屉，窗口变宽时抽屉自动收起，所以 `layer.close()` 能移除不在栈顶的层。词汇网络和快速录入打开前都要等一次异步检查，所以只在还没有层时进栈。各浮层关闭后的焦点去向由各自决定，统一的焦点规则属于[触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)第 6 节。
+
+### 5.6 跨层接口
+
+- `app.js` 启动时按页面和部件分别组装 `shell` 传给 `init(shell)`，只含它用到的能力。代码写 `shell.showView(…)`，依赖在调用处和组装处都看得见；core 的名字直接使用。`shell` 传实时读取的函数，不传词典对象或状态的快照。
+- `app.js` 调用页面只经钩子和 `commands`（`appPages.get(id).commands`；编辑页经 `editorCommands()`）。页面之间不直接调用，需要时经 `shell` 转给对方的 `commands`，例如分析页的 `openTemplateTable`、多处的 `openCorpusItem`。跨页入口保留跳转后的目标页检查，因为切页可能被取消。
+- 多个页面共用的状态和查询留在壳层，由各页经 `shell` 读取和请求，例如分析查询、标签用量、词条选择和关系缓存。保存后的失效由 `resetEntryReadStateAfterSave()` 明确列出。
+
+### 5.7 测试与文件形态检查
+
+- 页面和部件的测试在 VM 中加载文件，用桩替代 core 接口和 `shell`，通过 `appPages.register` 的桩拿到描述对象，经钩子驱动。需要页面内部函数时由测试取出，页面文件本身不为测试暴露接口：语料的保存队列检查在 `appPages.register({ id: "corpus"` 之前拼入一行 `exposeCorpusInternals({ … })`；编辑页的离开检查、取消完整编辑和放弃编辑测试从页面文件切出对应函数，用桩代替它们调用的页面函数。拼接点或切片边界找不到时检查直接失败。
+- `scripts/check-app-modules.js`（登记在 `scripts/check-all.js`）只查能可靠判断的约定：
+  1. `index.html` 的脚本顺序符合 5.1 的分层，`app.js` 最后加载，`app/` 的文件直接放在所属层的目录里；`app.js` 的 IIFE 在第一行代码打开、在最后一行 `})();` 关闭，中间没有别的 `})();` 行把它提前关掉；`app/` 下只有脚本，每个都由 `index.html` 加载并在静态文件清单中。
+  2. 在没有 DOM 的 VM 中按页面顺序加载 `app.js` 之前的全部脚本：页面文件恰好登记一次，`id` 不重复、有 `render`；部件文件不登记，并声明了以文件名命名的命名空间；部件和页面加载后都没有新增全局属性。
+  3. 在同一个 VM 中把页面文件运行两次（`appPages` 用桩），有顶层 `let`／`const`／`class` 时第二次会报重复声明；部件文件先确认恰好有一行 `const 命名空间 = (() => {`，去掉这一声明后再这样检查。
+- 它不检查 core、部件和页面是否引用了 `app.js` 的名字：这样的引用在执行到时抛出 `ReferenceError`，由浏览器检查和日常使用发现。
+- `scripts/check-style-contract.js` 检查按钮的语义配色时扫描 `index.html`、`app.js` 和 `app/` 下的全部脚本。
+
+## 6. 设计取舍
 
 - 桌面词条列表不提供收起：它不记忆状态，搜索或筛选出结果时又会自动展开，实际很少能保持收起；词典名旁的“⌄”开关还容易被误认成切换词典的下拉菜单。2026-11-09 删除。
+- **不改用 ES modules**：`app.js` 有被重新赋值的全局量，ESM 导入的是只读绑定，要先全部包成对象；现有测试在 `node:vm` 中按经典脚本加载代码，也要改写。IIFE 加显式传入的接口得到了 ESM 最主要的好处，即显式的依赖关系，以后改 ESM 时文件形态的改动是机械性的。
+- **core 用普通脚本，部件和页面用 IIFE**：core 是所有层都要用的接口，写成顶层声明最简单；部件和页面是私有实现最多、最需要隔离的部分。
+- **不建通用事件总线**：事件一旦承载业务流程，追踪比直接调用更难。保存后的失效由壳层明确列出，共用的状态不归某个页面所有。
+- **不做源码依赖扫描器**：文本扫描分不清全局名字和同名局部变量，只能误报或漏报；按文件列允许名单也约束不了什么。可靠的扫描需要语法分析器，与零依赖冲突。`app.js` 包进 IIFE 后，误引用会在执行到时报错。
+- **不做快捷键注册表**：要解决的是“浮层打开时谁该响应”，浮层栈的 `shortcuts` 规则已经解决；按页面的保存快捷键由 `handleSaveShortcut` 分派。
+- **浮层栈接在现有主键盘处理函数里**：放在捕获阶段会先于浮层自己的按键处理执行；另加 `document` 监听器则要重新安排与菜单等监听器的先后。新建快捷键自己查栈，因为改到冒泡阶段会改变它与编辑表单、快速录入的先后。
+- **菜单和 popover 不进栈**：它们的关闭规则（点击外部、再次点击、`Esc`）各不相同，也不拦全局快捷键。
+- **退出补发由壳层合并**：保持 `/autosave` 一次写入文档和已保存语料。
+- **词条列表与筛选留在壳层**（2026-12-10 开发者决定）：分析、质量检查和标签页从外面驱动它（按筛选打开词条列表），词条选择和详情缓存也由分析跳转、词汇网络和保存写回共用。详情和两种编辑共用同一个切换、保存和取消流程，所以放在同一个页面里。
+- **不拆 `styles.css`**：`scripts/check-style-contract.js` 直接读取它，样式分文件另做。

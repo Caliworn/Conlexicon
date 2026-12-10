@@ -1,7 +1,7 @@
 // The "Corpus" page: the item list with groups, search, paging and reordering, and the editor
 // with its live Gloss preview, links to definitions, saving and auto-save. Item paths and labels
 // stay in the shell, because the entry editor's example search and the quality page use them too
-// (docs/FRONTEND_MODULE_PLAN.md 3.1).
+// (docs/APP_SHELL_SPEC.md 5.3).
 (() => {
   let shell;
   const dom = {};

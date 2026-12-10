@@ -1,7 +1,7 @@
 // The "Tags" page: the tag registry with usage counts, one row per tag in a part-of-speech zone
 // and a general zone, every change saved at once, and the tag display preferences. The usage
 // counts are shared with the entry filter menu and stay in the shell
-// (docs/FRONTEND_MODULE_PLAN.md 3.1).
+// (docs/APP_SHELL_SPEC.md 5.3).
 (() => {
   const tagModel = window.ConlexiconTags;
   let shell;

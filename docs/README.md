@@ -18,8 +18,7 @@
 | [Tag Manager Specification](TAG_MANAGER_SPEC.md) | 现行规范 | 标签管理页的布局、行内控件、搜索与添加、显示面板、压缩视图、键盘、窄屏、跳转和验收。数据语义见 API Contract 的标签登记表一节。 |
 | [Morphology Specification](MORPHOLOGY_SPEC.md) | 现行规范 | 自动形态的模型（槽位与 elsewhere、逐释义匹配、行列 ID、格的状态、表继承、syncretism）、“形态表格”页的结构与表格视图、试算和保存前影响、词条侧的详情与编辑器，以及设计取舍和与规则引擎的边界。数据形状与端点见 API Contract。 |
 | [List Navigator Specification](LIST_NAVIGATOR_SPEC.md) | 现行规范 | 词条列表普通模式与词根模式的自定义导航条：外观与交互、按结果下标与估算高度定位、窗口加载与缩放、拖动时的加载与立即测高、分段与排序单位、隐藏原生滚动条与滚轮转发、模块接口与设计取舍；概览接口见 API 契约“列表概览”。 |
-| [App Shell Specification](APP_SHELL_SPEC.md) | 现行规范 | 响应式应用外壳：布局、外壳状态模型、DOM/CSS 边界、断点、词条列表与工具栏、交互与可访问性。 |
-| [Frontend Module Plan](FRONTEND_MODULE_PLAN.md) | 计划，部分实装 | 不换技术栈的前端模块化：`app/` 的 core／部件／页面分层、页面注册表、浮层栈、跨层接口与文件形态检查，以及逐页迁出 `app.js` 的步骤。 |
+| [App Shell Specification](APP_SHELL_SPEC.md) | 现行规范 | 响应式应用外壳：布局、外壳状态模型、DOM/CSS 边界、断点、词条列表与工具栏、交互与可访问性；前端代码结构：`app/` 的 core／部件／页面分层、页面注册表、浮层栈、跨层接口、测试与文件形态检查。 |
 | [Touch, Focus and Accessibility Plan](TOUCH_FOCUS_A11Y_PLAN.md) | 计划，未开始 | 触摸替代交互、输入能力判定、命中区域、焦点管理与无障碍验收。 |
 | [Corpus Specification](CORPUS_SPEC.md) | 现行规范 | 语料库的范围、Gloss 格式与渲染、ExPex 复制、语料页（保存、分组、排序、在当前句后新建）、释义例句区、语料库质量、文本框快捷键与设计取舍。 |
 | [Style Skin Plan](STYLE_SKIN_PLAN.md) | 现行规范 | 样式文件边界、皮肤 token 与材质角色；词条详情分区与编辑表单结构、控件颜色语义、焦点、工作页宽度、拖动排序与开关；控件对照页与待实施的视觉定稿。 |

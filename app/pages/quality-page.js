@@ -1,7 +1,7 @@
 // The "Quality Checks" page: dictionary checks by severity and by module, and corpus checks, each
 // with the affected entries or items in windows that load more on request. The dictionary check
 // source, the issue texts and the per-category entry counts stay in the shell, because the entry
-// list's quality badges and filters use them too (docs/FRONTEND_MODULE_PLAN.md 3.1).
+// list's quality badges and filters use them too (docs/APP_SHELL_SPEC.md 5.3).
 (() => {
   let shell;
   const dom = {};
