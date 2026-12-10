@@ -164,12 +164,6 @@ C09（数据库非空列与静态 DOM 兜底）与 C10（前端对服务端响�
 
 处理方式同 C10：按数据来源判断，来自已校验的内部状态或服务端契约的兜底删除，外部输入与契约中的可选字段保留。
 
-### C12（P3）：前端残留 14 个未调用的 IPA 函数
-
-- **定位与证据**：检查 `app.js` 的标识符引用、`index.html` 和脚本调用后，下列本地函数只有定义，无调用或事件绑定；同名共享模块的方法仍有生产或测试用途，不属于本项删除范围。
-- **IPA 14 个**：`splitSymbolList`（原 `splitKeyboardSymbols`）、`normalizeOnsetClusters`、`displayIpaStage`、`applyIpaMappings`、`ruleMatchesAt`、`conditionMatches`、`splitIntoSyllables`、`tokenizePhonemeUnits`、`matchingCodaCluster`、`matchingOnsetCluster`、`middleTokenBreak`、`syllabifyIpaOutput`、`defaultStressIndex`、`resolveIpaStressIndex`。
-- **影响与方向**：多数只是转调共享模块的包装，增加重复维护入口。删除这些本地定义即可；保留正在使用的 `ipaPipelinePreview`、规则表单规范化和共享模块 API，不为证明删除而增加墓碑测试。
-
 ### C13（P3）：SQLite 中只写不读或无消费者的列
 
 - **定位**：`lib/sqlite-dictionary-repository.js` 的 `SQLITE_SCHEMA`、`writeEntryProjection()`、`writeDictionaryToDatabase()`、`entriesFromRows()`与 `app.js` 的 `renderEntrySearchSnippets()`。
@@ -248,7 +242,7 @@ C09（数据库非空列与静态 DOM 兜底）与 C10（前端对服务端响�
 1. **A17、A19**：修正视图缓存预算和关系读取的重复详情查询。
    **A20** 单独处理词条内部的增量持久化；例句连接随词条保存整体重写，按 ID 比较释义时要同样保留连接；先测量代表性单字段保存与批处理，再决定实施顺序。
    **A21、A22、A23** 可分别处理试运行多余生成、设置保存无关读取和 IPA 分词平方级遍历；边界独立，不捆绑规则引擎重写。**C19** 随 repository 依赖整理。
-2. **C12** 清理无消费者的 IPA 包装；**C09** 剩余部分随相关工作清理。**C13、C14** 删除冗余列和索引，可与 R09 的排序索引测量一起做。
+2. **C09** 剩余部分随相关工作清理。**C13、C14** 删除冗余列和索引，可与 R09 的排序索引测量一起做。
    **C15** 优先补足分页漏报；**C16、C17** 可在同一轮测试精简中处理，保留现行行为和架构契约。
 3. **A34**、**A35**、**A36**、**A37**、**A39** 可单独修复；**A38** 先在真实浏览器确认。
 4. **A10**：仍由第 3 阶段规则引擎处理；**A04／A05** 先明确联合保存与多窗口冲突契约。R 类按测量结果或发布目标决定。

@@ -1743,7 +1743,6 @@
     const label = MorphologyView.tableTitleText(morphologyDraftModel().findTable(page.saved, tableId));
     const variant = shell.morphologyFeatureVariant("table", tableId, shell.activeFilterValueTitleDescriptor("activeFilterMorphologyTable", label), counts.counts.get(tableId) || 0);
     const action = shell.featureResultActiveFilterAction(counts.response.source, [variant], "table", tableId);
-    if (!(await shell.confirmLeaveUnsavedConfigView())) return;
     await shell.activateFilter(action);
   }
 

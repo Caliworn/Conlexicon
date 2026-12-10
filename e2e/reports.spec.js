@@ -85,3 +85,21 @@ test.describe("quality", () => {
     expect(new Set(shown)).toEqual(ids);
   });
 });
+
+// A filter opened from a report leaves the page like any other switch: the page's scroll
+// position is remembered for the way back.
+test("the analysis page keeps its scroll position across a filter it opened", async ({ page }) => {
+  // Short enough that the overview scrolls.
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await openView(page, "analysis");
+  const card = page.locator("#analysisView .analysis-card").filter({ hasText: "词性分布" });
+  const row = card.locator(".analysis-bar-row[data-active-filter-id]").last();
+  await row.scrollIntoViewIfNeeded();
+  const scrolled = await page.evaluate(() => window.scrollY);
+  expect(scrolled).toBeGreaterThan(100);
+
+  await row.locator(".analysis-bar-label").click();
+  await expect(page.locator("#editorView")).toHaveClass(/\bactive\b/);
+  await openView(page, "analysis");
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scrolled);
+});

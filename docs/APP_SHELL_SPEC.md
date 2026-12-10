@@ -202,7 +202,7 @@ appPages.register({
   formIsDirty(),                        // 配置表单有未保存的改动；showView() 重复打开本页时不重绘
   hasUnsavedChangesOnExit(dictionary),  // 关闭浏览器时是否提示
   exitAutosave(dictionary),             // 页面隐藏、卸载时要补发的内容
-  onOtherPageShown(),                   // showView() 的目标是其他页面
+  onOtherPageShown(),                   // 切换的目标是其他页面
   onTagUsageLoaded(),                   // 本页正在显示时，renderAfterTagUsageLoad() 的后半段
   updateLayout(),                       // 本页正在显示时，每次 updateListSidebarHeight() 的后半段
   commands: { openTable(tableId) {} },  // 供 app.js 调用的跨页入口
@@ -212,8 +212,8 @@ appPages.register({
 除 `id` 和 `render` 外都可以省略，钩子只在有页面用到时才加。`render` 不多调用：它会用已保存的值重填设置、IPA 等表单，文档页还可能安排自动保存。
 
 - **语言刷新**：`renderLocale` 不回退到 `render`，回退会静默覆盖未保存的输入；没登记的页面只更新 `applyLocale()` 的公共文案。`refreshEditableSurfaceLocale()` 在页面隐藏时也刷新词条编辑的模式与标题和语料编辑框，语料页可见时它的 `renderLocale` 会再刷新一次，两次都保留。
-- **离开检查**：`showView()` 先调用当前页面的 `confirmLeave`，通过后调用 `closePendingEditsForPageSwitch()`（转给编辑页的 `commands.closePendingEdits()`），它按局部表单是否打开、完整编辑是否在词条页显示来检查词条编辑。词典管理的检查不看有没有当前词典；其余页面的 `confirmLeave` 和 `formIsDirty` 在没有当前词典时放行、视为没有改动。钩子的结果原样返回，只有没登记钩子的页面直接放行。
-- **`onOtherPageShown`** 对目标以外的所有页面调用。不用只在旧页面上触发的 `onLeave`：标签页的 `commands.open()` 先设置高亮再切页，切页被取消后高亮仍在，要由下一次 `showView()` 清除，而那时旧页面不是标签页。
+- **离开检查**：所有离开当前页面的途径都经过 `leaveActiveView()`：`showView()` 和从分析页、质量检查页、形态表格页打开词条筛选的 `activateFilter()` 都调用它，页面不必自己补检查。它先记住滚动位置，再调用当前页面的 `confirmLeave`，通过后调用 `closePendingEditsForPageSwitch()`（转给编辑页的 `commands.closePendingEdits()`），它按局部表单是否打开、完整编辑是否在词条页显示来检查词条编辑。词典管理的检查不看有没有当前词典；其余页面的 `confirmLeave` 和 `formIsDirty` 在没有当前词典时放行、视为没有改动。钩子的结果原样返回，只有没登记钩子的页面直接放行。
+- **`onOtherPageShown`** 由 `announcePageShown()` 对目标以外的所有页面调用，`showView()` 和 `activateFilter()` 都会调用。不用只在旧页面上触发的 `onLeave`：标签页的 `commands.open()` 先设置高亮再切页，切页被取消后高亮仍在，要由下一次 `showView()` 清除，而那时旧页面不是标签页。
 - **保存快捷键**：`Ctrl`/`Cmd` + `S` 交给当前页面的 `handleSaveShortcut`，编辑页先提交打开的局部表单，其次是完整编辑。返回 `true` 表示已拦下浏览器默认行为，不等于发起了保存：形态表格页在按键重复或正在保存时只拦下。配置表单用 `requestSubmit()`，保留原生校验。
 - **退出提示**：遍历所有页面的 `hasUnsavedChangesOnExit`，再加上快速录入的草稿；不限当前页面。配置表单和词条编辑有改动时不提示。
 - **退出补发**：遍历所有页面的 `exitAutosave(dictionary)`，钩子返回要并入 `/autosave` 的片段（`{ docs }`、`{ corpusItem }`）或 `null`，壳层合并后发一次。未首次保存的语料由钩子发起自己的 `POST` 并返回 `null`。全过程同步：`beforeunload` 先补发再判断是否提示；语料复用保存队列，请求体不超过 64 KiB 才用 `keepalive`。只处理当前词典。
@@ -276,7 +276,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
   3. 在同一个 VM 中把页面文件运行两次（`appPages` 用桩），有顶层 `let`／`const`／`class` 时第二次会报重复声明；部件文件先确认恰好有一行 `const 命名空间 = (() => {`，去掉这一声明后再这样检查。
 - 它不检查 core、部件和页面是否引用了 `app.js` 的名字：这样的引用在执行到时抛出 `ReferenceError`，由浏览器检查和日常使用发现。
 - `scripts/check-style-contract.js` 检查按钮的语义配色时扫描 `index.html`、`app.js` 和 `app/` 下的全部脚本。
-- 浏览器检查在 `e2e/`，用 Playwright 驱动本机的 Microsoft Edge，由 `npm run check:e2e` 运行，不在 `check-all.js` 里；Playwright 是开发依赖，运行应用不需要它。每个测试启动自己的服务（系统分配端口、临时数据目录里的生成词典），页面出现未捕获错误、`console.error` 或 4xx/5xx 请求即失败，所以每条流程也检查了它执行到的代码有没有引用不存在的名字。测试按可访问名称、`id` 和 `data-*` 定位，只断言用户看得见的行为，不依赖文件形态或函数位置，迁移实现时同一组测试前后都要通过。覆盖：各皮肤下打开全部页面、未保存检查（局部编辑、完整编辑、配置表单、放弃新建）、文档和语料的自动保存、编辑期间到达的筛选结果、浮层按键、词条和语料列表的虚拟滚动、标签页（`e2e/tags.spec.js`）、词条详情与编辑（`e2e/editor.spec.js`）、语料库（`e2e/corpus.spec.js`）、配置表单（`e2e/forms.spec.js`）、词典管理（`e2e/manager.spec.js`）、分析页和质量检查页的跳转（`e2e/reports.spec.js`）、快速录入和词汇网络（`e2e/quick-entry.spec.js`）、搜索、筛选、排序和词根模式（`e2e/search.spec.js`）、形态表格（`e2e/morphology.spec.js`）。确认框关闭后的焦点去向不在断言之内，见[触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)第 6 节。
+- 浏览器检查在 `e2e/`，用 Playwright 驱动本机的 Microsoft Edge，由 `npm run check:e2e` 运行，不在 `check-all.js` 里；Playwright 是开发依赖，运行应用不需要它。每个测试启动自己的服务（系统分配端口、临时数据目录里的生成词典），页面出现未捕获错误、`console.error` 或 4xx/5xx 请求即失败，所以每条流程也检查了它执行到的代码有没有引用不存在的名字。测试按可访问名称、`id` 和 `data-*` 定位，只断言用户看得见的行为，不依赖文件形态或函数位置，迁移实现时同一组测试前后都要通过。覆盖：各皮肤下打开全部页面、未保存检查（局部编辑、完整编辑、配置表单、放弃新建）、文档和语料的自动保存、编辑期间到达的筛选结果、浮层按键、词条和语料列表的虚拟滚动、标签页（`e2e/tags.spec.js`）、词条详情与编辑（`e2e/editor.spec.js`）、语料库（`e2e/corpus.spec.js`）、配置表单（`e2e/forms.spec.js`）、词典管理（`e2e/manager.spec.js`）、分析页和质量检查页的跳转（`e2e/reports.spec.js`）、快速录入和词汇网络（`e2e/quick-entry.spec.js`）、搜索、筛选、排序和词根模式（`e2e/search.spec.js`）、形态表格（`e2e/morphology.spec.js`，含从其他页面打开筛选时的离开检查）。确认框关闭后的焦点去向不在断言之内，见[触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)第 6 节。
 
 ## 6. 设计取舍
 

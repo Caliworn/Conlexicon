@@ -365,13 +365,11 @@ const elements = {
   activeFilterRefreshButton: document.querySelector("#activeFilterRefreshButton"),
   activeFilterCycleButton: document.querySelector("#activeFilterCycleButton"),
   activeFilterExitButton: document.querySelector("#activeFilterExitButton"),
-  entryFilterControl: document.querySelector("#entryFilterControl"),
   entryFilterButton: document.querySelector("#entryFilterButton"),
   entryFilterMenu: document.querySelector("#entryFilterMenu"),
   entryFilterResetButton: document.querySelector("#entryFilterResetButton"),
   entryFilterCancelButton: document.querySelector("#entryFilterCancelButton"),
   entryFilterApplyButton: document.querySelector("#entryFilterApplyButton"),
-  entrySearchControl: document.querySelector("#entrySearchControl"),
   entrySearchConfigButton: document.querySelector("#entrySearchConfigButton"),
   entrySearchConfigMenu: document.querySelector("#entrySearchConfigMenu"),
   entrySearchConfigFields: document.querySelector("#entrySearchConfigFields"),
@@ -889,10 +887,6 @@ function parseTagListText(value) {
   return tagModel.parseTagListText(value);
 }
 
-function normalizeTagListSeparatorStyle(value) {
-  return tagModel.normalizeTagListSeparatorStyle(value);
-}
-
 function serializeTagList(value, dictionaryOrSettings = activeDictionary()) {
   const settings = dictionaryOrSettings?.settings || dictionaryOrSettings || {};
   return tagModel.serializeTagList(value, settings.tagListSeparatorStyle);
@@ -904,14 +898,6 @@ function normalizeMorphology(morphology = {}) {
 
 function normalizeIpaSettings(ipa = {}) {
   return ipaModel.normalizeIpaSettings(ipa);
-}
-
-function normalizeOnsetClusters(value) {
-  return ipaModel.normalizeOnsetClusters(value);
-}
-
-function hasStressOutput(value) {
-  return ipaModel.hasStressOutput(value);
 }
 
 function activeDictionary() {
@@ -6149,7 +6135,10 @@ async function activateFilter(action) {
     return false;
   }
 
-  const ready = await closePendingEditsForPageSwitch();
+  // A filter opened from another page leaves it like any other page switch.
+  const ready = state.activeView === "editor"
+    ? await closePendingEditsForPageSwitch()
+    : await leaveActiveView();
   if (!ready) {
     return false;
   }
@@ -6172,6 +6161,7 @@ async function activateFilter(action) {
     searchQuery = activeVariant.initialSearchText;
   }
   elements.searchInput.value = searchQuery;
+  announcePageShown("editor");
   state.activeView = "editor";
   revealEntryBrowserForResults();
   activeFilter.selectFirstOnLoad = !action.preferredEntryId;
@@ -6427,14 +6417,6 @@ function dictionaryEntryCount(dictionary) {
 function dictionaryRootCountSummary(dictionary) {
   const summaryCount = dictionary?.summary?.rootCount;
   return Number.isFinite(summaryCount) ? summaryCount : null;
-}
-
-function textMatches(text, query, fuzzyEnabled = false) {
-  const searchOptions = entrySearchQueryOptions();
-  return entrySearchModel.textMatches(text, query, {
-    fuzzy: Boolean(fuzzyEnabled),
-    normalizeText: searchOptions.normalizeText,
-  });
 }
 
 function highlightSearchText(value, fuzzyEnabled = false, searchEnabled = true) {
@@ -6992,16 +6974,6 @@ function qualityIssueSeverityLabel(severity) {
   return labels[severity];
 }
 
-
-
-function cleanIpaText(value) {
-  return ipaModel.cleanIpaText(value);
-}
-
-function normalizeIpaCompare(value) {
-  return ipaModel.normalizeIpaCompare(value);
-}
-
 function entryFilterAction(titleDescriptor, filter, options = {}) {
   const available = options.available
     ?? (options.resultCount === undefined ? true : Number(options.resultCount) > 0);
@@ -7293,54 +7265,6 @@ function generateIpaFromLemma(lemma, ipaSettings = activeDictionary()?.settings?
   return ipaModel.generateIpaFromLemma(lemma, ipaSettings);
 }
 
-function displayIpaStage(value) {
-  return ipaModel.displayIpaStage(value);
-}
-
-function applyIpaMappings(source, ipa) {
-  return ipaModel.applyIpaMappings(source, ipa);
-}
-
-function ruleMatchesAt(source, index, rule) {
-  return ipaModel.ruleMatchesAt(source, index, rule);
-}
-
-function conditionMatches(value, condition, matchEnd) {
-  return ipaModel.conditionMatches(value, condition, matchEnd);
-}
-
-function splitIntoSyllables(value, syllableSettings = {}) {
-  return ipaModel.splitIntoSyllables(value, syllableSettings);
-}
-
-function tokenizePhonemeUnits(value, complexPhonemes = []) {
-  return ipaModel.tokenizePhonemeUnits(value, complexPhonemes);
-}
-
-function matchingCodaCluster(between, syllableSettings = {}) {
-  return ipaModel.matchingCodaCluster(between, syllableSettings);
-}
-
-function matchingOnsetCluster(between, syllableSettings = {}) {
-  return ipaModel.matchingOnsetCluster(between, syllableSettings);
-}
-
-function middleTokenBreak(start, between, complexPhonemes = []) {
-  return ipaModel.middleTokenBreak(start, between, complexPhonemes);
-}
-
-function syllabifyIpaOutput(value, syllableSettings = {}) {
-  return ipaModel.syllabifyIpaOutput(value, syllableSettings);
-}
-
-function defaultStressIndex(length, defaultStress) {
-  return ipaModel.defaultStressIndex(length, defaultStress);
-}
-
-function resolveIpaStressIndex(syllables, explicitStressIndex, ipa = normalizeIpaSettings()) {
-  return ipaModel.resolveIpaStressIndex(syllables, explicitStressIndex, ipa);
-}
-
 function emptyState(title, body) {
   const empty = document.createElement("div");
   empty.className = "empty-state";
@@ -7627,21 +7551,10 @@ async function refreshState() {
 }
 
 async function showView(view) {
-  if (view !== state.activeView) {
-    rememberProcessScroll();
-    if (!(await confirmLeaveUnsavedConfigView())) {
-      return;
-    }
-    const ready = await closePendingEditsForPageSwitch();
-    if (!ready) {
-      return;
-    }
+  if (view !== state.activeView && !(await leaveActiveView())) {
+    return;
   }
-  appPages.all().forEach((page) => {
-    if (page.id !== view) {
-      page.onOtherPageShown?.();
-    }
-  });
+  announcePageShown(view);
   // Rendering a configuration page fills its form with the saved values.
   if (view === state.activeView && appPages.get(view).formIsDirty?.()) {
     closeMobileDrawers();
@@ -7652,9 +7565,24 @@ async function showView(view) {
   closeMobileDrawers();
 }
 
-async function confirmLeaveUnsavedConfigView() {
+// Every way off the active page (the navigation, page jumps, filters opened from a report)
+// goes through this: the scroll position is remembered, then the page's own unsaved check and
+// the pending entry edits get their say. False means the user stayed.
+async function leaveActiveView() {
+  rememberProcessScroll();
   const page = appPages.get(state.activeView);
-  return page.confirmLeave ? page.confirmLeave() : true;
+  if (page.confirmLeave && !(await page.confirmLeave())) {
+    return false;
+  }
+  return closePendingEditsForPageSwitch();
+}
+
+function announcePageShown(view) {
+  appPages.all().forEach((page) => {
+    if (page.id !== view) {
+      page.onOtherPageShown?.();
+    }
+  });
 }
 
 // Every page is asked, not only the visible one: a draft outlives switching away from its page.
@@ -8284,7 +8212,6 @@ appPages.get("morphology-tables").init({
   activeDictionary,
   activeView: () => state.activeView,
   showView,
-  confirmLeaveUnsavedConfigView,
   confirmUnsavedChanges,
   activateFilter,
   activeFilterValueTitleDescriptor,

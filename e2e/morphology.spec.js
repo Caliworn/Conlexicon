@@ -132,3 +132,29 @@ test("leaving with an unsaved draft asks first", async ({ page, app }) => {
   await openView(page, "morphology-tables");
   await expect(view(page).getByRole("textbox", { name: "base·A" })).toHaveValue("{}");
 });
+
+// The entry count opens a filter, which leaves the page through the same unsaved check as the
+// navigation (docs/APP_SHELL_SPEC.md, page interface).
+test("a table's entry count with an unsaved draft asks first", async ({ page, app }) => {
+  const before = await savedMorphology(app);
+  await openTables(page);
+  await showGrid(page);
+  await view(page).getByRole("textbox", { name: "base·A" }).fill("{}-draft");
+  await view(page).getByRole("radio", { name: "结构" }).click();
+  const count = cards(page).first().getByRole("button", { name: /^\d+ 个词条$/ });
+
+  await count.click();
+  await expect(confirmDialog(page)).toContainText("形态表格中有未保存的更改。");
+  await confirmDialog(page).getByRole("button", { name: "取消" }).click();
+  await expect(view(page)).toHaveClass(/\bactive\b/);
+  await expect(page.locator("#activeFilterLabel")).toBeHidden();
+  await showGrid(page);
+  await expect(view(page).getByRole("textbox", { name: "base·A" })).toHaveValue("{}-draft");
+  await view(page).getByRole("radio", { name: "结构" }).click();
+
+  await count.click();
+  await confirmDialog(page).getByRole("button", { name: "放弃更改" }).click();
+  await expect(page.locator("#editorView")).toHaveClass(/\bactive\b/);
+  await expect(page.locator("#activeFilterLabel")).toBeVisible();
+  expect(await savedMorphology(app)).toEqual(before);
+});
