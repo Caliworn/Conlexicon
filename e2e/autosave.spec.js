@@ -14,7 +14,7 @@ const caret = (locator) => locator.evaluate((node) => ({
   focused: document.activeElement === node,
 }));
 
-test("the docs autosave keeps the caret, scroll position and mode", async ({ page, app }) => {
+test("the docs autosave keeps the caret, both scroll positions and mode", async ({ page, app }) => {
   await openView(page, "docs");
   const input = page.locator("#docsMarkdownInput");
   const lines = Array.from({ length: 200 }, (_, index) => `Line ${index + 1} of the grammar notes.`);
@@ -22,15 +22,20 @@ test("the docs autosave keeps the caret, scroll position and mode", async ({ pag
   await input.fill(lines.join("\n"));
   await firstSave;
 
-  // Put the caret in the middle of the text with the box scrolled to it, then type there.
+  // Put the caret in the middle of the text with the box scrolled to show it mid-view (a caret
+  // on a clipped edge line would make the browser scroll to it), then type there.
   const position = lines.slice(0, 100).join("\n").length;
   await input.evaluate((node, at) => {
     node.focus();
     node.setSelectionRange(at, at);
-    node.scrollTop = node.scrollHeight / 2;
+    node.scrollTop = (node.scrollHeight - node.clientHeight) / 2;
   }, position);
   const before = await caret(input);
   expect(before.scrollTop).toBeGreaterThan(0);
+  // The preview follows the editor in split mode; it stays put through the save.
+  const preview = page.locator("#docsPreview");
+  await expect.poll(() => preview.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+  const previewTop = await preview.evaluate((node) => node.scrollTop);
 
   const secondSave = savedResponse(page, "PUT", /\/docs$/);
   await page.keyboard.type("!");
@@ -44,6 +49,7 @@ test("the docs autosave keeps the caret, scroll position and mode", async ({ pag
   });
   const expected = `${lines.slice(0, 100).join("\n")}!${lines.join("\n").slice(position)}`;
   await expect(input).toHaveValue(expected);
+  expect(await preview.evaluate((node) => node.scrollTop)).toBe(previewTop);
   await expect(page.locator('#docsModeControl [data-doc-mode="split"]')).toHaveAttribute("aria-checked", "true");
   const saved = await api(app, "GET", `/api/dictionaries/${app.dictionaryId}`);
   expect(saved.docs.markdown).toBe(expected);

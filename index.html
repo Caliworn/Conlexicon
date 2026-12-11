@@ -764,19 +764,21 @@
           </section>
         </section>
 
-        <section class="view" id="docsView" data-steady-scrollbar data-i18n-aria-label="languageDocs" aria-label="语言文档">
+        <section class="view docs-view" id="docsView" data-i18n-aria-label="languageDocs" aria-label="语言文档">
           <section class="top-bar">
             <div>
               <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name></p>
               <h2 data-i18n="languageDocs">语言文档</h2>
             </div>
-            <div class="top-actions">
-              <div class="segmented-control" id="docsModeControl" role="radiogroup" data-i18n-aria-label="docsModeLabel" aria-label="文档模式">
-                <button class="active" data-control-tone="neutral" data-control-selection role="radio" aria-checked="true" tabindex="0" type="button" data-doc-mode="split" data-i18n="splitMode">分栏</button>
-                <button data-control-tone="neutral" data-control-selection role="radio" aria-checked="false" tabindex="-1" type="button" data-doc-mode="edit" data-i18n="editMode">编辑</button>
-                <button data-control-tone="neutral" data-control-selection role="radio" aria-checked="false" tabindex="-1" type="button" data-doc-mode="preview" data-i18n="previewMode">查看</button>
+            <div class="view-header-tools" id="docsHeaderTools">
+              <div class="top-actions">
+                <div class="segmented-control" id="docsModeControl" role="radiogroup" data-i18n-aria-label="docsModeLabel" aria-label="文档模式">
+                  <button class="active" data-control-tone="neutral" data-control-selection role="radio" aria-checked="true" tabindex="0" type="button" data-doc-mode="split" data-i18n="splitMode">分栏</button>
+                  <button data-control-tone="neutral" data-control-selection role="radio" aria-checked="false" tabindex="-1" type="button" data-doc-mode="edit" data-i18n="editMode">编辑</button>
+                  <button data-control-tone="neutral" data-control-selection role="radio" aria-checked="false" tabindex="-1" type="button" data-doc-mode="preview" data-i18n="previewMode">查看</button>
+                </div>
+                <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="saveDocsButton" type="button" data-i18n="saveDocs">保存文档</button>
               </div>
-              <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="saveDocsButton" type="button" data-i18n="saveDocs">保存文档</button>
             </div>
           </section>
 
@@ -788,6 +790,7 @@
           <section class="docs-panel" id="docsPanel">
             <div class="docs-editor-pane">
               <textarea id="docsMarkdownInput" spellcheck="false"></textarea>
+              <div class="docs-editor-mirror" id="docsEditorMirror" aria-hidden="true"></div>
             </div>
             <article class="markdown-preview" id="docsPreview"></article>
           </section>

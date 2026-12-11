@@ -102,9 +102,6 @@ if (liquidGlassOpticalEngine) {
 }
 const entryFilterFactsByDictionaryVersion = new Map();
 const entryFilterFactsInFlight = new Map();
-const viewScrollMemory = {
-  docsPage: 0,
-};
 let lastPointerPosition = "";
 let rootMode = false;
 let rootExpansionMode = "manual";
@@ -401,6 +398,7 @@ const elements = {
   qualityHeaderTools: document.querySelector("#qualityHeaderTools"),
   docsNoDictionaryNotice: document.querySelector("#docsNoDictionaryNotice"),
   docsPanel: document.querySelector("#docsPanel"),
+  docsHeaderTools: document.querySelector("#docsHeaderTools"),
   saveDocsButton: document.querySelector("#saveDocsButton"),
   corpusNoDictionaryNotice: document.querySelector("#corpusNoDictionaryNotice"),
   corpusOpenDictionaryManagerButton: document.querySelector("#corpusOpenDictionaryManagerButton"),
@@ -1259,9 +1257,7 @@ function scrollPageTo(top) {
 }
 
 function rememberProcessScroll() {
-  if (state.activeView === "docs") {
-    viewScrollMemory.docsPage = pageScrollTop();
-  } else if (state.activeView === "analysis") {
+  if (state.activeView === "analysis") {
     appPages.get("analysis").commands.rememberScroll(pageScrollTop());
   } else if (state.activeView === "quality") {
     appPages.get("quality").commands.rememberScroll(pageScrollTop());
@@ -1274,7 +1270,7 @@ function restoreProcessScroll() {
   }
   requestAnimationFrame(() => {
     if (state.activeView === "docs") {
-      scrollPageTo(viewScrollMemory.docsPage);
+      // The docs view fits the viewport; only its panes scroll.
       appPages.get("docs").commands.restorePaneScroll();
     } else if (state.activeView === "analysis") {
       scrollPageTo(appPages.get("analysis").commands.rememberedScroll());
@@ -2135,6 +2131,7 @@ function renderAvailability() {
   elements.qualityHeaderTools.hidden = elements.qualityPanel.hidden;
   elements.docsNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "docs";
   elements.docsPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "docs";
+  elements.docsHeaderTools.hidden = elements.docsPanel.hidden;
   elements.saveDocsButton.hidden = !backendAvailable || !hasDictionary || state.activeView !== "docs" || settings.docsAutoSave;
   elements.corpusNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "corpus";
   elements.corpusPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "corpus";

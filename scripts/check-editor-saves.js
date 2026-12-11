@@ -49,8 +49,10 @@ function docsDom() {
     addEventListener: (type, listener) => listeners.set(`${selector} ${type}`, listener),
     querySelectorAll: () => [],
   });
-  const selectors = ["#docsPanel", "#docsModeControl", "#docsMarkdownInput", "#docsPreview", "#saveDocsButton", "#docsOpenDictionaryManagerButton"];
+  const selectors = ["#docsPanel", "#docsModeControl", "#docsMarkdownInput", "#docsEditorMirror", "#docsPreview", "#saveDocsButton", "#docsOpenDictionaryManagerButton"];
   const nodes = new Map(selectors.map((selector) => [selector, node(selector)]));
+  // The panel shows the editor alone, so typing renders no preview and measures nothing.
+  nodes.get("#docsPanel").dataset.mode = "edit";
   return {
     querySelector: (selector) => nodes.get(selector),
     type(markdown) {
@@ -73,6 +75,9 @@ function docsHarness() {
   const context = vm.createContext({
     appPages: { register: (descriptor) => { page = descriptor; } },
     document: { querySelector: dom.querySelector, activeElement: null },
+    window: { matchMedia: () => ({ matches: false, addEventListener() {} }) },
+    ResizeObserver: class { observe() {} },
+    requestAnimationFrame: () => 1,
     api: (url, options) => new Promise((resolve, reject) => {
       requests.push({ url, docs: JSON.parse(options.body), resolve, reject });
     }),
@@ -237,7 +242,9 @@ function corpusHarness({ corpusAutoSave = false, docsAutoSave = false } = {}) {
       fetches.push({ url, ...options });
       return Promise.resolve();
     },
-    window: { addEventListener: listen, matchMedia: () => ({ matches: false }), ConlexiconGloss: glossModel },
+    window: { addEventListener: listen, matchMedia: () => ({ matches: false, addEventListener() {} }), ConlexiconGloss: glossModel },
+    ResizeObserver: class { observe() {} },
+    requestAnimationFrame: () => 1,
     document: {
       addEventListener: listen,
       visibilityState: "visible",

@@ -7143,11 +7143,26 @@ button.analysis-bar-label:hover,
   pointer-events: none;
 }
 
+/* The docs view fills the workspace's height in the viewport (the window on desktop, the
+   workspace below the app bar on narrow screens): the header takes its natural height and the
+   visible editor and preview scroll on their own. */
+.docs-view.active {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 2 * var(--workspace-gutter));
+}
+
+.docs-view > .top-bar {
+  flex: none;
+}
+
 .docs-panel {
   display: grid;
+  flex: 1 1 auto;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 18px;
-  min-height: calc(100vh - 150px);
+  min-height: 9rem;
 }
 
 .docs-panel[data-mode="edit"] {
@@ -7167,7 +7182,7 @@ button.analysis-bar-label:hover,
 .markdown-preview {
   min-width: 0;
   max-width: 100%;
-  min-height: 560px;
+  min-height: 0;
   border: 1px solid var(--material-panel-border);
   border-radius: var(--radius-panel);
   background: var(--material-panel-background);
@@ -7175,9 +7190,13 @@ button.analysis-bar-label:hover,
   backdrop-filter: var(--material-panel-filter);
 }
 
+.docs-editor-pane {
+  position: relative;
+}
+
 .docs-editor-pane textarea {
+  display: block;
   width: 100%;
-  min-height: 560px;
   height: 100%;
   border: 0;
   border-radius: var(--radius-control);
@@ -7187,7 +7206,23 @@ button.analysis-bar-label:hover,
   font-family: var(--font-mono);
   font-weight: 500;
   line-height: 1.65;
-  resize: vertical;
+  resize: none;
+}
+
+/* A copy of the editor's text, one child per source line, laid out at the textarea's text width
+   so docs-page.js can read where each line starts. It takes no space and is never seen. */
+.docs-editor-mirror {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.docs-editor-mirror > div {
+  min-height: 1lh;
 }
 
 .markdown-preview {
@@ -9115,6 +9150,10 @@ body:has(> :is(.modal-overlay, .network-overlay):not([hidden])) .app-nav {
     overflow-y: auto;
     overscroll-behavior: none;
     padding: var(--workspace-gutter) var(--workspace-gutter) 24px;
+  }
+
+  .docs-view.active {
+    height: 100%;
   }
 
   /* Sticky offsets start inside the scroller's padding, so a sticky view header carries the
