@@ -372,6 +372,34 @@ test("on a narrow window the display panel opens in a drawer", async ({ page }) 
   await expect(page.getByRole("textbox", { name: "标签显示上限" })).toBeFocused();
 });
 
+// Docking takes the field out of the drawer, which is leaving it: what was typed saves once,
+// and the same field, now docked, keeps the focus and the value.
+test("widening while a limit is typed in the drawer saves it once and keeps the field focused", async ({ page, app }) => {
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await openTags(page);
+  const writes = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && new URL(request.url()).pathname.endsWith("/settings")) {
+      writes.push(request.postDataJSON());
+    }
+  });
+  const drawer = page.locator("#tagDisplayDrawer");
+  await page.getByRole("button", { name: "显示选项" }).click();
+  await drawer.getByRole("textbox", { name: "标签显示上限" }).fill("6");
+
+  const saved = page.waitForResponse((response) => response.url().endsWith("/settings") && response.ok());
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await saved;
+  await expect(drawer).toBeHidden();
+  const limit = page.locator("#tagManagerDisplayPanel").getByRole("textbox", { name: "标签显示上限" });
+  await expect(limit).toBeFocused();
+  await expect(limit).toHaveValue("6");
+  expect((await api(app, "GET", `/api/dictionaries/${app.dictionaryId}`)).settings.entryListTagDisplayLimit).toBe(6);
+  // A second write would come from the field losing focus again, right after the first.
+  await page.waitForTimeout(300);
+  expect(writes).toEqual([{ entryListTagDisplayLimit: 6 }]);
+});
+
 test("a tag opened from the analysis page is highlighted until the page is left", async ({ page }) => {
   await openView(page, "analysis");
   await page.locator("#analysisView .analysis-card").filter({ hasText: "词性分布" }).getByRole("button", { name: "详情" }).click();
@@ -393,6 +421,9 @@ test("a tag opened from the analysis page is highlighted until the page is left"
 });
 
 test("without a dictionary the page points to the manager and its header controls are off", async ({ page, app }) => {
+  // The page asks for the selected entry's relations after it loads; deleting the dictionary
+  // while that is under way answers it with an error the page logs.
+  await page.waitForLoadState("networkidle");
   await api(app, "DELETE", `/api/dictionaries/${app.dictionaryId}`, {});
   await page.reload();
   await expect(page.locator("#emptyDictionaryNotice")).toBeVisible();
