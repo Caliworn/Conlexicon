@@ -112,11 +112,14 @@ test("a display name saves when it loses focus and Esc puts it back", async ({ p
   await expect(label).toBeFocused();
 });
 
-test("typing in a display name survives a save that rebuilds the rows", async ({ page }) => {
+// The rebuild is not leaving the field, so it saves nothing (docs/TAG_MANAGER_SPEC.md).
+test("typing in a display name survives a save that rebuilds the rows", async ({ page, app }) => {
   await openTags(page);
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
+  const changes = [];
   await page.route((url) => url.pathname.endsWith("/tag-registry/changes"), async (route) => {
+    changes.push(route.request().postDataJSON());
     await gate;
     await route.continue();
   });
@@ -132,6 +135,12 @@ test("typing in a display name survives a save that rebuilds the rows", async ({
   await expect(row(page, "loan")).toContainText("borrowed");
   await expect(label).toBeFocused();
   await expect(label).toHaveValue("borrowed word");
+  // A second save would have been sent while the rows were rebuilt.
+  expect(changes).toEqual([{ op: "update", tag: "loan", displayLabel: "borrowed" }]);
+
+  await label.press("Escape");
+  await expect(label).toHaveValue("borrowed");
+  expect((await registry(app)).find((item) => item.tag === "loan").displayLabel).toBe("borrowed");
 });
 
 test("the red switch saves the tag's color", async ({ page, app }) => {

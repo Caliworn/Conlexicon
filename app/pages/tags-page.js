@@ -19,6 +19,7 @@
   let tagManagerRenderedSignature = "";
   let tagManagerChangeQueue = Promise.resolve();
   let tagDragState = null;
+  let rebuildingTagRows = false;
 
   function init(shellApi) {
     shell = shellApi;
@@ -126,7 +127,11 @@
     });
     dom.zones.addEventListener("focusout", (event) => {
       if (event.target.dataset.tagControl === "label") {
-        commitTagLabel(event.target);
+        // A rebuild removes the focused input and puts what was typed into the new one,
+        // so the focus has not left the field.
+        if (!rebuildingTagRows) {
+          commitTagLabel(event.target);
+        }
       } else if (event.target.matches("[data-tag-add]") && !event.target.value.trim()) {
         closeTagAddRow();
       }
@@ -334,7 +339,9 @@
         dom.zones.innerHTML = `<div class="tag-zone-error"><p class="muted-text">${escapeHtml(t("tagManagerLoadFailed"))}</p><button class="secondary-button" type="button" data-control-tone="neutral" data-tag-retry>${escapeHtml(t("sourceCandidatesRetry"))}</button></div>`;
       } else if (shell.tagUsage().status === "success") {
         renderTagManagerSummary(rows);
+        rebuildingTagRows = true;
         dom.zones.innerHTML = `${tagZoneHtml(true, rows, visibleRows)}${tagZoneHtml(false, rows, visibleRows)}`;
+        rebuildingTagRows = false;
         restoreTagControlFocus(focused);
       }
     }
