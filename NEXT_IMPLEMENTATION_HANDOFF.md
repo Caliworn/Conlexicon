@@ -95,7 +95,7 @@
 
 **前端框架试点**（[计划](docs/TAGS_FRAMEWORK_PILOT_PLAN.md)，设计草案，待实施）。标签页浏览器基线已在 `main` 落地。待开发者决定是否在 `pilot/tags-react` 实施、框架是否用 React。开工时先在 `main` 上完成计划 2.1 的两项前置改动（页头控件交给页面、修复 A36），再由 Claude 固定基线提交并实装试点。
 
-**语言文档分栏滚动**（[计划](docs/DOCS_SPLIT_SCROLL_PLAN.md)，设计草案，待实施）。待实装方以外的工具复评后实施。
+**语言文档分栏滚动**（[计划](docs/DOCS_SPLIT_SCROLL_PLAN.md)，设计草案，已复评，待实施）。
 
 **界面线**（视觉定稿按 [Style Skin Plan](docs/STYLE_SKIN_PLAN.md) 4.2 节推进；材质职责收尾与控件对照页已于 2026-10-10～11 完成）
 
