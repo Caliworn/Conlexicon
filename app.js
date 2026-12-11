@@ -417,10 +417,6 @@ const elements = {
   tagsPanel: document.querySelector("#tagsPanel"),
   tagsNoDictionaryNotice: document.querySelector("#tagsNoDictionaryNotice"),
   tagsOpenDictionaryManagerButton: document.querySelector("#tagsOpenDictionaryManagerButton"),
-  tagManagerSearchInput: document.querySelector("#tagManagerSearchInput"),
-  tagManagerViewControl: document.querySelector("#tagManagerViewControl"),
-  tagManagerAddButton: document.querySelector("#tagManagerAddButton"),
-  tagManagerDisplayToggle: document.querySelector("#tagManagerDisplayToggle"),
   contentGrid: document.querySelector(".content-grid"),
   managerGrid: document.querySelector("#managerGrid"),
 };
@@ -2145,12 +2141,6 @@ function renderAvailability() {
   elements.ipaSandboxRow.hidden = elements.ipaPanel.hidden;
   elements.tagsNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "tags";
   elements.tagsPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "tags";
-  elements.tagManagerSearchInput.disabled = !backendAvailable || !hasDictionary;
-  elements.tagManagerViewControl.querySelectorAll("button").forEach((button) => {
-    button.disabled = !backendAvailable || !hasDictionary;
-  });
-  elements.tagManagerAddButton.disabled = !backendAvailable || !hasDictionary;
-  elements.tagManagerDisplayToggle.disabled = !backendAvailable || !hasDictionary;
   elements.batchIpaAllButton.disabled = !backendAvailable || !hasDictionary;
   elements.batchIpaMissingButton.disabled = !backendAvailable || !hasDictionary;
   elements.editorTopBar.hidden = !backendAvailable || !hasDictionary;

@@ -383,6 +383,26 @@ test("a tag opened from the analysis page is highlighted until the page is left"
   await expect(zones(page).locator(".is-highlighted")).toHaveCount(0);
 });
 
+test("without a dictionary the page points to the manager and its header controls are off", async ({ page, app }) => {
+  await api(app, "DELETE", `/api/dictionaries/${app.dictionaryId}`, {});
+  await page.reload();
+  await expect(page.locator("#emptyDictionaryNotice")).toBeVisible();
+  await openView(page, "tags");
+
+  const notice = page.locator("#tagsNoDictionaryNotice");
+  await expect(notice).toBeVisible();
+  await expect(page.locator("#tagsPanel")).toBeHidden();
+  const header = page.locator("#tagsView .tag-manager-actions");
+  await expect(header.getByRole("searchbox", { name: "搜索标签" })).toBeDisabled();
+  await expect(header.getByRole("radio", { name: "列表" })).toBeDisabled();
+  await expect(header.getByRole("radio", { name: "压缩" })).toBeDisabled();
+  await expect(page.locator("#tagManagerDisplayToggle")).toBeDisabled();
+  await expect(header.getByRole("button", { name: "添加标签" })).toBeDisabled();
+
+  await notice.getByRole("button", { name: "打开词典管理" }).click();
+  await expect(page.locator("#dictionaryManagerView")).toHaveClass(/\bactive\b/);
+});
+
 test.describe("when the usage counts fail to load", () => {
   // One pattern: Playwright reads a two-item array whose second item is an object as
   // [value, options].

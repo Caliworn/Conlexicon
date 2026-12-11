@@ -398,7 +398,19 @@
     });
   }
 
+  // The shell hides the panel without a dictionary, but the header stays, so its
+  // controls are turned off here. Without the server there is no dictionary either.
+  function renderTagManagerHeaderControls(available) {
+    dom.searchInput.disabled = !available;
+    dom.viewControl.querySelectorAll("button").forEach((button) => {
+      button.disabled = !available;
+    });
+    dom.addButton.disabled = !available;
+    dom.displayToggle.disabled = !available;
+  }
+
   function renderTagManager(dictionary) {
+    renderTagManagerHeaderControls(Boolean(dictionary));
     shell.startTagUsageCheck(dictionary);
     fillTagDisplayPanel(dictionary);
     renderTagManagerViewControl();
