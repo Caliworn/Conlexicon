@@ -94,7 +94,7 @@
 - 新想法先记入审计清单或本文。
 - 每一批都能独立提交、独立验证，不把架构清理、视觉调整和新功能混在一起。
 
-**前端框架试点**（[计划](docs/TAGS_FRAMEWORK_PILOT_PLAN.md)，已复评，待实施）。框架用 React（开发者 2026-12-11 定）。标签页浏览器基线和计划 2.1 的两项前置改动已在 `main` 落地。待开发者同意建分支 `pilot/tags-react`，之后由 Claude 固定基线提交并实装试点。
+**类型检查**（另行评估，未开始，不引入前端框架）：比较两种做法的收益和成本：现有 JS 加 JSDoc 和 `checkJs`；ES modules 加原生 TypeScript 和简单构建（要重新考虑[外壳规范](docs/APP_SHELL_SPEC.md)第 6 节“不改用 ES modules”）。开工前写计划并按 `AGENTS.md` 复评。
 
 **界面线**（视觉定稿按 [Style Skin Plan](docs/STYLE_SKIN_PLAN.md) 4.2 节推进；材质职责收尾与控件对照页已于 2026-10-10～11 完成）
 

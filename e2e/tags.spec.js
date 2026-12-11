@@ -347,6 +347,39 @@ test("the display panel saves its fields and rejects a limit out of range", asyn
   expect((await settings()).entryListTagDisplayLimit).toBe(5);
 });
 
+test("display options changed in one dictionary show the next dictionary's own values", async ({ page, app }) => {
+  // A second dictionary with the default options; the first stays the current one.
+  const second = await api(app, "POST", "/api/dictionaries", { name: "Second Dictionary" });
+  await api(app, "POST", `/api/dictionaries/${app.dictionaryId}/activate`, {});
+  await page.reload();
+  await openTags(page);
+  const separator = page.getByRole("combobox", { name: "分隔符" });
+  const filtering = page.getByRole("switch", { name: "点击标签时筛选" });
+  const saves = (count) => {
+    let left = count;
+    return page.waitForResponse((response) => response.url().endsWith("/settings") && response.ok() && --left === 0);
+  };
+
+  let saved = saves(2);
+  await separator.selectOption("fullwidthComma");
+  await filtering.uncheck();
+  await saved;
+  await expect(separator).toHaveValue("fullwidthComma");
+  await expect(filtering).not.toBeChecked();
+
+  await openView(page, "manager");
+  const card = page.locator(".dictionary-manager-card", { hasText: "Second Dictionary" });
+  await card.getByRole("button", { name: "设为当前" }).click();
+  await expect(card.locator(".current-dictionary-button")).toBeVisible();
+  const { settings } = await api(app, "GET", `/api/dictionaries/${second.id}`);
+  // The new dictionary has no tags, so only the panel is there to check.
+  await openView(page, "tags");
+  await expect(separator).toHaveValue(settings.tagListSeparatorStyle);
+  await expect(filtering).toBeChecked({ checked: settings.entryListTagFiltering });
+  expect(settings.tagListSeparatorStyle).not.toBe("fullwidthComma");
+  expect(settings.entryListTagFiltering).toBe(true);
+});
+
 test("on a narrow window the display panel opens in a drawer", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 800 });
   await openTags(page);
