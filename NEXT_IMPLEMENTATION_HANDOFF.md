@@ -94,7 +94,7 @@
 - 新想法先记入审计清单或本文。
 - 每一批都能独立提交、独立验证，不把架构清理、视觉调整和新功能混在一起。
 
-**TypeScript**（不引入前端框架；开发者 2026-12-12 定先 ESM 再 TS，`app/` 和 `app.js` 已改为 ES modules，见[应用外壳规范](docs/APP_SHELL_SPEC.md)第 5 节）。下一步另写 TypeScript 计划：选几个模块试点原生 TypeScript 和简单构建，一并决定 `lib/` 的模块格式，再定全面引入的节奏。JSDoc 加 `checkJs` 不作为长期方案。
+**TypeScript**（不引入前端框架；开发者 2026-12-12 定先 ESM 再 TS，`app/` 和 `app.js` 已改为 ES modules，见[应用外壳规范](docs/APP_SHELL_SPEC.md)第 5 节）。见[计划](docs/TYPESCRIPT_PLAN.md)（草案，待复评；Claude 实装）：先做五个文件的试点，全面引入的范围和节奏看试点结果再定。JSDoc 加 `checkJs` 不作为长期方案。
 
 **界面线**（视觉定稿按 [Style Skin Plan](docs/STYLE_SKIN_PLAN.md) 4.2 节推进；材质职责收尾与控件对照页已于 2026-10-10～11 完成）
 
