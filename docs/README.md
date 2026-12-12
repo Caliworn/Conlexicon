@@ -15,6 +15,7 @@
 | [Import and Export Specification](IMPORT_EXPORT_SPEC.md) | 现行规范 | 旧 JSON 导入与转换服务、目录迁移脚本、导出 profile、备份与回滚；未实装的 SQLite／XLSX 交换与产品内迁移入口。 |
 | [TypeScript Plan](TYPESCRIPT_PLAN.md) | 设计草案 | 前端、共享模型和服务端改用 TypeScript：不构建、服务端返回时剥离类型，共享模型和服务端改为 `.mts` 模块，前后端共用的接口类型模块，检查入口 `check:types`；先做前端五个文件的试点，再做标签修改接口的前后端贯通试点。 |
 | [Entry Incremental Save Plan](ENTRY_INCREMENTAL_SAVE_PLAN.md) | 设计草案 | 审计 A20＋A05：词条写入只改动变化的主表列、子表和投影字段；`PUT` 基于 `updatedAt` 的条件保存与冲突确认。 |
+| [Search Optimization Plan](SEARCH_OPTIMIZATION_PLAN.md) | 设计草案 | 词条搜索：匹配程度优先排序、以编辑距离取代子序列的模糊语义、命中显示与搜索性能，附基准与原型数据。 |
 | [Definition Tag Specification](DEFINITION_TAG_SPEC.md) | 现行规范 | 释义标签与多词性词条的数据原则、编辑、显示、质量规则、词性统计及逐释义的自动形态输入。 |
 | [Tag Manager Specification](TAG_MANAGER_SPEC.md) | 现行规范 | 标签管理页的布局、行内控件、搜索与添加、显示面板、压缩视图、键盘、窄屏、跳转和验收。数据语义见 API Contract 的标签登记表一节。 |
 | [Morphology Specification](MORPHOLOGY_SPEC.md) | 现行规范 | 自动形态的模型（槽位与 elsewhere、逐释义匹配、行列 ID、格的状态、表继承、syncretism）、“形态表格”页的结构与表格视图、试算和保存前影响、词条侧的详情与编辑器，以及设计取舍和与规则引擎的边界。数据形状与端点见 API Contract。 |

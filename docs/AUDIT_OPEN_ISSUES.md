@@ -32,7 +32,7 @@
 
 ### A28（P2） 词根模式漏掉后续释义的搜索命中片段和词性
 
-- **可能已解决，待验证后删除**：2026-11-16 起衍生词行显示全部释义，每条释义前带它自己的词性（`createDerivedEntryRow()` 经 `definitionSummaryItemHtml()`，代码阅读确认，未在界面中复现下面的场景）。下面描述的是那之前的行为。命中片段与摘要重复显示、片段不带词性，并入交接文档“搜索优化”的命中显示问题一起处理。
+- **可能已解决，待验证后删除**：2026-11-16 起衍生词行显示全部释义，每条释义前带它自己的词性（`createDerivedEntryRow()` 经 `definitionSummaryItemHtml()`，代码阅读确认，未在界面中复现下面的场景）。下面描述的是那之前的行为。命中片段与摘要重复显示、片段不带词性，并入[搜索优化计划](SEARCH_OPTIMIZATION_PLAN.md)第 5 节一起处理。
 
 - 临时 SQLite 词典中，衍生词只有释义级词性，第一条为 `n`，第二条为 `v`。搜索仅命中第二条时，词根模式返回 `rootGroupMatch: true`，但用实际渲染函数生成的衍生词行只显示第一条释义及其 `n`。紧凑行平时只显示第一条有文字的释义，搜索时按[应用外壳规范](APP_SHELL_SPEC.md)还应显示命中片段。
 - `serializeRootGroupEntries()` 返回 `definitionPreviews` 和命中标记。`renderEntrySearchSnippets()` 在缺少 `searchHits` 时从完整 `definitions` 取搜索值，因而略过摘要中的后续释义。普通列表提供 `searchHits`，但同一个片段模板只显示释义编号和文字，词性只在卡片的主释义预览中显示。
