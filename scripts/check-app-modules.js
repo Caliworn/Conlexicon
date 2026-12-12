@@ -4,7 +4,7 @@
 // only declares: without a DOM every app/ module loads, a component exports the namespace named
 // after its file and a page exports its descriptor. app.js registers the pages from one list,
 // which holds every file in app/pages/. Names, imports and their direction are checked by
-// npm run check:names (scripts/check-names.mjs).
+// npm run check:types (scripts/check-types.mjs).
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -24,7 +24,7 @@ function appFiles(dir) {
 
 // A component's namespace is named after its file: morphology-view.js exports MorphologyView.
 function componentName(file) {
-  return path.basename(file, ".js").replace(/(^|-)([a-z])/g, (_, __, letter) => letter.toUpperCase());
+  return path.basename(file, path.extname(file)).replace(/(^|-)([a-z])/g, (_, __, letter) => letter.toUpperCase());
 }
 
 const html = read("index.html");
@@ -44,7 +44,7 @@ assert.ok(served.has("app.js"), "app.js is in the public static file list");
 const files = appFiles("app").filter((file) => file !== "app/package.json");
 assert.deepEqual(JSON.parse(read("app/package.json")), { type: "module" }, "app/package.json only sets the module type");
 for (const file of files) {
-  assert.ok(file.endsWith(".js"), `${file}: app/ only holds modules`);
+  assert.ok(/\.(?:js|ts)$/.test(file), `${file}: app/ only holds modules, in JavaScript or TypeScript`);
   assert.equal(file.split("/").length, 3, `${file} sits directly in app/core, app/components or app/pages`);
   assert.ok(served.has(file), `${file} is in the public static file list`);
 }

@@ -5,7 +5,7 @@
 // runs.
 import { formatText, t } from "../core/i18n.js";
 import { escapeHtml } from "../core/dom.js";
-import { appOverlays } from "../core/overlays.js";
+import { appOverlays } from "../core/overlays.ts";
 import { showToast } from "../core/dialogs.js";
 import { api, apiErrorToastMessage } from "../core/api.js";
 

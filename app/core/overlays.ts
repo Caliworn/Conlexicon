@@ -10,17 +10,37 @@
 //   onEscape    closes or cancels the layer; without it a modal layer still keeps Escape from
 //               the page underneath but leaves the default, so a modal <dialog> gets its cancel
 //   onKeydown   the layer's own keys before Tab and Escape; returns true when it handled one
-export const appOverlays = (() => {
-  const layers = [];
+export type ShortcutKind = "newEntry" | "app" | "pageSave";
+export type ShortcutRule = "run" | "pass" | "swallow";
 
-  function focusableElementsWithin(container) {
-    return [...container.querySelectorAll("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])")]
-      .filter((node) => !node.disabled && node.getClientRects().length);
+export interface LayerOptions {
+  element: HTMLElement;
+  trapFocus?: boolean;
+  shortcuts?: Partial<Record<ShortcutKind, ShortcutRule>>;
+  onEscape?: (() => void) | null;
+  onKeydown?: ((event: KeyboardEvent) => boolean) | null;
+}
+
+export interface Layer {
+  element: HTMLElement;
+  trapFocus: boolean;
+  shortcuts: Partial<Record<ShortcutKind, ShortcutRule>>;
+  onEscape: (() => void) | null;
+  onKeydown: ((event: KeyboardEvent) => boolean) | null;
+  close(): void;
+}
+
+export const appOverlays = (() => {
+  const layers: Layer[] = [];
+
+  function focusableElementsWithin(container: HTMLElement): HTMLElement[] {
+    return [...container.querySelectorAll<HTMLElement>("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])")]
+      .filter((node) => !("disabled" in node && node.disabled) && node.getClientRects().length);
   }
 
   // Focus on the container itself, such as a panel focused when it opens, counts as outside,
   // so Shift+Tab from it does not leave the surface.
-  function trapFocusWithin(container, event) {
+  function trapFocusWithin(container: HTMLElement, event: KeyboardEvent): boolean {
     if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) {
       return false;
     }
@@ -30,12 +50,13 @@ export const appOverlays = (() => {
     }
     const active = document.activeElement;
     const outside = active === container || !container.contains(active);
+    const last = items[items.length - 1];
     if (event.shiftKey && (outside || active === items[0])) {
       event.preventDefault();
-      items.at(-1).focus();
+      last.focus();
       return true;
     }
-    if (!event.shiftKey && (outside || active === items.at(-1))) {
+    if (!event.shiftKey && (outside || active === last)) {
       event.preventDefault();
       items[0].focus();
       return true;
@@ -43,13 +64,13 @@ export const appOverlays = (() => {
     return false;
   }
 
-  function top() {
+  function top(): Layer | null {
     return layers.at(-1) || null;
   }
 
   return {
-    open({ element, trapFocus = false, shortcuts = {}, onEscape = null, onKeydown = null }) {
-      const layer = {
+    open({ element, trapFocus = false, shortcuts = {}, onEscape = null, onKeydown = null }: LayerOptions): Layer {
+      const layer: Layer = {
         element,
         trapFocus,
         shortcuts,
@@ -67,7 +88,7 @@ export const appOverlays = (() => {
     top,
     // Called by a global shortcut handler once the event is its shortcut. True means the
     // handler must not act.
-    blocksShortcut(kind, event) {
+    blocksShortcut(kind: ShortcutKind, event: KeyboardEvent): boolean {
       const rule = top()?.shortcuts[kind] || "run";
       if (rule === "swallow") {
         event.preventDefault();
@@ -76,7 +97,7 @@ export const appOverlays = (() => {
       return rule !== "run";
     },
     // True when the top layer took the key, so the page underneath must not handle it.
-    handleKeydown(event) {
+    handleKeydown(event: KeyboardEvent): boolean {
       const layer = top();
       if (!layer) {
         return false;

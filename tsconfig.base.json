@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "noEmit": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "strict": true,
+    "target": "es2022",
+    "moduleDetection": "force",
+    "allowJs": true,
+    "checkJs": false,
+    "noUnusedLocals": true
+  }
+}

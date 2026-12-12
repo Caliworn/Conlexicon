@@ -1,10 +1,11 @@
 // The shell: startup, navigation, switching dictionaries, entry selection, the entry list and
 // filters, and the detail and relation caches (docs/APP_SHELL_SPEC.md 5.1). It is the one module
 // index.html loads; it imports the core, the components and the pages, and registers the pages.
+import { QueryPageCache } from "./lib/query-page-cache.mts";
 import { aText, currentLanguage, formatText, setCurrentLanguage, t } from "./app/core/i18n.js";
 import { escapeHtml, initAutoHeightTextareas, initEdgeFades, isSaveShortcutEvent, scheduleEdgeFade, syncEdgeFades } from "./app/core/dom.js";
-import { appPages } from "./app/core/page-registry.js";
-import { appOverlays } from "./app/core/overlays.js";
+import { appPages } from "./app/core/page-registry.ts";
+import { appOverlays } from "./app/core/overlays.ts";
 import { appEditSwitchPrompt, appInfoDialog, initDialogs, showToast } from "./app/core/dialogs.js";
 import { api, showApiErrorToast } from "./app/core/api.js";
 import { closeContextMenu, showContextMenu } from "./app/core/context-menu.js";
@@ -24,7 +25,7 @@ import morphologyFunctionsPage from "./app/pages/morphology-functions-page.js";
 import morphologyTemplatePage from "./app/pages/morphology-template-page.js";
 import qualityPage from "./app/pages/quality-page.js";
 import settingsPage from "./app/pages/settings-page.js";
-import tagsPage from "./app/pages/tags-page.js";
+import tagsPage from "./app/pages/tags-page.ts";
 
 // Every page, in the order the shell's page loops visit them (docs/APP_SHELL_SPEC.md 5.4).
 const PAGES = [
@@ -107,7 +108,6 @@ const entrySearchModel = window.ConlexiconEntrySearch;
 const searchNormalizationModel = window.ConlexiconSearchNormalization;
 const ENTRY_SEARCH_FIELD_KEYS = entrySearchModel.ENTRY_SEARCH_FIELD_KEYS;
 const glossModel = window.ConlexiconGloss;
-const sourceReferenceModel = window.ConlexiconSourceReferences;
 const rootGroupLayout = window.ConlexiconRootGroupLayout;
 const exitAutosave = window.ConlexiconExitAutosave;
 const dictionaryDataModel = window.ConlexiconDictionaryData;
@@ -122,7 +122,6 @@ const {
   normalizeUiTheme,
   uid,
 } = dictionaryDataModel;
-const QueryPageCache = window.ConlexiconQueryPageCache.QueryPageCache;
 const queryPageCache = new QueryPageCache({
   maxEntries: 4,
   maxBytes: 16 * 1024 * 1024,

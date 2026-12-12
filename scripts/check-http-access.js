@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const http = require("node:http");
+const { stripTypeScriptTypes } = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
 const { createHttpServer } = require("../lib/http-server");
@@ -8,6 +9,9 @@ const { createStaticFileServer, PUBLIC_STATIC_FILES } = require("../lib/static-s
 const { createTempSqliteRepository, requireSqliteRuntime } = require("./sqlite-check-utils");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
+const isTypeScript = (file) => /\.m?ts$/.test(file);
+// What the static server sends for a TypeScript file: its source with the types stripped.
+const strip = (source) => Buffer.from(stripTypeScriptTypes(source, { mode: "strip" }));
 
 function request(port, pathname, {
   method = "GET", host = `localhost:${port}`, origin, contentType, body,
@@ -50,9 +54,9 @@ function assertError(response, status, code) {
   assert.equal(response.json.error.code, code);
 }
 
-async function withServer(lanDebug, fn) {
+async function withServer(lanDebug, fn, rootDir = ROOT_DIR) {
   const context = await createTempSqliteRepository("conlexicon-http-access-");
-  const { server, listenHost, lanAddresses } = createHttpServer({ repository: context.repository, rootDir: ROOT_DIR, lanDebug });
+  const { server, listenHost, lanAddresses } = createHttpServer({ repository: context.repository, rootDir, lanDebug });
   let port;
   try {
     await context.repository.ensureDataStore();
@@ -132,9 +136,14 @@ async function checkStaticResources(port) {
   const expectedTypes = {
     ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8", ".jpg": "image/jpeg", ".png": "image/png", ".ttf": "font/ttf",
+    ".ts": "text/javascript; charset=utf-8", ".mts": "text/javascript; charset=utf-8",
   };
   for (const file of PUBLIC_STATIC_FILES) {
-    const content = await fs.readFile(path.join(ROOT_DIR, file));
+    const source = await fs.readFile(path.join(ROOT_DIR, file));
+    const content = isTypeScript(file) ? strip(source.toString("utf8")) : source;
+    if (isTypeScript(file)) {
+      assert.equal(content.toString("utf8").split("\n").length, source.toString("utf8").split("\n").length, `${file}: stripping keeps the lines`);
+    }
     const response = await request(port, `/${file}`);
     assert.equal(response.status, 200, file);
     assert.equal(response.headers["content-type"], expectedTypes[path.extname(file)], file);
@@ -157,6 +166,36 @@ async function checkStaticResources(port) {
   assert.equal((await request(port, "/app.js?version=test")).status, 200);
 }
 
+// A TypeScript file is stripped again when it changes, and one that does not strip is a 500 that
+// the next request after the fix recovers from, with the same server.
+async function checkTypeScriptStripping() {
+  const file = "app/core/page-registry.ts";
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-strip-"));
+  try {
+    const target = path.join(rootDir, file);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    const original = await fs.readFile(path.join(ROOT_DIR, file), "utf8");
+    await fs.writeFile(target, original);
+    await withServer(undefined, async ({ port }) => {
+      const get = () => request(port, `/${file}`);
+      assert.deepEqual((await get()).buffer, strip(original));
+      const changed = `${original}export const added: number = 1;\n`;
+      await fs.writeFile(target, changed);
+      assert.deepEqual((await get()).buffer, strip(changed), "a changed file is stripped again");
+      await fs.writeFile(target, `${original}export enum Unsupported { A }\n`);
+      const failed = await get();
+      assert.equal(failed.status, 500, "syntax that strip mode does not support is a 500");
+      assert.match(failed.text, /enum/);
+      await fs.writeFile(target, original);
+      const recovered = await get();
+      assert.equal(recovered.status, 200, "the fixed file is served without a restart");
+      assert.deepEqual(recovered.buffer, strip(original));
+    }, rootDir);
+  } finally {
+    await fs.rm(rootDir, { recursive: true, force: true });
+  }
+}
+
 async function checkPublicResourceContract() {
   // Pages load resources through HTML, generated links, Lab images, workers and
   // importScripts. Scan every public text file for static-looking paths instead
@@ -169,16 +208,21 @@ async function checkPublicResourceContract() {
     "control-gallery.html",
     "layered-acrylic-lab.html",
   ]);
-  const staticPath = /["'`(]((?:\.{1,2}\/)*(?:[\w-]+\/)*[\w.-]+\.(?:js|css|html|png|jpe?g|svg|json|ttf))["'`)]/g;
+  const staticPath = /["'`(]((?:\.{1,2}\/)*(?:[\w-]+\/)*[\w.-]+\.(?:m?ts|js|css|html|png|jpe?g|svg|json|ttf))["'`)]/g;
+  // import type and export type are stripped, so they load nothing.
+  const typeOnlyImport = /\b(?:import|export)\s+type\s[^;]*?\bfrom\s*["']/g;
   const referenced = new Set();
-  for (const file of PUBLIC_STATIC_FILES.filter((name) => /\.(?:html|js|css)$/.test(name))) {
+  for (const file of PUBLIC_STATIC_FILES.filter((name) => /\.(?:html|js|m?ts|css)$/.test(name))) {
     const text = await fs.readFile(path.join(ROOT_DIR, file), "utf8");
     // Page scripts resolve against the page root; a worker resolves against its own URL, and so
-    // does a module's import (app.js and app/), while its other paths resolve against the page.
+    // does a module's import (app.js, app/ and lib/*.mts), while its other paths resolve against
+    // the page.
     const ownBase = path.posix.dirname(file);
     const base = file.endsWith("-worker.js") ? ownBase : "";
-    const isModule = file === "app.js" || file.startsWith("app/");
+    const isModule = file === "app.js" || file.startsWith("app/") || file.endsWith(".mts");
+    const typeOnlyAt = new Set([...text.matchAll(typeOnlyImport)].map((match) => match.index + match[0].length - 1));
     for (const match of text.matchAll(staticPath)) {
+      if (isModule && typeOnlyAt.has(match.index)) continue;
       const reference = match[1];
       const imported = isModule && /\b(?:from|import)\s*\(?\s*$/.test(text.slice(Math.max(0, match.index - 12), match.index));
       const resolved = path.posix.normalize(path.posix.join(imported ? ownBase : base, reference));
@@ -231,6 +275,7 @@ async function main() {
   console.error = (error) => expectedErrors.push(error);
   try {
     await checkPublicResourceContract();
+    await checkTypeScriptStripping();
     await withServer(undefined, async ({ port, server }) => {
       assert.equal(server.address().address, "127.0.0.1");
       await checkHosts(port);
@@ -238,11 +283,16 @@ async function main() {
       await checkStaticResources(port);
     });
     await checkLanMode();
-    expectedErrors.forEach((error) => assert.ok([403, 415].includes(error.status) || error.code === "ERR_INVALID_URL", error.stack));
+    // Stripping prints Node's experimental warning once per process (docs/TYPESCRIPT_PLAN.md 2.2).
+    expectedErrors.forEach((error) => assert.ok(
+      [403, 415].includes(error.status) || ["ERR_INVALID_URL", "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX"].includes(error.code)
+        || (typeof error === "string" && error.includes("ExperimentalWarning: stripTypeScriptTypes")),
+      error.stack || error,
+    ));
   } finally {
     console.error = originalConsoleError;
   }
-  console.log("HTTP Host, Origin, media type, static allowlist and LAN debug checks passed.");
+  console.log("HTTP Host, Origin, media type, static allowlist, TypeScript stripping and LAN debug checks passed.");
 }
 
 main().catch((error) => {

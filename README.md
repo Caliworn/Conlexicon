@@ -78,9 +78,9 @@ Press `?` outside a text field to see every shortcut in the app. `Ctrl` and `Cmd
 
 ## Run Locally / 本地运行
 
-Conlexicon uses a small Node.js backend; running it needs no npm install. SQLite is the runtime storage.
+Conlexicon uses a small Node.js backend; running it needs no npm install and no build step. SQLite is the runtime storage. Part of the code is TypeScript: Node runs it directly, and the server strips the types from the files it sends to the browser. That needs a Node.js that runs TypeScript files without flags (from Node 22.18); development and the checks use Node 26.
 
-Conlexicon 使用一个小型 Node.js 后端，运行时不需要安装 npm 依赖；运行时存储为 SQLite。
+Conlexicon 使用一个小型 Node.js 后端，运行时不需要安装 npm 依赖，也不需要构建；运行时存储为 SQLite。部分代码是 TypeScript：Node 直接运行它，发给浏览器的文件由服务端去掉类型。因此需要不加参数就能运行 TypeScript 文件的 Node.js（Node 22.18 起）；开发和检查用的是 Node 26。
 
 ```bash
 node server.js
@@ -118,13 +118,13 @@ runs the complete model, SQLite, API, and integration suite. Focused checks and 
 
 ```bash
 npm install
-npm run check:names
+npm run check:types
 npm run check:e2e
 ```
 
-`check:names` uses the TypeScript compiler (a development dependency) to check that every name in `app.js` and `app/` is declared or imported, that each import exists and is used, and that imports follow the layers without cycles. `check:e2e` runs it first, then the browser checks in `e2e/` with Playwright. They drive the installed Microsoft Edge (no browser is downloaded) against servers that each test starts on a temporary data directory, and cover opening every page under each skin, the unsaved-changes prompts, autosave, filter results arriving during an edit, overlay keys and the virtual lists. Without Edge the run fails. `node scripts/check-all.js` does not run them and still needs no npm install.
+`check:types` uses the TypeScript compiler (a development dependency, used only for checking) on `app.js`, `app/` and the shared models: every TypeScript file passes the strict type check, every name in a JavaScript file is declared or imported, each import names an existing file exactly and is used, and imports follow the layers without cycles. `node --check` does not understand TypeScript, so `.ts` and `.mts` syntax is checked here. `check:e2e` runs it first, then the browser checks in `e2e/` with Playwright. They drive the installed Microsoft Edge (no browser is downloaded) against servers that each test starts on a temporary data directory, and cover opening every page under each skin, the unsaved-changes prompts, autosave, filter results arriving during an edit, overlay keys and the virtual lists. Without Edge the run fails. `node scripts/check-all.js` does not run them and still needs no npm install.
 
-`check:names` 用 TypeScript 编译器（开发依赖）检查 `app.js` 和 `app/` 里的每个名字都已声明或导入、导入的名字存在且用到、导入符合分层且没有环。`check:e2e` 先运行它，再用 Playwright 运行 `e2e/` 下的浏览器检查。浏览器检查驱动本机已安装的 Microsoft Edge（不下载浏览器），每个测试各自启动一个使用临时数据目录的服务，覆盖各皮肤下打开全部页面、未保存提示、自动保存、编辑期间到达的筛选结果、浮层按键和虚拟列表。没有 Edge 时直接失败。`node scripts/check-all.js` 不包含这些检查，仍然不需要 npm install。
+`check:types` 用 TypeScript 编译器（开发依赖，只用于检查）检查 `app.js`、`app/` 和共享模型：TypeScript 文件通过严格的类型检查，JavaScript 文件里的每个名字都已声明或导入，导入的路径确切对应一个文件且导入的名字用到，导入符合分层且没有环。`node --check` 不认识 TypeScript，`.ts` 和 `.mts` 的语法由它检查。`check:e2e` 先运行它，再用 Playwright 运行 `e2e/` 下的浏览器检查。浏览器检查驱动本机已安装的 Microsoft Edge（不下载浏览器），每个测试各自启动一个使用临时数据目录的服务，覆盖各皮肤下打开全部页面、未保存提示、自动保存、编辑期间到达的筛选结果、浮层按键和虚拟列表。没有 Edge 时直接失败。`node scripts/check-all.js` 不包含这些检查，仍然不需要 npm install。
 
 ### Liquid Glass Lab / 液态玻璃实验页
 

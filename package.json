@@ -1,10 +1,10 @@
 {
   "name": "conlexicon",
   "private": true,
-  "description": "Running Conlexicon needs no npm install; these dev dependencies are only for the name and browser checks.",
+  "description": "Running Conlexicon needs no npm install; these dev dependencies are only for the type and browser checks.",
   "scripts": {
-    "check:names": "node scripts/check-names.mjs",
-    "check:e2e": "npm run check:names && playwright test"
+    "check:types": "node scripts/check-types.mjs",
+    "check:e2e": "npm run check:types && playwright test"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",

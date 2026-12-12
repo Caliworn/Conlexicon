@@ -4,7 +4,7 @@
 // entry relation cache; app.js passes in what it needs through init() before anything here
 // runs.
 import { t } from "../core/i18n.js";
-import { appOverlays } from "../core/overlays.js";
+import { appOverlays } from "../core/overlays.ts";
 
 export const LexicalNetwork = (() => {
   let shell;

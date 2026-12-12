@@ -353,7 +353,7 @@ entry_morphology_search_values(entry_id, position, template_table_id, row_id, co
 ### 7.1 三层职责
 
 ```text
-前端 QueryPageCache（lib/query-page-cache.js）
+前端 QueryPageCache（lib/query-page-cache.mts）
   可渲染窗口状态 + in-flight Promise
         ↓ HTTP
 后端 QuerySessionCache（lib/query-session-cache.js）

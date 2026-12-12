@@ -4,7 +4,7 @@
 // from the shell before anything here runs.
 import { aText, t } from "../core/i18n.js";
 import { escapeHtml, scheduleEdgeFade, syncEdgeFades } from "../core/dom.js";
-import { appOverlays } from "../core/overlays.js";
+import { appOverlays } from "../core/overlays.ts";
 import { appConfirm, hideSideDrawer, showSideDrawer, showToast } from "../core/dialogs.js";
 import { api, showApiErrorToast } from "../core/api.js";
 import { showContextMenu } from "../core/context-menu.js";

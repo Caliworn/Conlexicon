@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { QueryPageCache } = require("../lib/query-page-cache");
+const { QueryPageCache } = require("../lib/query-page-cache.mts");
 
 async function checkLruAndCapacity() {
   const cache = new QueryPageCache({ maxEntries: 2, maxBytes: 100, estimateBytes: (value) => value.bytes });

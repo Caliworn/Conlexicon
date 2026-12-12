@@ -2,7 +2,7 @@
 // overlay layer (appOverlays) while open.
 import { t } from "./i18n.js";
 import { escapeHtml, isSaveShortcutEvent } from "./dom.js";
-import { appOverlays } from "./overlays.js";
+import { appOverlays } from "./overlays.ts";
 
 export const {
   appConfirm,

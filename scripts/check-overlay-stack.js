@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 // The module reads document only when a key arrives, so the stub can go in after loading it.
 const documentStub = { activeElement: null };
 globalThis.document = documentStub;
-const { appOverlays } = require("../app/core/overlays.js");
+const { appOverlays } = require("../app/core/overlays.ts");
 
 function keyEvent(key, init = {}) {
   return {

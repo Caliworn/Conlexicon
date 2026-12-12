@@ -3,6 +3,7 @@
 // filters, the detail and relation caches, the stale content placeholders, the hover cards, the
 // write-back after saving and the root mode navigation; the page reads and changes the
 // selection and uses those through init(shell) (docs/APP_SHELL_SPEC.md 5.3).
+import { orderSourceReferences } from "../../lib/source-reference-model.mts";
 import { aText, formatText, t } from "../core/i18n.js";
 import { escapeHtml } from "../core/dom.js";
 import { appConfirm, appEditSwitchPrompt, showToast } from "../core/dialogs.js";
@@ -17,7 +18,6 @@ export default (() => {
   const dictionaryData = window.ConlexiconDictionaryData;
   const tagModel = window.ConlexiconTags;
   const morphologyModel = window.ConlexiconMorphology;
-  const sourceReferenceModel = window.ConlexiconSourceReferences;
   let shell;
   const dom = {};
   let editorMode = "display";
@@ -686,7 +686,7 @@ export default (() => {
         }))
         .filter(dictionaryData.definitionHasContent),
       etymology: {
-        sources: sourceReferenceModel.orderSourceReferences(entry.etymology?.sources || []).map((source) => source.entryId
+        sources: orderSourceReferences(entry.etymology?.sources || []).map((source) => source.entryId
           ? { entryId: source.entryId } : { entryId: "", text: source.text.trim() }),
         description: String(entry.etymology?.description || "").trim(),
       },

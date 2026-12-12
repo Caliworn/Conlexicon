@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": []
+  },
+  "files": [
+    "app.js",
+    "scripts/browser-globals.d.ts",
+    "lib/source-reference-model.mts",
+    "lib/query-page-cache.mts"
+  ],
+  "include": ["app/**/*"]
+}

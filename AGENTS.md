@@ -92,7 +92,7 @@
 
 ### 检查
 
-- 改动的每个 `.js` 文件执行 `node --check`；改动涉及应用入口时检查 `app.js` 或 `server.js`。
+- 改动的每个 `.js` 文件执行 `node --check`；改动涉及应用入口时检查 `app.js` 或 `server.js`。`node --check` 不认识 TypeScript 语法，`.ts`／`.mts` 文件由 `npm run check:types` 检查。
 - 跨模块、SQLite/API、查询缓存、导入转换或测试基础设施的改动，运行 `node scripts/check-all.js`。依赖 SQLite 的检查在 SQLite 不可用时必须失败，不打印 `skipped` 后成功退出。
 - 改动前端交互、导航与未保存检查、自动保存、浮层按键或列表渲染时，运行 `npm run check:e2e`（先 `npm install`，需要本机 Microsoft Edge）。它在每个测试里自己启动和回收服务（系统分配端口、临时数据目录），不需要按“本地服务”探测端口；改了界面文案或结构使测试定位不到元素时，同步更新 `e2e/`。
 - 所有文本改动完成后执行 `git diff --check`。

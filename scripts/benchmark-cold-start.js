@@ -2,9 +2,11 @@
 // Times the cold start of two versions of Conlexicon in headless Edge at 1280x800: from navigation
 // start to the frame after the first entry card is in the list. Each run starts the version's
 // server on its own fresh copy of the generated stress dictionary and opens it in a new browser
-// context, so the HTTP cache is empty. The versions alternate, and which one goes first swaps every
-// round. Reports the median and quartiles of each version and of the paired differences
-// (current minus baseline, one pair per round).
+// context, so the HTTP cache is empty. The server's own start, from spawning node server.js to its
+// "running at" line, is timed apart: the page timing begins after it. An uncaught error in the page
+// fails the run. The versions alternate, and which one goes first swaps every round. Reports the
+// median and quartiles of each version and of the paired differences (current minus baseline, one
+// pair per round), for both timings.
 //
 // Usage: node scripts/benchmark-cold-start.js --baseline <dir> [--current <dir>] [--runs 15] [--entries 1000]
 // <dir> is a checkout or export of that version (for example git archive <commit> | tar -x -C <dir>).
@@ -31,6 +33,7 @@ function parseArgs(argv) {
 }
 
 function startServer(root, dataDir) {
+  const started = performance.now();
   const child = spawn(process.execPath, ["server.js"], {
     cwd: root,
     env: { ...process.env, PORT: "0", CONLEXICON_DATA_DIR: dataDir, CONLEXICON_LAN_DEBUG: "" },
@@ -41,7 +44,13 @@ function startServer(root, dataDir) {
     child.stdout.setEncoding("utf8").on("data", (chunk) => {
       output += chunk;
       const match = output.match(/running at (http:\/\/localhost:\d+)/);
-      if (match) resolve({ url: match[1], stop: () => new Promise((done) => { child.once("exit", done); child.kill(); }) });
+      if (match) {
+        resolve({
+          url: match[1],
+          startMs: performance.now() - started,
+          stop: () => new Promise((done) => { child.once("exit", done); child.kill(); }),
+        });
+      }
     });
     child.stderr.setEncoding("utf8").on("data", (chunk) => { output += chunk; });
     child.once("exit", (code) => reject(new Error(`Server in ${root} exited with ${code}:\n${output}`)));
@@ -66,10 +75,13 @@ async function measure(browser, root, entries) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   try {
     const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error));
     await page.addInitScript(recordEntryListReady);
     await page.goto(server.url);
     await page.waitForFunction(() => window.__entryListReady !== undefined);
-    return await page.evaluate(() => window.__entryListReady);
+    if (errors.length) throw new Error(`${root}: the page threw ${errors.map((error) => error.message).join("; ")}`);
+    return { coldStart: await page.evaluate(() => window.__entryListReady), serverStart: server.startMs };
   } finally {
     await context.close();
     await server.stop();
@@ -106,9 +118,13 @@ async function main() {
     await browser.close();
   }
   console.log(`Edge ${browser.version()}, ${options.entries} entries, ${options.runs} runs per version`);
-  console.log(`baseline    ${summary(results.baseline)}`);
-  console.log(`current     ${summary(results.current)}`);
-  console.log(`difference  ${summary(results.current.map((value, run) => value - results.baseline[run]))}`);
+  for (const [label, key] of [["Cold start", "coldStart"], ["Server start", "serverStart"]]) {
+    const [baseline, current] = [results.baseline, results.current].map((runs) => runs.map((run) => run[key]));
+    console.log(label);
+    console.log(`  baseline    ${summary(baseline)}`);
+    console.log(`  current     ${summary(current)}`);
+    console.log(`  difference  ${summary(current.map((value, run) => value - baseline[run]))}`);
+  }
 }
 
 main().catch((error) => {
