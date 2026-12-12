@@ -1371,16 +1371,11 @@ export default (() => {
 
   // Ctrl/Cmd+S submits the open partial form first, then the full editor.
   function handleSaveShortcut(event) {
-    const inlineForm = partialEditForm();
-    if (inlineForm) {
-      event.preventDefault();
-      inlineForm.requestSubmit();
-      return;
-    }
-    if (fullEntryEditIsOpen()) {
-      event.preventDefault();
-      dom.entryForm.requestSubmit();
-    }
+    const form = partialEditForm() || (fullEntryEditIsOpen() ? dom.entryForm : null);
+    if (!form) return false;
+    event.preventDefault();
+    form.requestSubmit();
+    return true;
   }
 
   function refreshFormLocale() {

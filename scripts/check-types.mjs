@@ -14,7 +14,7 @@
 //     import core and components; pages import core and components; nothing imports app.js; all of
 //     them may import the shared modules, the lib/*.mts files the config lists, which import only
 //     each other. A lib/*.mts file the config does not list belongs to the server;
-//   - an import cycle among the imports that remain at run time (import type is stripped).
+//   - an initialization cycle among static imports and re-exports that survive stripping.
 // Names that lib/ classic scripts leave on the global object are declared in
 // scripts/browser-globals.d.ts. Before the real files, the check runs on a set of counter-examples
 // kept in this file and fails unless it reports each one.
@@ -133,30 +133,35 @@ export function checkTypes({ root, files, readFile, exists, shared, options }) {
   for (const sourceFile of program.getSourceFiles().filter((source) => isOwn(source.fileName))) {
     const file = relative(sourceFile.fileName);
     program.getSyntacticDiagnostics(sourceFile).forEach(report);
-    const imports = sourceFile.statements.filter((statement) => ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement));
-    const inImport = (position) => imports.some((statement) => ts.isImportDeclaration(statement) && position >= statement.getStart(sourceFile) && position < statement.end);
+    const imports = sourceFile.statements.filter(ts.isImportDeclaration);
+    const inImport = (position) => imports.some((statement) => position >= statement.getStart(sourceFile) && position < statement.end);
     for (const diagnostic of program.getSemanticDiagnostics(sourceFile)) {
       if (isTypeScript(file) || MISSING_NAME.has(diagnostic.code) || MISSING_IMPORT.has(diagnostic.code) || (UNUSED.has(diagnostic.code) && inImport(diagnostic.start))) {
         report(diagnostic);
       }
     }
 
-    // Dependencies come from the import and re-export declarations the compiler parsed.
+    // All module references follow the same path and layer rules. Only static runtime
+    // dependencies determine the order in which the modules initialize.
     const targets = [];
-    for (const statement of imports) {
-      if (!statement.moduleSpecifier) continue;
-      const specifier = statement.moduleSpecifier.text;
-      if (!specifier.startsWith(".")) {
+    function checkReference(literal, eager) {
+      if (!literal || !ts.isStringLiteralLike(literal)) {
+        problems.push(`${file}: import() requires a literal module path so its layer can be checked`);
+        return;
+      }
+      const specifier = literal.text;
+      if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
         problems.push(`${file}: imports "${specifier}"; modules import each other by relative path`);
-        continue;
+        return;
       }
       const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier));
       if (target.startsWith("../") || !exists(target)) {
         problems.push(`${file}: imports "${specifier}", which is not a file; the path must name it exactly, extension and case included`);
-        continue;
+        return;
       }
-      const typeOnly = ts.isImportDeclaration(statement) ? Boolean(statement.importClause?.isTypeOnly) : statement.isTypeOnly;
-      if (!typeOnly) targets.push(target);
+      // The ambient Window declaration reads the type of the classic tag model.
+      if (file === "scripts/browser-globals.d.ts" && target === "lib/tag-model.js") return;
+      if (eager) targets.push(target);
       const from = layerOf(file);
       const to = layerOf(target);
       if (target === "app.js") {
@@ -167,6 +172,19 @@ export function checkTypes({ root, files, readFile, exists, shared, options }) {
         problems.push(`${file}: a ${from} module imports the ${to} module ${target}`);
       }
     }
+    function visitReference(node) {
+      if (ts.isImportDeclaration(node)) {
+        checkReference(node.moduleSpecifier, !node.importClause?.isTypeOnly);
+      } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
+        checkReference(node.moduleSpecifier, !node.isTypeOnly);
+      } else if (ts.isImportTypeNode(node)) {
+        checkReference(node.argument.literal, false);
+      } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        checkReference(node.arguments[0], false);
+      }
+      ts.forEachChild(node, visitReference);
+    }
+    visitReference(sourceFile);
     graph.set(file, targets);
   }
 
@@ -195,7 +213,18 @@ export function checkTypes({ root, files, readFile, exists, shared, options }) {
 const CORE = { "app/core/a.js": "export const a = 1;\nexport const b = 2;\n" };
 const TYPES = { "app/core/a.ts": "export interface Row { tag: string }\nexport const a = 1;\n" };
 const SERVER = { "lib/server.mts": "export interface Secret { key: string }\nexport const secret = 1;\n" };
+const CACHE = { "lib/s.mts": fs.readFileSync(path.join(ROOT_DIR, "lib/query-page-cache.mts"), "utf8") };
 const COUNTER_EXAMPLES = [
+  ["wrong cache transform in a variable", { ...CACHE, "app/core/b.ts": `
+    import { QueryPageCache } from "../../lib/s.mts";
+    const options = { key: "x", load: () => 1, transform: (n: number) => String(n) };
+    new QueryPageCache<number>().load(options);
+  ` }, /No overload matches this call/],
+  ["dynamic import against the layers", { ...TYPES, "app/pages/p.js": "export default {};", "app/core/b.js": 'export const load = () => import("../pages/p.js");' }, /a core module imports the page module/],
+  ["dynamic import with a wrong extension", { ...TYPES, "app/core/b.ts": 'export const load = () => import("./a.js");' }, /imports ".\/a.js", which is not a file/],
+  ["computed import path", { "app/core/b.js": "export const load = path => import(path);" }, /import\(\) requires a literal module path/],
+  ["inline import of a server type", { ...SERVER, "lib/s.mts": 'export type Row = import("./server.mts").Secret;' }, /imports lib\/server.mts, which is not a shared module/],
+  ["typeof import with a wrong extension", { ...TYPES, "app/core/b.ts": 'export type A = typeof import("./a.js");' }, /imports ".\/a.js", which is not a file/],
   ["a name that is not declared", { ...CORE, "app/pages/p.js": "export default { id: missing };\n" }, /Cannot find name 'missing'/],
   ["a misspelled name", { ...CORE, "app/pages/p.js": "const total = 1;\nexport default totl;\n" }, /Cannot find name 'totl'. Did you mean 'total'/],
   ["a shorthand property", { ...CORE, "app/pages/p.js": "export default { a };\n" }, /shorthand property 'a'/],
@@ -224,8 +253,18 @@ const COUNTER_EXAMPLES = [
   ["a shared module importing app/", { ...TYPES, "lib/s.mts": 'import { a } from "../app/core/a.ts";\nexport const s = a;\n' }, /a shared module imports the core module app\/core\/a.ts/],
   ["a shared module importing node:", { "lib/s.mts": 'import path from "node:path";\nexport const s = path.sep;\n' }, /lib\/s.mts: imports "node:path"/],
 ];
-// What the check leaves alone: a type error in JavaScript, and a cycle that only a type closes.
+// Valid calls and dependencies that must not be rejected.
 const ACCEPTED = [
+  ["cache loads with and without a transform", { ...CACHE, "app/core/b.ts": `
+    import { QueryPageCache } from "../../lib/s.mts";
+    const cache = new QueryPageCache<number>();
+    cache.load({ key: "x", load: () => 1 });
+    cache.load({ key: "y", load: async () => "2", transform: s => s.length });
+  ` }],
+  ["a lazy return import and an inline type", {
+    "app/core/a.ts": 'export const load = () => import("./b.ts"); export type B = import("./b.ts").B;',
+    "app/core/b.ts": 'import { load } from "./a.ts"; export type B = typeof load;',
+  }],
   ["a type error in JavaScript", { ...CORE, "app/pages/p.js": 'import { a } from "../core/a.js";\nexport default a.toUpperCase();\n' }],
   ["a cycle through import type", { "app/core/a.ts": 'import type { B } from "./b.ts";\nexport interface A { b?: B }\nexport const a = 1;\n', "app/core/b.ts": 'import { a } from "./a.ts";\nexport interface B { a: number }\nexport const b = a;\n' }],
 ];

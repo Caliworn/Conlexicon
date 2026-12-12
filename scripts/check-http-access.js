@@ -209,20 +209,19 @@ async function checkPublicResourceContract() {
     "layered-acrylic-lab.html",
   ]);
   const staticPath = /["'`(]((?:\.{1,2}\/)*(?:[\w-]+\/)*[\w.-]+\.(?:m?ts|js|css|html|png|jpe?g|svg|json|ttf))["'`)]/g;
-  // import type and export type are stripped, so they load nothing.
-  const typeOnlyImport = /\b(?:import|export)\s+type\s[^;]*?\bfrom\s*["']/g;
   const referenced = new Set();
   for (const file of PUBLIC_STATIC_FILES.filter((name) => /\.(?:html|js|m?ts|css)$/.test(name))) {
-    const text = await fs.readFile(path.join(ROOT_DIR, file), "utf8");
+    // Scan the code the browser receives. Type-only imports, including import("...") in
+    // a type expression, do not request a public resource.
+    const source = await fs.readFile(path.join(ROOT_DIR, file), "utf8");
+    const text = isTypeScript(file) ? stripTypeScriptTypes(source, { mode: "strip" }) : source;
     // Page scripts resolve against the page root; a worker resolves against its own URL, and so
     // does a module's import (app.js, app/ and lib/*.mts), while its other paths resolve against
     // the page.
     const ownBase = path.posix.dirname(file);
     const base = file.endsWith("-worker.js") ? ownBase : "";
     const isModule = file === "app.js" || file.startsWith("app/") || file.endsWith(".mts");
-    const typeOnlyAt = new Set([...text.matchAll(typeOnlyImport)].map((match) => match.index + match[0].length - 1));
     for (const match of text.matchAll(staticPath)) {
-      if (isModule && typeOnlyAt.has(match.index)) continue;
       const reference = match[1];
       const imported = isModule && /\b(?:from|import)\s*\(?\s*$/.test(text.slice(Math.max(0, match.index - 12), match.index));
       const resolved = path.posix.normalize(path.posix.join(imported ? ownBase : base, reference));

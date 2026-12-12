@@ -20,6 +20,12 @@
 - `npm run check:names` 改为 `npm run check:types`（`scripts/check-types.mjs`），`check:e2e` 先运行它。它读新增的 `tsconfig.browser.json`（继承 `tsconfig.base.json`，根目录的 `tsconfig.json` 只引用它，供编辑器发现）并打开 `checkJs`：TypeScript 文件报全部严格诊断，JavaScript 文件沿用原来的名字和导入规则；新增导入路径必须与磁盘上的文件名完全一致（扩展名和大小写都算），共享模型由配置的 `files` 逐一列出，各层可以导入它们、它们只导入彼此，没列出的 `lib/*.mts` 算服务端模块，分层对 `import type` 也适用，环只看运行时的导入。全局声明改名为 `scripts/browser-globals.d.ts`，加上 `window.ConlexiconTags` 的类型。反例增加到 27 个应报出、2 个不应报出（JavaScript 里的类型错误、只经 `import type` 成环）；各反例共用编译器声明文件的语法树，整个检查约 4.6 秒。
 - `check-http-access.js` 对 `.ts`／`.mts` 比较剥离后的内容并确认行数不变，新增修改文件后重新剥离、不支持的语法返回 500、改好后恢复的检查，公开资源扫描认出 `.mts` 的导入（按模块所在目录解析）并跳过 `import type`；`check-app-modules.js` 认 `app/` 下的 `.ts` 文件；`scripts/benchmark-cold-start.js` 另报服务端从启动到开始监听的耗时，页面抛出未捕获的错误时该次测量失败。在真实文件上做了 12 项临时破坏（类型错误、`enum`、漏写 `import type`、共享模型导入 `app/`、`.ts` 写成 `.js`、省略扩展名、大小写不符、响应字段拼错、钩子名拼错、钩子参数类型不符、不存在的快捷键规则、往缓存写入错误类型的值），`check:types` 都失败。
 
+### 修复
+
+- `QueryPageCache.load()` 的类型检查现在也会拒绝通过变量传入、转换结果与缓存值类型不符的 `transform`。标签修改请求的 `update` 操作在编译时要求提供显示名、颜色或两者，和服务端校验一致。
+- 页面描述对象的 `confirmLeave` 接受同步布尔值和 `Promise<boolean>`。词条编辑页的保存快捷键钩子拦下按键并提交表单时返回 `true`，没有打开表单时返回 `false`，局部编辑仍优先于完整编辑。
+- `check:types` 对动态导入和类型表达式中的 `import()` 检查路径与分层，拒绝运行时拼接的路径。初始化环只检查静态运行时依赖。公开资源检查扫描剥离类型后的代码，避免把纯类型引用当成浏览器请求。新增缓存和导入检查用例，37 个类型检查用例、完整 Node 检查和 137 项 Edge 测试通过。
+
 ### 文档
 
 - [应用外壳规范](docs/APP_SHELL_SPEC.md)第 5、6 节按 ES modules 改写：加载方式与导入方向、各层的导出形态、`setCurrentLanguage`、页面登记、检查的职责，以及 `lib/` 仍为经典脚本、保留 IIFE、数组登记和用 TypeScript 编译器做名字检查的取舍；删去“不改用 ES modules”。ES modules 计划完成后删除；README 的检查说明加上 `npm run check:names`；交接文档的前端概述和路线图同步。

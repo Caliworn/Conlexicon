@@ -196,7 +196,7 @@ app.js            壳层：启动、导航、词典切换、词条选择、列�
 | `morphology-functions-page.js` | `morphology-functions` | `leftV`／`rightV` 的识别对象 | — | — |
 | `morphology-template-page.js` | `morphology-tables` | 形态表格的结构视图、表格视图、试算和保存 | `openTable`、`renderDerived` | 分析查询（分析页也用）、标签用量 |
 | `ipa-page.js` | `ipa` | IPA 规则、沙盒和批量生成 | — | 词条编辑器的 IPA 键盘和自动生成在编辑页 |
-| `tags-page.js` | `tags` | 两个分区的行与压缩视图、搜索、添加、移动、删除、显示偏好 | `open(tags)` | 标签用量（筛选菜单和形态表格页也用）、按标签打开词条列表 |
+| `tags-page.ts` | `tags` | 两个分区的行与压缩视图、搜索、添加、移动、删除、显示偏好 | `open(tags)` | 标签用量（筛选菜单和形态表格页也用）、按标签打开词条列表 |
 | `analysis-page.js` | `analysis` | 五个分析页及子页、按词典保存的视图状态 | `queryLoaded`、`rememberScroll`、`rememberedScroll`、`forgetViewState` | 分析查询的定义、状态和加载；生成筛选动作的函数（词条区、质量检查和形态表格页也用） |
 | `quality-page.js` | `quality` | 词典检查与语料检查的摘要、问题列表和分页、分类选择与视图状态 | `rememberScroll`、`rememberedScroll`、`forgetViewState` | 检查来源与分类名、问题文案和分类的词条数（词条卡片的质量标记和按质量筛选也用） |
 
@@ -214,7 +214,7 @@ export default (() => {
     init(shell),                          // 启动时调用一次：保存接口、查询 DOM、绑定事件
     render(dictionary, options),          // renderActiveView()
     renderLocale(dictionary),             // 切换语言时本页专用的刷新
-    confirmLeave(),                       // 离开本页前的未保存检查，返回 Promise<boolean>
+    confirmLeave(),                       // 离开本页前的未保存检查，返回 boolean 或 Promise<boolean>
     handleSaveShortcut(event),            // Ctrl/Cmd+S；处理了返回 true
     formIsDirty(),                        // 配置表单有未保存的改动；showView() 重复打开本页时不重绘
     hasUnsavedChangesOnExit(dictionary),  // 关闭浏览器时是否提示
@@ -296,10 +296,12 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
   - TypeScript 文件（`.ts`、`.mts`、`.d.ts`）的任何诊断，都按严格模式；
   - JavaScript 文件里找不到名字（含拼写建议和对象属性简写里的名字）、导入的模块或名字不存在、导入的名字未使用（部分或整条），其余类型错误不报；
   - 语法错误、编译选项错误、文件读不进来；
-  - 导入或重新导出的路径按所在文件的目录拼出后，不是磁盘上一个文件的确切路径（扩展名和大小写都要一致）：浏览器按字面请求，而 TypeScript 会把 `./a.js` 和 `./a` 解析到 `a.ts`；
-  - 违反 5.1 的方向，`import type` 也算；导入了配置没有列出的 `lib/*.mts`（那是服务端模块）；非相对路径的导入（包括 `node:`）。
+  - 导入或重新导出未使用相对路径字面量，或路径与磁盘文件名不一致（含扩展名和大小写）。浏览器按字面请求，而 TypeScript 会把 `./a.js` 和 `./a` 解析到 `a.ts`；
+  - 违反 5.1 的方向，或导入配置没有列出的服务端 `lib/*.mts`。路径和分层规则同样适用于动态 `import()`、`import type` 和类型表达式中的 `import()`。
 
-  环只看剥离后仍在的运行时导入，`import type` 不算：环会让一方在另一方的顶层代码运行时还没初始化。哪些 `lib/*.mts` 是共享模型，由 `tsconfig.browser.json` 的 `files` 逐一列出，不从导入关系推断，免得一次误导入就把服务端文件划进共享范围。`lib/` 经典脚本留下的全局名字声明在 `scripts/browser-globals.d.ts`：`app/` 不经 `window.` 直接使用的 `markdownit`，和 TypeScript 文件读取的 `window.ConlexiconTags`（类型从 UMD 工厂推断，参数是 `any`）。脚本自带一组反例，每类失败各一个，外加 JavaScript 里只有类型错误、只经 `import type` 成环两个不应报出的反例；反例没有全部按预期报出时检查失败。各反例的程序共用编译器自带声明文件的语法树，整个检查约 5 秒。扩展名用 `.mjs`：`check-all.js` 只收 `check-*.js`，不会把它当作不需要 npm 的检查。
+  初始化环只检查剥离后仍存在的静态导入和重新导出。纯类型引用会被擦除，动态导入在调用时才加载。哪些 `lib/*.mts` 是共享模型，由 `tsconfig.browser.json` 的 `files` 逐一列出，避免误导入把服务端文件划进共享范围。`scripts/browser-globals.d.ts` 声明经典脚本留下的 `markdownit` 和 `window.ConlexiconTags`，后者通过 `typeof import("../lib/tag-model.js")` 读取 UMD 工厂的导出类型。
+
+  脚本自带应当失败和应当通过的用例，覆盖路径、分层、初始化环、诊断筛选和缓存的类型约束。各用例共用编译器自带声明文件的语法树。脚本用 `.mjs` 扩展名，避免被只收 `check-*.js`、无需安装 npm 依赖的 `check-all.js` 执行。
 - 需要 core 模块的 Node 检查直接 `require()` 真实模块（TypeScript 文件写出扩展名，如 `require("../app/core/overlays.ts")`，Node 自己剥离类型），core 之间的依赖也用真实实现，只在调用前把浏览器环境（`document`）的桩放到 `globalThis` 上：导入的绑定不能从外部替换。`check-overlay-stack.js` 和 `check-style-contract.js` 的对话框部分这样做；`check-all.js` 让每个检查脚本各在一个进程里运行，模块实例互不影响。`check-dictionary-data-model.js` 仍在 VM 中按 `index.html` 的顺序加载 `lib/` 的经典脚本。
 - `scripts/check-style-contract.js` 检查按钮的语义配色时扫描 `index.html`、`app.js` 和 `app/` 下的全部脚本。
 - 浏览器检查在 `e2e/`，用 Playwright 驱动本机的 Microsoft Edge，由 `npm run check:e2e` 运行，不在 `check-all.js` 里；Playwright 是开发依赖，运行应用不需要它。每个测试启动自己的服务（系统分配端口、临时数据目录里的生成词典），页面出现未捕获错误、`console.error` 或 4xx/5xx 请求即失败，所以每条流程也检查了它执行到的代码有没有引用不存在的名字。测试按可访问名称、`id` 和 `data-*` 定位，只断言用户看得见的行为，不依赖文件形态或函数位置，迁移实现时同一组测试前后都要通过。覆盖：各皮肤下打开全部页面、未保存检查（局部编辑、完整编辑、配置表单、放弃新建）、文档和语料的自动保存、编辑期间到达的筛选结果、浮层按键、词条和语料列表的虚拟滚动、标签页（`e2e/tags.spec.js`）、词条详情与编辑（`e2e/editor.spec.js`）、语料库（`e2e/corpus.spec.js`）、配置表单（`e2e/forms.spec.js`）、词典管理（`e2e/manager.spec.js`）、分析页和质量检查页的跳转（`e2e/reports.spec.js`）、快速录入和词汇网络（`e2e/quick-entry.spec.js`）、搜索、筛选、排序和词根模式（`e2e/search.spec.js`）、形态表格（`e2e/morphology.spec.js`，含从其他页面打开筛选时的离开检查）。确认框关闭后的焦点去向不在断言之内，见[触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)第 6 节。

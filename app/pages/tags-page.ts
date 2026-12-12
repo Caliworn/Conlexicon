@@ -38,7 +38,8 @@ interface TagMove {
 type TagRegistryChange =
   | { op: "add"; tag: string; partOfSpeech: boolean }
   | ({ op: "move" } & TagMove)
-  | { op: "update"; tag: string; displayLabel?: string; color?: string }
+  | { op: "update"; tag: string; displayLabel: string; color?: string }
+  | { op: "update"; tag: string; displayLabel?: string; color: string }
   | { op: "delete"; tag: string };
 
 // The preferences on the display panel, by their data-tag-pref names.

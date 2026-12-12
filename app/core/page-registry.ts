@@ -20,7 +20,7 @@ export interface PageDescriptor {
   init?: (shell: never) => void;
   render: (dictionary: Dictionary | null, options: RenderOptions) => void;
   renderLocale?: (dictionary: Dictionary | null) => void;
-  confirmLeave?: () => Promise<boolean>;
+  confirmLeave?: () => boolean | Promise<boolean>;
   handleSaveShortcut?: (event: KeyboardEvent) => boolean;
   formIsDirty?: () => boolean;
   hasUnsavedChangesOnExit?: (dictionary: Dictionary | null) => boolean;

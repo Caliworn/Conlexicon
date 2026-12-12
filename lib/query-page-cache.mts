@@ -104,7 +104,8 @@ export class QueryPageCache<V> {
     return this.entries.has(key);
   }
 
-  load(options: LoadKey & { load: () => V | PromiseLike<V> }): Promise<V>;
+  // Options passed through a variable may have extra fields. A transform must select the second overload.
+  load(options: LoadKey & { load: () => V | PromiseLike<V>; transform?: never }): Promise<V>;
   load<R>(options: LoadKey & { load: () => R | PromiseLike<R>; transform: (value: R) => V | PromiseLike<V> }): Promise<V>;
   load(options: LoadKey & { load: () => unknown; transform?: (value: unknown) => V | PromiseLike<V> }): Promise<V> {
     const key = String(options.key || "");
