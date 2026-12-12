@@ -70,6 +70,7 @@ const ENTRY_SEARCH_FIELD_KEYS = entrySearchModel.ENTRY_SEARCH_FIELD_KEYS;
 const glossModel = window.ConlexiconGloss;
 const sourceReferenceModel = window.ConlexiconSourceReferences;
 const rootGroupLayout = window.ConlexiconRootGroupLayout;
+const exitAutosave = window.ConlexiconExitAutosave;
 const dictionaryDataModel = window.ConlexiconDictionaryData;
 const {
   ensureEntityId,
@@ -7587,24 +7588,11 @@ function flushAutomaticModuleSaves() {
   if (!dictionary) {
     return;
   }
-  const fragments = appPages.all().map((page) => page.exitAutosave?.(dictionary)).filter(Boolean);
-  if (!fragments.length) {
-    return;
+  const fragments = appPages.all().map((page) => page.exitAutosave?.(dictionary));
+  const request = exitAutosave.exitAutosaveRequest(dictionary.id, fragments, new Date().toISOString());
+  if (request) {
+    exitAutosave.sendExitAutosave(request, { navigator, fetch: window.fetch.bind(window) });
   }
-  const body = Object.assign({ updatedAt: new Date().toISOString() }, ...fragments);
-  const payload = JSON.stringify(body);
-  const autosavePath = `/api/dictionaries/${encodeURIComponent(dictionary.id)}/autosave`;
-  const queued = typeof navigator.sendBeacon === "function"
-    && navigator.sendBeacon(autosavePath, new Blob([payload], { type: "application/json" }));
-  if (queued) {
-    return;
-  }
-  fetch(autosavePath, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: payload,
-    keepalive: true,
-  }).catch((error) => console.error(error));
 }
 
 elements.searchInput.addEventListener("input", (event) => {

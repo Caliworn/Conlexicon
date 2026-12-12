@@ -94,7 +94,7 @@
 - 新想法先记入审计清单或本文。
 - 每一批都能独立提交、独立验证，不把架构清理、视觉调整和新功能混在一起。
 
-**ES modules 与 TypeScript**（不引入前端框架；开发者 2026-12-12 定先 ESM 再 TS）。ES modules 见[计划](docs/ES_MODULES_PLAN.md)（草案，待另一个工具复评，之后由 Claude 实装）。之后另写 TypeScript 计划：选几个模块试点原生 TypeScript 和简单构建，一并决定 `lib/` 的模块格式，再定全面引入的节奏。JSDoc 加 `checkJs` 不作为长期方案。
+**ES modules 与 TypeScript**（不引入前端框架；开发者 2026-12-12 定先 ESM 再 TS）。ES modules 见[计划](docs/ES_MODULES_PLAN.md)（已复评；Claude 实装，第 1 批已完成，下一步第 2 批）。之后另写 TypeScript 计划：选几个模块试点原生 TypeScript 和简单构建，一并决定 `lib/` 的模块格式，再定全面引入的节奏。JSDoc 加 `checkJs` 不作为长期方案。
 
 **界面线**（视觉定稿按 [Style Skin Plan](docs/STYLE_SKIN_PLAN.md) 4.2 节推进；材质职责收尾与控件对照页已于 2026-10-10～11 完成）
 

@@ -229,7 +229,7 @@ appPages.register({
 - **`onOtherPageShown`** 由 `announcePageShown()` 对目标以外的所有页面调用，`showView()` 和 `activateFilter()` 都会调用。不用只在旧页面上触发的 `onLeave`：标签页的 `commands.open()` 先设置高亮再切页，切页被取消后高亮仍在，要由下一次 `showView()` 清除，而那时旧页面不是标签页。
 - **保存快捷键**：`Ctrl`/`Cmd` + `S` 交给当前页面的 `handleSaveShortcut`，编辑页先提交打开的局部表单，其次是完整编辑。返回 `true` 表示已拦下浏览器默认行为，不等于发起了保存：形态表格页在按键重复或正在保存时只拦下。配置表单用 `requestSubmit()`，保留原生校验。
 - **退出提示**：遍历所有页面的 `hasUnsavedChangesOnExit`，再加上快速录入的草稿；不限当前页面。配置表单和词条编辑有改动时不提示。
-- **退出补发**：遍历所有页面的 `exitAutosave(dictionary)`，钩子返回要并入 `/autosave` 的片段（`{ docs }`、`{ corpusItem }`）或 `null`，壳层合并后发一次。未首次保存的语料由钩子发起自己的 `POST` 并返回 `null`。全过程同步：`beforeunload` 先补发再判断是否提示；语料复用保存队列，请求体不超过 64 KiB 才用 `keepalive`。只处理当前词典。
+- **退出补发**：遍历所有页面的 `exitAutosave(dictionary)`，钩子返回要并入 `/autosave` 的片段（`{ docs }`、`{ corpusItem }`）或 `null`，壳层合并后发一次（`lib/exit-autosave.js`：先用 `sendBeacon`，被拒时改用带 `keepalive` 的 `fetch`）。未首次保存的语料由钩子发起自己的 `POST` 并返回 `null`。全过程同步：`beforeunload` 先补发再判断是否提示；语料复用保存队列，请求体不超过 64 KiB 才用 `keepalive`。只处理当前词典。
 - **标签用量**：`renderAfterTagUsageLoad()` 先执行 `renderPartFilter()`，再调用当前页面的 `onTagUsageLoaded()`。
 - **侧栏高度**：`updateListSidebarHeight()` 每次先执行 `updateEntryBrowserHeight()`（离开词条页或窄屏时由它清理旧的高度变量），再调用当前页面的 `updateLayout()`。
 - **分析回包**：`loadAnalysisQuery()` 按请求时的词典 ID 判断归属，当前页面是形态表格页时经 `commands.renderDerived` 刷新，是分析页时经 `commands.queryLoaded(name)`，由分析页判断当前视图是否用这项查询。
@@ -282,7 +282,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 ### 5.7 测试与文件形态检查
 
-- 页面和部件的测试在 VM 中加载文件，用桩替代 core 接口和 `shell`，通过 `appPages.register` 的桩拿到描述对象，经钩子驱动。需要页面内部函数时由测试取出，页面文件本身不为测试暴露接口：语料的保存队列检查在 `appPages.register({ id: "corpus"` 之前拼入一行 `exposeCorpusInternals({ … })`；退出补发和退出提示的检查从 `app.js` 切出两段代码运行。拼接点或切片边界找不到时检查直接失败。编辑页的离开检查、取消完整编辑、放弃新建、详情加载和筛选期间的编辑由浏览器检查覆盖，不在 VM 中切函数。
+- 页面的行为由浏览器检查覆盖，不在 VM 中拼接页面源码或从 `app.js` 切函数运行。文档和语料的保存队列、退出补发和退出提示在 `e2e/saves.spec.js`：要让保存停住或失败时用 `page.route()` 挂起或改写请求；退出时在页面里派发 `pagehide`、`visibilitychange`（先把 `document.visibilityState` 报成 `hidden`）和可取消的 `beforeunload`，看处理函数是否取消了它，不真正关闭页面；`sendBeacon` 和 `fetch` 由初始化脚本包一层，记下地址、请求体和 `keepalive`。文档草稿和已保存语料在界面上不会同时未保存（离开任一页面都会先保存），所以退出请求体的合并和 `sendBeacon` 被拒后的回退放在 `lib/exit-autosave.js`，由 `scripts/check-exit-autosave.js` 在 Node 中检查。
 - `scripts/check-app-modules.js`（登记在 `scripts/check-all.js`）只查能可靠判断的约定：
   1. `index.html` 的脚本顺序符合 5.1 的分层，`app.js` 最后加载，`app/` 的文件直接放在所属层的目录里；`app.js` 的 IIFE 在第一行代码打开、在最后一行 `})();` 关闭，中间没有别的 `})();` 行把它提前关掉；`app/` 下只有脚本，每个都由 `index.html` 加载并在静态文件清单中。
   2. 在没有 DOM 的 VM 中按页面顺序加载 `app.js` 之前的全部脚本：页面文件恰好登记一次，`id` 不重复、有 `render`；部件文件不登记，并声明了以文件名命名的命名空间；部件和页面加载后都没有新增全局属性。

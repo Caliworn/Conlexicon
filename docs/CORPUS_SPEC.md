@@ -216,6 +216,7 @@ Gloss 有什么就渲染什么：前言、按项对齐的 `\gla`／`\glb`／`\gl
 
 ## 10. 验收
 
-- 契约与模型：`scripts/check-corpus.js`（导入、连接、搜索、分组操作、整组复制、质量）、`scripts/check-gloss-model.js`（解析、行内标记、复制）、`scripts/check-editor-saves.js`（草稿、自动保存与退出）、`scripts/check-quality-model.js`。
+- 契约与模型：`scripts/check-corpus.js`（导入、连接、搜索、分组操作、整组复制、质量）、`scripts/check-gloss-model.js`（解析、行内标记、复制）、`scripts/check-quality-model.js`。
+- 草稿、保存队列、自动保存与退出：`e2e/saves.spec.js`、`e2e/autosave.spec.js`、`e2e/corpus.spec.js`。
 - ExPex：`scripts/latex-expex-probe.js`。
 - 规模：`scripts/benchmark-corpus.js --corpus 10000,100000`，列表只加载和渲染可见窗口；已知代价与候选优化见交接文档“语料大数据量”。
