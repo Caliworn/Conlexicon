@@ -1,6 +1,11 @@
 // The "IPA" page: the rules that turn a lemma into its pronunciation, a sandbox that runs the
 // rules being edited, and the batch generation of pronunciations (docs/APP_SHELL_SPEC.md 5.3).
-(() => {
+import { t } from "../core/i18n.js";
+import { escapeHtml, submitFormFromSaveShortcut } from "../core/dom.js";
+import { appConfirm, appInfoDialog, showToast } from "../core/dialogs.js";
+import { api, showApiErrorToast } from "../core/api.js";
+
+export default (() => {
   const ipaModel = window.ConlexiconIpa;
   let shell;
   let stackedIpaMediaQuery;
@@ -319,7 +324,7 @@
     return result;
   }
 
-  appPages.register({
+  return {
     id: "ipa",
     init,
     render(dictionary) {
@@ -334,5 +339,5 @@
         : true;
     },
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.ipaForm, event),
-  });
+  };
 })();

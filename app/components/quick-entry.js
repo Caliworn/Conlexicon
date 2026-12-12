@@ -3,8 +3,13 @@
 // entries. Any page can open it with the new-entry shortcut; it switches to the entry page
 // first. app.js passes in what it needs from the entry area through init() before anything here
 // runs.
+import { formatText, t } from "../core/i18n.js";
+import { escapeHtml } from "../core/dom.js";
+import { appOverlays } from "../core/overlays.js";
+import { showToast } from "../core/dialogs.js";
+import { api, apiErrorToastMessage } from "../core/api.js";
 
-const QuickEntry = (() => {
+export const QuickEntry = (() => {
   let shell;
   const dom = {};
 

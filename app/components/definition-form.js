@@ -4,8 +4,12 @@
 // element, keep the add and remove entry points and submit the whole form; example changes
 // bubble an input event to them. app.js passes in what it needs through init() before anything
 // here runs.
+import { t } from "../core/i18n.js";
+import { escapeHtml, observeAutoHeightTextareas } from "../core/dom.js";
+import { api } from "../core/api.js";
+import { GlossView } from "./gloss-view.js";
 
-const DefinitionForm = (() => {
+export const DefinitionForm = (() => {
   const dictionaryData = window.ConlexiconDictionaryData;
   let shell;
 

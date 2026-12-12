@@ -1,6 +1,11 @@
 // The "Morphology functions" page: the objects the leftV and rightV functions of morphology
 // rules recognize, saved with the dictionary's morphology (docs/APP_SHELL_SPEC.md 5.3).
-(() => {
+import { t } from "../core/i18n.js";
+import { submitFormFromSaveShortcut } from "../core/dom.js";
+import { appConfirm, showToast } from "../core/dialogs.js";
+import { api, showApiErrorToast } from "../core/api.js";
+
+export default (() => {
   let shell;
   const dom = {};
 
@@ -76,7 +81,7 @@
     }
   }
 
-  appPages.register({
+  return {
     // applyLocale() covers this page's text; refilling the form would drop unsaved input.
     id: "morphology-functions",
     init,
@@ -88,5 +93,5 @@
         : true;
     },
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.form, event),
-  });
+  };
 })();

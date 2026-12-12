@@ -169,14 +169,19 @@ async function checkPublicResourceContract() {
     "control-gallery.html",
     "layered-acrylic-lab.html",
   ]);
-  const staticPath = /["'`(]((?:\.\/)?(?:[\w-]+\/)*[\w.-]+\.(?:js|css|html|png|jpe?g|svg|json|ttf))["'`)]/g;
+  const staticPath = /["'`(]((?:\.{1,2}\/)*(?:[\w-]+\/)*[\w.-]+\.(?:js|css|html|png|jpe?g|svg|json|ttf))["'`)]/g;
   const referenced = new Set();
   for (const file of PUBLIC_STATIC_FILES.filter((name) => /\.(?:html|js|css)$/.test(name))) {
     const text = await fs.readFile(path.join(ROOT_DIR, file), "utf8");
-    // Page scripts resolve against the page root; a worker resolves against its own URL.
-    const base = file.endsWith("-worker.js") ? path.posix.dirname(file) : "";
-    for (const [, reference] of text.matchAll(staticPath)) {
-      const resolved = path.posix.normalize(path.posix.join(base, reference));
+    // Page scripts resolve against the page root; a worker resolves against its own URL, and so
+    // does a module's import (app.js and app/), while its other paths resolve against the page.
+    const ownBase = path.posix.dirname(file);
+    const base = file.endsWith("-worker.js") ? ownBase : "";
+    const isModule = file === "app.js" || file.startsWith("app/");
+    for (const match of text.matchAll(staticPath)) {
+      const reference = match[1];
+      const imported = isModule && /\b(?:from|import)\s*\(?\s*$/.test(text.slice(Math.max(0, match.index - 12), match.index));
+      const resolved = path.posix.normalize(path.posix.join(imported ? ownBase : base, reference));
       referenced.add(resolved);
       assert.ok(files.has(resolved), `${file} loads a path missing from the public allowlist: ${resolved}`);
     }

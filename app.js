@@ -1,8 +1,47 @@
-// app.js runs inside one function scope, so its names stay out of the global scope: a core,
-// component or page file that refers to one of them throws a ReferenceError when that code
-// runs (docs/APP_SHELL_SPEC.md 5.1). The body is not indented, to keep the history
-// readable.
-(() => {
+// The shell: startup, navigation, switching dictionaries, entry selection, the entry list and
+// filters, and the detail and relation caches (docs/APP_SHELL_SPEC.md 5.1). It is the one module
+// index.html loads; it imports the core, the components and the pages, and registers the pages.
+import { aText, currentLanguage, formatText, setCurrentLanguage, t } from "./app/core/i18n.js";
+import { escapeHtml, initAutoHeightTextareas, initEdgeFades, isSaveShortcutEvent, scheduleEdgeFade, syncEdgeFades } from "./app/core/dom.js";
+import { appPages } from "./app/core/page-registry.js";
+import { appOverlays } from "./app/core/overlays.js";
+import { appEditSwitchPrompt, appInfoDialog, initDialogs, showToast } from "./app/core/dialogs.js";
+import { api, showApiErrorToast } from "./app/core/api.js";
+import { closeContextMenu, showContextMenu } from "./app/core/context-menu.js";
+import { DefinitionForm } from "./app/components/definition-form.js";
+import { GlossView } from "./app/components/gloss-view.js";
+import { LexicalNetwork } from "./app/components/lexical-network.js";
+import { MorphologyView } from "./app/components/morphology-view.js";
+import { QuickEntry } from "./app/components/quick-entry.js";
+import { SourceEditor } from "./app/components/source-editor.js";
+import analysisPage from "./app/pages/analysis-page.js";
+import corpusPage from "./app/pages/corpus-page.js";
+import docsPage from "./app/pages/docs-page.js";
+import editorPage from "./app/pages/editor-page.js";
+import ipaPage from "./app/pages/ipa-page.js";
+import managerPage from "./app/pages/manager-page.js";
+import morphologyFunctionsPage from "./app/pages/morphology-functions-page.js";
+import morphologyTemplatePage from "./app/pages/morphology-template-page.js";
+import qualityPage from "./app/pages/quality-page.js";
+import settingsPage from "./app/pages/settings-page.js";
+import tagsPage from "./app/pages/tags-page.js";
+
+// Every page, in the order the shell's page loops visit them (docs/APP_SHELL_SPEC.md 5.4).
+const PAGES = [
+  analysisPage,
+  corpusPage,
+  docsPage,
+  editorPage,
+  ipaPage,
+  managerPage,
+  morphologyFunctionsPage,
+  morphologyTemplatePage,
+  qualityPage,
+  settingsPage,
+  tagsPage,
+];
+PAGES.forEach((page) => appPages.register(page));
+
 let state = {
   activeDictionaryId: "",
   selectedEntryId: "",
@@ -607,7 +646,7 @@ async function loadState() {
     const serverState = await api("/api/state");
     backendAvailable = true;
     backendMessage = "";
-    currentLanguage = serverState.uiLanguage;
+    setCurrentLanguage(serverState.uiLanguage);
     currentTheme = serverState.uiTheme;
     currentSkin = serverState.uiSkin;
     currentDensity = serverState.uiDensity;
@@ -7522,7 +7561,7 @@ async function refreshState() {
   const serverState = await api("/api/state");
   backendAvailable = true;
   backendMessage = "";
-  currentLanguage = serverState.uiLanguage;
+  setCurrentLanguage(serverState.uiLanguage);
   currentTheme = serverState.uiTheme;
   currentSkin = serverState.uiSkin;
   currentDensity = serverState.uiDensity;
@@ -8282,7 +8321,7 @@ elements.skinPickerMenu.addEventListener("keydown", (event) => {
 elements.languageToggleButton.addEventListener("click", async () => {
   const previousLanguage = currentLanguage;
   const nextLanguage = currentLanguage === "zh" ? "en" : "zh";
-  currentLanguage = nextLanguage;
+  setCurrentLanguage(nextLanguage);
   state.uiLanguage = nextLanguage;
   renderLocaleChange();
   if (!backendAvailable) {
@@ -8294,10 +8333,10 @@ elements.languageToggleButton.addEventListener("click", async () => {
       method: "PUT",
       body: JSON.stringify({ uiLanguage: nextLanguage }),
     });
-    currentLanguage = normalizeUiLanguage(saved.uiLanguage);
+    setCurrentLanguage(normalizeUiLanguage(saved.uiLanguage));
     state.uiLanguage = currentLanguage;
   } catch (error) {
-    currentLanguage = previousLanguage;
+    setCurrentLanguage(previousLanguage);
     state.uiLanguage = previousLanguage;
     renderLocaleChange();
     showApiErrorToast(error, "languageSaveFailed");
@@ -8533,4 +8572,3 @@ hydrateInitialUiPreferences();
 applyLocale();
 applyAppearance();
 loadState();
-})();

@@ -2,7 +2,12 @@
 // automatically per the dictionary settings (docs/APP_SHELL_SPEC.md 5.3). The view fits the
 // viewport and each visible pane scrolls on its own; in split mode the editor and the preview
 // follow each other by source line.
-(() => {
+import { t } from "../core/i18n.js";
+import { escapeHtml } from "../core/dom.js";
+import { showToast } from "../core/dialogs.js";
+import { api, showApiErrorToast } from "../core/api.js";
+
+export default (() => {
   let shell;
   const dom = {};
   // The mode the user chose. Up to 980px wide there is no split mode, and "split" shows the
@@ -808,7 +813,7 @@
     }
   }
 
-  appPages.register({
+  return {
     id: "docs",
     init,
     render: (dictionary) => renderLanguageDocs(dictionary),
@@ -850,5 +855,5 @@
       cancelScheduledSave: () => clearTimeout(docsSaveTimer),
       forgetDraft,
     },
-  });
+  };
 })();

@@ -2,7 +2,11 @@
 // analysis query. The query states and their loading stay in the shell, because the morphology
 // template page reads the morphology query too; the shell tells this page when a query it may be
 // showing has loaded (docs/APP_SHELL_SPEC.md 5.3).
-(() => {
+import { aText, t } from "../core/i18n.js";
+import { captureFocusKey, escapeHtml, restoreFocusKey, revealCheckedSegment, syncEdgeFades, updateEdgeFade } from "../core/dom.js";
+import { ReportView } from "../components/report-view.js";
+
+export default (() => {
   let shell;
   const dom = {};
   // Entry and entry-list actions of the controls on the current render.
@@ -1231,7 +1235,7 @@
     void shell.navigateToEntryFromReport(target.dataset.entryId);
   }
 
-  appPages.register({
+  return {
     id: "analysis",
     init,
     render: (dictionary) => renderAnalysis(dictionary),
@@ -1251,5 +1255,5 @@
       rememberedScroll: () => activeAnalysisViewState().scrollByRoute[analysisRouteKey()] || 0,
       forgetViewState: forgetAnalysisViewState,
     },
-  });
+  };
 })();

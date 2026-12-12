@@ -1,6 +1,6 @@
 // One descriptor per page, keyed by its state.activeView value. The shell dispatches through
 // these hooks instead of testing the page ID; hooks other than `render` are optional.
-const appPages = (() => {
+export const appPages = (() => {
   const pages = new Map();
   return {
     register(page) {

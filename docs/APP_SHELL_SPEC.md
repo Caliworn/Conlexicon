@@ -128,7 +128,7 @@ data-browser-state="expanded|drawer"
 
 ## 5. 前端代码结构
 
-前端保持原生 JS、无构建、无 npm 依赖，不用 ES modules，不引入框架或自制的组件、响应式系统。代码按层分开，一个页面的渲染、保存和离开行为只登记一次，跨层依赖在调用处看得见。
+前端保持原生 JS、无构建、运行不需要 npm 依赖，不引入框架或自制的组件、响应式系统。`app/` 和 `app.js` 是浏览器原生加载的 ES modules，依赖写在每个文件开头的 `import` 里；`lib/` 仍是经典脚本。代码按层分开，一个页面的渲染、保存和离开行为只登记一次，跨层依赖在调用处看得见。
 
 ### 5.1 分层与文件形态
 
@@ -137,18 +137,20 @@ lib/              纯模型与自成一体的浏览器模块：不依赖 app，�
 app/core/         基础设施：i18n、HTML 与 DOM 工具、页面注册表、浮层栈、对话框与 toast、
                   API 客户端、右键菜单
 app/components/   多处共用的界面部件
-app/pages/        每个页面一个文件，加载时向注册表登记
+app/pages/        每个页面一个文件，默认导出页面描述对象
 app.js            壳层：启动、导航、词典切换、词条选择、列表与筛选、详情与关系缓存
 ```
 
-`index.html` 按 lib → `app/core` → `app/components` → `app/pages` → `app.js` 的顺序加载，依赖只能指向更早加载的层。部件和页面要用 `app.js` 的能力时，经 `init(shell)` 传入的接口（5.6）。
+`index.html` 先用经典脚本加载 `lib/`（包括 `lib/vendor/` 和页头的预着色脚本），最后用 `<script type="module" src="app.js">` 加载壳层；`app.js` 导入 core、部件和页面，它们再导入自己用到的 core 和部件。模块延后执行，所以经典脚本都先跑完，`app/` 经 `window.Conlexicon*` 取用 `lib/` 的模型。导入的方向：core 只导入 core，部件和页面导入 core 和部件，没有文件导入 `app.js`，依赖图里没有环（`npm run check:names` 检查，5.7）。部件和页面要用 `app.js` 的能力时，经 `init(shell)` 传入的接口（5.6）。
 
-- **`app.js`** 整体包在一个 IIFE 里，正文不缩进，它的名字不进入全局作用域：core、部件或页面引用了它的名字，会在执行到时抛出 `ReferenceError`。
-- **core 文件**是普通脚本，顶层声明就是它提供的接口，名字是全局的；只供内部用的辅助函数放进闭包。core 不引用 `app.js`、部件或页面的名字，它依赖的状态（如当前语言）也放在 core 里。
-- **部件文件**是 IIFE，顶层只声明一个与文件名对应的命名空间对象（`morphology-view.js` → `const MorphologyView = (() => { …; return { … }; })();`）。
-- **页面文件**是不声明顶层名字的 IIFE，只经 `appPages.register()` 交出页面描述对象（5.4）。
-- `app/` 的文件加载时只做声明和登记，不访问 DOM、不调用 `app.js`，`window` 上的库只取对象引用、不解构（检查在没有 DOM 的 VM 中加载它们）。DOM 查询和事件绑定放在 `init(shell)` 里，由 `app.js` 启动时调用；页面和部件从自己的节点查询 DOM、自己保存引用，`elements` 只放壳层用的节点。
-- 新文件加入 `index.html` 和 `lib/static-server.js` 的公开静态文件清单。清单在服务启动时读入，`index.html` 实时读取，所以加了新文件的代码要重启服务，否则新文件返回 404，应用打不开。
+- **`app.js`** 是 `index.html` 加载的唯一模块，它的名字只在本文件内可见。页面描述对象按顺序列在开头的 `PAGES` 数组里，由它逐个 `appPages.register()`；页面集合和登记顺序只看这一处，页面循环（退出提示、退出补发等）按这个顺序访问。
+- **core 文件**导出的顶层声明就是它提供的接口；只供内部用的辅助函数放进闭包。core 不导入 `app.js`、部件或页面，它依赖的状态（如当前语言）也放在 core 里。
+- **部件文件**只导出一个与文件名对应的命名空间对象（`morphology-view.js` → `export const MorphologyView = (() => { …; return { … }; })();`）。
+- **页面文件**只有默认导出：`export default (() => { …; return { id, render, … }; })();`，即页面描述对象（5.4）。页面不自己登记，导入它没有副作用。
+- 模块总是严格模式，给未声明的名字赋值会抛错；任何一个模块加载失败，整个应用都不启动。
+- `app/` 的文件加载时只做声明，不访问 DOM、不调用 `app.js`，`window` 上的库只取对象引用、不解构（检查在没有 DOM 的 Node 中导入它们）。DOM 查询和事件绑定放在 `init(shell)` 里，由 `app.js` 启动时调用；页面和部件从自己的节点查询 DOM、自己保存引用，`elements` 只放壳层用的节点。
+- 新文件加入 `lib/static-server.js` 的公开静态文件清单；`lib/` 的新文件还要加入 `index.html`，`app/` 的新文件由导入它的模块加载。清单在服务启动时读入，所以加了新文件的代码要重启服务，否则新文件返回 404，应用打不开。
+- `app/package.json` 只写 `"type": "module"`，让 Node 把 `app/` 下的文件当作模块（检查用 `require()` 和 `import()` 加载它们，没有它 Node 会打印 `MODULE_TYPELESS_PACKAGE_JSON` 警告并重新解析）；浏览器按 `<script type="module">` 和 `import` 判断，不读它。它不在公开静态文件清单里。
 - 能写成纯函数的部分（草稿变换、校验、排序、撤销、请求体构造）放进 `lib/` 并在 Node 中测试，页面和部件只留 DOM、事件和请求；`lib/morphology-draft-model.js` 是这样的例子。
 - **第三方库**放在 `lib/vendor/`，用上游发布的浏览器单文件（UMD），只删掉末尾的 source map 注释，旁边附上游许可证；运行时仍然不需要 `npm install`。现有的是语言文档预览用的 markdown-it（`markdown-it.min.js`，15.0.3，全局名 `markdownit`），页面在第一次渲染时才创建渲染器，加载时不调用它。
 
@@ -158,7 +160,7 @@ app.js            壳层：启动、导航、词典切换、词条选择、列�
 
 | 文件 | 接口 |
 | --- | --- |
-| `i18n.js` | `currentLanguage`、`t`、`formatText`、`aText`；文案表在闭包内。`currentLanguage` 由壳层在读入偏好和切换语言时赋值 |
+| `i18n.js` | `currentLanguage`、`setCurrentLanguage`、`t`、`formatText`、`aText`；文案表在闭包内。导入的绑定是只读的，壳层在读入偏好和切换语言时调用 `setCurrentLanguage()`，各处导入的 `currentLanguage` 随之更新 |
 | `dom.js` | `escapeHtml`、`isSaveShortcutEvent`、`submitFormFromSaveShortcut`（配置表单页的 `handleSaveShortcut` 共用）；重绘后按 `data-focus-key` 找回焦点的 `captureFocusKey`、`restoreFocusKey`；边缘渐隐 `scheduleEdgeFade`、`syncEdgeFades`、`updateEdgeFade`、`revealCheckedSegment`、`initEdgeFades`；文本框自动增高 `observeAutoHeightTextareas`、`initAutoHeightTextareas` |
 | `page-registry.js` | `appPages`（5.4） |
 | `overlays.js` | `appOverlays`（5.5） |
@@ -198,28 +200,31 @@ app.js            壳层：启动、导航、词典切换、词条选择、列�
 | `analysis-page.js` | `analysis` | 五个分析页及子页、按词典保存的视图状态 | `queryLoaded`、`rememberScroll`、`rememberedScroll`、`forgetViewState` | 分析查询的定义、状态和加载；生成筛选动作的函数（词条区、质量检查和形态表格页也用） |
 | `quality-page.js` | `quality` | 词典检查与语料检查的摘要、问题列表和分页、分类选择与视图状态 | `rememberScroll`、`rememberedScroll`、`forgetViewState` | 检查来源与分类名、问题文案和分类的词条数（词条卡片的质量标记和按质量筛选也用） |
 
-壳层仍直接负责面板显隐和无词典提示（`renderAvailability()`）、面板切换（`renderView()`）、合法页面列表（`ensureValidAppState()`）、页面标题，以及无词典提示里“打开词典管理”按钮的绑定，这些节点留在 `elements`。新增页面要在页面清单、导航和 `index.html` 中登记。
+壳层仍直接负责面板显隐和无词典提示（`renderAvailability()`）、面板切换（`renderView()`）、合法页面列表（`ensureValidAppState()`）、页面标题，以及无词典提示里“打开词典管理”按钮的绑定，这些节点留在 `elements`。新增页面要在页面清单、导航和 `app.js` 的 `PAGES` 数组中登记。
 
 ### 5.4 页面注册表
 
-`app/core/page-registry.js` 提供 `appPages.register(page)`、`appPages.get(id)` 和 `appPages.all()`，重复登记抛出错误。页面描述对象：
+`app/core/page-registry.js` 提供 `appPages.register(page)`、`appPages.get(id)` 和 `appPages.all()`，重复登记抛出错误；`app.js` 启动时登记 `PAGES` 中的每个页面。页面文件默认导出的描述对象：
 
 ```js
-appPages.register({
-  id: "morphology-tables",              // 与 state.activeView 的值相同
-  init(shell),                          // 启动时调用一次：保存接口、查询 DOM、绑定事件
-  render(dictionary, options),          // renderActiveView()
-  renderLocale(dictionary),             // 切换语言时本页专用的刷新
-  confirmLeave(),                       // 离开本页前的未保存检查，返回 Promise<boolean>
-  handleSaveShortcut(event),            // Ctrl/Cmd+S；处理了返回 true
-  formIsDirty(),                        // 配置表单有未保存的改动；showView() 重复打开本页时不重绘
-  hasUnsavedChangesOnExit(dictionary),  // 关闭浏览器时是否提示
-  exitAutosave(dictionary),             // 页面隐藏、卸载时要补发的内容
-  onOtherPageShown(),                   // 切换的目标是其他页面
-  onTagUsageLoaded(),                   // 本页正在显示时，renderAfterTagUsageLoad() 的后半段
-  updateLayout(),                       // 本页正在显示时，每次 updateListSidebarHeight() 的后半段
-  commands: { openTable(tableId) {} },  // 供 app.js 调用的跨页入口
-});
+export default (() => {
+  // …
+  return {
+    id: "morphology-tables",              // 与 state.activeView 的值相同
+    init(shell),                          // 启动时调用一次：保存接口、查询 DOM、绑定事件
+    render(dictionary, options),          // renderActiveView()
+    renderLocale(dictionary),             // 切换语言时本页专用的刷新
+    confirmLeave(),                       // 离开本页前的未保存检查，返回 Promise<boolean>
+    handleSaveShortcut(event),            // Ctrl/Cmd+S；处理了返回 true
+    formIsDirty(),                        // 配置表单有未保存的改动；showView() 重复打开本页时不重绘
+    hasUnsavedChangesOnExit(dictionary),  // 关闭浏览器时是否提示
+    exitAutosave(dictionary),             // 页面隐藏、卸载时要补发的内容
+    onOtherPageShown(),                   // 切换的目标是其他页面
+    onTagUsageLoaded(),                   // 本页正在显示时，renderAfterTagUsageLoad() 的后半段
+    updateLayout(),                       // 本页正在显示时，每次 updateListSidebarHeight() 的后半段
+    commands: { openTable(tableId) {} },  // 供 app.js 调用的跨页入口
+  };
+})();
 ```
 
 除 `id` 和 `render` 外都可以省略，钩子只在有页面用到时才加。`render` 不多调用：它会用已保存的值重填设置、IPA 等表单，文档页还可能安排自动保存。
@@ -282,12 +287,13 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 ### 5.7 测试与文件形态检查
 
-- 页面的行为由浏览器检查覆盖，不在 VM 中拼接页面源码或从 `app.js` 切函数运行。文档和语料的保存队列、退出补发和退出提示在 `e2e/saves.spec.js`：要让保存停住或失败时用 `page.route()` 挂起或改写请求；退出时在页面里派发 `pagehide`、`visibilitychange`（先把 `document.visibilityState` 报成 `hidden`）和可取消的 `beforeunload`，看处理函数是否取消了它，不真正关闭页面；`sendBeacon` 和 `fetch` 由初始化脚本包一层，记下地址、请求体和 `keepalive`。文档草稿和已保存语料在界面上不会同时未保存（离开任一页面都会先保存），所以退出请求体的合并和 `sendBeacon` 被拒后的回退放在 `lib/exit-autosave.js`，由 `scripts/check-exit-autosave.js` 在 Node 中检查。
-- `scripts/check-app-modules.js`（登记在 `scripts/check-all.js`）只查能可靠判断的约定：
-  1. `index.html` 的脚本顺序符合 5.1 的分层，`app.js` 最后加载，`app/` 的文件直接放在所属层的目录里；`app.js` 的 IIFE 在第一行代码打开、在最后一行 `})();` 关闭，中间没有别的 `})();` 行把它提前关掉；`app/` 下只有脚本，每个都由 `index.html` 加载并在静态文件清单中。
-  2. 在没有 DOM 的 VM 中按页面顺序加载 `app.js` 之前的全部脚本：页面文件恰好登记一次，`id` 不重复、有 `render`；部件文件不登记，并声明了以文件名命名的命名空间；部件和页面加载后都没有新增全局属性。
-  3. 在同一个 VM 中把页面文件运行两次（`appPages` 用桩），有顶层 `let`／`const`／`class` 时第二次会报重复声明；部件文件先确认恰好有一行 `const 命名空间 = (() => {`，去掉这一声明后再这样检查。
-- 它不检查 core、部件和页面是否引用了 `app.js` 的名字：这样的引用在执行到时抛出 `ReferenceError`，由浏览器检查和日常使用发现。
+- 页面的行为由浏览器检查覆盖，不在 VM 中拼接页面源码或从 `app.js` 切函数运行。文档和语料的保存队列、退出补发和退出提示在 `e2e/saves.spec.js`：要让保存停住或失败时用 `page.route()` 挂起或改写请求；退出时在页面里派发 `pagehide`、`visibilitychange`（先把 `document.visibilityState` 报成 `hidden`）和可取消的 `beforeunload`，看处理函数是否取消了它，不真正关闭页面（真正关闭时，离开确认要求页面先有过用户交互，补发的请求也可能在页面关闭后才发出，结果不稳定；派发事件跑的是同一个处理函数）；`sendBeacon` 和 `fetch` 由初始化脚本包一层，记下地址、请求体和 `keepalive`。文档草稿和已保存语料在界面上不会同时未保存（离开任一页面都会先保存），所以退出请求体的合并和 `sendBeacon` 被拒后的回退放在 `lib/exit-autosave.js`，由 `scripts/check-exit-autosave.js` 在 Node 中检查。
+- 文件形态和加载由 `scripts/check-app-modules.js`（登记在 `scripts/check-all.js`，不需要 `npm install`）检查：
+  1. `index.html` 只用经典脚本加载 `lib/`，唯一的模块脚本是最后的 `app.js`；`app/` 下除 `app/package.json` 外只有直接放在所属层目录里的 `.js` 文件，都在静态文件清单中。
+  2. 在 Node 中用 `import()` 加载 `app.js` 以外的全部 `app/` 模块。之前按 `index.html` 的顺序运行 `lib/` 的经典脚本，`globalThis` 上只有 `window` 自身和这些脚本留下的名字，没有 `document`，所以加载时访问 DOM 会失败；加载不新增全局属性；每个部件只导出以文件名命名的命名空间对象，每个页面只有默认导出，是带 `id` 和 `render` 的描述对象，`id` 不重复。
+  3. `app.js` 的 `PAGES` 数组里每个名字都是从 `app/pages/` 默认导入的，合起来正好是该目录下的全部文件。
+- 名字和导入由 `npm run check:names`（`scripts/check-names.mjs`）检查，`npm run check:e2e` 先运行它。它用开发依赖 TypeScript 的编译器 API（固定在仍提供 JavaScript 编译器 API 的 6.0.3）把 `app.js` 和 `app/` 当作模块做 JavaScript 检查，以下情况失败：找不到名字（含拼写建议和对象属性简写里的名字）、导入的模块或名字不存在、导入的名字未使用（部分或整条）、语法错误、编译选项错误、文件读不进来；其余类型错误不报。依赖从编译器解析出的导入和重新导出声明里取，按 5.1 的方向检查，并拒绝任何环：环会让一方在另一方的顶层代码运行时还没初始化。`lib/` 经典脚本留下、`app/` 不经 `window.` 直接使用的全局名字（`markdownit`）声明在 `scripts/check-names-globals.d.ts`。脚本自带一组反例，每类失败各一个（含多行导入和重新导出），外加一个只有类型错误、不应报出的反例；反例没有全部按预期报出时检查失败。扩展名用 `.mjs`：`check-all.js` 只收 `check-*.js`，不会把它当作不需要 npm 的检查。
+- 需要 core 模块的 Node 检查直接 `require()` 真实模块，core 之间的依赖也用真实实现，只在调用前把浏览器环境（`document`）的桩放到 `globalThis` 上：导入的绑定不能从外部替换。`check-overlay-stack.js` 和 `check-style-contract.js` 的对话框部分这样做；`check-all.js` 让每个检查脚本各在一个进程里运行，模块实例互不影响。`check-dictionary-data-model.js` 仍在 VM 中按 `index.html` 的顺序加载 `lib/` 的经典脚本。
 - `scripts/check-style-contract.js` 检查按钮的语义配色时扫描 `index.html`、`app.js` 和 `app/` 下的全部脚本。
 - 浏览器检查在 `e2e/`，用 Playwright 驱动本机的 Microsoft Edge，由 `npm run check:e2e` 运行，不在 `check-all.js` 里；Playwright 是开发依赖，运行应用不需要它。每个测试启动自己的服务（系统分配端口、临时数据目录里的生成词典），页面出现未捕获错误、`console.error` 或 4xx/5xx 请求即失败，所以每条流程也检查了它执行到的代码有没有引用不存在的名字。测试按可访问名称、`id` 和 `data-*` 定位，只断言用户看得见的行为，不依赖文件形态或函数位置，迁移实现时同一组测试前后都要通过。覆盖：各皮肤下打开全部页面、未保存检查（局部编辑、完整编辑、配置表单、放弃新建）、文档和语料的自动保存、编辑期间到达的筛选结果、浮层按键、词条和语料列表的虚拟滚动、标签页（`e2e/tags.spec.js`）、词条详情与编辑（`e2e/editor.spec.js`）、语料库（`e2e/corpus.spec.js`）、配置表单（`e2e/forms.spec.js`）、词典管理（`e2e/manager.spec.js`）、分析页和质量检查页的跳转（`e2e/reports.spec.js`）、快速录入和词汇网络（`e2e/quick-entry.spec.js`）、搜索、筛选、排序和词根模式（`e2e/search.spec.js`）、形态表格（`e2e/morphology.spec.js`，含从其他页面打开筛选时的离开检查）。确认框关闭后的焦点去向不在断言之内，见[触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)第 6 节。
 
@@ -295,10 +301,12 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 - 桌面词条列表不提供收起：它不记忆状态，搜索或筛选出结果时又会自动展开，实际很少能保持收起；词典名旁的“⌄”开关还容易被误认成切换词典的下拉菜单。2026-11-09 删除。
 - **不迁移到前端框架**（2026-12-11 开发者决定）：2026-12 在单独分支上用 React 19 + TypeScript 改写了标签页，外壳不变，基线的全部浏览器测试不改测试通过。声明式写法在行模板、事件绑定和添加校验上明显更好读；但开发者在意的焦点、状态同步、拖动和接入代码合计没有减少（262 行对 271 行），复杂度从“重绘后恢复焦点和输入”转到了“已保存值、待保存值和草稿谁覆盖谁”。试点因此出了一个基线没有的回归：一部词典里改过的显示选项，切到另一部词典后仍显示旧值（`e2e/tags.spec.js` 现有对应用例）。接入现有外壳还要外部 store、portal 宿主、`flushSync`、手写的全局声明和构建步骤。体积和启动时间的代价小，不是原因。现有页面不为统一技术栈重写；以后出现大型动态编辑界面（如多层语料标注、需要大改的释义编辑）时再评估框架。类型检查与框架分开评估。
-- **不改用 ES modules**：`app.js` 有被重新赋值的全局量，ESM 导入的是只读绑定，要先全部包成对象；现有测试在 `node:vm` 中按经典脚本加载代码，也要改写。IIFE 加显式传入的接口得到了 ESM 最主要的好处，即显式的依赖关系，以后改 ESM 时文件形态的改动是机械性的。
-- **core 用普通脚本，部件和页面用 IIFE**：core 是所有层都要用的接口，写成顶层声明最简单；部件和页面是私有实现最多、最需要隔离的部分。
+- **`app/` 用浏览器原生 ES modules，不引入构建和打包**（2026-12-12 开发者定先 ES modules、再 TypeScript）：依赖写在 `import` 里，由浏览器和 Node 在加载时校验导出名，名字不进入全局作用域；TypeScript 的跨文件类型也依赖 `import`。本地服务不在乎请求数，冷启动与经典脚本相当（无头 Edge、1000 条词典、两版交替各 15 轮，配对差值中位数 −3.9 ms；`scripts/benchmark-cold-start.js`）。构建随 TypeScript 再定；冷启动明显变慢时先看模块请求的加载时序，不预先加 `modulepreload` 或打包。
+- **`lib/` 仍是经典脚本**：前后端共用的模型被服务端约 20 个 CommonJS 文件 `require`。Node 能 `require()` ES 模块，但没有 `"type"` 字段的 `.js` 模块再导入另一个这样的模块时，Node 会打印 `MODULE_TYPELESS_PACKAGE_JSON` 警告并重新解析；根目录或 `lib/` 设 `"type": "module"` 会把服务端的 CommonJS 文件一起变成模块。所以 `lib/` 改格式要么改扩展名，要么移进带自己 `package.json` 的子目录，都要改全部引用路径；TypeScript 计划还会再改扩展名，格式随它一起定。另外，液态玻璃的几何与引擎还被 Lab 和控件对照页加载，贴图 Worker 用 `importScripts()` 读几何；`layered-acrylic.js` 要在首次绘制前运行，模块做不到；第三方库用上游的浏览器单文件。
+- **部件和页面保留 IIFE 和缩进**：去掉 IIFE 要整份文件改缩进，diff 和 blame 都失去可读性，收益只是少一层包裹。以后改写某个文件时再顺手去掉。
+- **页面由 `app.js` 的数组登记，不在导入时登记**：导入时登记要靠副作用导入，加载顺序又成了隐含约定。重复登记由 `appPages.register()` 自己报错，漏登记由 `check-app-modules.js` 对照目录发现。
 - **不建通用事件总线**：事件一旦承载业务流程，追踪比直接调用更难。保存后的失效由壳层明确列出，共用的状态不归某个页面所有。
-- **不做源码依赖扫描器**：文本扫描分不清全局名字和同名局部变量，只能误报或漏报；按文件列允许名单也约束不了什么。可靠的扫描需要语法分析器，与零依赖冲突。`app.js` 包进 IIFE 后，误引用会在执行到时报错。
+- **名字和依赖检查用 TypeScript 编译器，不自己写扫描器**：文本扫描分不清全局名字和同名局部变量，按行匹配导入也处理不了多行导入和注释；编译器有真正的语法树和作用域分析，TypeScript 计划本来也要引入它。只看名字和导入两类诊断，类型问题留给 TypeScript 计划。它是开发依赖，而 `node scripts/check-all.js` 不需要 `npm install`，所以它只在 `check:names` 和 `check:e2e` 里。
 - **不做快捷键注册表**：要解决的是“浮层打开时谁该响应”，浮层栈的 `shortcuts` 规则已经解决；按页面的保存快捷键由 `handleSaveShortcut` 分派。
 - **浮层栈接在现有主键盘处理函数里**：放在捕获阶段会先于浮层自己的按键处理执行；另加 `document` 监听器则要重新安排与菜单等监听器的先后。新建快捷键自己查栈，因为改到冒泡阶段会改变它与编辑表单、快速录入的先后。
 - **菜单和 popover 不进栈**：它们的关闭规则（点击外部、再次点击、`Esc`）各不相同，也不拦全局快捷键。

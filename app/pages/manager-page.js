@@ -2,7 +2,12 @@
 // language and description, and creating, switching, exporting, importing and deleting
 // dictionaries. Switching and what creating, deleting or importing changes in the rest of the
 // workspace stay in the shell (docs/APP_SHELL_SPEC.md 5.3).
-(() => {
+import { formatText, t } from "../core/i18n.js";
+import { escapeHtml, submitFormFromSaveShortcut } from "../core/dom.js";
+import { appConfirm, showToast } from "../core/dialogs.js";
+import { api, showApiErrorToast } from "../core/api.js";
+
+export default (() => {
   let shell;
   const dom = {};
 
@@ -302,7 +307,7 @@
     reader.readAsText(file);
   }
 
-  appPages.register({
+  return {
     id: "manager",
     init,
     render() {
@@ -324,5 +329,5 @@
         : true;
     },
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.form, event),
-  });
+  };
 })();

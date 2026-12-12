@@ -382,26 +382,21 @@ for (const [selector, family] of standardButtonShadows) {
 // accent for an ordinary confirmation or an edit-switch Save action. The fake
 // button has no classList: prompts switch only the semantic attributes.
 {
-  const vm = require("node:vm");
   const node = () => ({ dataset: {}, focus() {}, addEventListener() {} });
   const nodes = new Map();
   const accept = node();
   nodes.set("#confirmAcceptButton", accept);
-  const context = vm.createContext({
-    document: { querySelector: (selector) => nodes.get(selector) || nodes.set(selector, node()).get(selector) },
-    appOverlays: { open: () => ({ close() {} }) },
-    t: (key) => key,
-  });
-  const dialogs = fs.readFileSync(path.join(ROOT_DIR, "app", "core", "dialogs.js"), "utf8");
-  vm.runInContext(`${dialogs}\nthis.dialogs = { appConfirm, appEditSwitchPrompt, initDialogs };`, context);
-  context.dialogs.initDialogs({ tooltip: node(), hideTooltip() {} });
-  for (const [call, tone] of [
-    ['dialogs.appConfirm("delete", { danger: true })', "danger"],
-    ['dialogs.appConfirm("confirm")', "accent"],
-    ['dialogs.appConfirm("delete", { danger: true })', "danger"],
-    ['dialogs.appEditSwitchPrompt("save")', "accent"],
+  // The real module and the core it imports; only the document is a stub.
+  globalThis.document = { querySelector: (selector) => nodes.get(selector) || nodes.set(selector, node()).get(selector) };
+  const dialogs = require("../app/core/dialogs.js");
+  dialogs.initDialogs({ tooltip: node(), hideTooltip() {} });
+  for (const [prompt, tone] of [
+    [() => dialogs.appConfirm("delete", { danger: true }), "danger"],
+    [() => dialogs.appConfirm("confirm"), "accent"],
+    [() => dialogs.appConfirm("delete", { danger: true }), "danger"],
+    [() => dialogs.appEditSwitchPrompt("save"), "accent"],
   ]) {
-    vm.runInContext(call, context);
+    prompt();
     assert.equal(accept.dataset.controlTone, tone, "Reused dialog must update its semantic tone");
     assert.equal(accept.dataset.controlEmphasis, "solid");
     assert(supportsControlRecipe(accept.dataset.controlTone, accept.dataset.controlEmphasis),

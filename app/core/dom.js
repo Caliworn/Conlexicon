@@ -1,7 +1,7 @@
 // HTML escaping, the save shortcut, keeping focus across a re-render, edge fades and auto-height
 // text boxes, shared by every layer.
 
-function escapeHtml(value) {
+export function escapeHtml(value) {
   return String(value ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -10,7 +10,7 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
-function isSaveShortcutEvent(event) {
+export function isSaveShortcutEvent(event) {
   return (event.ctrlKey || event.metaKey)
     && !event.altKey
     && !event.shiftKey
@@ -18,7 +18,7 @@ function isSaveShortcutEvent(event) {
 }
 
 // Ctrl/Cmd+S submits a visible configuration form, so its native validation still runs.
-function submitFormFromSaveShortcut(form, event) {
+export function submitFormFromSaveShortcut(form, event) {
   if (form.hidden) {
     return false;
   }
@@ -28,15 +28,15 @@ function submitFormFromSaveShortcut(form, event) {
 }
 
 // Views that replace their controls on render keep focus on the control with the same key.
-function captureFocusKey(root) {
+export function captureFocusKey(root) {
   return root.contains(document.activeElement) ? document.activeElement.dataset.focusKey || "" : "";
 }
 
-function restoreFocusKey(root, key) {
+export function restoreFocusKey(root, key) {
   if (key) root.querySelector(`[data-focus-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
 }
 
-const { scheduleEdgeFade, syncEdgeFades, updateEdgeFade, revealCheckedSegment, initEdgeFades } = (() => {
+export const { scheduleEdgeFade, syncEdgeFades, updateEdgeFade, revealCheckedSegment, initEdgeFades } = (() => {
   // A scroller marked data-edge-fade fades its content at an edge only while more is
   // hidden past it. Scrolling is caught for every scroller in the capture phase;
   // syncEdgeFades() watches the size of scrollers a render added and lets go of removed
@@ -118,7 +118,7 @@ const { scheduleEdgeFade, syncEdgeFades, updateEdgeFade, revealCheckedSegment, i
   return { scheduleEdgeFade, syncEdgeFades, updateEdgeFade, revealCheckedSegment, initEdgeFades };
 })();
 
-const { observeAutoHeightTextareas, initAutoHeightTextareas } = (() => {
+export const { observeAutoHeightTextareas, initAutoHeightTextareas } = (() => {
   // Text boxes marked data-auto-height grow with their content between the CSS
   // min-height and max-height, then scroll inside. Wrapping depends on the width,
   // so a box is fitted again whenever its width changes.

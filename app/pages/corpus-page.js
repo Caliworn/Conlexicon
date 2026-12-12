@@ -2,7 +2,14 @@
 // with its live Gloss preview, links to definitions, saving and auto-save. Item paths and labels
 // stay in the shell, because the entry editor's example search and the quality page use them too
 // (docs/APP_SHELL_SPEC.md 5.3).
-(() => {
+import { aText, currentLanguage, formatText, t } from "../core/i18n.js";
+import { escapeHtml, observeAutoHeightTextareas } from "../core/dom.js";
+import { appConfirm, appInfoDialog, appTextPrompt, showToast } from "../core/dialogs.js";
+import { api, showApiErrorToast } from "../core/api.js";
+import { showContextMenu } from "../core/context-menu.js";
+import { GlossView } from "../components/gloss-view.js";
+
+export default (() => {
   let shell;
   const dom = {};
   let stackedMediaQuery;
@@ -1778,7 +1785,7 @@
     renderCorpusEditor({ force: true });
   }
 
-  appPages.register({
+  return {
     id: "corpus",
     init,
     render: (dictionary) => renderCorpus(dictionary),
@@ -1811,5 +1818,5 @@
         }
       },
     },
-  });
+  };
 })();

@@ -11,7 +11,7 @@
 ## 2. 仓库速览
 
 - 仓库：`Caliworn/Conlexicon`；本地路径：`C:\Users\scheh\Documents\Conlexicon`。
-- 前端：`index.html`、`styles.css`、三套皮肤 `theme-*.css`、`app.js`。`app/` 放 `app.js` 之外的脚本，都在 `app.js` 之前加载，等它加载完才运行：`app/core/` 是基础设施（i18n、HTML 与 DOM 工具（含边缘渐隐与文本框自动增高）、页面注册表、浮层栈、对话框与 toast、API 客户端、右键菜单），普通脚本，名字是全局的，`app.js` 直接使用；`app/components/` 的部件（形态的词条侧 `MorphologyView`，分析页与质量检查共用的 `ReportView`，语料页与词条例句共用的 `GlossView`，快速录入浮层 `QuickEntry`，词汇网络浮层 `LexicalNetwork`，来源卡片与来源补全 `SourceEditor`，释义表单 `DefinitionForm`）和 `app/pages/` 的页面（形态表格页、文档页、形态函数页、IPA 页、其他设置页、词典管理页、标签页、分析页、质量检查页、语料库页、词条编辑页）是 IIFE，只交出命名空间或向页面注册表登记，需要的 `app.js` 能力经 `init(shell)` 传入，`scripts/check-app-modules.js` 检查这些文件形态；分层、页面注册表、浮层栈和跨层接口见[应用外壳规范](docs/APP_SHELL_SPEC.md)第 5 节。`app.js` 整体包在一个 IIFE 里（正文不缩进），它的名字不是全局的，别的脚本引用会抛出 `ReferenceError`，浏览器控制台里也读不到 `state`、`elements` 等。`lib/` 只放自成一体的模块，由工厂函数包裹，经 `module.exports` 或 `window.Conlexicon…` 暴露，不依赖 `app.js`；共享模型由前后端共用。
+- 前端：`index.html`、`styles.css`、三套皮肤 `theme-*.css`、`app.js`。`lib/` 是经典脚本，`app.js` 是 `index.html` 加载的唯一 ES module，导入 `app/` 下的其余模块：`app/core/` 是基础设施（i18n、HTML 与 DOM 工具（含边缘渐隐与文本框自动增高）、页面注册表、浮层栈、对话框与 toast、API 客户端、右键菜单），导出各自的接口；`app/components/` 的部件（形态的词条侧 `MorphologyView`，分析页与质量检查共用的 `ReportView`，语料页与词条例句共用的 `GlossView`，快速录入浮层 `QuickEntry`，词汇网络浮层 `LexicalNetwork`，来源卡片与来源补全 `SourceEditor`，释义表单 `DefinitionForm`）各导出一个命名空间；`app/pages/` 的页面（形态表格页、文档页、形态函数页、IPA 页、其他设置页、词典管理页、标签页、分析页、质量检查页、语料库页、词条编辑页）默认导出页面描述对象，由 `app.js` 的 `PAGES` 数组登记。需要的 `app.js` 能力经 `init(shell)` 传入。`scripts/check-app-modules.js` 检查文件形态和加载，`npm run check:names` 检查名字、导入和依赖方向；分层、页面注册表、浮层栈和跨层接口见[应用外壳规范](docs/APP_SHELL_SPEC.md)第 5 节。模块的名字不是全局的，浏览器控制台里读不到 `state`、`elements` 等。`lib/` 只放自成一体的模块，由工厂函数包裹，经 `module.exports` 或 `window.Conlexicon…` 暴露，不依赖 `app.js`；共享模型由前后端共用。
 - 后端：无外部依赖的 Node HTTP 服务（`server.js` + `lib/api-routes.js` + `lib/sqlite-dictionary-repository.js`）。
 - 存储：`data/index.json` 加每词典一个 `data/dictionaries/*.sqlite`；旧 JSON 只用于显式导入、导出和目录迁移。
 - 已完成的主要能力及其规范：应用外壳（[APP_SHELL_SPEC](docs/APP_SHELL_SPEC.md)）、SQLite 主存储、查询会话与窗口化（[SQLite 后端规范](docs/SQLITE_BACKEND_SPEC.md)）、JSON 导入导出（[导入导出规范](docs/IMPORT_EXPORT_SPEC.md)）、高级筛选、功能结果与质量查询（[API 契约](docs/API_CONTRACT.md#分析功能结果与质量查询)）、样式皮肤（[STYLE_SKIN_PLAN](docs/STYLE_SKIN_PLAN.md) 及两份玻璃皮肤规范）、语料库（[语料库规范](docs/CORPUS_SPEC.md)）、来源自动补全（[API 契约](docs/API_CONTRACT.md#输入补全与唯一性)，2026-09-30 实装）。
@@ -94,7 +94,7 @@
 - 新想法先记入审计清单或本文。
 - 每一批都能独立提交、独立验证，不把架构清理、视觉调整和新功能混在一起。
 
-**ES modules 与 TypeScript**（不引入前端框架；开发者 2026-12-12 定先 ESM 再 TS）。ES modules 见[计划](docs/ES_MODULES_PLAN.md)（已复评；Claude 实装，第 1 批已完成，下一步第 2 批）。之后另写 TypeScript 计划：选几个模块试点原生 TypeScript 和简单构建，一并决定 `lib/` 的模块格式，再定全面引入的节奏。JSDoc 加 `checkJs` 不作为长期方案。
+**TypeScript**（不引入前端框架；开发者 2026-12-12 定先 ESM 再 TS，`app/` 和 `app.js` 已改为 ES modules，见[应用外壳规范](docs/APP_SHELL_SPEC.md)第 5 节）。下一步另写 TypeScript 计划：选几个模块试点原生 TypeScript 和简单构建，一并决定 `lib/` 的模块格式，再定全面引入的节奏。JSDoc 加 `checkJs` 不作为长期方案。
 
 **界面线**（视觉定稿按 [Style Skin Plan](docs/STYLE_SKIN_PLAN.md) 4.2 节推进；材质职责收尾与控件对照页已于 2026-10-10～11 完成）
 
@@ -188,4 +188,4 @@
 
 - 各阶段独立提交，不在同一批改动中同时进行产品内自动迁移、例句语料迁移和大规模前端模块化。
 - 旧 JSON 词典通过词典管理的 JSON 导入手动迁入 SQLite；未设计备份、报告和回滚前不加入启动时自动迁移。
-- 不一次性重写 `app.js`；后端沿 `lib/` 既有边界增量拆分。前端若改用 ES modules，单独提交并完整验证启动、Electron 和全局事件。Gloss 解析、实体 ID 验证和迁移函数保持前后端单一实现。
+- 不一次性重写 `app.js`；后端沿 `lib/` 既有边界增量拆分。Gloss 解析、实体 ID 验证和迁移函数保持前后端单一实现。

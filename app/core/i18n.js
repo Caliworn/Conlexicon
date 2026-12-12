@@ -1,8 +1,14 @@
-// Interface text in both languages and the lookups every layer uses. The shell assigns
-// currentLanguage when the saved preference loads or the language toggle changes it.
-let currentLanguage = "zh";
+// Interface text in both languages and the lookups every layer uses. The shell sets the language
+// when the saved preference loads or the language toggle changes it.
+export let currentLanguage = "zh";
 
-const { t, formatText, aText } = (() => {
+// An import is a read-only binding, so the shell sets the language through this; readers see the
+// new value through their own import.
+export function setCurrentLanguage(language) {
+  currentLanguage = language;
+}
+
+export const { t, formatText, aText } = (() => {
   const i18n = {
     zh: {
       appTitle: "构典",

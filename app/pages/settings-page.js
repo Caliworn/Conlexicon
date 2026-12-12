@@ -1,6 +1,11 @@
 // The "Other settings" page: the dictionary's display, search, editing and navigation
 // preferences, saved together (docs/APP_SHELL_SPEC.md 5.3).
-(() => {
+import { t } from "../core/i18n.js";
+import { escapeHtml, submitFormFromSaveShortcut } from "../core/dom.js";
+import { showToast } from "../core/dialogs.js";
+import { api, searchNormalizationValidationMessage, showApiErrorToast } from "../core/api.js";
+
+export default (() => {
   const dictionaryData = window.ConlexiconDictionaryData;
   const entrySearchModel = window.ConlexiconEntrySearch;
   const searchNormalizationModel = window.ConlexiconSearchNormalization;
@@ -387,7 +392,7 @@
     return true;
   }
 
-  appPages.register({
+  return {
     id: "settings",
     init,
     render: (dictionary) => fillSettingsForm(dictionary),
@@ -402,5 +407,5 @@
         : true;
     },
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.settingsForm, event),
-  });
+  };
 })();

@@ -4,8 +4,11 @@
 // a card. The full editor and the partial etymology edit use it, and with a picker the same
 // completion chooses a single entry (the trial entry on the morphology table page). app.js
 // passes in what it needs through init() before anything here runs.
+import { formatText, t } from "../core/i18n.js";
+import { showToast } from "../core/dialogs.js";
+import { api } from "../core/api.js";
 
-const SourceEditor = (() => {
+export const SourceEditor = (() => {
   let shell;
   const dom = {};
 

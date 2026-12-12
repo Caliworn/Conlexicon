@@ -1,6 +1,10 @@
 // The shared confirmation and info dialogs, the toast and the right-side drawers. Each pushes an
 // overlay layer (appOverlays) while open.
-const {
+import { t } from "./i18n.js";
+import { escapeHtml, isSaveShortcutEvent } from "./dom.js";
+import { appOverlays } from "./overlays.js";
+
+export const {
   appConfirm,
   appTextPrompt,
   appEditSwitchPrompt,

@@ -3,8 +3,10 @@
 // leaves the entry page on the entry it last showed. The relations come from the shell's
 // entry relation cache; app.js passes in what it needs through init() before anything here
 // runs.
+import { t } from "../core/i18n.js";
+import { appOverlays } from "../core/overlays.js";
 
-const LexicalNetwork = (() => {
+export const LexicalNetwork = (() => {
   let shell;
   const dom = {};
 

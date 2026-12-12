@@ -1,47 +1,19 @@
 #!/usr/bin/env node
-// File shapes of the front end (docs/APP_SHELL_SPEC.md 5.7). index.html loads lib, then
-// app/core, app/components and app/pages, then app.js; every app/ file is loaded and served.
-// Loading a component declares only its namespace and loading a page declares nothing, so their
-// private functions stay out of the global scope; a page registers exactly one descriptor.
-// app.js runs inside one IIFE, so a file that refers to its names throws a ReferenceError when
-// that code runs.
+// File shapes of the front end (docs/APP_SHELL_SPEC.md 5.7). index.html loads lib/ as classic
+// scripts and then app.js, the one module, which imports everything under app/. Loading a module
+// only declares: without a DOM every app/ module loads, a component exports the namespace named
+// after its file and a page exports its descriptor. app.js registers the pages from one list,
+// which holds every file in app/pages/. Names, imports and their direction are checked by
+// npm run check:names (scripts/check-names.mjs).
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { pathToFileURL } = require("node:url");
 const { PUBLIC_STATIC_FILES } = require("../lib/static-server");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
-const LAYERS = ["lib/", "app/core/", "app/components/", "app/pages/"];
-
 const read = (file) => fs.readFileSync(path.join(ROOT_DIR, file), "utf8");
-const html = read("index.html");
-const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((match) => match[1]);
-const appIndex = scripts.indexOf("app.js");
-assert.equal(appIndex, scripts.length - 1, "index.html loads app.js after every other script");
-
-// The body of app.js is not indented, so the IIFE must open on the first code line, close on the
-// last, and no line in between may close it early.
-const appLines = read("app.js").trimEnd().split("\n");
-const firstCodeLine = appLines.findIndex((line) => !line.startsWith("//"));
-assert.equal(appLines[firstCodeLine], "(() => {", "app.js opens its IIFE on its first code line");
-assert.equal(appLines[appLines.length - 1], "})();", "app.js closes its IIFE on its last line");
-assert.equal(appLines.filter((line) => line === "})();").length, 1, "app.js closes its IIFE only once");
-
-function layerOf(script) {
-  const layer = LAYERS.findIndex((prefix) => script.startsWith(prefix));
-  assert.ok(layer >= 0, `${script} belongs to one of the layers ${LAYERS.join(", ")}`);
-  assert.ok(script.startsWith("lib/") || script.split("/").length === 3, `${script} sits directly in its layer folder`);
-  return layer;
-}
-
-// Dependencies only point at earlier scripts, so the layers load in order.
-const beforeApp = scripts.slice(0, appIndex);
-beforeApp.reduce((previous, script) => {
-  const layer = layerOf(script);
-  assert.ok(layer >= previous, `${script} loads after a script of a later layer`);
-  return layer;
-}, 0);
 
 function appFiles(dir) {
   return fs.readdirSync(path.join(ROOT_DIR, dir), { withFileTypes: true }).flatMap((item) => {
@@ -50,88 +22,85 @@ function appFiles(dir) {
   });
 }
 
-const served = new Set(PUBLIC_STATIC_FILES);
-for (const file of appFiles("app")) {
-  assert.ok(file.endsWith(".js"), `${file}: app/ only holds scripts`);
-  assert.ok(beforeApp.includes(file), `index.html loads ${file}`);
-  assert.ok(served.has(file), `${file} is in the public static file list`);
-}
-
-const components = beforeApp.filter((script) => script.startsWith("app/components/"));
-const pages = beforeApp.filter((script) => script.startsWith("app/pages/"));
-
-// A component's namespace is named after its file: morphology-view.js declares MorphologyView.
+// A component's namespace is named after its file: morphology-view.js exports MorphologyView.
 function componentName(file) {
   return path.basename(file, ".js").replace(/(^|-)([a-z])/g, (_, __, letter) => letter.toUpperCase());
 }
 
-// Without a DOM, loading may only declare and register; touching the document or app.js throws.
-function loadInPageOrder() {
-  const context = vm.createContext({
-    crypto: { getRandomValues: (array) => globalThis.crypto.getRandomValues(array) },
-    structuredClone,
-  });
-  context.window = context;
-  const registrations = [];
-  for (const script of beforeApp) {
-    if (script.startsWith("app/components/") || script.startsWith("app/pages/")) {
-      const globals = new Set(Object.getOwnPropertyNames(context));
-      const before = registrations.length;
-      vm.runInContext(read(script), context, { filename: script });
-      const added = Object.getOwnPropertyNames(context).filter((name) => !globals.has(name));
-      assert.deepEqual(added, [], `${script} adds no global properties (top-level var or function)`);
-      if (script.startsWith("app/pages/")) {
-        assert.equal(registrations.length - before, 1, `${script} registers exactly one page`);
-      } else {
-        assert.equal(registrations.length, before, `${script} registers no page`);
-        const name = componentName(script);
-        assert.equal(vm.runInContext(`typeof ${name}`, context), "object", `${script} declares its namespace ${name}`);
-      }
-      continue;
-    }
-    vm.runInContext(read(script), context, { filename: script });
-    if (script === "app/core/page-registry.js") {
-      context.recordRegistration = (page) => registrations.push(page);
-      vm.runInContext(`appPages.register = ((register) => (page) => {
-        recordRegistration(page);
-        register(page);
-      })(appPages.register);`, context);
-    }
+const html = read("index.html");
+const scriptTags = [...html.matchAll(/<script\b([^>]*)>/g)].map((match) => match[1]);
+const sources = scriptTags.map((attributes) => attributes.match(/\bsrc="([^"]+)"/)?.[1]);
+const modules = scriptTags.filter((attributes) => /\btype="module"/.test(attributes));
+assert.deepEqual(modules, [' type="module" src="app.js"'], "index.html loads app.js as its only module");
+assert.equal(sources.at(-1), "app.js", "app.js is the last script");
+const classicScripts = sources.slice(0, -1).filter(Boolean);
+for (const script of classicScripts) {
+  assert.ok(script.startsWith("lib/"), `${script}: only lib/ is loaded as classic scripts; app.js imports app/`);
+}
+
+// app/package.json marks app/ as modules for Node; the browser takes the type from the script tag.
+const served = new Set(PUBLIC_STATIC_FILES);
+assert.ok(served.has("app.js"), "app.js is in the public static file list");
+const files = appFiles("app").filter((file) => file !== "app/package.json");
+assert.deepEqual(JSON.parse(read("app/package.json")), { type: "module" }, "app/package.json only sets the module type");
+for (const file of files) {
+  assert.ok(file.endsWith(".js"), `${file}: app/ only holds modules`);
+  assert.equal(file.split("/").length, 3, `${file} sits directly in app/core, app/components or app/pages`);
+  assert.ok(served.has(file), `${file} is in the public static file list`);
+}
+const components = files.filter((file) => file.startsWith("app/components/"));
+const pages = files.filter((file) => file.startsWith("app/pages/"));
+
+// The page list in app.js: every name in it is a default import from app/pages/, and together
+// they are the files in that folder.
+const app = read("app.js");
+const pageImports = new Map([...app.matchAll(/^import (\w+) from "\.\/(app\/pages\/[^"]+)";$/gm)].map((match) => [match[1], match[2]]));
+const list = app.match(/^const PAGES = \[\n((?:  \w+,\n)+)\];\nPAGES\.forEach\(\(page\) => appPages\.register\(page\)\);$/m);
+assert.ok(list, "app.js lists the pages in const PAGES = [ … ] and registers each of them");
+const listed = list[1].trim().split(/,\s*/).filter(Boolean);
+for (const name of listed) {
+  assert.ok(pageImports.has(name), `${name} in the page list is a default import from app/pages/`);
+}
+assert.deepEqual(listed.map((name) => pageImports.get(name)).sort(), [...pages].sort(), "the page list in app.js holds every file in app/pages/");
+
+// The lib/ models the modules read from window, as the browser has them before app.js runs. There
+// is no document, so a module that touches the DOM while loading throws.
+async function loadModules() {
+  globalThis.window = globalThis;
+  for (const script of classicScripts) {
+    vm.runInThisContext(read(script), { filename: script });
   }
-  return registrations;
-}
-
-const registered = loadInPageOrder();
-assert.equal(registered.length, pages.length);
-for (const page of registered) {
-  assert.equal(typeof page.id, "string", "a page descriptor has an id");
-  assert.equal(typeof page.render, "function", `page "${page.id}" has render()`);
-}
-
-// The VM does not show top-level let, const or class as global properties, but running the code
-// a second time in the same context redeclares them and throws. Each run gets its own stub of
-// appPages so the registrations do not collide.
-function assertNoLexicalDeclarations(file, source) {
-  const context = vm.createContext({ appPages: { register() {} } });
-  context.window = context;
-  for (const run of [1, 2]) {
-    assert.doesNotThrow(
-      () => vm.runInContext(source, context, { filename: `${file} (run ${run})` }),
-      `${file} declares no top-level let, const or class`,
-    );
+  const globals = new Set(Object.getOwnPropertyNames(globalThis));
+  const loaded = new Map();
+  for (const file of files) {
+    loaded.set(file, await import(pathToFileURL(path.join(ROOT_DIR, file)).href));
   }
+  const added = Object.getOwnPropertyNames(globalThis).filter((name) => !globals.has(name));
+  assert.deepEqual(added, [], "loading the app/ modules adds no global properties");
+  return loaded;
 }
 
-for (const file of pages) {
-  assertNoLexicalDeclarations(file, read(file));
-}
-for (const file of components) {
-  const name = componentName(file);
-  const source = read(file);
-  const declaration = new RegExp(`^const ${name} = (?=\\(\\(\\) => \\{$)`, "m");
-  const matches = source.match(new RegExp(declaration.source, "gm")) || [];
-  assert.equal(matches.length, 1, `${file} declares const ${name} = (() => { once, at the start of a line`);
-  assertNoLexicalDeclarations(file, source.replace(declaration, ""));
+async function main() {
+  const loaded = await loadModules();
+  for (const file of components) {
+    const name = componentName(file);
+    assert.deepEqual(Object.keys(loaded.get(file)), [name], `${file} exports only its namespace ${name}`);
+    assert.equal(typeof loaded.get(file)[name], "object", `${file} exports the object ${name}`);
+  }
+  const ids = new Set();
+  for (const file of pages) {
+    const exported = loaded.get(file);
+    assert.deepEqual(Object.keys(exported), ["default"], `${file} exports only its page descriptor`);
+    const page = exported.default;
+    assert.equal(typeof page.id, "string", `${file}: the descriptor has an id`);
+    assert.equal(typeof page.render, "function", `page "${page.id}" has render()`);
+    assert.ok(!ids.has(page.id), `page id "${page.id}" is used once`);
+    ids.add(page.id);
+  }
+  console.log("App module checks passed.");
 }
 
-console.log("App module checks passed.");
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

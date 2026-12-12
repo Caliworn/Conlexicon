@@ -1,5 +1,5 @@
 // The app's context menu: one open at a time, closed by a click outside, Esc or scrolling.
-const { showContextMenu, closeContextMenu } = (() => {
+export const { showContextMenu, closeContextMenu } = (() => {
   let activeMenu = null;
 
   // An action with `disabledReason` stays in the menu and says why it cannot run.

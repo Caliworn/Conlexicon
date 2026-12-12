@@ -10,7 +10,7 @@
 //   onEscape    closes or cancels the layer; without it a modal layer still keeps Escape from
 //               the page underneath but leaves the default, so a modal <dialog> gets its cancel
 //   onKeydown   the layer's own keys before Tab and Escape; returns true when it handled one
-const appOverlays = (() => {
+export const appOverlays = (() => {
   const layers = [];
 
   function focusableElementsWithin(container) {

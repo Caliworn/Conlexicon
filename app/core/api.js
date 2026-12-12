@@ -1,6 +1,8 @@
 // The JSON API client and the messages for its errors.
+import { formatText, t } from "./i18n.js";
+import { appConfirm, showToast } from "./dialogs.js";
 
-async function api(path, options = {}) {
+export async function api(path, options = {}) {
   const response = await fetch(path, {
     ...options,
     headers: {
@@ -31,7 +33,7 @@ async function api(path, options = {}) {
   return response.json();
 }
 
-function searchNormalizationValidationMessage(error = {}) {
+export function searchNormalizationValidationMessage(error = {}) {
   if (["empty_canonical", "invalid_canonical"].includes(error.code)) {
     return t("searchNormalizationEmptyCanonical");
   }
@@ -44,7 +46,7 @@ function searchNormalizationValidationMessage(error = {}) {
   return t("searchNormalizationInvalidRule");
 }
 
-const { apiErrorToastMessage, showApiErrorToast } = (() => {
+export const { apiErrorToastMessage, showApiErrorToast } = (() => {
   const API_ERROR_TOAST_KEYS = {
     request_body_too_large: "apiErrorRequestBodyTooLarge",
     invalid_json_body: "apiErrorInvalidJsonBody",

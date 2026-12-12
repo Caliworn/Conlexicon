@@ -1,9 +1,17 @@
 // The "Morphology Tables" page: one shared draft of the morphology module per dictionary, shown
 // in a structure view (slots, rules, inheritance, assignment trial) and a tables view (rows,
-// columns, cells, word-form trial). It registers itself with appPages; app.js calls init() with
-// what the page needs from the shell before anything here runs.
+// columns, cells, word-form trial). app.js registers it and calls init() with what the page needs
+// from the shell before anything here runs.
+import { aText, t } from "../core/i18n.js";
+import { escapeHtml, scheduleEdgeFade, syncEdgeFades } from "../core/dom.js";
+import { appOverlays } from "../core/overlays.js";
+import { appConfirm, hideSideDrawer, showSideDrawer, showToast } from "../core/dialogs.js";
+import { api, showApiErrorToast } from "../core/api.js";
+import { showContextMenu } from "../core/context-menu.js";
+import { MorphologyView } from "../components/morphology-view.js";
+import { SourceEditor } from "../components/source-editor.js";
 
-(() => {
+export default (() => {
   let shell;
   // The page panel, its header and the header tools; set by init().
   const dom = {};
@@ -2305,7 +2313,7 @@
     panel.addEventListener("dragend", morphologyFinishDrag);
   }
 
-  appPages.register({
+  return {
     id: "morphology-tables",
     init,
     render: (dictionary) => renderMorphologyTemplatePage(dictionary),
@@ -2331,5 +2339,5 @@
       // The morphology analysis query answered while this page shows its dictionary.
       renderDerived: (dictionary) => renderMorphologyTemplateDerived(dictionary),
     },
-  });
+  };
 })();

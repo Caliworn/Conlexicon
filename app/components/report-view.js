@@ -1,7 +1,10 @@
 // Parts the analysis and quality pages share: cards, the link that opens tags on the tags page, and
 // a registry that lets a rendered control carry an entry or entry-list filter action
 // (docs/APP_SHELL_SPEC.md 5.3).
-const ReportView = (() => {
+import { aText, t } from "../core/i18n.js";
+import { escapeHtml } from "../core/dom.js";
+
+export const ReportView = (() => {
   function card(title, body, options = {}) {
     const destination = options.destinationPage
       ? `<button type="button" class="analysis-card-navigation" data-control-tone="neutral" data-analysis-destination-page="${escapeHtml(options.destinationPage)}"${options.destinationSubpage ? ` data-analysis-destination-subpage="${escapeHtml(options.destinationSubpage)}"` : ""}><span>${escapeHtml(aText("详情", "Details"))}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></button>`

@@ -118,12 +118,13 @@ runs the complete model, SQLite, API, and integration suite. Focused checks and 
 
 ```bash
 npm install
+npm run check:names
 npm run check:e2e
 ```
 
-runs the browser checks in `e2e/` with Playwright, the only development dependency. They drive the installed Microsoft Edge (no browser is downloaded) against servers that each test starts on a temporary data directory, and cover opening every page under each skin, the unsaved-changes prompts, autosave, filter results arriving during an edit, overlay keys and the virtual lists. Without Edge the run fails. `node scripts/check-all.js` does not run them and still needs no npm install.
+`check:names` uses the TypeScript compiler (a development dependency) to check that every name in `app.js` and `app/` is declared or imported, that each import exists and is used, and that imports follow the layers without cycles. `check:e2e` runs it first, then the browser checks in `e2e/` with Playwright. They drive the installed Microsoft Edge (no browser is downloaded) against servers that each test starts on a temporary data directory, and cover opening every page under each skin, the unsaved-changes prompts, autosave, filter results arriving during an edit, overlay keys and the virtual lists. Without Edge the run fails. `node scripts/check-all.js` does not run them and still needs no npm install.
 
-用 Playwright（唯一的开发依赖）运行 `e2e/` 下的浏览器检查。它驱动本机已安装的 Microsoft Edge（不下载浏览器），每个测试各自启动一个使用临时数据目录的服务，覆盖各皮肤下打开全部页面、未保存提示、自动保存、编辑期间到达的筛选结果、浮层按键和虚拟列表。没有 Edge 时直接失败。`node scripts/check-all.js` 不包含这些检查，仍然不需要 npm install。
+`check:names` 用 TypeScript 编译器（开发依赖）检查 `app.js` 和 `app/` 里的每个名字都已声明或导入、导入的名字存在且用到、导入符合分层且没有环。`check:e2e` 先运行它，再用 Playwright 运行 `e2e/` 下的浏览器检查。浏览器检查驱动本机已安装的 Microsoft Edge（不下载浏览器），每个测试各自启动一个使用临时数据目录的服务，覆盖各皮肤下打开全部页面、未保存提示、自动保存、编辑期间到达的筛选结果、浮层按键和虚拟列表。没有 Edge 时直接失败。`node scripts/check-all.js` 不包含这些检查，仍然不需要 npm install。
 
 ### Liquid Glass Lab / 液态玻璃实验页
 

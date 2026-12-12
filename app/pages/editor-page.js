@@ -3,7 +3,17 @@
 // filters, the detail and relation caches, the stale content placeholders, the hover cards, the
 // write-back after saving and the root mode navigation; the page reads and changes the
 // selection and uses those through init(shell) (docs/APP_SHELL_SPEC.md 5.3).
-(() => {
+import { aText, formatText, t } from "../core/i18n.js";
+import { escapeHtml } from "../core/dom.js";
+import { appConfirm, appEditSwitchPrompt, showToast } from "../core/dialogs.js";
+import { api, showApiErrorToast } from "../core/api.js";
+import { DefinitionForm } from "../components/definition-form.js";
+import { GlossView } from "../components/gloss-view.js";
+import { LexicalNetwork } from "../components/lexical-network.js";
+import { MorphologyView } from "../components/morphology-view.js";
+import { SourceEditor } from "../components/source-editor.js";
+
+export default (() => {
   const dictionaryData = window.ConlexiconDictionaryData;
   const tagModel = window.ConlexiconTags;
   const morphologyModel = window.ConlexiconMorphology;
@@ -1381,7 +1391,7 @@
     }
   }
 
-  appPages.register({
+  return {
     id: "editor",
     init,
     render(dictionary, options) {
@@ -1417,5 +1427,5 @@
       handleEscape,
       refreshFormLocale,
     },
-  });
+  };
 })();

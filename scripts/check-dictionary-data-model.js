@@ -115,12 +115,12 @@ function checkIdGeneration() {
   assert.match(dataModel.ensureEntityId("", "def"), /^def-[0-9a-f-]{36}$/);
 }
 
-// Loads every script index.html includes before app.js, in page order, so a
+// Loads every classic script index.html includes before the app.js module, in page order, so a
 // wrong order or a missing browser global fails here instead of at startup.
 function checkBrowserLoadOrder() {
   const root = path.join(__dirname, "..");
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-  const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((match) => match[1]);
+  const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*><\/script>/g)].map((match) => match[1]);
   const appIndex = scripts.indexOf("app.js");
   assert.ok(appIndex > 0, "index.html loads app.js");
   assert.ok(scripts.indexOf("lib/dictionary-data-model.js") >= 0 && scripts.indexOf("lib/dictionary-data-model.js") < appIndex);

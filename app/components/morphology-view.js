@@ -2,8 +2,12 @@
 // template page's word-form trial, the detail section's markup, and the entry editor used by
 // both the full edit and the morphology partial edit. app.js passes in what it needs from the
 // shell through init() before anything here runs.
+import { aText, t } from "../core/i18n.js";
+import { escapeHtml } from "../core/dom.js";
+import { appConfirm } from "../core/dialogs.js";
+import { showContextMenu } from "../core/context-menu.js";
 
-const MorphologyView = (() => {
+export const MorphologyView = (() => {
   let shell;
 
   function init(shellApi) {

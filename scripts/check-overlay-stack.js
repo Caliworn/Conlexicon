@@ -1,15 +1,11 @@
 #!/usr/bin/env node
 // The overlay stack decides keys by its top layer only: shortcut rules, Escape and the Tab cycle.
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
 
-const source = fs.readFileSync(path.join(__dirname, "..", "app", "core", "overlays.js"), "utf8");
+// The module reads document only when a key arrives, so the stub can go in after loading it.
 const documentStub = { activeElement: null };
-const context = vm.createContext({ document: documentStub });
-vm.runInContext(`${source}\nthis.appOverlays = appOverlays;`, context);
-const { appOverlays } = context;
+globalThis.document = documentStub;
+const { appOverlays } = require("../app/core/overlays.js");
 
 function keyEvent(key, init = {}) {
   return {
