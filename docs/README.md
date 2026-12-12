@@ -13,7 +13,7 @@
 | [Audit Open Issues](AUDIT_OPEN_ISSUES.md) | 长期清单 | 审计、安全审计与技术债复查中所有未解决问题的唯一清单：保存一致性、规则执行与算法、无关全量工作、代码质量与待测风险，含处理顺序；不含皮肤与视觉问题。 |
 | [SQLite Backend Specification](SQLITE_BACKEND_SPEC.md) | 现行规范 | SQLite 存储形态、索引串行与原子写入、repository 分层与能力边界、schema、搜索 projection、查询会话与结果缓存（身份、失效、cursor 重建、容量），以及基准前暂缓的优化。 |
 | [Import and Export Specification](IMPORT_EXPORT_SPEC.md) | 现行规范 | 旧 JSON 导入与转换服务、目录迁移脚本、导出 profile、备份与回滚；未实装的 SQLite／XLSX 交换与产品内迁移入口。 |
-| [TypeScript Plan](TYPESCRIPT_PLAN.md) | 设计草案 | 前端和共享模型改用 TypeScript：服务端返回时剥离类型、不构建，`lib/` 共享模型改为 `.mts` 模块，检查入口 `check:types`，五个文件的试点和试点后由开发者定的全面引入。 |
+| [TypeScript Plan](TYPESCRIPT_PLAN.md) | 设计草案 | 前端、共享模型和服务端改用 TypeScript：不构建、服务端返回时剥离类型，共享模型和服务端改为 `.mts` 模块，前后端共用的接口类型模块，检查入口 `check:types`；先做前端五个文件的试点，再做标签修改接口的前后端贯通试点。 |
 | [Entry Incremental Save Plan](ENTRY_INCREMENTAL_SAVE_PLAN.md) | 设计草案 | 审计 A20＋A05：词条写入只改动变化的主表列、子表和投影字段；`PUT` 基于 `updatedAt` 的条件保存与冲突确认。 |
 | [Definition Tag Specification](DEFINITION_TAG_SPEC.md) | 现行规范 | 释义标签与多词性词条的数据原则、编辑、显示、质量规则、词性统计及逐释义的自动形态输入。 |
 | [Tag Manager Specification](TAG_MANAGER_SPEC.md) | 现行规范 | 标签管理页的布局、行内控件、搜索与添加、显示面板、压缩视图、键盘、窄屏、跳转和验收。数据语义见 API Contract 的标签登记表一节。 |
