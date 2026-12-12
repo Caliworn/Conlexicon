@@ -94,7 +94,7 @@
 - 新想法先记入审计清单或本文。
 - 每一批都能独立提交、独立验证，不把架构清理、视觉调整和新功能混在一起。
 
-**类型检查**（另行评估，未开始，不引入前端框架）：比较两种做法的收益和成本：现有 JS 加 JSDoc 和 `checkJs`；ES modules 加原生 TypeScript 和简单构建（要重新考虑[外壳规范](docs/APP_SHELL_SPEC.md)第 6 节“不改用 ES modules”）。开工前写计划并按 `AGENTS.md` 复评。
+**ES modules 与 TypeScript**（未开始，不引入前端框架；开发者 2026-12-12 定先 ESM 再 TS）：先把前端改成 ES modules，要处理 `app.js` 中被重新赋值的全局量、在 `node:vm` 中按经典脚本加载代码的检查脚本、`lib/` 的前后端共用，以及 Lab 页面以 `file://` 打开的情况，并重新考虑[外壳规范](docs/APP_SHELL_SPEC.md)第 5 节“不用 ES modules”和第 6 节“不改用 ES modules”。之后选几个模块试点原生 TypeScript 和简单构建，再定全面引入的节奏。JSDoc 加 `checkJs` 不作为长期方案。开工前写计划并按 `AGENTS.md` 复评。
 
 **界面线**（视觉定稿按 [Style Skin Plan](docs/STYLE_SKIN_PLAN.md) 4.2 节推进；材质职责收尾与控件对照页已于 2026-10-10～11 完成）
 
