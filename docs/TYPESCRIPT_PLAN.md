@@ -110,7 +110,7 @@ API 响应的写法分两步。第一次试点里 `app/core/api.js` 保持原样
 - 保留[应用外壳规范](APP_SHELL_SPEC.md)第 5 节的前端分层。前端和服务端可以引用共享模块，彼此不能互相导入。共享模块只引用共享模块。动态导入和类型表达式中的 `import()` 也要使用相对路径字面量，遵守同样的路径和分层规则。初始化环只检查剥离后仍存在的静态导入和重新导出。
 - 保留原有反例，增加 TS 类型错误、`enum`、漏写 `import type`、错误或省略扩展名、大小写不符。分层反例包括前端误导入一个未使用 Node 接口的服务端 `.mts`、共享模型经 `import type` 引用服务端类型，以及共享模型导入 `node:`。第二次试点另验证服务端可以导入 `node:`，但不能使用 `document`。
 
-TypeScript 固定在 6.0.3：检查脚本要用 JavaScript 编译器 API，7.0 只提供不稳定的 API。全部前端约 2.5 万行，连同 29 个反例整个检查约 5 秒（2.9）；加上服务端以后的耗时在第二次试点时实测。
+TypeScript 固定在 6.0.3：检查脚本要用 JavaScript 编译器 API，7.0 只提供不稳定的 API。全部前端约 2.5 万行，连同 37 个检查用例整个检查约 5 秒；加上服务端以后的耗时在第二次试点时实测。
 
 `node --check` 不认识 TypeScript 语法，`.ts`／`.mts` 的语法由 `check:types` 检查；`AGENTS.md`“检查”一节随之补上这一条。按扩展名找前端源码的检查（`check-app-modules.js` 的文件形态、`check-style-contract.js` 的按钮语义扫描、`check-http-access.js` 的公开资源扫描）同时认 `.ts`／`.mts`。公开资源扫描把 `.mts` 里的相对导入按模块所在目录解析（与 `app/` 相同），`import type` 和 `export type` 不算加载：它们剥离后不存在，只被类型导入引用的文件（如接口模块）也算没人加载，不进公开静态文件清单。`check-http-access.js` 现在要求静态响应与磁盘文件逐字节相同，`.ts`／`.mts` 改为与 `stripTypeScriptTypes` 的结果相同。
 
