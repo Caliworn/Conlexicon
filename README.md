@@ -102,6 +102,10 @@ For phone or other LAN device testing, explicitly set `CONLEXICON_LAN_DEBUG=1`. 
 CONLEXICON_LAN_DEBUG=1 CONLEXICON_DATA_DIR=/tmp/conlexicon-lan-debug node server.js
 ```
 
+To start faster, the server keeps Node's compile cache in `node-compile-cache` under the system temporary folder. It holds only compiled code and can be deleted at any time; `NODE_DISABLE_COMPILE_CACHE=1` turns it off.
+
+为了启动更快，服务端把 Node 的编译缓存放在系统临时文件夹下的 `node-compile-cache`。其中只有编译后的代码，可以随时删除；`NODE_DISABLE_COMPILE_CACHE=1` 关闭它。
+
 Schema changes during development do not migrate existing databases. To move data from a database with an older schema, export JSON with the old version, keep a backup, and import it into a database created by the current version.
 
 开发期 schema 变更不会迁移已有数据库。需要迁移旧结构数据库时，先用旧版本导出 JSON 并备份，再导入由当前版本创建的新数据库。

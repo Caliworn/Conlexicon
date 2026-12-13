@@ -75,6 +75,7 @@ data/dictionaries/<dictionary-id>.sqlite
 ### 模块格式与接口类型
 
 - 服务端正在逐个文件改用 TypeScript（[TypeScript 计划](TYPESCRIPT_PLAN.md)），转换后的文件是 ES modules 写的 `.mts`，留在原位置。还是 CommonJS 的文件写出扩展名 `require()` 它们（如 `require("./tag-registry-update.mts")`），整条依赖链不能有顶层 `await`；`.mts` 引用还是 CommonJS 的本地模块时默认导入再解构（`import tagModel from "./tag-model.js"`），依赖转换后改用具名导入。
+- 服务端入口 `server.js` 在加载其他模块前开启 Node 的编译缓存（`module.enableCompileCache()`），缓存放在系统临时文件夹下的 `node-compile-cache`，按文件内容和 Node 版本区分。之后的启动不再为 `.mts` 剥离类型和编译，也不重新编译 JavaScript。开始监听后调用一次 `flushCompileCache()`：Node 只在正常退出时写缓存，而服务一般用 `Ctrl+C` 停止。缓存不可用时打印一行警告照常启动；`NODE_DISABLE_COMPILE_CACHE=1` 关闭它。启动时不再需要剥离类型，Node 的类型剥离器（首次调用约 20 ms）改在浏览器第一次请求 `.ts`／`.mts` 时初始化。
 - HTTP 请求和响应的类型写在只含类型的 `lib/api-contract.mts`，服务端生成响应时和页面读取时都用 `import type` 引用它，剥离后什么也不剩，浏览器不加载它。接口类型与领域对象、SQLite 行分开：同名字段的形状相同，改动的理由不同。已迁入的是标签修改接口。
 - 类型不代替运行时校验。原始请求体按 `unknown` 接收，在 HTTP 边界校验后才成为接口类型：标签修改由 `lib/tag-registry-change.mts` 的 `parseTagRegistryChange()` 检查形状，`applyTagRegistryChange()` 按类型做业务判断。
 - 标签修改的调用链：路由把请求体交给 repository 的 `changeTagRegistry()`，它在写事务外调用 `lib/tag-registry-update.mts` 的 `planTagRegistryWrite()` 得到新登记表、要改写搜索记录的显示名和是否使查询会话失效，写库后用 `tagRegistryChangeResponse()` 按接口类型构造响应。读取词典、标签使用次数、写事务、搜索记录改写和查询缓存失效仍在 repository。

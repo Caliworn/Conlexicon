@@ -1,3 +1,12 @@
+// Node keeps the compiled code of the modules it loads, the type-stripped .mts files included, in
+// node-compile-cache under the system temporary folder, so later starts skip stripping and
+// compiling them (docs/SQLITE_BACKEND_SPEC.md 4). Entries are keyed by file content and Node
+// version; NODE_DISABLE_COMPILE_CACHE=1 turns the cache off. Without it the server only starts slower.
+const nodeModule = require("node:module");
+const compileCache = nodeModule.enableCompileCache();
+if (compileCache.status === nodeModule.constants.compileCacheStatus.FAILED) {
+  console.warn(`Compile cache unavailable, starting without it: ${compileCache.message}`);
+}
 const path = require("node:path");
 const {
   DEFAULT_INDEX,
@@ -39,6 +48,9 @@ const repository = createRepository();
 repository.ensureDataStore().then(() => {
   const { server, listenHost, lanAddresses } = createHttpServer({ repository, rootDir, lanDebug });
   server.listen(port, listenHost, () => {
+    // Every module is loaded by now. Node writes the cache only at a normal exit, and the server
+    // is usually stopped with Ctrl+C.
+    nodeModule.flushCompileCache();
     const actualPort = server.address().port;
     console.log(`Conlexicon running at http://localhost:${actualPort} (sqlite repository)`);
     if (lanDebug === "1") {
