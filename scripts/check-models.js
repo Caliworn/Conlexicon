@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const orthographyModel = require("../lib/orthography-model");
+const orthographyModel = require("../lib/orthography-model.mts");
 const { checkModelNormalization } = require("./repository-contract");
 
 checkModelNormalization();

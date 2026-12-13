@@ -26,6 +26,15 @@ import morphologyTemplatePage from "./app/pages/morphology-template-page.js";
 import qualityPage from "./app/pages/quality-page.js";
 import settingsPage from "./app/pages/settings-page.js";
 import tagsPage from "./app/pages/tags-page.ts";
+import * as dictionaryDataModel from "./lib/dictionary-data-model.mts";
+import * as entryQueryModel from "./lib/entry-query-model.mts";
+import * as entrySearchModel from "./lib/entry-search-model.mts";
+import * as exitAutosave from "./lib/exit-autosave.mts";
+import * as glossModel from "./lib/gloss-model.mts";
+import * as ipaModel from "./lib/ipa-model.mts";
+import * as morphologyModel from "./lib/morphology-model.mts";
+import * as searchNormalizationModel from "./lib/search-normalization-model.mts";
+import * as tagModel from "./lib/tag-model.mts";
 
 // Every page, in the order the shell's page loops visit them (docs/APP_SHELL_SPEC.md 5.4).
 const PAGES = [
@@ -97,20 +106,11 @@ const DENSITY_OPTIONS = [
   { id: "compact", labelKey: "densityCompact" },
   { id: "comfortable", labelKey: "densityComfortable" },
 ];
-const entryQueryModel = window.ConlexiconEntryQuery;
-const ipaModel = window.ConlexiconIpa;
 const IPA_STRESS_MARKER = ipaModel.IPA_STRESS_MARKER;
 const DEFAULT_ENTRY_LIST_TAG_DISPLAY_LIMIT = 3;
 const NO_PART_FILTER_VALUE = "__conlexicon_no_part__";
-const tagModel = window.ConlexiconTags;
-const morphologyModel = window.ConlexiconMorphology;
-const entrySearchModel = window.ConlexiconEntrySearch;
-const searchNormalizationModel = window.ConlexiconSearchNormalization;
 const ENTRY_SEARCH_FIELD_KEYS = entrySearchModel.ENTRY_SEARCH_FIELD_KEYS;
-const glossModel = window.ConlexiconGloss;
 const rootGroupLayout = window.ConlexiconRootGroupLayout;
-const exitAutosave = window.ConlexiconExitAutosave;
-const dictionaryDataModel = window.ConlexiconDictionaryData;
 const {
   ensureEntityId,
   normalizeDefinition,

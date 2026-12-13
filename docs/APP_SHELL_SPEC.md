@@ -129,7 +129,7 @@ data-browser-state="expanded|drawer"
 
 ## 5. 前端代码结构
 
-前端保持原生 DOM、无构建、运行不需要 npm 依赖，不引入框架或自制的组件、响应式系统。`app/` 和 `app.js` 是浏览器原生加载的 ES modules，依赖写在每个文件开头的 `import` 里，正在逐个文件改用 TypeScript（5.8）；`lib/` 里已转换的共享模型是 `.mts` 模块，其余仍是经典脚本。代码按层分开，一个页面的渲染、保存和离开行为只登记一次，跨层依赖在调用处看得见。
+前端保持原生 DOM、无构建、运行不需要 npm 依赖，不引入框架或自制的组件、响应式系统。`app/` 和 `app.js` 是浏览器原生加载的 ES modules，依赖写在每个文件开头的 `import` 里，正在逐个文件改用 TypeScript（5.8）；`lib/` 的共享模型是 `.mts` 模块，只在浏览器用的模块和第三方库仍是经典脚本。代码按层分开，一个页面的渲染、保存和离开行为只登记一次，跨层依赖在调用处看得见。
 
 ### 5.1 分层与文件形态
 
@@ -142,7 +142,7 @@ app/pages/        每个页面一个文件，默认导出页面描述对象
 app.js            壳层：启动、导航、词典切换、词条选择、列表与筛选、详情与关系缓存
 ```
 
-`index.html` 先用经典脚本加载 `lib/`（包括 `lib/vendor/` 和页头的预着色脚本），最后用 `<script type="module" src="app.js">` 加载壳层；`app.js` 导入 core、部件和页面，它们再导入自己用到的 core 和部件。模块延后执行，所以经典脚本都先跑完，`app/` 经 `window.Conlexicon*` 取用仍是经典脚本的 `lib/` 模型；已转换为 `.mts` 的共享模型（`lib/source-reference-model.mts`、`lib/query-page-cache.mts`）由用到它的模块直接导入，不在 `index.html` 里。导入的方向：core 只导入 core，部件和页面导入 core 和部件，没有文件导入 `app.js`，各层都可以导入共享模型，共享模型只导入共享模型，依赖图里没有环（`npm run check:types` 检查，5.7）。部件和页面要用 `app.js` 的能力时，经 `init(shell)` 传入的接口（5.6）。
+`index.html` 先用经典脚本加载 `lib/`（包括 `lib/vendor/` 和页头的预着色脚本），最后用 `<script type="module" src="app.js">` 加载壳层；`app.js` 导入 core、部件和页面，它们再导入自己用到的 core 和部件。模块延后执行，所以经典脚本都先跑完，`app/` 经 `window.Conlexicon*` 取用仍是经典脚本的浏览器专用模块（列表导航条、词根组布局、液态玻璃）；共享模型（`lib/*.mts`）由用到它的模块直接导入，不在 `index.html` 里。导入的方向：core 只导入 core，部件和页面导入 core 和部件，没有文件导入 `app.js`，各层都可以导入共享模型，共享模型只导入共享模型，依赖图里没有环（`npm run check:types` 检查，5.7）。部件和页面要用 `app.js` 的能力时，经 `init(shell)` 传入的接口（5.6）。
 
 - **`app.js`** 是 `index.html` 加载的唯一模块，它的名字只在本文件内可见。页面描述对象按顺序列在开头的 `PAGES` 数组里，由它逐个 `appPages.register()`；页面集合和登记顺序只看这一处，页面循环（退出提示、退出补发等）按这个顺序访问。
 - **core 文件**导出的顶层声明就是它提供的接口；只供内部用的辅助函数放进闭包。core 不导入 `app.js`、部件或页面，它依赖的状态（如当前语言）也放在 core 里。
@@ -152,7 +152,7 @@ app.js            壳层：启动、导航、词典切换、词条选择、列�
 - `app/` 的文件加载时只做声明，不访问 DOM、不调用 `app.js`，`window` 上的库只取对象引用、不解构（检查在没有 DOM 的 Node 中导入它们）。DOM 查询和事件绑定放在 `init(shell)` 里，由 `app.js` 启动时调用；页面和部件从自己的节点查询 DOM、自己保存引用，`elements` 只放壳层用的节点。
 - 新文件加入 `lib/static-server.js` 的公开静态文件清单；`lib/` 的新经典脚本还要加入 `index.html`，`app/` 的新文件和共享模型由导入它的模块加载。清单在服务启动时读入，所以加了新文件的代码要重启服务，否则新文件返回 404，应用打不开。
 - `app/package.json` 只写 `"type": "module"`，让 Node 把 `app/` 下的文件当作模块（检查用 `require()` 和 `import()` 加载它们，没有它 Node 会打印 `MODULE_TYPELESS_PACKAGE_JSON` 警告并重新解析）；浏览器按 `<script type="module">` 和 `import` 判断，不读它。它不在公开静态文件清单里。
-- 能写成纯函数的部分（草稿变换、校验、排序、撤销、请求体构造）放进 `lib/` 并在 Node 中测试，页面和部件只留 DOM、事件和请求；`lib/morphology-draft-model.js` 是这样的例子。
+- 能写成纯函数的部分（草稿变换、校验、排序、撤销、请求体构造）放进 `lib/` 并在 Node 中测试，页面和部件只留 DOM、事件和请求；`lib/morphology-draft-model.mts` 是这样的例子。
 - **第三方库**放在 `lib/vendor/`，用上游发布的浏览器单文件（UMD），只删掉末尾的 source map 注释，旁边附上游许可证；运行时仍然不需要 `npm install`。现有的是语言文档预览用的 markdown-it（`markdown-it.min.js`，15.0.3，全局名 `markdownit`），页面在第一次渲染时才创建渲染器，加载时不调用它。
 
 ### 5.2 core
@@ -235,7 +235,7 @@ export default (() => {
 - **`onOtherPageShown`** 由 `announcePageShown()` 对目标以外的所有页面调用，`showView()` 和 `activateFilter()` 都会调用。不用只在旧页面上触发的 `onLeave`：标签页的 `commands.open()` 先设置高亮再切页，切页被取消后高亮仍在，要由下一次 `showView()` 清除，而那时旧页面不是标签页。
 - **保存快捷键**：`Ctrl`/`Cmd` + `S` 交给当前页面的 `handleSaveShortcut`，编辑页先提交打开的局部表单，其次是完整编辑。返回 `true` 表示已拦下浏览器默认行为，不等于发起了保存：形态表格页在按键重复或正在保存时只拦下。配置表单用 `requestSubmit()`，保留原生校验。
 - **退出提示**：遍历所有页面的 `hasUnsavedChangesOnExit`，再加上快速录入的草稿；不限当前页面。配置表单和词条编辑有改动时不提示。
-- **退出补发**：遍历所有页面的 `exitAutosave(dictionary)`，钩子返回要并入 `/autosave` 的片段（`{ docs }`、`{ corpusItem }`）或 `null`，壳层合并后发一次（`lib/exit-autosave.js`：先用 `sendBeacon`，被拒时改用带 `keepalive` 的 `fetch`）。未首次保存的语料由钩子发起自己的 `POST` 并返回 `null`。全过程同步：`beforeunload` 先补发再判断是否提示；语料复用保存队列，请求体不超过 64 KiB 才用 `keepalive`。只处理当前词典。
+- **退出补发**：遍历所有页面的 `exitAutosave(dictionary)`，钩子返回要并入 `/autosave` 的片段（`{ docs }`、`{ corpusItem }`）或 `null`，壳层合并后发一次（`lib/exit-autosave.mts`：先用 `sendBeacon`，被拒时改用带 `keepalive` 的 `fetch`）。未首次保存的语料由钩子发起自己的 `POST` 并返回 `null`。全过程同步：`beforeunload` 先补发再判断是否提示；语料复用保存队列，请求体不超过 64 KiB 才用 `keepalive`。只处理当前词典。
 - **标签用量**：`renderAfterTagUsageLoad()` 先执行 `renderPartFilter()`，再调用当前页面的 `onTagUsageLoaded()`。
 - **侧栏高度**：`updateListSidebarHeight()` 每次先执行 `updateEntryBrowserHeight()`（离开词条页或窄屏时由它清理旧的高度变量），再调用当前页面的 `updateLayout()`。
 - **分析回包**：`loadAnalysisQuery()` 按请求时的词典 ID 判断归属，当前页面是形态表格页时经 `commands.renderDerived` 刷新，是分析页时经 `commands.queryLoaded(name)`，由分析页判断当前视图是否用这项查询。
@@ -288,7 +288,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 ### 5.7 测试与文件形态检查
 
-- 页面的行为由浏览器检查覆盖，不在 VM 中拼接页面源码或从 `app.js` 切函数运行。文档和语料的保存队列、退出补发和退出提示在 `e2e/saves.spec.js`：要让保存停住或失败时用 `page.route()` 挂起或改写请求；退出时在页面里派发 `pagehide`、`visibilitychange`（先把 `document.visibilityState` 报成 `hidden`）和可取消的 `beforeunload`，看处理函数是否取消了它，不真正关闭页面（真正关闭时，离开确认要求页面先有过用户交互，补发的请求也可能在页面关闭后才发出，结果不稳定；派发事件跑的是同一个处理函数）；`sendBeacon` 和 `fetch` 由初始化脚本包一层，记下地址、请求体和 `keepalive`。文档草稿和已保存语料在界面上不会同时未保存（离开任一页面都会先保存），所以退出请求体的合并和 `sendBeacon` 被拒后的回退放在 `lib/exit-autosave.js`，由 `scripts/check-exit-autosave.js` 在 Node 中检查。
+- 页面的行为由浏览器检查覆盖，不在 VM 中拼接页面源码或从 `app.js` 切函数运行。文档和语料的保存队列、退出补发和退出提示在 `e2e/saves.spec.js`：要让保存停住或失败时用 `page.route()` 挂起或改写请求；退出时在页面里派发 `pagehide`、`visibilitychange`（先把 `document.visibilityState` 报成 `hidden`）和可取消的 `beforeunload`，看处理函数是否取消了它，不真正关闭页面（真正关闭时，离开确认要求页面先有过用户交互，补发的请求也可能在页面关闭后才发出，结果不稳定；派发事件跑的是同一个处理函数）；`sendBeacon` 和 `fetch` 由初始化脚本包一层，记下地址、请求体和 `keepalive`。文档草稿和已保存语料在界面上不会同时未保存（离开任一页面都会先保存），所以退出请求体的合并和 `sendBeacon` 被拒后的回退放在 `lib/exit-autosave.mts`，由 `scripts/check-exit-autosave.js` 在 Node 中检查。
 - 文件形态和加载由 `scripts/check-app-modules.js`（登记在 `scripts/check-all.js`，不需要 `npm install`）检查：
   1. `index.html` 只用经典脚本加载 `lib/`，唯一的模块脚本是最后的 `app.js`；`app/` 下除 `app/package.json` 外只有直接放在所属层目录里的 `.js` 和 `.ts` 文件，都在静态文件清单中。
   2. 在 Node 中用 `import()` 加载 `app.js` 以外的全部 `app/` 模块。之前按 `index.html` 的顺序运行 `lib/` 的经典脚本，`globalThis` 上只有 `window` 自身和这些脚本留下的名字，没有 `document`，所以加载时访问 DOM 会失败；加载不新增全局属性；每个部件只导出以文件名命名的命名空间对象，每个页面只有默认导出，是带 `id` 和 `render` 的描述对象，`id` 不重复。
@@ -300,16 +300,16 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
   - 导入或重新导出未使用相对路径字面量，或路径与磁盘文件名不一致（含扩展名和大小写）。浏览器按字面请求，而 TypeScript 会把 `./a.js` 和 `./a` 解析到 `a.ts`；
   - 违反 5.1 的方向；前端或共享模块导入服务端模块（`server.js`、`lib/*.js` 和 `tsconfig.browser.json` 没有列出的 `lib/*.mts`）；服务端以外的模块导入 `node:` 内置模块。服务端模块可以导入服务端模块和共享模块。路径和分层规则同样适用于动态 `import()`、`import type` 和类型表达式中的 `import()`；CommonJS 的 `require()` 按 Node 的规则解析，不在检查之内。
 
-  初始化环只检查剥离后仍存在的静态导入和重新导出。纯类型引用会被擦除，动态导入在调用时才加载。哪些 `lib/*.mts` 是共享模型，由 `tsconfig.browser.json` 的 `files` 逐一列出，避免误导入把服务端文件划进共享范围。`scripts/browser-globals.d.ts` 声明经典脚本留下的 `markdownit` 和 `window.ConlexiconTags`，后者通过 `typeof import("../lib/tag-model.js")` 读取 UMD 工厂的导出类型。
+  初始化环只检查剥离后仍存在的静态导入和重新导出。纯类型引用会被擦除，动态导入在调用时才加载。哪些 `lib/*.mts` 是共享模型，由 `tsconfig.browser.json` 的 `files` 逐一列出，避免误导入把服务端文件划进共享范围。`scripts/browser-globals.d.ts` 声明第三方库留下的全局函数 `markdownit`。
 
   脚本自带应当失败和应当通过的用例，覆盖路径、分层、初始化环、诊断筛选和缓存的类型约束。服务端的用例覆盖使用 `document`、导入 `app/`，以及可以导入 `node:`、CommonJS 和共享模块。各用例共用编译器自带声明文件和 Node 声明文件的语法树，整个检查约 7 秒。脚本用 `.mjs` 扩展名，避免被只收 `check-*.js`、无需安装 npm 依赖的 `check-all.js` 执行。
-- 需要 core 模块的 Node 检查直接 `require()` 真实模块（TypeScript 文件写出扩展名，如 `require("../app/core/overlays.ts")`，Node 自己剥离类型），core 之间的依赖也用真实实现，只在调用前把浏览器环境（`document`）的桩放到 `globalThis` 上：导入的绑定不能从外部替换。`check-overlay-stack.js` 和 `check-style-contract.js` 的对话框部分这样做；`check-all.js` 让每个检查脚本各在一个进程里运行，模块实例互不影响。`check-dictionary-data-model.js` 仍在 VM 中按 `index.html` 的顺序加载 `lib/` 的经典脚本。
+- 需要 core 模块的 Node 检查直接 `require()` 真实模块（TypeScript 文件写出扩展名，如 `require("../app/core/overlays.ts")`，Node 自己剥离类型），core 之间的依赖也用真实实现，只在调用前把浏览器环境（`document`）的桩放到 `globalThis` 上：导入的绑定不能从外部替换。`check-overlay-stack.js` 和 `check-style-contract.js` 的对话框部分这样做；`check-all.js` 让每个检查脚本各在一个进程里运行，模块实例互不影响。`check-dictionary-data-model.js` 用 `require()` 加载真实的共享模型，并把 `globalThis.crypto` 换成只有 `getRandomValues()` 的对象，确认词典和形态草稿生成 ID 不调用局域网 HTTP 页面里没有的 `crypto.randomUUID()`。
 - `scripts/check-style-contract.js` 检查按钮的语义配色时扫描 `index.html`、`app.js` 和 `app/` 下的全部脚本。
 - 浏览器检查在 `e2e/`，用 Playwright 驱动本机的 Microsoft Edge，由 `npm run check:e2e` 运行，不在 `check-all.js` 里；Playwright 是开发依赖，运行应用不需要它。每个测试启动自己的服务（系统分配端口、临时数据目录里的生成词典），页面出现未捕获错误、`console.error` 或 4xx/5xx 请求即失败，所以每条流程也检查了它执行到的代码有没有引用不存在的名字。测试按可访问名称、`id` 和 `data-*` 定位，只断言用户看得见的行为，不依赖文件形态或函数位置，迁移实现时同一组测试前后都要通过。覆盖：各皮肤下打开全部页面、未保存检查（局部编辑、完整编辑、配置表单、放弃新建）、文档和语料的自动保存、编辑期间到达的筛选结果、浮层按键、词条和语料列表的虚拟滚动、标签页（`e2e/tags.spec.js`）、词条详情与编辑（`e2e/editor.spec.js`）、语料库（`e2e/corpus.spec.js`）、配置表单（`e2e/forms.spec.js`）、词典管理（`e2e/manager.spec.js`）、分析页和质量检查页的跳转（`e2e/reports.spec.js`）、快速录入和词汇网络（`e2e/quick-entry.spec.js`）、搜索、筛选、排序和词根模式（`e2e/search.spec.js`）、形态表格（`e2e/morphology.spec.js`，含从其他页面打开筛选时的离开检查）。确认框关闭后的焦点去向不在断言之内，见[触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)第 6 节。
 
 ### 5.8 TypeScript
 
-前端和共享模型正在逐个文件改用 TypeScript，服务端随后（[TypeScript 计划](TYPESCRIPT_PLAN.md)）。已转换的是 `app/core/page-registry.ts`、`app/core/overlays.ts`、`app/pages/tags-page.ts`，共享模型 `lib/source-reference-model.mts`、`lib/query-page-cache.mts`，只含类型的接口模块 `lib/api-contract.mts`，以及服务端的 `lib/tag-registry-change.mts`、`lib/tag-registry-update.mts`；其余仍是 JavaScript，两种文件可以互相导入，导入 JavaScript 时类型从代码推断。
+前端和共享模型正在逐个文件改用 TypeScript，服务端随后（[TypeScript 计划](TYPESCRIPT_PLAN.md)）。已转换的是 `app/core/page-registry.ts`、`app/core/overlays.ts`、`app/pages/tags-page.ts`，`lib/` 中前后端共用的全部模型（`tsconfig.browser.json` 列出的 `lib/*.mts`，含只有类型的接口模块 `lib/api-contract.mts`），以及服务端的 `lib/etymology-graph-model.mts`、`lib/tag-registry-change.mts`、`lib/tag-registry-update.mts`；其余仍是 JavaScript，两种文件可以互相导入，导入 JavaScript 时类型从代码推断。
 
 - **运行**：不构建。浏览器请求 `.ts`／`.mts` 时，静态服务用 Node 自带的 `module.stripTypeScriptTypes(source, { mode: "strip" })` 去掉类型，以 `text/javascript` 返回（`lib/static-server.js`）。`strip` 模式把类型换成等长的空白，行号和列号与源文件相同，不需要 source map。结果按文件缓存到修改时间或大小改变；剥离失败时返回 500，不缓存，改好文件后下一次请求即恢复。Node 直接 `require()` 或 `import` 这些文件。每个服务进程第一次剥离时，控制台打印一行 `ExperimentalWarning`，保留（2026-12-12 开发者决定）。
 - **语法**：只用剥离后即为合法 JavaScript 的写法（`erasableSyntaxOnly`）：不用 `enum`、`namespace`、构造函数参数属性，枚举写成字面量联合类型或 `as const` 对象。只导入类型时写 `import type`（`verbatimModuleSyntax`）。导入路径写真实的文件名和扩展名。`.ts`／`.mts` 一律严格模式。
@@ -323,6 +323,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 - **`init(shell)`**：每个页面在自己的文件里声明它需要的 `shell` 形状（如标签页的 `TagsShell`）。`PageDescriptor` 的 `init` 是 `(shell: never) => void`，任何页面自己的形状都能通过；`app.js` 还是 JavaScript，传入的对象是否满足形状不受检查。
 - **钩子的类型**：`PageDescriptor` 的钩子写成函数类型的属性，不写成方法：方法的参数按双向检查，一个参数比壳层传入的更窄的钩子也能通过。
 - **API 请求和响应**：类型写在 `lib/api-contract.mts`（[后端规范](SQLITE_BACKEND_SPEC.md)），页面和服务端都用 `import type` 引用，已迁入的是标签修改接口。`api()` 仍是 JavaScript，返回 `any`：页面给发送的请求对象标注共用类型，并把共用的响应类型标注在接收结果的变量上（`const saved: TagRegistryChangeResponse = await api(…)`），之后读取字段受检查；生成响应的一端由服务端的类型检查。还没迁入的接口，页面在自己的文件里声明用到的响应类型。
+- **保存的数据和外部输入**：共享模型的规范化函数把收到的设置、请求体和旧数据当作 `unknown`，用 `lib/plain-record.mts` 的 `isPlainRecord()` 或针对字面量联合的类型守卫收窄后再读字段，不用 `as` 把它们直接当作领域类型。
 - **`any`、`as` 和 `!`**：不写 `any`；`as` 和 `!` 只用于上面这些标记保证的情况、JavaScript 模块推断出的错误类型（写明原因），以及代码能说明的不变量（写注释）。
 
 ## 6. 设计取舍
@@ -330,7 +331,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 - 桌面词条列表不提供收起：它不记忆状态，搜索或筛选出结果时又会自动展开，实际很少能保持收起；词典名旁的“⌄”开关还容易被误认成切换词典的下拉菜单。2026-11-09 删除。
 - **不迁移到前端框架**（2026-12-11 开发者决定）：2026-12 在单独分支上用 React 19 + TypeScript 改写了标签页，外壳不变，基线的全部浏览器测试不改测试通过。声明式写法在行模板、事件绑定和添加校验上明显更好读；但开发者在意的焦点、状态同步、拖动和接入代码合计没有减少（262 行对 271 行），复杂度从“重绘后恢复焦点和输入”转到了“已保存值、待保存值和草稿谁覆盖谁”。试点因此出了一个基线没有的回归：一部词典里改过的显示选项，切到另一部词典后仍显示旧值（`e2e/tags.spec.js` 现有对应用例）。接入现有外壳还要外部 store、portal 宿主、`flushSync`、手写的全局声明和构建步骤。体积和启动时间的代价小，不是原因。现有页面不为统一技术栈重写；以后出现大型动态编辑界面（如多层语料标注、需要大改的释义编辑）时再评估框架。类型检查与框架分开评估。
 - **`app/` 用浏览器原生 ES modules，不引入构建和打包**（2026-12-12 开发者定先 ES modules、再 TypeScript）：依赖写在 `import` 里，由浏览器和 Node 在加载时校验导出名，名字不进入全局作用域；TypeScript 的跨文件类型也依赖 `import`。本地服务不在乎请求数，冷启动与经典脚本相当（无头 Edge、1000 条词典、两版交替各 15 轮，配对差值中位数 −3.9 ms；`scripts/benchmark-cold-start.js`）。构建随 TypeScript 再定；冷启动明显变慢时先看模块请求的加载时序，不预先加 `modulepreload` 或打包。
-- **`lib/` 的共享模型原地改为 `.mts`，不移目录、不给根目录设 `"type": "module"`**：移进带 `package.json` 的子目录也能避免 `MODULE_TYPELESS_PACKAGE_JSON` 警告，但要搬动文件、改全部路径；根目录设 `"type": "module"` 会把还没转换的 CommonJS 文件一起变成模块。转换后的模型去掉 UMD 包装和 `window.Conlexicon*`，不留临时兼容层。仍为经典脚本的：液态玻璃的几何与引擎（Lab 可以从 `file://` 打开，那里没有服务端剥离；贴图 Worker 用 `importScripts()` 读几何），`layered-acrylic.js`（要在首次绘制前运行，模块做不到），第三方库（上游的浏览器单文件），以及还没转换的模型。
+- **`lib/` 的共享模型原地改为 `.mts`，不移目录、不给根目录设 `"type": "module"`**：移进带 `package.json` 的子目录也能避免 `MODULE_TYPELESS_PACKAGE_JSON` 警告，但要搬动文件、改全部路径；根目录设 `"type": "module"` 会把还没转换的 CommonJS 文件一起变成模块。转换后的模型去掉 UMD 包装和 `window.Conlexicon*`，不留临时兼容层。仍为经典脚本的：液态玻璃的几何与引擎（Lab 可以从 `file://` 打开，那里没有服务端剥离；贴图 Worker 用 `importScripts()` 读几何），`layered-acrylic.js`（要在首次绘制前运行，模块做不到），第三方库（上游的浏览器单文件），以及还没转换的浏览器专用模块（列表导航条、词根组布局、词条工具栏菜单和排序控件）。
 - **部件和页面保留 IIFE 和缩进**：去掉 IIFE 要整份文件改缩进，diff 和 blame 都失去可读性，收益只是少一层包裹。以后改写某个文件时再顺手去掉。
 - **页面由 `app.js` 的数组登记，不在导入时登记**：导入时登记要靠副作用导入，加载顺序又成了隐含约定。重复登记由 `appPages.register()` 自己报错，漏登记由 `check-app-modules.js` 对照目录发现。
 - **不建通用事件总线**：事件一旦承载业务流程，追踪比直接调用更难。保存后的失效由壳层明确列出，共用的状态不归某个页面所有。

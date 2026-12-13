@@ -4,11 +4,11 @@ import { t } from "../core/i18n.js";
 import { escapeHtml, submitFormFromSaveShortcut } from "../core/dom.js";
 import { showToast } from "../core/dialogs.js";
 import { api, searchNormalizationValidationMessage, showApiErrorToast } from "../core/api.js";
+import * as dictionaryData from "../../lib/dictionary-data-model.mts";
+import * as entrySearchModel from "../../lib/entry-search-model.mts";
+import * as searchNormalizationModel from "../../lib/search-normalization-model.mts";
 
 export default (() => {
-  const dictionaryData = window.ConlexiconDictionaryData;
-  const entrySearchModel = window.ConlexiconEntrySearch;
-  const searchNormalizationModel = window.ConlexiconSearchNormalization;
   let shell;
   const dom = {};
 

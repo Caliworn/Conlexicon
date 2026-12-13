@@ -4,7 +4,7 @@
 // themselves are covered in the browser (e2e/saves.spec.js); a docs draft and a saved corpus item
 // cannot both be unsaved there, because leaving either page saves it.
 const assert = require("node:assert/strict");
-const { exitAutosaveRequest, sendExitAutosave } = require("../lib/exit-autosave");
+const { exitAutosaveRequest, sendExitAutosave } = require("../lib/exit-autosave.mts");
 
 async function main() {
   assert.equal(exitAutosaveRequest("one", [null, null], "now"), null, "Nothing to send makes no request");

@@ -6,7 +6,7 @@ const path = require("node:path");
 const { performance } = require("node:perf_hooks");
 
 const { CorpusQualityService } = require("../lib/corpus-quality-service");
-const { ENTRY_SEARCH_FIELD_KEYS } = require("../lib/entry-search-model");
+const { ENTRY_SEARCH_FIELD_KEYS } = require("../lib/entry-search-model.mts");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
 const { DICTIONARY_ID, generateStressDictionary } = require("./generate-stress-dictionary");
 const { requireSqliteRuntime, sqliteRepositoryOptions } = require("./sqlite-check-utils");

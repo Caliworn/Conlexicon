@@ -7,7 +7,7 @@ const {
   normalizeEntryFilterFactsRequest,
   normalizeEntryQuery,
   serializeEntryFilter,
-} = require("../lib/entry-query-model");
+} = require("../lib/entry-query-model.mts");
 
 function checkLegacyTransportNormalization() {
   const query = normalizeEntryQuery({

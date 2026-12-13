@@ -1,6 +1,6 @@
 # 改用 TypeScript 计划
 
-状态：两次试点已实施（2026-12-12、2026-12-13），结果见 2.9。全面迁移方案已复评，待 Claude 实施第 1 批（2.10）。第 6 批实施前另行复评接口表和路由方案。开发者 2026-12-12 定先 ES modules、再 TypeScript，2026-12-13 定仓库自有代码全面迁移，不长期与 JavaScript 共存。JSDoc 加 `checkJs` 不作为长期方案。两次试点定下的现行设计和写法在[应用外壳规范](APP_SHELL_SPEC.md) 5.7、5.8 和[后端规范](SQLITE_BACKEND_SPEC.md)第 4 节。
+状态：两次试点已实施（2026-12-12、2026-12-13），结果见 2.9。全面迁移（2.10）第 1 批共享模型已由 Claude 实施（2026-12-13），提交后由另一工具审查；第 2 批起待分派。第 6 批实施前另行复评接口表和路由方案。开发者 2026-12-12 定先 ES modules、再 TypeScript，2026-12-13 定仓库自有代码全面迁移，不长期与 JavaScript 共存。JSDoc 加 `checkJs` 不作为长期方案。两次试点定下的现行设计和写法在[应用外壳规范](APP_SHELL_SPEC.md) 5.7、5.8 和[后端规范](SQLITE_BACKEND_SPEC.md)第 4 节。
 
 ## 1. 问题
 
@@ -61,7 +61,7 @@
 - 服务端也用 ES modules。Node 能直接运行 `.cts`，但普通 `require()` 的返回值是 `any`。同样的两个文件，`.cts` 加 `require()` 时传错参数、调用不存在的方法都不报错，`.mts` 加 `import` 时全部报出（2026-12-12 实测）。TypeScript 的 `import x = require()` 和 `export =` 需要语法转换，不能直接剥离。
 - 共享模型之间用 `import`；`app/` 的模块直接 `import` 它们，不再经 `window.Conlexicon*`；UMD 包装和 `index.html` 里对应的 `<script>` 删除，加载顺序由导入关系决定。
 - 过渡期间，CommonJS 服务端文件和检查脚本用显式扩展名加载已转换的模块，如 `require("./lib/tag-model.mts")`。Node 26 同步返回模块命名空间对象，整条依赖链不能使用顶层 `await`。
-- 服务端 `.mts` 引用尚未转换的本地 CommonJS 模块时用默认导入，再按需解构。例如 `import tagModel from "./tag-model.js"` 后取 `tagModel.TAG_COLORS`。该模块用 UMD 工厂动态生成导出，TypeScript 允许具名导入 `TAG_COLORS`，Node 加载时却找不到这个导出。依赖转成 `.mts` 后改用具名导入。
+- 服务端 `.mts` 引用尚未转换的本地 CommonJS 模块时用默认导入，再按需解构。例如 `import apiErrorModule from "./api-error.js"` 后取 `apiErrorModule.apiError`。Node 只能静态识别一部分 CommonJS 写法的具名导出，TypeScript 却都允许具名导入，识别不到时要到加载才失败；默认导入总是得到 `module.exports`。依赖转成 `.mts` 后改用具名导入。
 - 启动命令保持 `node server.js`：入口转换时，`server.js` 留作只加载 `server.mts` 的一行，README 和习惯都不变。
 - 页面加载方式和例外见 2.10：要在首次绘制前运行的代码仍是经典脚本，但写成 TypeScript；`lib/vendor/` 的第三方库不转换。
 
@@ -87,7 +87,7 @@ API 的请求和响应写成类型，放在只含类型的接口模块里（从 
 | `app/core/overlays.js` → `.ts` | 浮层选项和快捷键规则成为类型；它的 Node 检查改为 `require()` `.ts` |
 | `app/pages/tags-page.js` → `.ts` | 一个完整的页面：DOM 引用、事件、`init(shell)` 的能力、API 响应。与 React 试点改写的是同一页，可以对照 |
 
-其余业务文件保留 JavaScript，按需更新引用路径和导入方式。标签页仍经 `window.ConlexiconTags` 读标签模型（它被其他经典脚本读，试点不转），类型由声明文件里的 `interface Window { ConlexiconTags: typeof import("../lib/tag-model.js") }` 给出。TypeScript 能从 UMD 工厂推断出导出的形状，参数是 `any`。
+其余业务文件保留 JavaScript，按需更新引用路径和导入方式。试点时标签页仍经 `window.ConlexiconTags` 读标签模型（它被其他经典脚本读，试点不转），类型由声明文件里的 `interface Window { ConlexiconTags: typeof import("../lib/tag-model.js") }` 给出，参数是 `any`；第 1 批转换标签模型后改为直接导入。
 
 试点定下的写法写在[应用外壳规范](APP_SHELL_SPEC.md) 5.8：DOM 引用、`querySelector()` 的收窄、事件目标、`init(shell)` 的形状、钩子的类型、API 响应，以及允许 `any`、`as` 和 `!` 的地方。
 
@@ -257,7 +257,7 @@ export interface ApiEndpoints {
 
 | 批次 | 内容 | 约行数 | 要点 |
 | --- | --- | --- | --- |
-| 1 | 共享模型 | 4900 | `search-normalization`、`tag`、`orthography`、`gloss`、`ipa`、`entity-id`、`morphology`、`entry-search`、`entry-query`、`dictionary-data`、`morphology-draft` 这 11 个模型成组转换。`etymology-graph`、`exit-autosave` 可独立转换，后者只声明注入的 `navigator.sendBeacon`（可选）和 `fetch` 能力。同步替换 HTML 和全局引用，更新前后端导入及共享清单 |
+| 1 | 共享模型 | 4900 | `search-normalization`、`tag`、`orthography`、`gloss`、`ipa`、`entity-id`、`morphology`、`entry-search`、`entry-query`、`dictionary-data`、`morphology-draft` 这 11 个模型成组转换。`etymology-graph`、`exit-autosave` 独立转换：前者只有服务端使用，转换后归入服务端，不再公开；后者只声明注入的 `navigator.sendBeacon`（可选）和 `fetch` 能力。同步替换 HTML 和全局引用，更新前后端导入及共享清单 |
 | 2 | 浏览器专用模块、Worker、首次绘制脚本、两个 Lab 和控件对照页 | 5350 | 转换列表导航条、词根组布局、词条工具栏菜单和排序控件、液态玻璃几何和引擎。加入 Worker 配置，按上文迁移入口。三个辅助页只经本地服务打开，删除液态玻璃 Lab 的 `file://` 提示和停用分支，更新 README 和液态玻璃规范 |
 | 3 | 服务端底层与模型：错误、HTTP 工具、静态服务、游标与各级缓存、分析、质量、形态的查询与校验模型 | 3300 | 由底层往上逐个转 |
 | 4 | 服务端服务与转换：分析、质量、语料质量服务，`dictionary-model`，旧格式迁移与转换服务 | 2300 | 旧格式转换的输入按 `unknown` 接收，校验后成为领域类型 |

@@ -9,9 +9,22 @@
   "files": [
     "app.js",
     "scripts/browser-globals.d.ts",
-    "lib/source-reference-model.mts",
+    "lib/api-contract.mts",
+    "lib/dictionary-data-model.mts",
+    "lib/entity-id.mts",
+    "lib/entry-query-model.mts",
+    "lib/entry-search-model.mts",
+    "lib/exit-autosave.mts",
+    "lib/gloss-model.mts",
+    "lib/ipa-model.mts",
+    "lib/morphology-draft-model.mts",
+    "lib/morphology-model.mts",
+    "lib/orthography-model.mts",
+    "lib/plain-record.mts",
     "lib/query-page-cache.mts",
-    "lib/api-contract.mts"
+    "lib/search-normalization-model.mts",
+    "lib/source-reference-model.mts",
+    "lib/tag-model.mts"
   ],
   "include": ["app/**/*"]
 }

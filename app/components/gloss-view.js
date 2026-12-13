@@ -2,9 +2,10 @@
 // rendered example (preamble, aligned \gla/\glb/\glc levels, free translation), the corpus
 // preview where every item carries its source position, the parse hints, and the format
 // buttons, shortcuts and brace pairing of the boxes marked data-gloss-format. The parsing
-// itself is lib/gloss-model.js (window.ConlexiconGloss).
+// itself is lib/gloss-model.mts.
 import { formatText, t } from "../core/i18n.js";
 import { escapeHtml } from "../core/dom.js";
+import * as glossModel from "../../lib/gloss-model.mts";
 
 export const GlossView = (() => {
   function glossStyleClassNames(key, settings) {
@@ -31,7 +32,7 @@ export const GlossView = (() => {
         ? escapeHtml(node.value)
         : `<span class="${GLOSS_INLINE_STYLE_CLASSES[node.style]}">${render(node.children)}</span>`
     )).join("");
-    return render(window.ConlexiconGloss.parseGlossInline(value));
+    return render(glossModel.parseGlossInline(value));
   }
 
   function glossSourceLines(content) {
@@ -53,7 +54,7 @@ export const GlossView = (() => {
   }
 
   function renderExampleHtml(example, settings) {
-    const parsed = window.ConlexiconGloss.parseGloss(example);
+    const parsed = glossModel.parseGloss(example);
     if (parsed.issues.length) {
       return `<p>${glossSourceLines(example).map(escapeHtml).join("<br>")}</p>${glossParseHintHtml(parsed.issues)}`;
     }
@@ -100,7 +101,7 @@ export const GlossView = (() => {
   }
 
   function applyGlossInlineMark(textarea, command) {
-    applyGlossEdit(textarea, window.ConlexiconGloss.toggleGlossInlineMark(
+    applyGlossEdit(textarea, glossModel.toggleGlossInlineMark(
       textarea.value, textarea.selectionStart, textarea.selectionEnd, command,
     ));
   }
@@ -115,7 +116,7 @@ export const GlossView = (() => {
     }
     const input = event.inputType === "insertText" ? event.data
       : event.inputType === "deleteContentBackward" ? "Backspace" : "";
-    const edit = window.ConlexiconGloss.glossBraceEdit(textarea.value, textarea.selectionStart, input);
+    const edit = glossModel.glossBraceEdit(textarea.value, textarea.selectionStart, input);
     if (edit) {
       event.preventDefault();
       applyGlossEdit(textarea, edit);
@@ -176,7 +177,7 @@ export const GlossView = (() => {
   // looks the same as the text rendered in one piece.
   function glossMarkedWordsHtml(text, area, line = 0, renderWord = renderGlossInlineHtml) {
     let end = 0;
-    const words = window.ConlexiconGloss.glossLevelTokens(text).map(({ text: word, start }, index) => {
+    const words = glossModel.glossLevelTokens(text).map(({ text: word, start }, index) => {
       const gap = escapeHtml(text.slice(end, start));
       end = start + word.length;
       return `${gap}<span${glossSourceAttributes(area, index, line)}>${renderWord(word)}</span>`;
@@ -241,7 +242,7 @@ export const GlossView = (() => {
     // without a gap. Read column by column the levels would interleave, so
     // assistive technology gets the levels line by line instead.
     const rowText = rows.map(({ tokens }) => tokens
-      .map((value) => window.ConlexiconGloss.glossInlinePlainText(value))
+      .map((value) => glossModel.glossInlinePlainText(value))
       .filter(Boolean)
       .join(" "));
     const renderColumn = ({ cells }) => `<span class="gloss-column">${cells.map((cell, rowIndex) => (

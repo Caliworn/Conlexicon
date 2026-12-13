@@ -8,9 +8,9 @@ import { t } from "../core/i18n.js";
 import { escapeHtml, observeAutoHeightTextareas } from "../core/dom.js";
 import { api } from "../core/api.js";
 import { GlossView } from "./gloss-view.js";
+import * as dictionaryData from "../../lib/dictionary-data-model.mts";
 
 export const DefinitionForm = (() => {
-  const dictionaryData = window.ConlexiconDictionaryData;
   let shell;
 
   function init(shellApi) {

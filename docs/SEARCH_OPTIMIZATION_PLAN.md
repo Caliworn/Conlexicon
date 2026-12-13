@@ -13,7 +13,7 @@
 
 ## 2. 现状
 
-- **匹配**：共享模型 `lib/entry-search-model.js`。`normalizedTextMatches()` 先试规范化后的整串包含，字段开了模糊时再试 `fuzzyScoreNormalized()` 的子序列匹配。
+- **匹配**：共享模型 `lib/entry-search-model.mts`。`normalizedTextMatches()` 先试规范化后的整串包含，字段开了模糊时再试 `fuzzyScoreNormalized()` 的子序列匹配。
 - **后端执行**：`lib/sqlite-dictionary-repository.js` 把子序列匹配注册为连接级函数 `conlexicon_fuzzy_match`，对所选字段的 `entry_search_values` 与 `entry_morphology_search_values` 逐行调用；严格字段用 `instr()`。两者都没有索引，是线性扫描。首次查询后有序命中 ID 存入查询会话，后续窗口、总数和定位不再扫描。
 - **顺序**：`entrySearchProjectionMatches()` 汇总每个词条命中了哪些字段（`field_mask`），按 `sqlOrderClause(query.sort)` 排序，不记录匹配程度。列表概览（`getEntryQueryOverview()`）沿用会话里的顺序，按首字母或时间切段。
 - **得分的现有用途**：只有词源来源补全按匹配程度排候选。`lemmaCandidateKey()` 分四档：完全一致、开头一致、包含、其余模糊（按子序列得分）。前端只在渲染卡片时用同一函数做高亮。

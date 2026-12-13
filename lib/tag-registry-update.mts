@@ -2,7 +2,7 @@
 // new registry and what else the write has to do, and the response. The repository keeps the
 // transaction, the counts and the query caches (docs/SQLITE_BACKEND_SPEC.md).
 import { applyTagRegistryChange, parseTagRegistryChange } from "./tag-registry-change.mts";
-import type { TagRegistryEntry } from "./tag-registry-change.mts";
+import type { TagRegistryEntry } from "./tag-model.mts";
 import type { TagRegistryChangeResponse, TagUsageRow } from "./api-contract.mts";
 
 export interface TagRegistryWrite {

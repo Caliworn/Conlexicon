@@ -166,8 +166,6 @@ export function checkTypes({ root, files, readFile, exists, shared, options }) {
         problems.push(`${file}: imports "${specifier}", which is not a file; the path must name it exactly, extension and case included`);
         return;
       }
-      // The ambient Window declaration reads the type of the classic tag model.
-      if (file === "scripts/browser-globals.d.ts" && target === "lib/tag-model.js") return;
       if (eager) targets.push(target);
       const from = layerOf(file);
       const to = layerOf(target);

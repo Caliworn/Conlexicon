@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 const assert = require("node:assert/strict");
 
-const normalization = require("../lib/search-normalization-model");
+const normalization = require("../lib/search-normalization-model.mts");
 
 function main() {
   assert.equal(

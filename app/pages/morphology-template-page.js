@@ -10,6 +10,9 @@ import { api, showApiErrorToast } from "../core/api.js";
 import { showContextMenu } from "../core/context-menu.js";
 import { MorphologyView } from "../components/morphology-view.js";
 import { SourceEditor } from "../components/source-editor.js";
+import * as draftModel from "../../lib/morphology-draft-model.mts";
+import * as morphologyModel from "../../lib/morphology-model.mts";
+import * as searchNormalizationModel from "../../lib/search-normalization-model.mts";
 
 export default (() => {
   let shell;
@@ -20,10 +23,6 @@ export default (() => {
   let morphologyTrialRequestId = 0;
   let morphologyLayoutObserver;
   let morphologyCompactTrial;
-
-  function morphologyDraftModel() {
-    return window.ConlexiconMorphologyDraft;
-  }
 
   // ---- State ----------------------------------------------------------------------------------
 
@@ -64,14 +63,14 @@ export default (() => {
     } else if (page.savedJson !== shell.stableJson(dictionary.morphology) && !morphologyPageIsDirty(page)) {
       Object.assign(page, morphologyPageBase(dictionary));
     }
-    if (page.selectedTableId && !morphologyDraftModel().findTable(page.draft, page.selectedTableId)) {
+    if (page.selectedTableId && !draftModel.findTable(page.draft, page.selectedTableId)) {
       page.selectedTableId = "";
     }
     return page;
   }
 
   function morphologyPageIsDirty(page) {
-    return morphologyDraftModel().draftIsDirty(page.draft, page.saved, page.lineage);
+    return draftModel.draftIsDirty(page.draft, page.saved, page.lineage);
   }
 
   function morphologyTemplatesAreDirty(dictionary = shell.activeDictionary()) {
@@ -114,7 +113,7 @@ export default (() => {
   // ---- Derived data ---------------------------------------------------------------------------
 
   function morphologyRuleTextError(sourceText, functions) {
-    const model = window.ConlexiconMorphology;
+    const model = morphologyModel;
     for (const reference of model.extractMorphologyReferences(sourceText)) {
       if (reference.unterminated) return aText("缺少 }", "Missing }");
       const body = reference.body.trim();
@@ -137,7 +136,6 @@ export default (() => {
 
   // Everything that blocks saving, located by table, rule row or cell.
   function morphologyDraftProblems(page) {
-    const draftModel = morphologyDraftModel();
     const functions = page.draft.functions;
     const cellErrors = [];
     draftModel.allTables(page.draft).forEach((table) => table.cells.forEach((cell) => {
@@ -156,7 +154,7 @@ export default (() => {
   function morphologyPausedTableIds(page, problems) {
     const paused = new Set();
     [...problems.cycles, ...problems.cellErrors].forEach(({ tableId }) => {
-      morphologyDraftModel().descendantTableIds(page.draft, tableId).forEach((id) => paused.add(id));
+      draftModel.descendantTableIds(page.draft, tableId).forEach((id) => paused.add(id));
     });
     return paused;
   }
@@ -167,7 +165,7 @@ export default (() => {
   }
 
   function morphologyTableLabel(morphology, tableId) {
-    const table = morphologyDraftModel().findTable(morphology, tableId);
+    const table = draftModel.findTable(morphology, tableId);
     return table ? MorphologyView.tableTitleText(table) : tableId;
   }
 
@@ -186,7 +184,7 @@ export default (() => {
     shell.startTagUsageCheck(dictionary);
     const rows = shell.loadedTagUsageRows(dictionary);
     if (!rows) return null;
-    const normalize = window.ConlexiconSearchNormalization.normalizeStructuralKey;
+    const normalize = searchNormalizationModel.normalizeStructuralKey;
     return new Map(rows.map((row) => [normalize(row.tag), row.entryCount]));
   }
 
@@ -202,13 +200,13 @@ export default (() => {
       contexts = [{ definitionId: null, tags }];
     } else {
       if (!trial.entry) return { status: trial.entryStatus === "loading" ? "loading" : trial.entryStatus === "error" ? "error" : "empty" };
-      contexts = window.ConlexiconMorphology.morphologyMatchContexts(trial.entry);
+      contexts = morphologyModel.morphologyMatchContexts(trial.entry);
       if (trial.entry.morphologyMode === "manual") {
         entryNote = aText("这个词条手动选择形态表；这里用它的标签试算自动分配。", "This entry selects tables manually; this shows what automatic assignment would give its tags.");
       }
     }
-    const morphology = morphologyDraftModel().normalizedDraft(page.draft);
-    const explained = window.ConlexiconMorphology.explainAutomaticTables(contexts, morphology);
+    const morphology = draftModel.normalizedDraft(page.draft);
+    const explained = morphologyModel.explainAutomaticTables(contexts, morphology);
     const label = MorphologyView.contextLabeler(trial.mode === "entry" ? trial.entry.definitions : []);
     // Contexts that read the same label (entry tags only) have the same tags and results.
     const options = [];
@@ -247,7 +245,7 @@ export default (() => {
         if (!contextsByTable.has(id)) contextsByTable.set(id, []);
         contextsByTable.get(id).push(context.definitionId);
       }));
-      morphologyDraftModel().allTables(page.draft).forEach((table) => {
+      draftModel.allTables(page.draft).forEach((table) => {
         const definitionIds = contextsByTable.get(table.id);
         verdicts.set(table.id, definitionIds
           ? { effective: true, badge: aText("生效", "Applies"), detail: trialState.label(definitionIds) }
@@ -458,7 +456,6 @@ export default (() => {
   // ---- Structure view ----------------------------------------------------------------------------
 
   function morphologyStructureViewHtml(page) {
-    const draftModel = morphologyDraftModel();
     const selected = page.selectedTableId ? draftModel.findTable(page.draft, page.selectedTableId) : null;
     const choices = page.parentPickerTableId ? draftModel.parentChoices(page.draft, page.parentPickerTableId) : null;
     return `<div class="morphology-structure">
@@ -570,7 +567,6 @@ export default (() => {
   }
 
   function morphologyCardInfoHtml(page, table, { coverage, counts, verdict, ruleErrors, savedIds, impact }) {
-    const draftModel = morphologyDraftModel();
     const rows = draftModel.collectRuleRows(table).filter(({ empty }) => !empty);
     const chips = rows.length
       ? rows.map((rule, index) => `${index ? `<span class="morphology-rule-or">${escapeHtml(aText("或", "or"))}</span>` : ""}<span class="morphology-rule-chip${rule.error ? " is-invalid" : ""}">${escapeHtml(morphologyRuleRowText(rule))}</span>`).join("")
@@ -603,7 +599,6 @@ export default (() => {
   }
 
   function morphologyPropertiesHtml(page, table) {
-    const draftModel = morphologyDraftModel();
     const rules = table.matchRules.length ? table.matchRules : [{ all: [], none: [] }];
     const parent = table.inheritsFrom ? draftModel.findTable(page.draft, table.inheritsFrom) : null;
     const children = draftModel.childTableIds(page.draft, table.id);
@@ -704,7 +699,6 @@ export default (() => {
 
   function renderMorphologyStructureDerived(page, dictionary, problems) {
     const panel = dom.panel;
-    const draftModel = morphologyDraftModel();
     const counts = morphologySummaryCounts(dictionary);
     const trialState = morphologyTrialState(page, problems);
     const verdicts = morphologyTrialVerdicts(page, trialState);
@@ -756,9 +750,9 @@ export default (() => {
     toolbarSummary.hidden = !trialInput;
     if (toolbarSummary.textContent !== (trialInput || "")) toolbarSummary.textContent = trialInput || "";
     const usage = morphologyTagUsage(dictionary);
-    const selected = page.selectedTableId && morphologyDraftModel().findTable(page.draft, page.selectedTableId);
+    const selected = page.selectedTableId && draftModel.findTable(page.draft, page.selectedTableId);
     if (selected) {
-      const rows = morphologyDraftModel().collectRuleRows(selected);
+      const rows = draftModel.collectRuleRows(selected);
       panel.querySelectorAll(".morphology-rule-row").forEach((rowNode) => {
         const index = Number(rowNode.dataset.ruleIndex);
         const row = rows[index];
@@ -772,7 +766,7 @@ export default (() => {
           return;
         }
         feedback.className = "morphology-rule-feedback";
-        const normalize = window.ConlexiconSearchNormalization.normalizeStructuralKey;
+        const normalize = searchNormalizationModel.normalizeStructuralKey;
         const unused = usage && row ? [...row.all, ...row.none].filter((tag) => !usage.get(normalize(tag))) : [];
         feedback.textContent = unused.length ? `${aText("没有词条使用此标签", "No entry uses this tag")}：${unused.join(aText("、", ", "))}` : "";
       });
@@ -788,7 +782,6 @@ export default (() => {
   }
 
   function morphologyTablesViewHtml(page) {
-    const draftModel = morphologyDraftModel();
     if (!page.selectedTableId) {
       return `<div class="morphology-tables-empty"><p class="muted-text">${escapeHtml(aText("还没有形态表，先在结构视图里新建。", "No morphology tables yet. Create one in the structure view."))}</p></div>`;
     }
@@ -818,7 +811,6 @@ export default (() => {
   }
 
   function morphologyGridHtml(page, table) {
-    const draftModel = morphologyDraftModel();
     const shape = draftModel.rootTable(page.draft, table.id);
     const child = Boolean(table.inheritsFrom);
     const header = (axis, item, index) => {
@@ -837,9 +829,8 @@ export default (() => {
   }
 
   function morphologyGridCellHtml(page, table, shape, row, column) {
-    const draftModel = morphologyDraftModel();
     const record = draftModel.ownCell(table, row.id, column.id);
-    const label = window.ConlexiconMorphology.morphologyCellLabel(shape, row.id, column.id);
+    const label = morphologyModel.morphologyCellLabel(shape, row.id, column.id);
     const focusKey = `cell:${row.id}:${column.id}`;
     const menu = `<button class="morphology-cell-menu-button" type="button" tabindex="-1" data-mtp-action="cell-menu" aria-haspopup="menu" aria-label="${escapeHtml(`${label} ${aText("操作", "actions")}`)}">⋯</button>`;
     let body;
@@ -853,12 +844,11 @@ export default (() => {
 
   // Text for a cell without its own rule input: absent, a reference, unfilled or inherited content.
   function morphologyCellDisplay(page, table, shape, rowId, columnId) {
-    const draftModel = morphologyDraftModel();
     const own = draftModel.ownCell(table, rowId, columnId);
     const describe = (record) => {
       if (!record) return "";
       if (record.kind === "absent") return aText("不存在", "Absent");
-      if (record.kind === "refer") return `= ${window.ConlexiconMorphology.morphologyCellLabel(shape, record.targetRowId, record.targetColumnId)}`;
+      if (record.kind === "refer") return `= ${morphologyModel.morphologyCellLabel(shape, record.targetRowId, record.targetColumnId)}`;
       return record.sourceText;
     };
     if (own && own.kind !== "rule") return { state: own.kind, text: describe(own) };
@@ -877,7 +867,6 @@ export default (() => {
     const panel = dom.panel;
     const editor = panel.querySelector(".morphology-table-editor");
     if (!editor) return;
-    const draftModel = morphologyDraftModel();
     const table = draftModel.findTable(page.draft, page.selectedTableId);
     const shape = draftModel.rootTable(page.draft, table.id);
     const location = draftModel.locateTable(page.draft, table.id);
@@ -934,14 +923,14 @@ export default (() => {
     }
     if (morphologyPausedTableIds(page, problems).has(table.id)) {
       const problem = [...problems.cycles, ...problems.cellErrors].find(({ tableId }) => (
-        morphologyDraftModel().descendantTableIds(page.draft, tableId).includes(table.id)
+        draftModel.descendantTableIds(page.draft, tableId).includes(table.id)
       ));
-      const cell = window.ConlexiconMorphology.morphologyCellLabel(shape, problem.rowId, problem.columnId);
+      const cell = morphologyModel.morphologyCellLabel(shape, problem.rowId, problem.columnId);
       host.innerHTML = `<p class="is-error">${escapeHtml(aText(`“${morphologyTableLabel(page.draft, problem.tableId)}”的 ${cell} 有错误，试算已暂停。`, `Cell ${cell} of “${morphologyTableLabel(page.draft, problem.tableId)}” has an error; the trial is paused.`))}</p>`;
       return;
     }
-    const morphology = morphologyDraftModel().normalizedDraft(page.draft);
-    const resolver = window.ConlexiconMorphology.createMorphologyResolver(morphology);
+    const morphology = draftModel.normalizedDraft(page.draft);
+    const resolver = morphologyModel.createMorphologyResolver(morphology);
     host.innerHTML = MorphologyView.readonlyTableHtml(resolver.tableShape(table.id), resolver.cellResolver(table.id, lemma), {
       caption: `${MorphologyView.tableTitleText(table)} · ${lemma}`,
     });
@@ -954,7 +943,7 @@ export default (() => {
       return shape[axis][index].label || String(index + 1);
     };
     const target = pick.cursor
-      ? (pick.kind === "cell" ? window.ConlexiconMorphology.morphologyCellLabel(shape, pick.cursor.rowId, pick.cursor.columnId) : axisLabel(pick.kind, pick.cursor.itemId))
+      ? (pick.kind === "cell" ? morphologyModel.morphologyCellLabel(shape, pick.cursor.rowId, pick.cursor.columnId) : axisLabel(pick.kind, pick.cursor.itemId))
       : "";
     const prompt = pick.kind === "cell"
       ? aText("选择要引用的格", "Choose the cell to refer to")
@@ -975,7 +964,7 @@ export default (() => {
     page.draft = result.morphology;
     if (result.lineage) {
       page.lineage = result.lineage;
-      if (page.undo && !morphologyDraftModel().undoSurvivesCoordinateChange(page.undo.record, result.family)) page.undo = null;
+      if (page.undo && !draftModel.undoSurvivesCoordinateChange(page.undo.record, result.family)) page.undo = null;
     }
     if (select) {
       page.selectedTableId = select;
@@ -986,7 +975,7 @@ export default (() => {
     if (result.undo) {
       page.undo = { record: result.undo, message: undoMessage };
     } else if (page.undo && result.cellEdits) {
-      page.undo.record = morphologyDraftModel().undoAfterCellEdits(page.undo.record, result.cellEdits);
+      page.undo.record = draftModel.undoAfterCellEdits(page.undo.record, result.cellEdits);
     }
     if (focus) morphologyFocusAfterRender(focus);
     if (rerender) renderMorphologyTemplatePage();
@@ -1000,7 +989,6 @@ export default (() => {
 
   function morphologyCreateTable(slotId = null) {
     const page = morphologyPageState();
-    const draftModel = morphologyDraftModel();
     const afterSlotId = !slotId && page.selectedTableId
       ? draftModel.locateTable(page.draft, page.selectedTableId)?.slot.id
       : null;
@@ -1010,10 +998,10 @@ export default (() => {
 
   function morphologyReportOperationError(page, error) {
     if (error.kind === "cycle") {
-      const shape = error.shape || morphologyDraftModel().rootTable(page.draft, error.tableId);
+      const shape = error.shape || draftModel.rootTable(page.draft, error.tableId);
       showToast(aText(
-        `会在“${morphologyTableLabel(page.draft, error.tableId)}”的 ${window.ConlexiconMorphology.morphologyCellLabel(shape, error.rowId, error.columnId)} 形成引用循环，未修改。`,
-        `This would create a reference loop at ${window.ConlexiconMorphology.morphologyCellLabel(shape, error.rowId, error.columnId)} in “${morphologyTableLabel(page.draft, error.tableId)}”; nothing changed.`,
+        `会在“${morphologyTableLabel(page.draft, error.tableId)}”的 ${morphologyModel.morphologyCellLabel(shape, error.rowId, error.columnId)} 形成引用循环，未修改。`,
+        `This would create a reference loop at ${morphologyModel.morphologyCellLabel(shape, error.rowId, error.columnId)} in “${morphologyTableLabel(page.draft, error.tableId)}”; nothing changed.`,
       ));
     } else if (error.kind === "has_children") {
       showToast(aText(`先解除 ${error.childTableIds.length} 张子表的继承`, `Detach its ${error.childTableIds.length} child tables first`));
@@ -1047,7 +1035,6 @@ export default (() => {
 
   function morphologyRemoveAxis(table, axis, itemId) {
     const page = morphologyPageState();
-    const draftModel = morphologyDraftModel();
     const shape = draftModel.rootTable(page.draft, table.id);
     const index = shape[axis].findIndex(({ id }) => id === itemId);
     const item = shape[axis][index];
@@ -1065,7 +1052,6 @@ export default (() => {
 
   function morphologyDeleteTable(tableId) {
     const page = morphologyPageState();
-    const draftModel = morphologyDraftModel();
     const table = draftModel.findTable(page.draft, tableId);
     const result = draftModel.deleteTable(page.draft, tableId);
     if (result.error) {
@@ -1084,7 +1070,7 @@ export default (() => {
 
   function morphologyUndo() {
     const page = morphologyPageState();
-    const result = morphologyDraftModel().applyUndo(page.draft, page.undo.record);
+    const result = draftModel.applyUndo(page.draft, page.undo.record);
     if (result.invalid) {
       page.undo = null;
       showToast(aText("这次操作已无法撤销", "This change can no longer be undone"));
@@ -1105,7 +1091,7 @@ export default (() => {
 
   function morphologyDetach(tableId) {
     const page = morphologyPageState();
-    const result = morphologyDraftModel().detachTable(page.draft, tableId, page.lineage);
+    const result = draftModel.detachTable(page.draft, tableId, page.lineage);
     morphologyApply(result, { focus: page.view === "structure" ? `card:${tableId}` : "table-title" });
   }
 
@@ -1115,14 +1101,14 @@ export default (() => {
     const page = morphologyPageState();
     const index = page.draft.slots.findIndex(({ id }) => id === slotId);
     if (index + delta < 0 || index + delta >= page.draft.slots.length) return;
-    morphologyApply(morphologyDraftModel().moveSlot(page.draft, slotId, index + delta), { focus: `slot-handle:${slotId}` });
+    morphologyApply(draftModel.moveSlot(page.draft, slotId, index + delta), { focus: `slot-handle:${slotId}` });
   }
 
   function morphologyMoveTableBy(tableId, delta) {
     const page = morphologyPageState();
-    const { slot, index } = morphologyDraftModel().locateTable(page.draft, tableId);
+    const { slot, index } = draftModel.locateTable(page.draft, tableId);
     if (index + delta < 0 || index + delta >= slot.tables.length) return;
-    morphologyApply(morphologyDraftModel().moveTableInSlot(page.draft, tableId, index + delta), { focus: `card:${tableId}` });
+    morphologyApply(draftModel.moveTableInSlot(page.draft, tableId, index + delta), { focus: `card:${tableId}` });
   }
 
   function openMorphologySlotMenu(slot, event) {
@@ -1139,7 +1125,6 @@ export default (() => {
 
   function openMorphologyCardMenu(card, event) {
     const page = morphologyPageState();
-    const draftModel = morphologyDraftModel();
     const tableId = card.dataset.tableId;
     const table = draftModel.findTable(page.draft, tableId);
     const { slot, index } = draftModel.locateTable(page.draft, tableId);
@@ -1216,7 +1201,7 @@ export default (() => {
       return {
         key: slot.id,
         label: `${slot.name || aText(`槽位 ${index + 1}`, `Slot ${index + 1}`)}（${names}）`,
-        handler: () => morphologyApply(morphologyDraftModel().moveTableToSlot(page.draft, tableId, slot.id), { focus: `card:${tableId}` }),
+        handler: () => morphologyApply(draftModel.moveTableToSlot(page.draft, tableId, slot.id), { focus: `card:${tableId}` }),
       };
     }), { returnFocus: card });
   }
@@ -1259,7 +1244,7 @@ export default (() => {
         return;
       }
     }
-    const result = morphologyDraftModel().changeParent(page.draft, tableId, parentId, page.lineage);
+    const result = draftModel.changeParent(page.draft, tableId, parentId, page.lineage);
     if (result.error) {
       morphologyReportOperationError(page, result.error);
       restoreChoiceFocus();
@@ -1271,7 +1256,6 @@ export default (() => {
 
   function openMorphologyAxisMenu(header, event) {
     const page = morphologyPageState();
-    const draftModel = morphologyDraftModel();
     const table = draftModel.findTable(page.draft, page.selectedTableId);
     const shape = draftModel.rootTable(page.draft, table.id);
     const { axis, itemId } = header.dataset;
@@ -1326,7 +1310,6 @@ export default (() => {
 
   function openMorphologyCellMenu(cell, event) {
     const page = morphologyPageState();
-    const draftModel = morphologyDraftModel();
     const table = draftModel.findTable(page.draft, page.selectedTableId);
     const { rowId, columnId } = cell.dataset;
     const record = draftModel.ownCell(table, rowId, columnId);
@@ -1371,7 +1354,6 @@ export default (() => {
     const page = morphologyPageState();
     const pick = page.pick;
     page.pick = null;
-    const draftModel = morphologyDraftModel();
     const table = draftModel.findTable(page.draft, page.selectedTableId);
     const shape = draftModel.rootTable(page.draft, table.id);
     const sourceFocus = pick.kind === "cell" ? `cell:${pick.rowId}:${pick.columnId}` : `axis:${pick.kind}:${pick.itemId}`;
@@ -1408,7 +1390,7 @@ export default (() => {
   function handleMorphologyPickKeydown(event) {
     const page = morphologyPageState();
     if (!page.pick || event.isComposing) return false;
-    const shape = morphologyDraftModel().rootTable(page.draft, page.selectedTableId);
+    const shape = draftModel.rootTable(page.draft, page.selectedTableId);
     const { pick } = page;
     const step = (axis, id, delta) => {
       const items = shape[axis];
@@ -1524,7 +1506,6 @@ export default (() => {
 
   function morphologyCommitDrop(drag, target) {
     const page = morphologyPageState();
-    const draftModel = morphologyDraftModel();
     if (drag.type === "table") {
       const { tableId } = drag.item.dataset;
       const result = target.slotId
@@ -1576,7 +1557,6 @@ export default (() => {
 
   async function runMorphologySave(dictionary, page) {
     const panel = dom.panel;
-    const draftModel = morphologyDraftModel();
     if (page.parentPickerTableId) closeMorphologyParentPicker();
     const problems = morphologyDraftProblems(page);
     if (problems.ruleErrors.length || problems.cycles.length || problems.cellErrors.length) {
@@ -1666,8 +1646,8 @@ export default (() => {
       return;
     }
     if (error.code === "invalid_morphology_match_rule" && details.tableId && details.row) {
-      const table = morphologyDraftModel().findTable(page.draft, details.tableId);
-      const rows = morphologyDraftModel().collectRuleRows(table).filter(({ empty }) => !empty);
+      const table = draftModel.findTable(page.draft, details.tableId);
+      const rows = draftModel.collectRuleRows(table).filter(({ empty }) => !empty);
       const row = rows[details.row - 1];
       page.view = "structure";
       page.selectedTableId = details.tableId;
@@ -1676,7 +1656,7 @@ export default (() => {
       page.view = "tables";
       page.selectedTableId = details.tableId;
       morphologyFocusAfterRender(`cell:${details.rowId}:${details.columnId}`);
-    } else if (details.tableId && morphologyDraftModel().findTable(page.draft, details.tableId)) {
+    } else if (details.tableId && draftModel.findTable(page.draft, details.tableId)) {
       page.selectedTableId = details.tableId;
     }
     showApiErrorToast(error, "dictionarySaveFailed");
@@ -1686,7 +1666,7 @@ export default (() => {
   function openMorphologyDeleteDialog(page, details, clearedTemplateReferences) {
     const returnFocus = document.activeElement;
     const tableTitle = (tableId) => {
-      const table = morphologyDraftModel().findTable(page.saved, tableId) || morphologyDraftModel().findTable(page.draft, tableId);
+      const table = draftModel.findTable(page.saved, tableId) || draftModel.findTable(page.draft, tableId);
       return table ? MorphologyView.tableTitleText(table) : tableId;
     };
     const targets = details.targets.map((target) => {
@@ -1748,7 +1728,7 @@ export default (() => {
     const counts = morphologySummaryCounts(dictionary);
     if (counts.status !== "ready") return;
     const page = morphologyPageState(dictionary);
-    const label = MorphologyView.tableTitleText(morphologyDraftModel().findTable(page.saved, tableId));
+    const label = MorphologyView.tableTitleText(draftModel.findTable(page.saved, tableId));
     const variant = shell.morphologyFeatureVariant("table", tableId, shell.activeFilterValueTitleDescriptor("activeFilterMorphologyTable", label), counts.counts.get(tableId) || 0);
     const action = shell.featureResultActiveFilterAction(counts.response.source, [variant], "table", tableId);
     await shell.activateFilter(action);
@@ -1760,7 +1740,7 @@ export default (() => {
     const page = morphologyPageState(dictionary);
     await shell.showView("morphology-tables");
     if (shell.activeView() !== "morphology-tables") return;
-    if (morphologyDraftModel().findTable(page.draft, tableId)) {
+    if (draftModel.findTable(page.draft, tableId)) {
       morphologySelectTable(tableId, { view: "structure", focus: `card:${tableId}` });
     }
   }
@@ -1783,7 +1763,7 @@ export default (() => {
   // Runs after every draft render. It previews only when the rules a save would submit change
   // which tables can apply, the same key the server uses to decide on reassignment.
   function syncMorphologyImpact(page, dictionary, problems) {
-    const model = window.ConlexiconMorphology;
+    const model = morphologyModel;
     const { impact } = page;
     if (problems.ruleErrors.length) {
       clearTimeout(impact.timer);
@@ -1791,7 +1771,7 @@ export default (() => {
       Object.assign(impact, { key: "", status: "rule_error", timer: 0, controller: null });
       return;
     }
-    const draft = morphologyDraftModel().morphologyForSave(page.draft);
+    const draft = draftModel.morphologyForSave(page.draft);
     const key = model.morphologyAssignmentKey(draft);
     if (key === model.morphologyAssignmentKey(page.saved)) {
       if (impact.status !== "idle") cancelMorphologyImpact(page);
@@ -1840,7 +1820,6 @@ export default (() => {
   }
 
   function morphologyImpactTableLabel(page, tableId) {
-    const draftModel = morphologyDraftModel();
     const table = draftModel.findTable(page.draft, tableId);
     if (table) return MorphologyView.tableTitleText(table);
     const label = MorphologyView.tableTitleText(draftModel.findTable(page.saved, tableId));
@@ -1870,7 +1849,6 @@ export default (() => {
   }
 
   function morphologyImpactDetailsHtml(page, result) {
-    const draftModel = morphologyDraftModel();
     const gained = new Map(result.gainedByTable.map(({ tableId, entryCount }) => [tableId, entryCount]));
     const lost = new Map(result.lostByTable.map(({ tableId, entryCount }) => [tableId, entryCount]));
     // Draft order first, then the deleted tables in their saved order.
@@ -1971,7 +1949,6 @@ export default (() => {
 
   function handleMorphologyPageInput(event) {
     const page = morphologyPageState();
-    const draftModel = morphologyDraftModel();
     const target = event.target;
     if (target.dataset.mtpProp) {
       morphologyApply(draftModel.updateTable(page.draft, page.selectedTableId, { [target.dataset.mtpProp]: target.value }), { rerender: false });
@@ -2027,7 +2004,6 @@ export default (() => {
 
   function handleMorphologyPageClick(event) {
     const page = morphologyPageState();
-    const draftModel = morphologyDraftModel();
     if (event.target.matches(".morphology-drawer")) {
       closeMorphologyDrawer();
       return;
@@ -2191,7 +2167,6 @@ export default (() => {
       return;
     }
     const target = event.target;
-    const draftModel = morphologyDraftModel();
     if (MorphologyView.isMenuKey(event)) {
       const cell = target.closest(".morphology-grid-cell");
       const header = target.closest(".morphology-axis-header");

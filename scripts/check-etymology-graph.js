@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 const assert = require("node:assert/strict");
 
-const { buildEtymologyGraph } = require("../lib/etymology-graph-model");
+const { buildEtymologyGraph } = require("../lib/etymology-graph-model.mts");
 
 // spec: { entryId: [sourceId, ...] }; sources absent from the spec stand for unresolved text.
 function graphFromSpec(spec, { entryOrder, sourceOrder } = {}) {

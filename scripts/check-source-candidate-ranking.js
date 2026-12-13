@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 const assert = require("node:assert/strict");
 
-const { normalizedTextMatches, rankLemmaCandidates } = require("../lib/entry-search-model");
+const { normalizedTextMatches, rankLemmaCandidates } = require("../lib/entry-search-model.mts");
 
 function row(entryId, lemma, normalizedLemma = lemma) {
   return { entryId, lemma, normalizedLemma };

@@ -17,13 +17,13 @@ const {
   normalizeMorphologyFunctions,
   removeMorphologyAxisItem,
   resolveAutomaticTables,
-} = require("../lib/morphology-model");
-const { normalizeStructuralKey } = require("../lib/search-normalization-model");
+} = require("../lib/morphology-model.mts");
+const { normalizeStructuralKey } = require("../lib/search-normalization-model.mts");
 const { migrateJsonDataDirectoryToSqlite } = require("./migrate-json-data-to-sqlite");
 const { buildMorphologyTestDictionary, writeMorphologyTestData } = require("./generate-morphology-test-dictionary");
 const { buildLegacyStressDictionary } = require("./generate-stress-dictionary");
 const { callApi } = require("./repository-contract");
-const draftModel = require("../lib/morphology-draft-model");
+const draftModel = require("../lib/morphology-draft-model.mts");
 const {
   createTempSqliteRepository, morphologyFormOverride, morphologyTableFixture, requireSqliteRuntime, sqliteRepositoryOptions,
 } = require("./sqlite-check-utils");

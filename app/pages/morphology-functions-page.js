@@ -4,6 +4,7 @@ import { t } from "../core/i18n.js";
 import { submitFormFromSaveShortcut } from "../core/dom.js";
 import { appConfirm, showToast } from "../core/dialogs.js";
 import { api, showApiErrorToast } from "../core/api.js";
+import * as morphologyModel from "../../lib/morphology-model.mts";
 
 export default (() => {
   let shell;
@@ -21,11 +22,11 @@ export default (() => {
   }
 
   function savedFunctions(dictionary = shell.activeDictionary()) {
-    return window.ConlexiconMorphology.normalizeMorphologyFunctions(dictionary?.morphology?.functions);
+    return morphologyModel.normalizeMorphologyFunctions(dictionary?.morphology?.functions);
   }
 
   function collectMorphologyFunctions() {
-    return window.ConlexiconMorphology.normalizeMorphologyFunctions({
+    return morphologyModel.normalizeMorphologyFunctions({
       leftV: dom.leftVInput.value,
       rightV: dom.rightVInput.value,
     });
@@ -57,7 +58,7 @@ export default (() => {
       ...dictionary.morphology,
       functions: collectMorphologyFunctions(),
     });
-    const functionErrors = window.ConlexiconMorphology.validateMorphologyFunctionUsage(morphology);
+    const functionErrors = morphologyModel.validateMorphologyFunctionUsage(morphology);
     if (functionErrors.length) {
       await appConfirm(functionErrors.join("\n"), {
         title: t("invalidMorphologyFunctionObjects"),

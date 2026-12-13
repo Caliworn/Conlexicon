@@ -8,6 +8,7 @@ import { appConfirm, appInfoDialog, appTextPrompt, showToast } from "../core/dia
 import { api, showApiErrorToast } from "../core/api.js";
 import { showContextMenu } from "../core/context-menu.js";
 import { GlossView } from "../components/gloss-view.js";
+import * as glossModel from "../../lib/gloss-model.mts";
 
 export default (() => {
   let shell;
@@ -536,7 +537,7 @@ export default (() => {
   }
 
   function corpusItemCardHtml(item) {
-    const hasIssue = window.ConlexiconGloss.parseGloss(item.content).issues.length > 0;
+    const hasIssue = glossModel.parseGloss(item.content).issues.length > 0;
     return `
       <span class="corpus-item-label">${escapeHtml(shell.corpusItemLabel(item))}</span>
       ${hasIssue ? `<svg class="nav-icon corpus-item-issue" viewBox="0 0 24 24" role="img" aria-label="${escapeHtml(t("corpusItemHasIssue"))}"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"></path></svg>` : ""}
@@ -1298,7 +1299,7 @@ export default (() => {
       return false;
     }
     const textarea = dom.editor.querySelector('[data-field="content"]');
-    const start = window.ConlexiconGloss.glossSourceStart(textarea.value, {
+    const start = glossModel.glossSourceStart(textarea.value, {
       area: mark.dataset.glossSource,
       index: Number(mark.dataset.glossIndex),
       line: Number(mark.dataset.glossLine),
@@ -1313,7 +1314,7 @@ export default (() => {
   // The item being edited is copied as it is in the form.
   async function copyCorpusExpex(item) {
     syncCorpusEditorToDraft();
-    const result = window.ConlexiconGloss.glossToExpex(corpusShownItem(item).content, item.id);
+    const result = glossModel.glossToExpex(corpusShownItem(item).content, item.id);
     if (!result) {
       showToast(t("expexNothingToCopy"));
       return;
@@ -1334,7 +1335,7 @@ export default (() => {
       const classes = ["corpus-content", "corpus-content-raw", rendered && styleClasses].filter(Boolean).join(" ");
       return `<span class="${classes}">${rendered || escapeHtml(t("corpusItemFallback"))}</span>`;
     };
-    const parsed = window.ConlexiconGloss.parseGloss(content);
+    const parsed = glossModel.parseGloss(content);
     if (parsed.issues.length) {
       return `${renderLines(GlossView.sourceLines(content), (line, index) => GlossView.markedWordsHtml(line, "raw", index, escapeHtml))}${GlossView.parseHintHtml(parsed.issues)}`;
     }

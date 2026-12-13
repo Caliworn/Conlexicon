@@ -6,6 +6,7 @@ import { aText, t } from "../core/i18n.js";
 import { escapeHtml } from "../core/dom.js";
 import { appConfirm } from "../core/dialogs.js";
 import { showContextMenu } from "../core/context-menu.js";
+import * as morphologyModel from "../../lib/morphology-model.mts";
 
 export const MorphologyView = (() => {
   let shell;
@@ -18,7 +19,7 @@ export const MorphologyView = (() => {
 
   function morphologyResolverFor(morphology) {
     if (!morphologyResolverCache.has(morphology)) {
-      morphologyResolverCache.set(morphology, window.ConlexiconMorphology.createMorphologyResolver(morphology));
+      morphologyResolverCache.set(morphology, morphologyModel.createMorphologyResolver(morphology));
     }
     return morphologyResolverCache.get(morphology);
   }
@@ -104,7 +105,7 @@ export const MorphologyView = (() => {
   // assistive technology) plus a visually hidden semantic table that keeps every coordinate.
   function morphologyReadonlyTableHtml(shape, resolveCell, { caption = "" } = {}) {
     const grid = shape.rows.map(({ id: rowId }) => shape.columns.map(({ id: columnId }) => resolveCell(rowId, columnId)));
-    const regions = window.ConlexiconMorphology.morphologyMergeRegions(grid);
+    const regions = morphologyModel.morphologyMergeRegions(grid);
     if (!regions.length) {
       return `<div class="morphology-table-scroll" tabindex="0" role="group" aria-label="${escapeHtml(caption)}">${morphologySemanticTableHtml(shape, grid, "morphology-table", caption)}</div>`;
     }
@@ -170,7 +171,7 @@ export const MorphologyView = (() => {
   }
 
   function morphologyDisplayHtml(entry, morphology) {
-    const model = window.ConlexiconMorphology;
+    const model = morphologyModel;
     const resolver = morphologyResolverFor(morphology);
     const tableGridHtml = (tables) => `<div class="morphology-display-table-grid">${tables.map((table) => morphologyDisplayTableHtml(entry, table, resolver)).join("")}</div>`;
     if (entry.morphologyMode === "manual") {
@@ -223,7 +224,6 @@ export const MorphologyView = (() => {
   // `previewEntry()` returns the lemma, tags and definitions the form would save, so the editor
   // follows the draft. Overrides and notes live in this controller until the entry is saved.
   function createEntryMorphologyEditor(host, entry, previewEntry) {
-    const morphologyModel = window.ConlexiconMorphology;
     const initial = morphologyModel.normalizeEntryMorphologyState(entry);
     const controller = {
       entryId: entry.id || "",

@@ -1,6 +1,6 @@
 // Snapshot-based reference for /root-groups. The repository contract compares
 // API windows, search and sorting against it; the app itself never loads it.
-const etymologyGraph = require("../lib/etymology-graph-model");
+const etymologyGraph = require("../lib/etymology-graph-model.mts");
 
 function compareCodePoints(left, right) {
   const a = [...String(left || "")];

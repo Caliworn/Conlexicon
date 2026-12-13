@@ -8,6 +8,7 @@ import { appConfirm, hideSideDrawer, showSideDrawer } from "../core/dialogs.js";
 import { api, showApiErrorToast } from "../core/api.js";
 import { showContextMenu } from "../core/context-menu.js";
 import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
+import * as tagModel from "../../lib/tag-model.mts";
 import type {
   TagMove,
   TagRegistryChange,
@@ -107,7 +108,6 @@ function tagOf(node: Element): string {
 }
 
 export default (() => {
-  const tagModel = window.ConlexiconTags;
   let shell: TagsShell;
   let dom: ReturnType<typeof queryDom>;
   const tagManagerState = {
@@ -889,7 +889,7 @@ export default (() => {
     }
     if (event.altKey && ["ArrowUp", "ArrowDown"].includes(key)) {
       event.preventDefault();
-      const change: TagPlacement | null = tagModel.tagMoveStep(tagManagerRows(), row.dataset.tag, key === "ArrowUp" ? -1 : 1);
+      const change: TagPlacement | null = tagModel.tagMoveStep(tagManagerRows(), row.dataset.tag!, key === "ArrowUp" ? -1 : 1);
       if (change) {
         moveTagRow(change);
       }

@@ -13,14 +13,14 @@ const {
 const { createApiRouter } = require("../lib/api-routes");
 const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service");
 const { migrateLegacyDictionary } = require("../lib/legacy-dictionary-migration");
-const morphologyModel = require("../lib/morphology-model");
-const ipaModel = require("../lib/ipa-model");
-const { DEFAULT_TOOL_NAV_ORDER } = require("../lib/dictionary-data-model");
-const tagModel = require("../lib/tag-model");
-const entrySearchModel = require("../lib/entry-search-model");
+const morphologyModel = require("../lib/morphology-model.mts");
+const ipaModel = require("../lib/ipa-model.mts");
+const { DEFAULT_TOOL_NAV_ORDER } = require("../lib/dictionary-data-model.mts");
+const tagModel = require("../lib/tag-model.mts");
+const entrySearchModel = require("../lib/entry-search-model.mts");
 const { compareEntriesInListOrder, rootModeGroups } = require("./root-groups-reference");
 const { morphologyFormOverride, morphologyTableFixture } = require("./sqlite-check-utils");
-const { parseGloss } = require("../lib/gloss-model");
+const { parseGloss } = require("../lib/gloss-model.mts");
 
 const NO_PART_FILTER_VALUE = "__conlexicon_no_part__";
 const CONTRACT_STAGES = {

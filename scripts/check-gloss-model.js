@@ -11,7 +11,7 @@ const {
   parseGlossInline,
   toggleGlossInlineMark,
   tokenizeGlossLevel,
-} = require("../lib/gloss-model");
+} = require("../lib/gloss-model.mts");
 
 const lines = (...values) => values.join("\n");
 

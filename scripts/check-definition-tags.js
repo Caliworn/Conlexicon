@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 
 const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service");
 const { normalizeDictionary } = require("../lib/dictionary-model");
-const { morphologyMatchContexts, resolveAutomaticTables } = require("../lib/morphology-model");
+const { morphologyMatchContexts, resolveAutomaticTables } = require("../lib/morphology-model.mts");
 const { buildQualityIssues } = require("../lib/quality-model");
 const { createTempSqliteRepository, morphologyTableFixture, requireSqliteRuntime } = require("./sqlite-check-utils");
 

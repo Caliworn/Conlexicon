@@ -2,10 +2,10 @@
 const assert = require("node:assert/strict");
 
 const { normalizeDictionary } = require("../lib/dictionary-model");
-const entrySearchModel = require("../lib/entry-search-model");
-const morphologyModel = require("../lib/morphology-model");
-const searchNormalizationModel = require("../lib/search-normalization-model");
-const tagModel = require("../lib/tag-model");
+const entrySearchModel = require("../lib/entry-search-model.mts");
+const morphologyModel = require("../lib/morphology-model.mts");
+const searchNormalizationModel = require("../lib/search-normalization-model.mts");
+const tagModel = require("../lib/tag-model.mts");
 const { compareEntriesInListOrder } = require("./root-groups-reference");
 const {
   createTempSqliteRepository,

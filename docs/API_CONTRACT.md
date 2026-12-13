@@ -119,7 +119,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `DELETE` | `/api/dictionaries/:id/corpus/items/:itemId/links/:definitionId` | 解除一个释义的连接 | `{ id, updatedAt, entryId, links }` | 语料和释义都保留。与词条保存一样更新该词条的 `updatedAt` 与搜索投影，`links` 是这条语料剩下的连接。语料不存在返回 404 `corpus_item_not_found`，没有这个连接返回 404 `corpus_link_not_found`。 |
 | `POST` | `/api/dictionaries/:id/corpus/items/:itemId/move` | 移到同组另一条之前或之后 | `{ id, updatedAt, location: { group, index } }` | 请求体恰好带 `beforeItemId` 或 `afterItemId` 之一，值为同组另一条语料的 ID。不符合时返回 400 `invalid_corpus_move`，`details.reason` 为 `missing_target`（都没给）、`both_targets`、`invalid_target`（不是非空字符串）、`same_item`、`target_not_found` 或 `different_group`；被移动的语料不存在返回 404 `corpus_item_not_found`。只改动被跨过的行：往后移时被跨过的行位置各减一，往前移时各加一，移到相邻位置只写两行，已在目标位置时不写。组内位置可能因删除有空缺，但不会重复（所有写入都取组内最大位置加一或在锚点后整体后移），所以加减一不会撞号。语料自身的 `updatedAt` 不变；`location.index` 是移动后的组内位置，供前端核对本地顺序。 |
 | `POST` | `/api/dictionaries/:id/corpus/groups/rename` | 分组重命名或合并 | `{ id, updatedAt, group: { name, count }, movedCount }` | 请求体 `{ from, to, merge }`：`from`、`to` 为字符串并去掉首尾空白，`merge` 为布尔值，表示用户确认的是并入已有分组还是改成没人用的名称。`from` 为空（未分组不能重命名）、`to` 与 `from` 相同或类型不对时返回 400 `invalid_corpus_group_rename`；`from` 没有语料时返回 404 `corpus_group_not_found`。事务内查 `to` 当前是否有语料，与 `merge` 不符时不写入，返回 409 `corpus_group_rename_conflict`，`details` 为 `{ merge, count }`（实际情况）。`to` 没有语料时只改名，组内位置不变；有语料时（含 `to` 为空，即并入未分组）这组语料按原顺序接在 `to` 的末尾。这些语料的 `normalized_text`（含分组名）重算，`updatedAt` 更新；连接它们的词条不受影响。`group.count` 是 `to` 改后的条数。 |
-| `GET` | `/api/dictionaries/:id/corpus/expex` | 整组 ExPex | `{ text, count, verbatimCount, emptyCount }` | 参数 `group` 必填，空串表示未分组；缺少时 `invalid_corpus_query`，该组没有语料时 404 `corpus_group_not_found`。按组内顺序逐条调用 `glossToExpex()`，各条之间空一行，由 `glossGroupToExpex()`（`lib/gloss-model.js`）拼接。空语料（含只有注释）跳过并计入 `emptyCount`；有解析提示的语料把原文逐行加 `% ` 注释掉，前面一行标题：ID 符合 ExPex 标签规则时为 `% <ID>: not parsed, copied as comments`，否则为 `% Corpus item not parsed, copied as comments`（导入的 ID 可以含换行），计入 `verbatimCount`。`count` 是写进 `text` 的条数（含注释掉的）。整组都是空语料时 `text` 为空串。 |
+| `GET` | `/api/dictionaries/:id/corpus/expex` | 整组 ExPex | `{ text, count, verbatimCount, emptyCount }` | 参数 `group` 必填，空串表示未分组；缺少时 `invalid_corpus_query`，该组没有语料时 404 `corpus_group_not_found`。按组内顺序逐条调用 `glossToExpex()`，各条之间空一行，由 `glossGroupToExpex()`（`lib/gloss-model.mts`）拼接。空语料（含只有注释）跳过并计入 `emptyCount`；有解析提示的语料把原文逐行加 `% ` 注释掉，前面一行标题：ID 符合 ExPex 标签规则时为 `% <ID>: not parsed, copied as comments`，否则为 `% Corpus item not parsed, copied as comments`（导入的 ID 可以含换行），计入 `verbatimCount`。`count` 是写进 `text` 的条数（含注释掉的）。整组都是空语料时 `text` 为空串。 |
 
 语料 DTO 为 `{ id, name, group, content, linkCount, createdAt, updatedAt }`。语料写入都使查询会话 generation 前进，语料库质量会话随之失效。
 
@@ -476,7 +476,7 @@ GET /api/dictionaries/:id/entries/:entryId/location?filter=&q=&fields=&fuzzyFiel
 }
 ```
 
-`lib/entry-search-model.js` 的 `entrySearchValueRecords()` 定义每个检索值与它的来源，JavaScript 搜索和 SQLite 投影共用此定义。形态表备注用 `sourceType: "morphologyTable"`，表 ID 为 `sourceId`。
+`lib/entry-search-model.mts` 的 `entrySearchValueRecords()` 定义每个检索值与它的来源，JavaScript 搜索和 SQLite 投影共用此定义。形态表备注用 `sourceType: "morphologyTable"`，表 ID 为 `sourceId`。
 
 SQLite projection 查询中，带 `q` 的分页结果会为每个命中词条附加：
 
@@ -718,7 +718,7 @@ GET /api/dictionaries/:id/entry-relations/:entryId
 
 词汇网络详情视图和词根模式均已接入后端关系/词根读取端点。词根模式复用 SQLite repository 的稳定词根拓扑，关系端点不读拓扑，也不返回同根组；词典摘要的严格 `rootCount` 独立按无来源词条轻量计算。来源匹配与直接衍生词仍由相同 repository 关系边界返回，不再由前端扫描完整活动词典。
 
-词根拓扑语义（由 `lib/etymology-graph-model.js` 计算）：
+词根拓扑语义（由 `lib/etymology-graph-model.mts` 计算）：
 
 - 以“词条 → 已解析来源”为边建图；指向不存在词条的来源和纯文本来源不构成边，同一目标只算一次。
 - 没有外部祖先的强连通分量是源分量，其所有成员都是词根：没有已解析来源的词条是自身的词根；无外部祖先的循环中每个成员各自为根，并互为衍生词。
@@ -728,7 +728,7 @@ GET /api/dictionaries/:id/entry-relations/:entryId
 
 无外部祖先的循环选择“每个成员各自为根”：它对称，不需要任意挑选代表，与多来源词条出现在多个组中的语义一致，循环后代因此会在多个组中重复出现。按 ID 选唯一代表对用户没有语言学意义，按 lemma 选代表会让改名触发拓扑重建；让循环成员不出现在词根模式中则会使词条从列表消失。循环本身是数据错误，由质量检查的 `source_cycle` 报告。
 
-`etymology-graph-model` 是无 I/O 的共享模块（UMD）：`stronglyConnectedComponents` 用迭代版 Tarjan，不做递归，长来源链不会栈溢出；`buildEtymologyGraph` 按分量拓扑序传播词根集合。消费方为 repository 的词根拓扑（`rootTopologyFromDatabase`）、`scripts/root-groups-reference.js` 的 `rootModeGroups`（repository contract 中 `/root-groups` 的期望值，应用本身不加载）和质量模型的来源循环规则。模块不产出质量 code、见证路径或本地化文本，也不反向依赖质量模型。算法正确性由 `scripts/check-etymology-graph.js` 的固定用例、顺序无关、暴力可达性对照和 5 万节点深链覆盖。
+`etymology-graph-model` 是无 I/O 的服务端模块，浏览器不加载：`stronglyConnectedComponents` 用迭代版 Tarjan，不做递归，长来源链不会栈溢出；`buildEtymologyGraph` 按分量拓扑序传播词根集合。消费方为 repository 的词根拓扑（`rootTopologyFromDatabase`）、`scripts/root-groups-reference.js` 的 `rootModeGroups`（repository contract 中 `/root-groups` 的期望值，应用本身不加载）和质量模型的来源循环规则。模块不产出质量 code、见证路径或本地化文本，也不反向依赖质量模型。算法正确性由 `scripts/check-etymology-graph.js` 的固定用例、顺序无关、暴力可达性对照和 5 万节点深链覆盖。
 
 词根模式读取端点：
 
@@ -1171,7 +1171,7 @@ source、version、options、response mode、item kind、selector 与 issue 视�
 | `gloss_alignment_mismatch` | medium | `glaCount`（不含 `\nogloss` 项）、`glbCount` |
 | `gloss_unknown_command` | low | `commands`：层外被跳过的命令，去重后按出现顺序 |
 
-语料 issue 为 `{ code, severity, itemId, params }`，`severity` 取自上表。规则读取 `\gla / \glb / \glc / \glft` 及别名 `\a / \b / \c / \ft`、前言 `\glpreamble`（解析在 `lib/gloss-model.js`，前后端共用，规则见 [语料库规范](CORPUS_SPEC.md#2-gloss-格式)；切词只看花括号外的空白，行内格式命令不改变项数，`\gla` 的 `+`、`@` 不算项）。只有至少一层存在时才检查完整性和对齐；纯文本语料与没有连接的语料不产生问题。一条语料无论被多少释义连接，每个问题只报告一次。
+语料 issue 为 `{ code, severity, itemId, params }`，`severity` 取自上表。规则读取 `\gla / \glb / \glc / \glft` 及别名 `\a / \b / \c / \ft`、前言 `\glpreamble`（解析在 `lib/gloss-model.mts`，前后端共用，规则见 [语料库规范](CORPUS_SPEC.md#2-gloss-格式)；切词只看花括号外的空白，行内格式命令不改变项数，`\gla` 的 `+`、`@` 不算项）。只有至少一层存在时才检查完整性和对齐；纯文本语料与没有连接的语料不产生问题。一条语料无论被多少释义连接，每个问题只报告一次。
 
 ##### 规则边界行为
 

@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { glossGroupToExpex, glossToExpex } = require("../lib/gloss-model");
+const { glossGroupToExpex, glossToExpex } = require("../lib/gloss-model.mts");
 
 const SAMPLES = [
   String.raw`\a wapm -a // \b see \textsc{acc} // \ft 'saw them'`,

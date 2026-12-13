@@ -13,11 +13,11 @@ import { GlossView } from "../components/gloss-view.js";
 import { LexicalNetwork } from "../components/lexical-network.js";
 import { MorphologyView } from "../components/morphology-view.js";
 import { SourceEditor } from "../components/source-editor.js";
+import * as dictionaryData from "../../lib/dictionary-data-model.mts";
+import * as morphologyModel from "../../lib/morphology-model.mts";
+import * as tagModel from "../../lib/tag-model.mts";
 
 export default (() => {
-  const dictionaryData = window.ConlexiconDictionaryData;
-  const tagModel = window.ConlexiconTags;
-  const morphologyModel = window.ConlexiconMorphology;
   let shell;
   const dom = {};
   let editorMode = "display";

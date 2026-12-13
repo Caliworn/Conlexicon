@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Template page draft operations: rows, columns, cells, inheritance, undo and the save payload.
 const assert = require("node:assert/strict");
-const draftModel = require("../lib/morphology-draft-model");
-const { createMorphologyResolver, normalizeMorphology } = require("../lib/morphology-model");
+const draftModel = require("../lib/morphology-draft-model.mts");
+const { createMorphologyResolver, normalizeMorphology } = require("../lib/morphology-model.mts");
 
 let counter = 0;
 const createId = (prefix) => `${prefix}-${(counter += 1)}`;

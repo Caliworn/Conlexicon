@@ -1,9 +1,7 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const dataModel = require("../lib/dictionary-data-model");
+const dataModel = require("../lib/dictionary-data-model.mts");
 const { normalizeDictionary } = require("../lib/dictionary-model");
+const { createTable } = require("../lib/morphology-draft-model.mts");
 
 const {
   DEFAULT_TOOL_NAV_ORDER,
@@ -115,33 +113,22 @@ function checkIdGeneration() {
   assert.match(dataModel.ensureEntityId("", "def"), /^def-[0-9a-f-]{36}$/);
 }
 
-// Loads every classic script index.html includes before the app.js module, in page order, so a
-// wrong order or a missing browser global fails here instead of at startup.
-function checkBrowserLoadOrder() {
-  const root = path.join(__dirname, "..");
-  const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-  const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*><\/script>/g)].map((match) => match[1]);
-  const appIndex = scripts.indexOf("app.js");
-  assert.ok(appIndex > 0, "index.html loads app.js");
-  assert.ok(scripts.indexOf("lib/dictionary-data-model.js") >= 0 && scripts.indexOf("lib/dictionary-data-model.js") < appIndex);
-
-  // Plain-HTTP LAN origins offer getRandomValues() but not randomUUID().
-  const context = vm.createContext({
-    crypto: { getRandomValues: (array) => globalThis.crypto.getRandomValues(array) },
-    structuredClone,
+// Plain-HTTP LAN origins offer crypto.getRandomValues() but not crypto.randomUUID(), so the
+// browser's dictionary and morphology draft IDs must come from the former alone.
+function checkIdsWithoutRandomUuid() {
+  const nodeCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true,
+    value: { getRandomValues: (array) => nodeCrypto.get.call(globalThis).getRandomValues(array) },
   });
-  context.window = context;
-  scripts.slice(0, appIndex).forEach((script) => {
-    vm.runInContext(fs.readFileSync(path.join(root, script), "utf8"), context, { filename: script });
-  });
-  const browserModel = context.ConlexiconDictionaryData;
-  assert.ok(browserModel, "the shared model registers its browser global");
-  const settings = browserModel.normalizeDictionarySettings({ toolNavOrder: ["docs"], search: {} });
-  assert.equal(settings.toolNavOrder[0], "docs");
-  assert.ok(settings.search.fields.lemma, "dependencies resolve in the browser load order");
-  assert.match(browserModel.uid("entry"), /^entry-[0-9a-f-]{36}$/);
-  const { tableId } = context.ConlexiconMorphologyDraft.createTable({ functions: {}, slots: [] });
-  assert.match(tableId, /^mtable-[0-9a-f-]{36}$/, "morphology drafts create IDs without randomUUID()");
+  try {
+    assert.match(dataModel.uid("entry"), /^entry-[0-9a-f-]{36}$/);
+    assert.match(dataModel.ensureEntityId("", "def"), /^def-[0-9a-f-]{36}$/);
+    const { tableId } = createTable({ functions: {}, slots: [] });
+    assert.match(tableId, /^mtable-[0-9a-f-]{36}$/, "morphology drafts create IDs without randomUUID()");
+  } finally {
+    Object.defineProperty(globalThis, "crypto", nodeCrypto);
+  }
 }
 
 checkToolNavOrder();
@@ -150,5 +137,5 @@ checkStability();
 checkGlossPreambleSettings();
 checkEmptyDefinitionsDropped();
 checkIdGeneration();
-checkBrowserLoadOrder();
+checkIdsWithoutRandomUuid();
 console.log("Dictionary data model checks passed.");
