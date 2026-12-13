@@ -1,14 +1,12 @@
 # 改用 TypeScript 计划
 
-状态：两次试点已实施（2026-12-12、2026-12-13），结果见 2.9；全面迁移（2.10）已写好，待另一个工具复评后实施（Claude 实装）。目标是仓库自有的代码全部改用 TypeScript，不长期与 JavaScript 共存（开发者 2026-12-13 决定，2.10）。开发者 2026-12-12 定先 ES modules、再 TypeScript，JSDoc 加 `checkJs` 不作为长期方案；`app/` 和 `app.js` 已是 ES modules（[应用外壳规范](APP_SHELL_SPEC.md)第 5 节）。两次试点定下的现行设计和写法在[应用外壳规范](APP_SHELL_SPEC.md) 5.7、5.8 和[后端规范](SQLITE_BACKEND_SPEC.md)第 4 节。
+状态：两次试点已实施（2026-12-12、2026-12-13），结果见 2.9。全面迁移方案已复评，待 Claude 实施第 1 批（2.10）。第 6 批实施前另行复评接口表和路由方案。开发者 2026-12-12 定先 ES modules、再 TypeScript，2026-12-13 定仓库自有代码全面迁移，不长期与 JavaScript 共存。JSDoc 加 `checkJs` 不作为长期方案。两次试点定下的现行设计和写法在[应用外壳规范](APP_SHELL_SPEC.md) 5.7、5.8 和[后端规范](SQLITE_BACKEND_SPEC.md)第 4 节。
 
 ## 1. 问题
 
-- `app/` 的模块之间、页面和壳层之间的接口（页面描述对象、`init(shell)` 传入的能力、浮层的选项、API 的请求和响应）只写在注释和规范里。JavaScript 文件只查名字和导入（`npm run check:types` 对 `.js` 的规则），传错参数、拼错属性、漏处理 `null` 都要等浏览器检查或日常使用才暴露。
-- 按 TypeScript 检查现有的 `app/` 和 `app.js`（`checkJs`，2026-12-12 实测），非严格模式 358 条诊断，其中 320 条是属性不存在：`const dom = {}` 之后逐个赋值、`querySelector()` 返回的 `Element`、`window.Conlexicon*`。严格模式 4874 条，大部分是隐式 `any`。这些不全是缺陷，但说明现在没有任何地方写下这些类型。
-- 服务端（`server.js` 和只在服务端用的 29 个 `lib/` 文件，约 1.15 万行）的复杂度大多在数据结构和它们之间的转换：数据库行、领域对象和 API 响应，导入的旧数据和当前模型，查询会话的参数和结果。这些也没有类型，而且出错会影响持久化的数据。
-- 前后端之间最重要的契约是 API 的请求和响应。前端要给响应写类型，只能照着服务端的实现手抄一份；服务端改了字段，两边都没有检查会失败。
-- `lib/` 的共享模型（约 8000 行）是 UMD：Node 中 `require()` 互相引用，浏览器中经 `window.Conlexicon*` 互相引用，两套依赖写法要保持一致；浏览器里的加载顺序靠 `index.html` 的脚本顺序。
+- 余下的 JavaScript 模块只检查名字和导入。壳层为各页提供的能力、页面命令及大量跨模块调用仍缺少参数、返回值和空值检查。试点中，标签页的描述对象能对照公共钩子检查，但壳层传入的对象和调用的命令还没有对应的类型约束。
+- 服务端在数据库行、领域对象、旧格式输入和 API 响应之间转换数据。标签修改接口已经共用请求与响应类型，其余接口还需要把调用点、输入校验结果和实际生成的响应关联起来。
+- 尚未转换的共享模型用 UMD 同时维护 Node 的 `require()` 和浏览器的 `window.Conlexicon*`，浏览器依赖 `index.html` 中的脚本顺序。随着模块逐步转换，需要防止误导入、运行环境混用，以及源码未被任何环境检查。
 
 ## 2. 方案
 
@@ -32,7 +30,7 @@
 
 ### 2.3 语法与编译选项
 
-根目录的 `tsconfig.json` 设置 `files: []`，通过 `references` 指向各环境的项目，供编辑器发现。第一次试点加入 `tsconfig.browser.json`，第二次加入 `tsconfig.server.json`。两份配置都继承 `tsconfig.base.json`，检查脚本直接读取对应环境的配置，只覆盖 `checkJs`。
+根目录的 `tsconfig.json` 设置 `files: []`，通过 `references` 指向各环境的项目，供编辑器发现。各环境配置都继承 `tsconfig.base.json`，检查脚本直接读取对应配置。试点使用浏览器、服务端两套配置，全面迁移按第 2、11、12 批分别接入 Worker、工具和浏览器测试。
 
 公共选项：
 
@@ -41,16 +39,19 @@
 - `verbatimModuleSyntax`：只导入类型时必须写 `import type`。剥离逐个文件进行，不知道一个导入是不是只用于类型，没写 `import type` 的类型导入会留在剥离结果里，加载时报错。
 - `allowImportingTsExtensions`：允许导入路径写 `.ts`／`.mts`。它只是允许，不强制：只有 `a.ts` 存在时，`./a.js` 和 `./a` 在 TypeScript 里也能解析到它（2026-12-12 实测），浏览器和 Node 却按字面加载，得到 404 或找不到模块。所以导入路径必须与真实文件名完全一致，由 2.7 的检查强制。
 - `strict`：`.ts`／`.mts` 文件从转换起就是严格模式。
-- `target: "es2022"`、`allowJs`、`noUnusedLocals`。公共配置关闭 `checkJs`，避免编辑器显示大量旧代码的类型错误。检查脚本打开它以获得 JS 的名字和导入诊断，再按 2.7 筛选。
+- `target: "es2022"`、`noUnusedLocals`。过渡期打开 `allowJs`，编辑器关闭 `checkJs`，检查脚本打开它以获得 JS 的名字和导入诊断，再按 2.7 筛选。第 13 批关闭 `allowJs` 并移除 JS 诊断筛选。
 
-各环境的选项和检查范围：
+各环境分别使用 `tsconfig.<环境>.json`。下表的模块选项依次为 `module` 和 `moduleResolution`，各环境均含 ES2023 标准库。
 
-| 配置 | 模块解析和全局类型 | 检查范围 |
-| --- | --- | --- |
-| 浏览器 | `module: "esnext"`、`moduleResolution: "bundler"`、`lib: ["es2023", "dom", "dom.iterable"]`、`types: []` | `app.js`、`app/`、浏览器全局声明、共享模型和接口类型 |
-| 服务端 | `module` 和 `moduleResolution` 均为 `"nodenext"`、`lib: ["es2023"]`、`types: ["node"]` | 服务端入口和服务端模块、共享模型和接口类型 |
+| 环境 | 模块选项 | 额外类型 | 检查范围 |
+| --- | --- | --- | --- |
+| `browser` | `esnext` / `bundler` | DOM、DOM.Iterable，`types: []` | 主入口、`app/`、浏览器全局声明、共享模型和接口类型、页面专用模块、首次绘制前的脚本、两个 Lab 和控件对照页入口 |
+| `server` | `nodenext` / `nodenext` | Node，无 DOM | 服务端入口和模块、共享模型和接口类型 |
+| `worker` | `esnext` / `bundler` | WebWorker，`types: []`，无 DOM | 贴图 Worker 和它使用的液态玻璃几何模块 |
+| `tools` | `nodenext` / `nodenext` | Node、DOM、DOM.Iterable | `scripts/` 下的检查、基准、迁移和辅助脚本，包括类型检查脚本本身 |
+| `e2e` | `esnext` / `bundler` | Node、DOM、DOM.Iterable 和测试导入的 Playwright 类型 | `e2e/` 下的测试、夹具、辅助文件及根目录的 `playwright.config.ts` |
 
-第二次试点把 `@types/node` 固定为与 README 要求的 Node 主版本一致的开发依赖。共享模型和接口类型在两个环境中各检查一次。
+`@types/node` 固定为与 README 要求的 Node 主版本一致的开发依赖。测试和工具需要在 Node 中操作浏览器对象，允许同时使用两类声明；生产模块仍必须在各自环境下独立通过。Playwright 负责执行测试文件，`check:types` 负责严格检查它们。根目录没有 `"type": "module"`，测试的 `.ts` 在 `nodenext` 下会被当作 CommonJS，与 `verbatimModuleSyntax` 下的 ESM 导入冲突。
 
 ### 2.4 模块格式
 
@@ -64,7 +65,7 @@
 - 启动命令保持 `node server.js`：入口转换时，`server.js` 留作只加载 `server.mts` 的一行，README 和习惯都不变。
 - 页面加载方式和例外见 2.10：要在首次绘制前运行的代码仍是经典脚本，但写成 TypeScript；`lib/vendor/` 的第三方库不转换。
 
-共享模型的转换顺序受两头制约：浏览器里经典脚本没法 `import` 模块，所以一个模型转换时，读它的经典脚本也要一起转换；`.mts` 又只能导入 `.mts`（2.7 的分层），所以它依赖的模型也要已经转换。没有被其他 `lib/` 经典脚本读的独立模型可以逐个转换；彼此依赖的模型要按依赖关系成组转换，例如 `dictionary-data-model` → `entry-search-model` → `morphology-model` → `tag-model` → `search-normalization-model` 这一串（箭头指向被依赖的一方），其中任何一个转换都会牵动上下游。不为此设计临时的兼容层（例如转换后的模块再挂回 `window`）；成组转换的范围和工作量在全面引入前重新评估。服务端文件没有这层限制，可以逐个转换。
+共享模型按依赖关系成组转换。浏览器中仍通过全局对象读取某个模型的经典脚本必须和它一起转换，已转成模块的共享模型也只能导入其他共享模块。第 1 批的分组见 2.10。不为转换后的模块再挂一套 `window` 兼容接口。服务端可按依赖顺序逐个转换。
 
 ### 2.5 前后端共用的接口类型
 
@@ -101,13 +102,13 @@ API 响应的写法分两步。第一次试点里 `app/core/api.js` 保持原样
 
 ### 2.7 检查入口
 
-`scripts/check-names.mjs` 改名为 `scripts/check-types.mjs`，`npm run check:names` 改为 `npm run check:types`，`check:e2e` 先运行它。按 2.3 的配置为每个环境各建一个 TypeScript 程序。
+`npm run check:types` 按 2.3 的配置为每个环境各建一个 TypeScript 程序，`check:e2e` 先运行它。每加入一种环境，同批更新根配置引用、检查入口、分层规则和反例。
 
-模块归属由清单明确指定。`tsconfig.browser.json` 的 `files` 逐一列出允许两端共用的 `lib/*.mts`，首次列出 `source-reference-model.mts` 和 `query-page-cache.mts`，第二次加入仅供类型引用的 `api-contract.mts`。其余 `lib/*.mts` 默认属于服务端。检查脚本读取这份显式清单，不从编译器递归加载的文件推断归属。服务端配置覆盖全部 `lib/*.mts`。公开静态文件清单独立控制浏览器实际能请求的文件。
+检查脚本按配置显式列出或匹配的源文件判定归属（2.10）。用独立的源码目录扫描核对覆盖范围，包含根目录、`app/`、`lib/`、`scripts/` 和 `e2e/` 中的自有 `.ts`、`.mts` 和声明文件，排除第三方库、依赖和临时产物。文件漏检或仅被其他项目间接导入时失败。跨环境复用的文件要在每个指定环境通过。公开静态文件清单独立控制浏览器实际能请求的文件。
 
 - `.js` 文件：现在名字检查的全部规则（找不到名字、导入不存在或未使用、语法、编译选项、文件读不进来）。程序打开 `checkJs` 才有这些诊断，其余类型诊断丢弃。服务端还没转换的 `.js` 在第二次试点时纳入这条规则。
 - `.ts`／`.mts` 文件：严格模式下的全部诊断。
-- 本地模块的 `import` 和重新导出用相对路径，按所在目录解析后与磁盘文件名完全一致，包括扩展名和大小写。只有服务端可以导入 `node:` 内置模块。过渡期的 CommonJS `require()` 仍按 Node 的规则解析，引用 `.mts` 时写全扩展名。
+- 本地模块的 `import` 和重新导出用相对路径，按所在目录解析后与磁盘文件名完全一致，包括扩展名和大小写。服务端、工具和测试可导入 `node:` 内置模块。工具和测试还可导入各自的开发依赖，生产代码不依赖这些包。过渡期的 CommonJS `require()` 仍按 Node 的规则解析，引用 `.mts` 时写全扩展名。
 - 保留[应用外壳规范](APP_SHELL_SPEC.md)第 5 节的前端分层。前端和服务端可以引用共享模块，彼此不能互相导入。共享模块只引用共享模块。动态导入和类型表达式中的 `import()` 也要使用相对路径字面量，遵守同样的路径和分层规则。初始化环只检查剥离后仍存在的静态导入和重新导出。
 - 保留原有反例，增加 TS 类型错误、`enum`、漏写 `import type`、错误或省略扩展名、大小写不符。分层反例包括前端误导入一个未使用 Node 接口的服务端 `.mts`、共享模型经 `import type` 引用服务端类型，以及共享模型导入 `node:`。第二次试点另验证服务端可以导入 `node:`，但不能使用 `document`。
 
@@ -197,66 +198,86 @@ app/pages/tags-page.ts                     构造请求、读取响应
 
 - 仓库自有的 JavaScript 只剩 `server.js` 一行入口（2.4，保留启动命令）。`lib/vendor/` 的第三方库照旧。
 - 前端入口 `app.js` 改为 `app.ts`。页面里的内联脚本移进文件：`index.html` 首次绘制前的主题与皮肤恢复移进根目录的 `boot.ts`；两个 Lab 和控件对照页的脚本移进与页面同名的 `.ts` 模块。
-- 经典脚本只剩首次绘制前要运行的两个（模块脚本延迟执行，不能保证在首次绘制前生效）：`lib/layered-acrylic.ts` 和 `boot.ts`。它们写成不含 `import`／`export` 的 TypeScript，经静态服务剥离后仍以普通 `<script>` 加载；层叠亚克力的滤镜工厂仍经 `window.ConlexiconAcrylic` 交给 `boot.ts` 和 Lab，这是唯一留下的 `window.Conlexicon*`，与 `markdownit` 一起声明在 `scripts/browser-globals.d.ts`。
-- `lib/` 全部是 `.mts` 模块（上面的经典脚本除外），没有 UMD 包装；液态玻璃的贴图 Worker 改为模块 Worker（`new Worker(url, { type: "module" })`），直接导入几何模块，不再 `importScripts()`。
+- 自有代码中只有 `lib/layered-acrylic.ts` 和 `boot.ts` 以经典脚本在首次绘制前执行，按此顺序加载。两者不含模块导入或导出，静态服务剥离类型后返回 JavaScript，页面用普通 `<script>` 加载。滤镜工厂经 `window.ConlexiconAcrylic` 交给 `boot.ts` 和 Lab，这是唯一留下的 `window.Conlexicon*`，与第三方库的 `markdownit` 一起声明在 `scripts/browser-globals.d.ts`。
+- `lib/` 其余自有模块使用 `.mts`，去掉 UMD 包装。液态玻璃的贴图 Worker 改为模块 Worker（`new Worker(url, { type: "module" })`），直接导入几何模块。
 - 检查脚本是 `.mts`，浏览器测试和 Playwright 配置是 `.ts`（Playwright 自己转换测试文件里的 TypeScript）。
-- 全部 HTTP 接口都有请求和响应类型，前端经带类型的客户端调用（见下）。
+- 全部业务 API 都有请求和响应类型。常规请求、下载和退出补发共用接口契约（见下）。
 - 配置关闭 `allowJs`，检查脚本删掉只针对 JavaScript 的名字规则。
 
-#### `lib/` 模块的三类
+#### 生产模块的归属
 
-由两份配置的清单确定，检查脚本据此分层：
+逐个读取浏览器和 Worker 配置的 `files` 清单，并与服务端配置的根文件集合核对。以下规则适用于 `lib/` 自有模块。工具和测试可引用被测模块，生产代码不能反向引用工具和测试。
 
-| 类别 | 确定方式 | 谁可以导入 |
+| 归属 | 检查环境 | 依赖限制 |
 | --- | --- | --- |
-| 共享 | `tsconfig.browser.json` 的 `files` 列出、`tsconfig.server.json` 没有排除 | 前端、服务端、其他共享模块 |
-| 浏览器专用 | `tsconfig.browser.json` 列出、`tsconfig.server.json` 排除（用到 DOM 的：列表导航条、词根组布局、词条工具栏菜单和排序控件、液态玻璃引擎） | 前端和其他浏览器专用模块 |
-| 服务端专用 | 浏览器配置没有列出 | 服务端 |
+| 前后端共享模型、接口类型 | `browser` 和 `server` | 只引用其他共享模块。接口类型只用 `import type` 引用，不进入公开清单 |
+| 页面专用模块 | 仅 `browser` | 可用 DOM，可引用共享模型、其他页面专用模块和几何模块 |
+| 液态玻璃几何模块 | `browser` 和 `worker` | 页面、引擎和 Worker 共用，不能依赖页面 DOM 或 Worker 专属全局对象 |
+| 贴图 Worker 入口 | 仅 `worker` | 经模块 Worker URL 启动，直接导入几何模块，不能导入页面代码 |
+| 服务端专用模块 | 仅 `server` | 可引用服务端和共享模块，不能引用页面或 Worker 模块 |
 
-页面加载的是模块还是经典脚本，检查脚本读页面的 `<script>` 标签确定：经典脚本里出现 `import`／`export` 即失败。
+浏览器和 Worker 清单都没有列出的 `lib/*.mts` 默认归入服务端。服务端配置明确排除页面和 Worker 专用文件以及几何模块。检查脚本读取各 HTML 页的 `<script>` 标签，核对入口、加载顺序和模块格式。经典脚本不能含模块导入或导出。
 
-#### 带类型的接口
+#### 接口类型和调用顺序
 
-`lib/api-contract.mts` 增加一张接口表，键是方法和路径模式，值是这个接口的路径参数、查询参数、请求体和响应：
+`lib/api-contract.mts` 只导出类型。`ApiEndpoints` 用 HTTP 方法和路径模式作键，描述查询参数、请求体和成功响应。路径参数从键里的 `:name` 推出，客户端统一编码，避免调用方重复编码。
 
 ```ts
 export interface ApiEndpoints {
-  "POST /api/dictionaries/:id/tag-registry/changes": { body: TagRegistryChange; response: TagRegistryChangeResponse };
+  "POST /api/dictionaries/:id/tag-registry/changes": {
+    body: TagRegistryChange;
+    response: TagRegistryChangeResponse;
+  };
   // …
 }
 ```
 
-- 前端：`app/core/api.ts` 提供 `request(endpoint, { params, query, body })`，路径参数由键里的 `:name` 推出，返回值是这个接口的响应类型。原来的 `api(path, options)` 删除，调用点全部改用它，不再给接收结果的变量手工标注响应类型。
-- 服务端：`lib/api-routes.mts` 改为按同一张表登记处理函数，路由按方法和路径模式匹配，处理函数的返回值按表里的响应类型检查。请求体仍按 `unknown` 交给处理函数，照旧在边界校验（2.5）；已经有校验函数的接口，校验函数返回表里的请求类型。未匹配的路径和方法、错误响应的状态码和错误码与现在一致。
-- 不是 JSON 的接口（导出下载、导入上传、语料的 ExPex 文本、退出时的自动保存补发）在表里标出响应的种类，前端用专门的函数调用。
+- **6A 前端客户端**。在 `app/core/api.ts` 增加 `request(endpoint, { params, query, body, keepalive })`。从端点键推断必填参数、允许的字段和返回值。先迁移已用 TS 的标签页，包括标签修改和显示偏好保存。保留 `api(path, options)` 供其余 JS 调用方使用，两种入口复用发送和错误处理逻辑。
+- **6B 服务端**。按领域补齐接口表。沿用现有路由匹配和分派顺序，在校验请求和实际生成成功响应的位置引用对应端点的类型。外部输入先按 `unknown` 接收，保留运行时校验、请求体大小限制、状态码、响应头、错误码和校验顺序。不能仅在 `sendJson()` 转发处断言响应类型。
+- **第 8～10 批**。部件、页面和壳层转成 TS 时同步迁移各自的调用点。每批核对必填路径参数、查询参数、请求体和响应字段。第 13 批确认没有旧调用后删除 `api()`。试点结束时 58 处 `api()` 调用中有 56 处仍在 JS 中，提前改写这些调用时名字检查无法发现传错参数或读错响应字段。
 
-这一步改动服务端的路由写法。接口表和路由的具体形状在实施前和这一批一起复评。
+[接口契约](API_CONTRACT.md)中的导入、导出、整组 ExPex 和退出补发都使用 JSON。接口表记录它们的 JSON 形状，发送方式按现有行为区分：
+
+| 操作 | 保留的行为 |
+| --- | --- |
+| 导入、整组 ExPex | 经 `request()` 调用。导入保留覆盖、重新生成 ID 和 profile 参数及导入大小上限。ExPex 保留必填但允许空串的 `group`，返回文本和计数对象 |
+| 导出下载 | 用同一契约构造下载 URL，保留浏览器导航下载和服务端 `Content-Disposition` |
+| 退出补发 | 文档和已有语料合并成 `POST /api/dictionaries/:id/autosave` 请求，保留 `sendBeacon` 和不可用或拒收时的 `fetch` 回退 |
+| 首次创建语料 | 仍走 `POST /api/dictionaries/:id/corpus/items`。开启语料自动保存且实际发送的 JSON 不超过 64 KiB 时启用 `keepalive`，退出时复用在途请求，避免重复创建 |
+
+第 6 批实施前单独复评接口表和路由方案。类型表在运行时被擦除，默认保留现有路由。若要引入运行时登记表，先说明如何检查漏登记、重复登记和方法与路径的对应关系，再对照现有匹配优先级、路径解码、未匹配请求、请求上限和错误响应验证等价性。
+
+#### 页面注册表
+
+第 9 批保留每个页面的字面量 `id` 及具体的 `init`、`commands` 签名，用 `satisfies` 核对公共钩子。第 10 批由壳层的 `PAGES` 推导 ID 到描述对象的映射，`appPages.get("tags")` 保留标签页实际的初始化参数和命令类型。按当前视图查询、遍历全部页面时仍使用公共钩子，保留登记顺序和重复 ID 检查。core 不反向导入页面，壳层不靠 `any`、宽泛的命令字典或调用处的类型断言绕过检查。
 
 #### 批次
 
-先转被调用的一方，再转调用方：TypeScript 调用 JavaScript 时参数类型从代码推断，试点里的两次错误推断都出在这里。
+优先转换被调用的模块，调用方在自身接受严格检查时切换接口。6A 和 6B 同属第 6 批，分别验证。
 
 | 批次 | 内容 | 约行数 | 要点 |
 | --- | --- | --- | --- |
-| 1 | 共享模型：`search-normalization`、`tag`、`orthography`、`gloss`、`ipa`、`entity-id`、`morphology`、`entry-search`、`entry-query`、`dictionary-data`、`morphology-draft`、`etymology-graph`、`exit-autosave` | 4900 | 经典脚本经 `window` 互相读取，只能一起转（2.4）。删除对应的 `<script>` 和 `window.Conlexicon*`，`app/` 直接导入；服务端写出扩展名 `require()`；`check-dictionary-data-model.js` 改为直接导入，不再在 VM 里按脚本顺序加载 |
-| 2 | 浏览器专用：列表导航条、词根组布局、词条工具栏菜单和排序控件、液态玻璃几何、引擎和贴图 Worker、层叠亚克力；`index.html`、两个 Lab 和控件对照页的内联脚本 | 5350 | 模块 Worker；`boot.ts` 和 `layered-acrylic.ts` 为经典脚本；Lab 和对照页只经本地服务打开，删掉液态玻璃 Lab 里 `file://` 的提示和停用分支，README 和液态玻璃规范同步 |
+| 1 | 共享模型 | 4900 | `search-normalization`、`tag`、`orthography`、`gloss`、`ipa`、`entity-id`、`morphology`、`entry-search`、`entry-query`、`dictionary-data`、`morphology-draft` 这 11 个模型成组转换。`etymology-graph`、`exit-autosave` 可独立转换，后者只声明注入的 `navigator.sendBeacon`（可选）和 `fetch` 能力。同步替换 HTML 和全局引用，更新前后端导入及共享清单 |
+| 2 | 浏览器专用模块、Worker、首次绘制脚本、两个 Lab 和控件对照页 | 5350 | 转换列表导航条、词根组布局、词条工具栏菜单和排序控件、液态玻璃几何和引擎。加入 Worker 配置，按上文迁移入口。三个辅助页只经本地服务打开，删除液态玻璃 Lab 的 `file://` 提示和停用分支，更新 README 和液态玻璃规范 |
 | 3 | 服务端底层与模型：错误、HTTP 工具、静态服务、游标与各级缓存、分析、质量、形态的查询与校验模型 | 3300 | 由底层往上逐个转 |
 | 4 | 服务端服务与转换：分析、质量、语料质量服务，`dictionary-model`，旧格式迁移与转换服务 | 2300 | 旧格式转换的输入按 `unknown` 接收，校验后成为领域类型 |
 | 5 | 仓储 `sqlite-dictionary-repository` | 5000 | 数据库行、领域对象和 DTO 各有类型 |
-| 6 | 接口：完整的接口表、`api-routes.mts`、`http-server.mts`、`server.mts`，前端 `app/core/api.ts` 和全部调用点 | 1500 | 见上一小节；这一批先复评 |
+| 6 | 接口类型、客户端和服务端入口 | 1500 | 6A 接入带类型的客户端和标签页。6B 按领域检查服务端契约，转换 `api-routes.mts`、`http-server.mts`、`server.mts`，`server.js` 保留一行入口 |
 | 7 | 前端 core：i18n、DOM 工具、对话框、右键菜单 | 2000 | 右键菜单转换后去掉标签页里的 `as unknown as null` |
-| 8 | 部件（7 个） | 3500 | |
-| 9 | 页面（其余 10 个） | 9600 | 分几次提交 |
-| 10 | `app.ts` | 8600 | 页面描述对象的 `init(shell)` 改为检查壳层实际传入的对象 |
-| 11 | 检查脚本 | 17000 | 新增 `tsconfig.tools.json`（Node 和 DOM 的类型，可以导入任何层）；`check-all` 改为收集 `check-*.mts`；需要 npm 的类型检查改名为 `scripts/typecheck.mts`，不被 `check-all` 收集 |
-| 12 | 浏览器测试和 Playwright 配置 | 3800 | 测试的定位和断言不改 |
-| 13 | 收尾 | — | 关闭 `allowJs`，删掉 JavaScript 名字规则和过渡期的写法说明；`AGENTS.md` 的检查命令、README 和各规范同步 |
+| 8 | 部件（7 个） | 3500 | 随部件转换迁移其 API 调用 |
+| 9 | 页面（其余 10 个） | 9600 | 分次提交，逐页迁移 API 调用，保留具体页面类型 |
+| 10 | `app.ts` | 8600 | 迁移壳层请求，按页面 ID 检查 `init(shell)` 和 `commands`，更新入口和页面登记检查 |
+| 11 | 检查、基准、迁移和辅助脚本 | 17000 | 加入工具配置。`check-all.mts` 收集 `check-*.mts`，开发依赖专用的 `scripts/typecheck.mts` 单独运行。同步所有命令和脚本入口，确保 `check-all` 仍无需安装 npm 依赖 |
+| 12 | 浏览器测试和 Playwright 配置 | 3800 | 加入 E2E 配置，夹具、测试、配置都接入严格检查并由 Playwright 实际执行 |
+| 13 | 收尾 | — | 删除旧 `api()`、JS 名字规则和过渡说明，关闭 `allowJs`。将一行 `server.js` 移出 TS 工程的根文件列表，启动测试继续覆盖它。同步 `AGENTS.md`、README 和各规范 |
 
 #### 每一批的规则
 
-- 界面、行为和接口不变。浏览器测试和 Node 检查只改加载路径，断言不改；检查脚本和测试转换的两批只改语法和类型，不改检查的内容。
+- 维持界面、交互、数据和接口契约，两个 Lab 和控件对照页的打开方式按第 2 批调整。浏览器测试保留行为断言，Node 检查保留业务断言和覆盖范围。依赖模块格式、加载方式或源码形态的检查随对应实现改写，同批用反例确认原有保护仍然有效。
+- 第 1 批把 `check-dictionary-data-model.js` 的经典脚本顺序检查换成真实模块加载检查，保留无 `crypto.randomUUID()`、只有 `getRandomValues()` 的局域网环境测试，覆盖词典和形态草稿 ID。
+- 第 2 批让 `check-app-modules`、`check-style-contract` 和 `check-http-access` 检查新的入口、模块依赖和公开资源。Lab 和控件对照页的隔离检查要覆盖外移后的脚本，验证误用产品 API 或持久化存储会被发现。第 10 批更新页面登记和选择控件键盘检查，避免把带类型的源码切片直接交给 JS 虚拟机。
 - 转换中发现的缺陷不在转换的提交里修：当场记入[审计清单](AUDIT_OPEN_ISSUES.md)，或另做一个提交并写进 `CHANGELOG.md`。为让类型成立而做的等价改写照常写进转换的提交；改变了行为的（如试点里 `requiredElement()` 提前到启动时报错）在 `CHANGELOG.md` 逐项写明。
-- 每批提交前运行 `check:types`、`check-all`、`check:e2e` 和 `git diff --check`。第 1、2、6、10 批之后与迁移开始前的提交对比冷启动和服务端启动（2.9 的做法），持续、明显的变慢先调查；第 2 批另在浏览器里看一遍两个 Lab 和控件对照页。
+- 每批提交前运行 `npm run check:types`、`node scripts/check-all.js`（第 11 批起用 `node scripts/check-all.mts`）、`npm run check:e2e` 和 `git diff --check`。第 1、2、6、10 批之后与全面迁移开始前的同一提交对比冷启动和服务端启动（2.9 的做法），持续、明显的变慢先调查。分批验收条件见第 5 节。
 - 写法沿用[应用外壳规范](APP_SHELL_SPEC.md) 5.8；出现新的通用写法时补进去。TypeScript 必须调用还没转换的 JavaScript、推断出的类型又不对时，优先在 JavaScript 一侧做不改变行为的修正（如去掉多余的默认值），否则在调用点断言并写明原因，被调用方转换后删除。
 - 一批进行中，它的文件不做功能改动和修复；其他工具的工作排在批次之间。另一个工具审查每一批的提交，核对没有未声明的行为变化。
 
@@ -269,12 +290,12 @@ export interface ApiEndpoints {
 - **服务端纳入目标**：服务端的复杂度大多在数据结构和转换上，这正是类型擅长的；它的错误还会落到持久化的数据上。只转前端会留下从数据库到界面这条数据流上最大的盲区。
 - **接口类型单独成模块**：见 2.5。放进共享模型会把 HTTP 的形状和领域对象绑在一起；放在前端或服务端任一侧，另一侧又只能抄一份。
 - **共享模型去掉 `window.Conlexicon*`，不设临时兼容层**：转成模块后经典脚本那套全局名字没有意义，留着就要维持两种引用方式。代价是彼此依赖的模型只能成组转换（2.4）。
-- **一个检查入口，两套环境配置**。脚本按文件类型筛选诊断，并从语法树检查依赖方向、环和实际导入路径。编辑器和脚本共用环境配置，避免浏览器代码误用 Node 全局变量或服务端代码误用 DOM。显式列出共享模块，防止一次错误导入就把服务端文件划入共享范围。
+- **一个检查入口，按运行环境分项目**。脚本按文件类型筛选诊断，并从语法树检查依赖方向、环和实际导入路径。Worker 的 `self.postMessage()` 可以直接传转移列表，页面的 `window.postMessage()` 使用不同签名。分开检查还能发现 Worker 误用 `document`。工具和测试的环境不扩宽生产模块的全局类型。
 - **TypeScript 6.0.3，不用 7.0**：一个包同时提供编译器 API 和命令行；7.0 更快，但 API 不稳定，现在的规模也用不到。7.0 的 API 稳定后再换。
 - **`.ts`／`.mts` 从一开始就严格**：非严格模式下隐式 `any` 会从新写的类型代码里扩散；严格模式的代价只落在被转换的文件上，试点会测出有多大。
 - **贯通试点在仓储生成响应的位置检查契约**。路由只转发结果，给转发的值标注类型可能漏掉对象生成时的错误。抽出变更计算和响应构造可以检查真实的跨模块调用，同时把数据库操作保留在现有仓储中。
 - **全部迁移，不长期共存**（2026-12-13 开发者决定）：只迁收益最明确的接口和服务端、页面留作 JavaScript，转换的工作量少，但要永久维护两套写法和两套检查规则，TypeScript 调用 JavaScript 处的错误推断也一直在。转换由工具完成，一次性的工作量不是主要成本。类型抓不到审计发现最多的时序和口径一致性问题（2.9 之后的 A43–A57 没有一条能被类型发现），那些仍靠浏览器时序测试和契约测试。
-- **接口按一张表定义，前端用带类型的客户端**：给接收结果的变量手工标注响应类型，标注写错时没有检查；按方法和路径查表，发送端的请求体、读取端的响应和服务端生成的响应对的是同一个类型。代价是服务端路由要改成按表登记。
+- **接口类型和运行时路由分开**。共用端点类型能约束请求构造、响应生成和读取。保留现有路由可以单独验证这些类型，同时减少匹配顺序、错误响应和请求上限发生变化的风险。客户端在调用方转成 TS 时接入，旧入口只保留到全部调用方迁完。
 - **首次绘制前的代码仍是经典脚本**：模块脚本延迟执行，改成模块后主题、皮肤和层叠亚克力的滤镜不能保证在首次绘制前生效，可能闪烁。经典脚本照样可以写成 TypeScript，只是不能 `import`。
 - **Lab 和控件对照页只经本地服务打开**：`file://` 下没有剥离类型的服务。为它们单独加构建步骤会违反 2.1；README 本来写的就是本地服务的地址。
 - **保留一行的 `server.js`**：启动命令、README 和开发者的习惯不变；它只加载 `server.mts`，没有逻辑。
@@ -282,7 +303,7 @@ export interface ApiEndpoints {
 
 ## 4. 待定事项
 
-暂无。2.10 的接口表和路由形状在第 6 批实施前复评。
+暂无。
 
 ## 5. 验收
 
@@ -305,8 +326,10 @@ export interface ApiEndpoints {
 
 全面迁移：
 
-1. 2.10 的终点全部达到：仓库自有的 JavaScript 只剩 `server.js`；`window.Conlexicon*` 只剩 `ConlexiconAcrylic`；经典脚本只剩 `boot.ts` 和 `lib/layered-acrylic.ts`；配置关闭 `allowJs`。
-2. 每一批都按 2.10 的规则通过检查并单独提交；浏览器测试的断言与迁移前相同。
-3. 全部接口在接口表里，前端只经 `request()` 调用，服务端处理函数的返回值按表检查。
-4. 迁移结束时与迁移开始前的提交对比冷启动和服务端启动；干净副本按第一次试点的做法启动；两个 Lab 和控件对照页经本地服务打开正常。
-5. [应用外壳规范](APP_SHELL_SPEC.md)、[后端规范](SQLITE_BACKEND_SPEC.md)、[接口契约](API_CONTRACT.md)、README 和 `AGENTS.md` 写的是迁移后的现行设计，删掉过渡期的说明；本计划随后删除。
+1. 第 1 批验证共享模型分组和局域网 ID 生成。第 2 批在浏览器检查首次绘制的主题和皮肤、两个 Lab 和控件对照页。用实际贴图请求验证模块 Worker 成功返回结果，再单独验证 Worker 失败时主线程回退。页面正常显示不能单独证明 Worker 在工作。
+2. 第 6 批对照[接口契约](API_CONTRACT.md)核对端点表。6A 在标签页漏写路径参数、传错请求体、读取错误响应字段时各让 `check:types` 失败。6B 在服务端生成响应的位置漏掉必填字段时也应失败。接口测试覆盖路径解码、未匹配的方法和路径、请求体上限、状态码、错误码和下载头。
+3. 第 8～10 批逐批验证已迁移的调用点。保留导入与下载、整组 ExPex、退出补发和首次创建语料期间的时序测试。第 10 批确认 `appPages.get("tags").commands.open(["noun"])` 通过，漏传 `init` 的必需能力、向 `open` 传数字、调用该页没有的 `openItem` 都应失败。
+4. 第 13 批核对全部业务 API 都有共用类型。常规调用经 `request()`，下载和退出补发保留受契约约束的专用入口。检查脚本、浏览器测试和 Playwright 配置均接受严格检查。分别验证 Worker 使用 `document`、测试传错参数、遗漏一个自有 TS 文件时 `check:types` 失败。
+5. 2.10 的终点全部达到。仓库自有的 JavaScript 只剩 `server.js`，`window.Conlexicon*` 只剩 `ConlexiconAcrylic`，自有经典脚本只剩 `boot.ts` 和 `lib/layered-acrylic.ts`。五套环境均关闭 `allowJs`，共享模块在指定环境各自通过。每批独立验证和提交，业务及行为断言的保护范围保持不变。
+6. 迁移结束时与全面迁移开始前的提交对比冷启动和服务端启动。按第一次试点的做法在干净副本启动，并在无 `node_modules` 环境运行 `node scripts/check-all.mts`。两个 Lab 和控件对照页经本地服务打开正常。
+7. [应用外壳规范](APP_SHELL_SPEC.md)、[后端规范](SQLITE_BACKEND_SPEC.md)、[接口契约](API_CONTRACT.md)、README 和 `AGENTS.md` 写的是迁移后的现行设计，删掉过渡期的说明；本计划随后删除。
