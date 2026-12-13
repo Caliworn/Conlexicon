@@ -9,13 +9,12 @@
   "files": ["server.js"],
   "include": ["lib/*.js", "lib/*.mts"],
   "exclude": [
-    "lib/entry-sort-control.js",
-    "lib/entry-toolbar-menus.js",
-    "lib/layered-acrylic.js",
-    "lib/liquid-glass-engine.js",
-    "lib/liquid-glass-geometry.js",
-    "lib/liquid-glass-map-worker.js",
-    "lib/list-navigator.js",
-    "lib/root-group-layout.js"
+    "lib/entry-sort-control.mts",
+    "lib/entry-toolbar-menus.mts",
+    "lib/list-navigator.mts",
+    "lib/root-group-layout.mts",
+    "lib/liquid-glass-engine.mts",
+    "lib/liquid-glass-geometry.mts",
+    "lib/liquid-glass-map-worker.mts"
   ]
 }

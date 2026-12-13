@@ -724,7 +724,7 @@ fieldset {
   transition: opacity 140ms ease;
 }
 
-/* List navigator (lib/list-navigator.js): replaces the native scrollbar of the
+/* List navigator (lib/list-navigator.mts): replaces the native scrollbar of the
    entry list. The scroll container itself is unchanged; only its
    scrollbar is hidden, and the navigator sits beside it inside the frame. */
 .entry-list-update-frame {
@@ -799,7 +799,7 @@ fieldset {
 
 /* Segment ticks float over the cards beside the track while the pointer is on
    the navigator or a drag is on; each tick owns a full-width band of the rail.
-   The rail width comes from the widest label (lib/list-navigator.js). */
+   The rail width comes from the widest label (lib/list-navigator.mts). */
 .list-navigator-rail {
   position: absolute;
   top: 0;
@@ -4512,7 +4512,7 @@ span.pending-source {
   padding-right: 76px;
 }
 
-/* Row heights here are mirrored by the estimates in lib/root-group-layout.js
+/* Row heights here are mirrored by the estimates in lib/root-group-layout.mts
    (DERIVED_ROW_HEIGHT and its neighbours): a derived row is 44px with its
    top border, and the panel ends with a bottom border and the 12px list gap. */
 .entry-list .virtual-list-row:has(> .root-entry-group.expanded) {

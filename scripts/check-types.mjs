@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 // Types, names and imports of the front-end and server modules (docs/APP_SHELL_SPEC.md 5.7), checked
 // with the TypeScript compiler (a dev dependency; npm run check:types). There is one program for
-// each environment, its options and files from tsconfig.browser.json or tsconfig.server.json, with
-// checkJs turned on: without it the compiler reports nothing for a JavaScript file. The shared
-// modules are in both. It fails on:
+// each environment, its options and files from tsconfig.browser.json, tsconfig.worker.json or
+// tsconfig.server.json, with checkJs turned on: without it the compiler reports nothing for a
+// JavaScript file. A lib/ module's layer follows from the configs that list it
+// (docs/TYPESCRIPT_PLAN.md 2.10): shared (browser and server), browser only, geometry (browser and
+// worker), worker only; one no config but the server's lists is a server module. The pages' script
+// tags name the rest: their classic scripts, and the helper pages' module entries. It fails on:
 //   - any diagnostic in a TypeScript file (.ts, .mts, .d.ts), all of them strict;
 //   - in a JavaScript file, a name that is not declared or imported, also in a shorthand property
 //     ({ name }); an import of a module or an exported name that does not exist; an imported name
@@ -13,10 +16,13 @@
 //     extension and case included: the browser loads that path as written. Only the server may
 //     import node: built-ins; CommonJS require() is left to Node's rules;
 //   - an import against the layers, type-only imports included: core imports core; components
-//     import core and components; pages import core and components; nothing imports app.js; all of
-//     them may import the shared modules, the lib/*.mts files the config lists, which import only
-//     each other. A lib/*.mts file the config does not list belongs to the server, as do server.js
-//     and the lib/*.js files; server modules import each other and the shared modules;
+//     import core and components; pages import core and components; nothing imports app.js. All of
+//     them, and the helper pages, may import the shared, browser and geometry modules. Shared
+//     modules import only each other; browser modules import shared, browser and geometry ones;
+//     geometry imports only geometry; the worker imports geometry; server.js and the server
+//     modules import each other and the shared modules;
+//   - a classic script that imports or exports: the browser runs it as a script;
+//   - a geometry or worker module that the server config lists;
 //   - an initialization cycle among static imports and re-exports that survive stripping.
 // Names that lib/ classic scripts leave on the global object are declared in
 // scripts/browser-globals.d.ts. Before the real files, the check runs on a set of counter-examples
@@ -29,7 +35,9 @@ import { fileURLToPath } from "node:url";
 const ts = createRequire(import.meta.url)("typescript");
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BROWSER_CONFIG = "tsconfig.browser.json";
+const WORKER_CONFIG = "tsconfig.worker.json";
 const SERVER_CONFIG = "tsconfig.server.json";
+const PAGES = ["index.html", "liquid-glass-lab.html", "control-gallery.html", "layered-acrylic-lab.html"];
 
 // Diagnostic codes that are failures in a JavaScript file.
 const MISSING_NAME = new Set([
@@ -59,14 +67,22 @@ const isTypeScript = (file) => /\.(?:ts|mts)$/.test(file);
 // a program of its own, and lib.dom.d.ts alone takes a large part of a second to parse.
 const librarySources = new Map();
 
+const FRONT_END_LIB = ["shared", "browser", "geometry"];
 const ALLOWED = {
-  core: new Set(["core", "shared"]),
-  component: new Set(["core", "component", "shared"]),
-  page: new Set(["core", "component", "shared"]),
-  shell: new Set(["core", "component", "page", "shared"]),
+  core: new Set(["core", ...FRONT_END_LIB]),
+  component: new Set(["core", "component", ...FRONT_END_LIB]),
+  page: new Set(["core", "component", ...FRONT_END_LIB]),
+  shell: new Set(["core", "component", "page", ...FRONT_END_LIB]),
+  helper: new Set(FRONT_END_LIB),
   shared: new Set(["shared"]),
+  browser: new Set(FRONT_END_LIB),
+  geometry: new Set(["geometry"]),
+  worker: new Set(["geometry"]),
+  classic: new Set(),
   server: new Set(["server", "shared"]),
 };
+// The layers a set of files names; the other lib/ modules are the server's.
+const LISTED_LAYERS = ["classic", "helper", "shared", "browser", "geometry", "worker"];
 
 // A config's options and the files it lists or includes, relative to root.
 function readConfig(config) {
@@ -83,15 +99,33 @@ function readConfig(config) {
   return { options: parsed.options, files: parsed.fileNames.map(relative) };
 }
 
-// The shared modules: the lib/*.mts files tsconfig.browser.json lists by name.
-function readShared() {
-  const listed = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, BROWSER_CONFIG), "utf8")).files;
-  return new Set(listed.filter((file) => /^lib\/[^/]+\.mts$/.test(file)));
+// The layers of the lib/ modules, from the configs that list them, and of the pages' scripts, from
+// their script tags: own scripts without type="module" are classic, the module entries other than
+// app.js are the helper pages'.
+function readLayers(browser, worker, server) {
+  const lib = (files) => new Set(files.filter((file) => /^lib\/[^/]+\.m?ts$/.test(file)));
+  const browserLib = lib(browser.files);
+  const workerLib = lib(worker.files);
+  const serverFiles = new Set(server.files);
+  const scripts = PAGES.flatMap((page) => [...fs.readFileSync(path.join(ROOT_DIR, page), "utf8").matchAll(/<script\b([^>]*)>/g)]
+    .map((match) => ({ src: match[1].match(/\bsrc="([^"]+)"/)?.[1], module: /\btype="module"/.test(match[1]) })))
+    .filter(({ src }) => src && !src.startsWith("lib/vendor/"));
+  const classic = new Set(scripts.filter((script) => !script.module).map(({ src }) => src));
+  const layers = {
+    classic,
+    helper: new Set(scripts.filter((script) => script.module && script.src !== "app.js").map(({ src }) => src)),
+    shared: new Set([...browserLib].filter((file) => serverFiles.has(file))),
+    geometry: new Set([...browserLib].filter((file) => workerLib.has(file))),
+    worker: new Set([...workerLib].filter((file) => !browserLib.has(file))),
+  };
+  layers.browser = new Set([...browserLib].filter((file) => !layers.shared.has(file) && !layers.geometry.has(file) && !classic.has(file)));
+  return layers;
 }
 
 // files: paths relative to root. readFile(relative) returns the text or undefined, exists(relative)
-// whether a file has exactly that path. shared: the shared lib/*.mts paths.
-export function checkTypes({ root, files, readFile, exists, shared, options }) {
+// whether a file has exactly that path. layers: for each name in LISTED_LAYERS, the set of its
+// files.
+export function checkTypes({ root, files, readFile, exists, layers, options }) {
   const problems = [];
   const relative = (fileName) => path.relative(root, fileName).split(path.sep).join("/");
   const absolute = (file) => path.join(root, file);
@@ -117,7 +151,8 @@ export function checkTypes({ root, files, readFile, exists, shared, options }) {
 
   const layerOf = (file) => {
     if (file === "app.js") return "shell";
-    if (shared.has(file)) return "shared";
+    const listed = LISTED_LAYERS.find((name) => layers[name].has(file));
+    if (listed) return listed;
     if (file === "server.js" || /^lib\/[^/]+\.m?[jt]s$/.test(file)) return "server";
     const [top, layer] = file.split("/");
     return (top === "app" && { core: "core", components: "component", pages: "page" }[layer]) || "outside";
@@ -140,6 +175,12 @@ export function checkTypes({ root, files, readFile, exists, shared, options }) {
     const file = relative(sourceFile.fileName);
     program.getSyntacticDiagnostics(sourceFile).forEach(report);
     const imports = sourceFile.statements.filter(ts.isImportDeclaration);
+    const isExported = (statement) => ts.canHaveModifiers(statement)
+      && (ts.getModifiers(statement) || []).some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
+    if (layerOf(file) === "classic" && sourceFile.statements.some((statement) => ts.isImportDeclaration(statement)
+      || ts.isImportEqualsDeclaration(statement) || ts.isExportDeclaration(statement) || ts.isExportAssignment(statement) || isExported(statement))) {
+      problems.push(`${file}: a classic script cannot import or export; the page runs it as a script`);
+    }
     const inImport = (position) => imports.some((statement) => position >= statement.getStart(sourceFile) && position < statement.end);
     for (const diagnostic of program.getSemanticDiagnostics(sourceFile)) {
       if (isTypeScript(file) || MISSING_NAME.has(diagnostic.code) || MISSING_IMPORT.has(diagnostic.code) || (UNUSED.has(diagnostic.code) && inImport(diagnostic.start))) {
@@ -172,7 +213,7 @@ export function checkTypes({ root, files, readFile, exists, shared, options }) {
       if (target === "app.js") {
         problems.push(`${file}: imports app.js; the shell passes what others need through init(shell)`);
       } else if (to === "server" && from !== "server") {
-        problems.push(`${file}: imports ${target}, which is not a shared module (${BROWSER_CONFIG} lists them)`);
+        problems.push(`${file}: imports ${target}, which is not a shared module (${BROWSER_CONFIG} and ${SERVER_CONFIG} both list them)`);
       } else if (!ALLOWED[from]?.has(to)) {
         problems.push(`${file}: a ${from} module imports the ${to} module ${target}`);
       }
@@ -213,8 +254,11 @@ export function checkTypes({ root, files, readFile, exists, shared, options }) {
   return problems;
 }
 
-// Each counter-example is a few files and the problem the check must report for it. lib/s.mts is a
-// shared module in all of them, lib/server.mts a server one.
+// Each counter-example is a few files and the problem the check must report for it. In all of them
+// lib/s.mts is a shared module, lib/b.mts a browser one, lib/g.mts geometry, lib/w.mts the worker,
+// lab.ts a helper page, first.ts a classic script and lib/server.mts a server module.
+const BROWSER_LIB = { "lib/b.mts": "export const b = 1;\n" };
+const GEOMETRY = { "lib/g.mts": "export const g = 1;\n" };
 const CORE = { "app/core/a.js": "export const a = 1;\nexport const b = 2;\n" };
 const TYPES = { "app/core/a.ts": "export interface Row { tag: string }\nexport const a = 1;\n" };
 const SERVER = { "lib/server.mts": "export interface Secret { key: string }\nexport const secret = 1;\n" };
@@ -257,6 +301,23 @@ const COUNTER_EXAMPLES = [
   ["a shared module importing a server type", { ...SERVER, "lib/s.mts": 'import type { Secret } from "./server.mts";\nexport const s: Secret = { key: "" };\n' }, /lib\/s.mts: imports lib\/server.mts, which is not a shared module/],
   ["a shared module importing app/", { ...TYPES, "lib/s.mts": 'import { a } from "../app/core/a.ts";\nexport const s = a;\n' }, /a shared module imports the core module app\/core\/a.ts/],
   ["a shared module importing node:", { "lib/s.mts": 'import path from "node:path";\nexport const s = path.sep;\n' }, /lib\/s.mts: imports "node:path"/],
+  ["a shared module importing a browser module", { ...BROWSER_LIB, "lib/s.mts": 'import { b } from "./b.mts";\nexport const s = b;\n' }, /a shared module imports the browser module lib\/b.mts/],
+  ["geometry importing a browser module", { ...BROWSER_LIB, "lib/g.mts": 'import { b } from "./b.mts";\nexport const g = b;\n' }, /a geometry module imports the browser module lib\/b.mts/],
+  ["app/ importing the worker", { "lib/w.mts": "export const w = 1;\n", "app/core/b.ts": 'import { w } from "../../lib/w.mts";\nexport const b = w;\n' }, /a core module imports the worker module lib\/w.mts/],
+  ["a helper page importing app/", { ...TYPES, "lab.ts": 'import { a } from "./app/core/a.ts";\nconsole.log(a);\n' }, /a helper module imports the core module app\/core\/a.ts/],
+  ["a helper page importing a server module", { ...SERVER, "lab.ts": 'import { secret } from "./lib/server.mts";\nconsole.log(secret);\n' }, /lab.ts: imports lib\/server.mts, which is not a shared module/],
+  ["a classic script with an import", { "lib/s.mts": "export const s = 1;\n", "first.ts": 'import { s } from "./lib/s.mts";\nconsole.log(s);\n' }, /first.ts: a classic script cannot import or export/],
+  ["a classic script with an export", { "first.ts": "export const first = 1;\n" }, /first.ts: a classic script cannot import or export/],
+];
+// The same, checked with the worker's options.
+const WORKER_COUNTER_EXAMPLES = [
+  ["the worker using the DOM", { "lib/w.mts": "export const title = document.title;\n" }, /Cannot find name 'document'/],
+  ["geometry using the DOM", { "lib/g.mts": "export const body = () => document.body;\n" }, /Cannot find name 'document'/],
+  ["the worker importing a browser module", { ...BROWSER_LIB, "lib/w.mts": 'import { b } from "./b.mts";\nexport const w = b;\n' }, /a worker module imports the browser module lib\/b.mts/],
+  ["the worker importing app/", { ...TYPES, "lib/w.mts": 'import { a } from "../app/core/a.ts";\nexport const w = a;\n' }, /a worker module imports the core module app\/core\/a.ts/],
+];
+const WORKER_ACCEPTED = [
+  ["the worker importing geometry and posting with a transfer list", { ...GEOMETRY, "lib/w.mts": 'import { g } from "./g.mts";\nself.addEventListener("message", () => self.postMessage(new Uint8Array([g]).buffer, []));\n' }],
 ];
 // The same, checked with the server's options.
 const SERVER_COUNTER_EXAMPLES = [
@@ -264,6 +325,7 @@ const SERVER_COUNTER_EXAMPLES = [
   ["a server module importing app/", { ...TYPES, "lib/server.mts": 'import { a } from "../app/core/a.ts";\nexport const b = a;\n' }, /a server module imports the core module app\/core\/a.ts/],
   ["a name that is not declared in server JavaScript", { "server.js": "module.exports = missing;\n" }, /Cannot find name 'missing'/],
   ["a server module importing a module that does not exist", { "lib/server.mts": 'import gone from "./gone.js";\nexport const b = gone;\n' }, /imports ".\/gone.js", which is not a file/],
+  ["a server module importing a browser module", { ...BROWSER_LIB, "lib/server.mts": 'import { b } from "./b.mts";\nexport const s = b;\n' }, /a server module imports the browser module lib\/b.mts/],
 ];
 const SERVER_ACCEPTED = [
   ["a server module importing node:, CommonJS and a shared module", {
@@ -286,6 +348,14 @@ const ACCEPTED = [
   }],
   ["a type error in JavaScript", { ...CORE, "app/pages/p.js": 'import { a } from "../core/a.js";\nexport default a.toUpperCase();\n' }],
   ["a cycle through import type", { "app/core/a.ts": 'import type { B } from "./b.ts";\nexport interface A { b?: B }\nexport const a = 1;\n', "app/core/b.ts": 'import { a } from "./a.ts";\nexport interface B { a: number }\nexport const b = a;\n' }],
+  ["front-end code importing the browser, geometry and shared modules", {
+    ...GEOMETRY,
+    "lib/s.mts": "export const s = 1;\n",
+    "lib/b.mts": 'import { g } from "./g.mts";\nimport { s } from "./s.mts";\nexport const b = g + s;\n',
+    "app/core/a.ts": 'import { b } from "../../lib/b.mts";\nexport const a = b;\n',
+    "lab.ts": 'import { b } from "./lib/b.mts";\nimport { g } from "./lib/g.mts";\nimport { s } from "./lib/s.mts";\nconsole.log(b, g, s);\n',
+  }],
+  ["a classic script without imports or exports", { "first.ts": "(() => {\n  document.body.dataset.ready = \"\";\n})();\n" }],
 ];
 
 function checkCounterExamples(options, counterExamples, accepted) {
@@ -296,7 +366,14 @@ function checkCounterExamples(options, counterExamples, accepted) {
     files: Object.keys(files),
     readFile: (file) => files[file],
     exists: (file) => files[file] !== undefined,
-    shared: new Set(["lib/s.mts"]),
+    layers: {
+      shared: new Set(["lib/s.mts"]),
+      browser: new Set(["lib/b.mts"]),
+      geometry: new Set(["lib/g.mts"]),
+      worker: new Set(["lib/w.mts"]),
+      helper: new Set(["lab.ts"]),
+      classic: new Set(["first.ts"]),
+    },
     options,
   });
   for (const [name, files, expected] of counterExamples) {
@@ -323,11 +400,13 @@ function existsExactly(file) {
   return fs.statSync(entry).isFile();
 }
 
-const shared = readShared();
 const browser = readConfig(BROWSER_CONFIG);
+const worker = readConfig(WORKER_CONFIG);
 const server = readConfig(SERVER_CONFIG);
+const layers = readLayers(browser, worker, server);
 const selfCheck = [
   ...checkCounterExamples(browser.options, COUNTER_EXAMPLES, ACCEPTED),
+  ...checkCounterExamples(worker.options, WORKER_COUNTER_EXAMPLES, WORKER_ACCEPTED),
   ...checkCounterExamples(server.options, SERVER_COUNTER_EXAMPLES, SERVER_ACCEPTED),
 ];
 if (selfCheck.length) {
@@ -342,14 +421,19 @@ const readFile = (file) => {
     throw error;
   }
 };
-const problems = [browser, server].flatMap(({ options, files }) => checkTypes({
-  root: ROOT_DIR, files, readFile, exists: existsExactly, shared, options,
-}));
+// The geometry and the worker never run on the server, so its config must leave them out.
+const serverFiles = new Set(server.files);
+const misplaced = [...layers.geometry, ...layers.worker].filter((file) => serverFiles.has(file))
+  .map((file) => `${file}: ${SERVER_CONFIG} must exclude it; it runs in the browser and the worker only`);
+const problems = [...misplaced, ...[browser, worker, server].flatMap(({ options, files }) => checkTypes({
+  root: ROOT_DIR, files, readFile, exists: existsExactly, layers, options,
+}))];
 if (problems.length) {
   console.error([...new Set(problems)].join("\n"));
   console.error(`\n${new Set(problems).size} type check problem(s).`);
   process.exit(1);
 }
 const modules = ({ files }) => files.filter((file) => !file.endsWith(".d.ts")).length;
-const cases = COUNTER_EXAMPLES.length + ACCEPTED.length + SERVER_COUNTER_EXAMPLES.length + SERVER_ACCEPTED.length;
-console.log(`Type checks passed (${modules(browser)} browser and ${modules(server)} server modules, ${cases} cases).`);
+const cases = [COUNTER_EXAMPLES, ACCEPTED, WORKER_COUNTER_EXAMPLES, WORKER_ACCEPTED, SERVER_COUNTER_EXAMPLES, SERVER_ACCEPTED]
+  .reduce((total, list) => total + list.length, 0);
+console.log(`Type checks passed (${modules(browser)} browser, ${modules(worker)} worker and ${modules(server)} server modules, ${cases} cases).`);

@@ -197,8 +197,8 @@ async function checkTypeScriptStripping() {
 }
 
 async function checkPublicResourceContract() {
-  // Pages load resources through HTML, generated links, Lab images, workers and
-  // importScripts. Scan every public text file for static-looking paths instead
+  // Pages load resources through HTML, generated links, Lab images, module imports and
+  // workers. Scan every public text file for static-looking paths instead
   // of enumerating loaders: each referenced path must be public, and each public
   // file must be referenced by another public file or be an entry page.
   const files = new Set(PUBLIC_STATIC_FILES);
@@ -216,11 +216,12 @@ async function checkPublicResourceContract() {
     const source = await fs.readFile(path.join(ROOT_DIR, file), "utf8");
     const text = isTypeScript(file) ? stripTypeScriptTypes(source, { mode: "strip" }) : source;
     // Page scripts resolve against the page root; a worker resolves against its own URL, and so
-    // does a module's import (app.js, app/ and lib/*.mts), while its other paths resolve against
-    // the page.
+    // does a module's import (app.js, app/, lib/*.mts and the helper pages' modules), while its
+    // other paths resolve against the page.
     const ownBase = path.posix.dirname(file);
-    const base = file.endsWith("-worker.js") ? ownBase : "";
-    const isModule = file === "app.js" || file.startsWith("app/") || file.endsWith(".mts");
+    const base = /-worker\.mts$/.test(file) ? ownBase : "";
+    const isModule = file === "app.js" || file.startsWith("app/") || file.endsWith(".mts")
+      || ["liquid-glass-lab.ts", "control-gallery.ts", "layered-acrylic-lab.ts"].includes(file);
     for (const match of text.matchAll(staticPath)) {
       const reference = match[1];
       const imported = isModule && /\b(?:from|import)\s*\(?\s*$/.test(text.slice(Math.max(0, match.index - 12), match.index));

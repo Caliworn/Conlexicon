@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 const assert = require("node:assert/strict");
 
-const geometry = require("../lib/liquid-glass-geometry");
+const geometry = require("../lib/liquid-glass-geometry.mts");
 const {
   ByteBudgetLru,
   DEFAULT_LIGHT_VECTOR,
@@ -12,7 +12,7 @@ const {
   COMPACT_CONTROL_SELECTOR,
   SURFACE_ROLE_DEFINITIONS,
   surfaceRoleDefinition,
-} = require("../lib/liquid-glass-engine");
+} = require("../lib/liquid-glass-engine.mts");
 
 // Ownership is structural, not dependent on a parent's transient optical state.
 {
@@ -857,7 +857,7 @@ async function checkConcurrentWorkerFailure() {
     terminate() { this.terminated = true; }
   }
   const runtimeWindow = { Worker: FailingWorker, setTimeout, clearTimeout };
-  const renderer = new ResilientMapRenderer(runtimeWindow, "lib/liquid-glass-map-worker.js");
+  const renderer = new ResilientMapRenderer(runtimeWindow, "lib/liquid-glass-map-worker.mts");
   const surface = geometry.normalizeSurfaceOptions({
     width: 48, height: 32, radius: 12, bezel: 8, mapWidth: 24, mapHeight: 16,
   });

@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { indexAtScroll, layoutTicks, scrollTopForIndex, thumbGeometry } = require("../lib/list-navigator");
+const { indexAtScroll, layoutTicks, scrollTopForIndex, thumbGeometry } = require("../lib/list-navigator.mts");
 
 // A windowed list: loaded window 0 (rows of uneven height), placeholder for
 // window 1, loaded window 2, placeholder for the last partial window.

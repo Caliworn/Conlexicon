@@ -125,7 +125,7 @@
 
 ## 7. 模块与接口
 
-- `lib/list-navigator.js`：换算函数（`indexAtScroll`、`scrollTopForIndex`）、抓手几何、刻度排布，以及浏览器控制器 `createListNavigator()`。控制器的选项：
+- `lib/list-navigator.mts`：换算函数（`indexAtScroll`、`scrollTopForIndex`）、抓手几何、刻度排布，以及浏览器控制器 `createListNavigator()`。控制器的选项：
   - `getLayout()`：当前布局；
   - `renderWindow()`：按当前 `scrollTop` 渲染虚拟列表窗口；
   - `setLoadsHeld(held)`：拖动期间暂停窗口加载；
@@ -136,7 +136,7 @@
   - `minThumb`、`loadDelay`、`tickThreshold`、`tickGap`（默认 32、50、100、20）。
 
   概览为 `{ size, buckets: [{ start, count, full, short }] }`：分段按结果顺序排列，`start`、`count` 用布局单位，`full` 和 `short` 是气泡和刻度的标签。`size` 达到门槛才显示刻度。布局单位和 `size` 代表什么由调用方决定，位置和数量的文字也由调用方生成。
-- `lib/root-group-layout.js`：词根模式的行权重、窗口权重公式、展开记录修正和分段起点换算（`segmentStarts()`），由 `scripts/check-root-group-layout.js` 测试。
+- `lib/root-group-layout.mts`：词根模式的行权重、窗口权重公式、展开记录修正和分段起点换算（`segmentStarts()`），由 `scripts/check-root-group-layout.js` 测试。
 - `lib/entry-overview-model.js`：分段切分、时间粒度、时区边界和排序单位，由 `scripts/check-entry-overview.js` 测试。
 - `app.js`：布局由 `entryListNavigatorRows()` 生成，概览的请求、缓存和刻度换算在 `requestEntryListOverview()`、`syncEntryListOverview()`，点刻度落位在 `jumpEntryListToSegment()`，气泡文字在 `entryListPositionText()`。
 - 以后接入语料列表或质量页列表时，按第二个数据来源的需要调整控制器的接口，现在不预先适配。

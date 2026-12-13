@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { indexAtScroll, scrollTopForIndex } = require("../lib/list-navigator");
+const { indexAtScroll, scrollTopForIndex } = require("../lib/list-navigator.mts");
 const {
   derivedPanelHeight,
   derivedRowHeight,
@@ -8,7 +8,7 @@ const {
   rootCardHeight,
   segmentStarts,
   windowHeight,
-} = require("../lib/root-group-layout");
+} = require("../lib/root-group-layout.mts");
 
 const CARD = 145;
 const group = (derivedCount, matchedDerivedCount = derivedCount) => ({ derivedCount, matchedDerivedCount });

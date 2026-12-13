@@ -129,7 +129,7 @@ data-browser-state="expanded|drawer"
 
 ## 5. 前端代码结构
 
-前端保持原生 DOM、无构建、运行不需要 npm 依赖，不引入框架或自制的组件、响应式系统。`app/` 和 `app.js` 是浏览器原生加载的 ES modules，依赖写在每个文件开头的 `import` 里，正在逐个文件改用 TypeScript（5.8）；`lib/` 的共享模型是 `.mts` 模块，只在浏览器用的模块和第三方库仍是经典脚本。代码按层分开，一个页面的渲染、保存和离开行为只登记一次，跨层依赖在调用处看得见。
+前端保持原生 DOM、无构建、运行不需要 npm 依赖，不引入框架或自制的组件、响应式系统。`app/` 和 `app.js` 是浏览器原生加载的 ES modules，依赖写在每个文件开头的 `import` 里，正在逐个文件改用 TypeScript（5.8）；`lib/` 的共享模型和只在浏览器用的模块是 `.mts` 模块，经典脚本只有首次绘制前运行的 `lib/layered-acrylic.ts`、`boot.ts` 和第三方库。代码按层分开，一个页面的渲染、保存和离开行为只登记一次，跨层依赖在调用处看得见。
 
 ### 5.1 分层与文件形态
 
@@ -142,7 +142,7 @@ app/pages/        每个页面一个文件，默认导出页面描述对象
 app.js            壳层：启动、导航、词典切换、词条选择、列表与筛选、详情与关系缓存
 ```
 
-`index.html` 先用经典脚本加载 `lib/`（包括 `lib/vendor/` 和页头的预着色脚本），最后用 `<script type="module" src="app.js">` 加载壳层；`app.js` 导入 core、部件和页面，它们再导入自己用到的 core 和部件。模块延后执行，所以经典脚本都先跑完，`app/` 经 `window.Conlexicon*` 取用仍是经典脚本的浏览器专用模块（列表导航条、词根组布局、液态玻璃）；共享模型（`lib/*.mts`）由用到它的模块直接导入，不在 `index.html` 里。导入的方向：core 只导入 core，部件和页面导入 core 和部件，没有文件导入 `app.js`，各层都可以导入共享模型，共享模型只导入共享模型，依赖图里没有环（`npm run check:types` 检查，5.7）。部件和页面要用 `app.js` 的能力时，经 `init(shell)` 传入的接口（5.6）。
+`index.html` 在应用外壳的标记之前用经典脚本依次运行 `lib/layered-acrylic.ts` 和 `boot.ts`：前者把层叠玻璃的 WinUI 亚克力滤镜工厂放在 `window.ConlexiconAcrylic` 上，后者按上次的偏好设好主题和皮肤并建好亚克力滤镜，所以首次绘制就是对的。模块脚本延后执行，做不到这一点；这两个文件因此不导入也不导出，`ConlexiconAcrylic` 是唯一的 `window.Conlexicon*`。之后是 `lib/vendor/` 的第三方库，最后用 `<script type="module" src="app.js">` 加载壳层；`app.js` 导入 core、部件、页面和 `lib/` 的浏览器专用模块（列表导航条、词根组布局、词条工具栏菜单、排序控件、液态玻璃引擎），它们再导入自己用到的模块。导入的方向：core 只导入 core，部件和页面导入 core 和部件，没有文件导入 `app.js`；各层都可以导入共享模型、浏览器专用模块和液态玻璃几何模块；共享模型只导入共享模型，浏览器专用模块导入共享模型、浏览器专用模块和几何模块，几何模块只导入几何模块，贴图 Worker 只导入几何模块；依赖图里没有环（`npm run check:types` 检查，5.7）。两个 Lab 和控件对照页各自用与页面同名的 `.ts` 模块（`liquid-glass-lab.ts` 等），可以导入共享模型、浏览器专用模块和几何模块，不导入 `app/`；它们只经本地服务打开。部件和页面要用 `app.js` 的能力时，经 `init(shell)` 传入的接口（5.6）。
 
 - **`app.js`** 是 `index.html` 加载的唯一模块，它的名字只在本文件内可见。页面描述对象按顺序列在开头的 `PAGES` 数组里，由它逐个 `appPages.register()`；页面集合和登记顺序只看这一处，页面循环（退出提示、退出补发等）按这个顺序访问。
 - **core 文件**导出的顶层声明就是它提供的接口；只供内部用的辅助函数放进闭包。core 不导入 `app.js`、部件或页面，它依赖的状态（如当前语言）也放在 core 里。
@@ -150,7 +150,7 @@ app.js            壳层：启动、导航、词典切换、词条选择、列�
 - **页面文件**只有默认导出：`export default (() => { …; return { id, render, … }; })();`，即页面描述对象（5.4）。页面不自己登记，导入它没有副作用。
 - 模块总是严格模式，给未声明的名字赋值会抛错；任何一个模块加载失败，整个应用都不启动。
 - `app/` 的文件加载时只做声明，不访问 DOM、不调用 `app.js`，`window` 上的库只取对象引用、不解构（检查在没有 DOM 的 Node 中导入它们）。DOM 查询和事件绑定放在 `init(shell)` 里，由 `app.js` 启动时调用；页面和部件从自己的节点查询 DOM、自己保存引用，`elements` 只放壳层用的节点。
-- 新文件加入 `lib/static-server.js` 的公开静态文件清单；`lib/` 的新经典脚本还要加入 `index.html`，`app/` 的新文件和共享模型由导入它的模块加载。清单在服务启动时读入，所以加了新文件的代码要重启服务，否则新文件返回 404，应用打不开。
+- 新文件加入 `lib/static-server.js` 的公开静态文件清单；`app/` 和 `lib/` 的新模块由导入它的模块加载。只有必须在首次绘制前运行的代码才写成新的经典脚本，它要加入 `index.html` 和 `scripts/check-app-modules.js` 的页面脚本清单。清单在服务启动时读入，所以加了新文件的代码要重启服务，否则新文件返回 404，应用打不开。
 - `app/package.json` 只写 `"type": "module"`，让 Node 把 `app/` 下的文件当作模块（检查用 `require()` 和 `import()` 加载它们，没有它 Node 会打印 `MODULE_TYPELESS_PACKAGE_JSON` 警告并重新解析）；浏览器按 `<script type="module">` 和 `import` 判断，不读它。它不在公开静态文件清单里。
 - 能写成纯函数的部分（草稿变换、校验、排序、撤销、请求体构造）放进 `lib/` 并在 Node 中测试，页面和部件只留 DOM、事件和请求；`lib/morphology-draft-model.mts` 是这样的例子。
 - **第三方库**放在 `lib/vendor/`，用上游发布的浏览器单文件（UMD），只删掉末尾的 source map 注释，旁边附上游许可证；运行时仍然不需要 `npm install`。现有的是语言文档预览用的 markdown-it（`markdown-it.min.js`，15.0.3，全局名 `markdownit`），页面在第一次渲染时才创建渲染器，加载时不调用它。
@@ -290,31 +290,33 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 - 页面的行为由浏览器检查覆盖，不在 VM 中拼接页面源码或从 `app.js` 切函数运行。文档和语料的保存队列、退出补发和退出提示在 `e2e/saves.spec.js`：要让保存停住或失败时用 `page.route()` 挂起或改写请求；退出时在页面里派发 `pagehide`、`visibilitychange`（先把 `document.visibilityState` 报成 `hidden`）和可取消的 `beforeunload`，看处理函数是否取消了它，不真正关闭页面（真正关闭时，离开确认要求页面先有过用户交互，补发的请求也可能在页面关闭后才发出，结果不稳定；派发事件跑的是同一个处理函数）；`sendBeacon` 和 `fetch` 由初始化脚本包一层，记下地址、请求体和 `keepalive`。文档草稿和已保存语料在界面上不会同时未保存（离开任一页面都会先保存），所以退出请求体的合并和 `sendBeacon` 被拒后的回退放在 `lib/exit-autosave.mts`，由 `scripts/check-exit-autosave.js` 在 Node 中检查。
 - 文件形态和加载由 `scripts/check-app-modules.js`（登记在 `scripts/check-all.js`，不需要 `npm install`）检查：
-  1. `index.html` 只用经典脚本加载 `lib/`，唯一的模块脚本是最后的 `app.js`；`app/` 下除 `app/package.json` 外只有直接放在所属层目录里的 `.js` 和 `.ts` 文件，都在静态文件清单中。
-  2. 在 Node 中用 `import()` 加载 `app.js` 以外的全部 `app/` 模块。之前按 `index.html` 的顺序运行 `lib/` 的经典脚本，`globalThis` 上只有 `window` 自身和这些脚本留下的名字，没有 `document`，所以加载时访问 DOM 会失败；加载不新增全局属性；每个部件只导出以文件名命名的命名空间对象，每个页面只有默认导出，是带 `id` 和 `render` 的描述对象，`id` 不重复。
+  1. 四个页面的脚本按顺序和格式与清单一致：`index.html` 依次是经典脚本 `lib/layered-acrylic.ts`、`boot.ts`、`lib/vendor/markdown-it.min.js`，最后是模块 `app.js`，`boot.ts` 在应用外壳的标记之前；三个辅助页各加载与页面同名的模块，亚克力 Lab 在它之前加载 `lib/layered-acrylic.ts`。页面没有内联脚本，脚本都在静态文件清单中。`app/` 下除 `app/package.json` 外只有直接放在所属层目录里的 `.js` 和 `.ts` 文件，都在静态文件清单中。
+  2. 在 Node 中用 `import()` 加载 `app.js` 以外的全部 `app/` 模块。之前按 `index.html` 的顺序运行 `lib/` 的经典脚本（`.ts` 先剥离类型），`globalThis` 上只有 `window` 自身和这些脚本留下的名字，没有 `document`，所以加载时访问 DOM 会失败；加载不新增全局属性；每个部件只导出以文件名命名的命名空间对象，每个页面只有默认导出，是带 `id` 和 `render` 的描述对象，`id` 不重复。
   3. `app.js` 的 `PAGES` 数组里每个名字都是从 `app/pages/` 默认导入的，合起来正好是该目录下的全部文件。
-- 类型、名字和导入由 `npm run check:types`（`scripts/check-types.mjs`）检查，`npm run check:e2e` 先运行它。它用开发依赖 TypeScript 的编译器 API（固定在仍提供 JavaScript 编译器 API 的 6.0.3）建两个程序，各读一份配置的选项和文件：浏览器读 `tsconfig.browser.json`（`app.js`、`app/`、共享模块和 `scripts/browser-globals.d.ts`），服务端读 `tsconfig.server.json`（`server.js`、页面不加载的 `lib/*.js` 和全部 `lib/*.mts`，共享模块因此在两个环境中各检查一次）。两个程序都另外打开 `checkJs`：关闭时编译器对 JavaScript 文件一条语义诊断都不产生。以下情况失败：
+- 类型、名字和导入由 `npm run check:types`（`scripts/check-types.mjs`）检查，`npm run check:e2e` 先运行它。它用开发依赖 TypeScript 的编译器 API（固定在仍提供 JavaScript 编译器 API 的 6.0.3）建三个程序，各读一份配置的选项和文件：浏览器读 `tsconfig.browser.json`（`app.js`、`app/`、`boot.ts`、三个辅助页的模块、`lib/layered-acrylic.ts`、共享模块、浏览器专用模块、几何模块和 `scripts/browser-globals.d.ts`），Worker 读 `tsconfig.worker.json`（贴图 Worker 和几何模块，只有 WebWorker 的类型，没有 DOM），服务端读 `tsconfig.server.json`（`server.js`、页面不加载的 `lib/*.js` 和除浏览器专用、几何、Worker 以外的全部 `lib/*.mts`，共享模块因此在浏览器和服务端各检查一次，几何模块在浏览器和 Worker 各检查一次）。三个程序都另外打开 `checkJs`：关闭时编译器对 JavaScript 文件一条语义诊断都不产生。以下情况失败：
   - TypeScript 文件（`.ts`、`.mts`、`.d.ts`）的任何诊断，都按严格模式；
   - JavaScript 文件里找不到名字（含拼写建议和对象属性简写里的名字）、导入的模块或名字不存在、导入的名字未使用（部分或整条），其余类型错误不报；
   - 语法错误、编译选项错误、文件读不进来；
   - 导入或重新导出未使用相对路径字面量，或路径与磁盘文件名不一致（含扩展名和大小写）。浏览器按字面请求，而 TypeScript 会把 `./a.js` 和 `./a` 解析到 `a.ts`；
-  - 违反 5.1 的方向；前端或共享模块导入服务端模块（`server.js`、`lib/*.js` 和 `tsconfig.browser.json` 没有列出的 `lib/*.mts`）；服务端以外的模块导入 `node:` 内置模块。服务端模块可以导入服务端模块和共享模块。路径和分层规则同样适用于动态 `import()`、`import type` 和类型表达式中的 `import()`；CommonJS 的 `require()` 按 Node 的规则解析，不在检查之内。
+  - 违反 5.1 的方向；前端或共享模块导入服务端模块（`server.js`、`lib/*.js` 和浏览器、Worker 配置都没有列出的 `lib/*.mts`）；服务端以外的模块导入 `node:` 内置模块。服务端模块可以导入服务端模块和共享模块；
+  - 经典脚本（页面不带 `type="module"` 加载的自有脚本）含导入或导出；
+  - 服务端配置列出了几何模块或贴图 Worker。路径和分层规则同样适用于动态 `import()`、`import type` 和类型表达式中的 `import()`；CommonJS 的 `require()` 按 Node 的规则解析，不在检查之内。
 
-  初始化环只检查剥离后仍存在的静态导入和重新导出。纯类型引用会被擦除，动态导入在调用时才加载。哪些 `lib/*.mts` 是共享模型，由 `tsconfig.browser.json` 的 `files` 逐一列出，避免误导入把服务端文件划进共享范围。`scripts/browser-globals.d.ts` 声明第三方库留下的全局函数 `markdownit`。
+  初始化环只检查剥离后仍存在的静态导入和重新导出。纯类型引用会被擦除，动态导入在调用时才加载。`lib/` 模块的归属由配置推出，避免误导入把服务端文件划进别的范围：浏览器和服务端都列出的是共享模型，浏览器和 Worker 都列出的是几何模块，只有浏览器列出的是浏览器专用模块，只有 Worker 列出的是贴图 Worker。经典脚本和辅助页的模块从四个页面的 `<script>` 标签读出。`scripts/browser-globals.d.ts` 声明第三方库留下的全局函数 `markdownit` 和 `window.ConlexiconAcrylic`。
 
-  脚本自带应当失败和应当通过的用例，覆盖路径、分层、初始化环、诊断筛选和缓存的类型约束。服务端的用例覆盖使用 `document`、导入 `app/`，以及可以导入 `node:`、CommonJS 和共享模块。各用例共用编译器自带声明文件和 Node 声明文件的语法树，整个检查约 7 秒。脚本用 `.mjs` 扩展名，避免被只收 `check-*.js`、无需安装 npm 依赖的 `check-all.js` 执行。
+  脚本自带应当失败和应当通过的用例，覆盖路径、分层、初始化环、诊断筛选和缓存的类型约束。服务端的用例覆盖使用 `document`、导入 `app/` 和浏览器专用模块，以及可以导入 `node:`、CommonJS 和共享模块。Worker 的用例覆盖 Worker 和几何模块使用 `document`、Worker 导入浏览器专用模块和 `app/`，以及 Worker 可以导入几何模块、按 Worker 的签名带转移列表调用 `self.postMessage()`。浏览器的用例另覆盖共享模型或几何模块导入浏览器专用模块、`app/` 导入 Worker、辅助页导入 `app/` 或服务端模块、经典脚本含导入或导出。各用例共用编译器自带声明文件和 Node 声明文件的语法树，整个检查约 7 秒。脚本用 `.mjs` 扩展名，避免被只收 `check-*.js`、无需安装 npm 依赖的 `check-all.js` 执行。
 - 需要 core 模块的 Node 检查直接 `require()` 真实模块（TypeScript 文件写出扩展名，如 `require("../app/core/overlays.ts")`，Node 自己剥离类型），core 之间的依赖也用真实实现，只在调用前把浏览器环境（`document`）的桩放到 `globalThis` 上：导入的绑定不能从外部替换。`check-overlay-stack.js` 和 `check-style-contract.js` 的对话框部分这样做；`check-all.js` 让每个检查脚本各在一个进程里运行，模块实例互不影响。`check-dictionary-data-model.js` 另起一个子进程，先把 `globalThis.crypto` 换成只有 `getRandomValues()` 的对象再加载真实的共享模型，确认词典和形态草稿生成 ID 不调用局域网 HTTP 页面里没有的 `crypto.randomUUID()`，加载时就读取 `crypto` 的模块也在覆盖之内。
 - `scripts/check-style-contract.js` 检查按钮的语义配色时扫描 `index.html`、`app.js` 和 `app/` 下的全部脚本。
 - 浏览器检查在 `e2e/`，用 Playwright 驱动本机的 Microsoft Edge，由 `npm run check:e2e` 运行，不在 `check-all.js` 里；Playwright 是开发依赖，运行应用不需要它。每个测试启动自己的服务（系统分配端口、临时数据目录里的生成词典），页面出现未捕获错误、`console.error` 或 4xx/5xx 请求即失败，所以每条流程也检查了它执行到的代码有没有引用不存在的名字。测试按可访问名称、`id` 和 `data-*` 定位，只断言用户看得见的行为，不依赖文件形态或函数位置，迁移实现时同一组测试前后都要通过。覆盖：各皮肤下打开全部页面、未保存检查（局部编辑、完整编辑、配置表单、放弃新建）、文档和语料的自动保存、编辑期间到达的筛选结果、浮层按键、词条和语料列表的虚拟滚动、标签页（`e2e/tags.spec.js`）、词条详情与编辑（`e2e/editor.spec.js`）、语料库（`e2e/corpus.spec.js`）、配置表单（`e2e/forms.spec.js`）、词典管理（`e2e/manager.spec.js`）、分析页和质量检查页的跳转（`e2e/reports.spec.js`）、快速录入和词汇网络（`e2e/quick-entry.spec.js`）、搜索、筛选、排序和词根模式（`e2e/search.spec.js`）、形态表格（`e2e/morphology.spec.js`，含从其他页面打开筛选时的离开检查）。确认框关闭后的焦点去向不在断言之内，见[触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)第 6 节。
 
 ### 5.8 TypeScript
 
-前端和共享模型正在逐个文件改用 TypeScript，服务端随后（[TypeScript 计划](TYPESCRIPT_PLAN.md)）。已转换的是 `app/core/page-registry.ts`、`app/core/overlays.ts`、`app/pages/tags-page.ts`，`lib/` 中前后端共用的全部模型（`tsconfig.browser.json` 列出的 `lib/*.mts`，含只有类型的接口模块 `lib/api-contract.mts`），以及服务端的 `lib/etymology-graph-model.mts`、`lib/tag-registry-change.mts`、`lib/tag-registry-update.mts`；其余仍是 JavaScript，两种文件可以互相导入，导入 JavaScript 时类型从代码推断。
+前端和共享模型正在逐个文件改用 TypeScript，服务端随后（[TypeScript 计划](TYPESCRIPT_PLAN.md)）。已转换的是 `app/core/page-registry.ts`、`app/core/overlays.ts`、`app/pages/tags-page.ts`，`lib/` 中前后端共用的全部模型（含只有类型的接口模块 `lib/api-contract.mts`），`lib/` 的全部浏览器专用模块、液态玻璃几何模块和贴图 Worker，首次绘制前的 `boot.ts` 和 `lib/layered-acrylic.ts`，三个辅助页的模块，以及服务端的 `lib/etymology-graph-model.mts`、`lib/tag-registry-change.mts`、`lib/tag-registry-update.mts`；其余仍是 JavaScript，两种文件可以互相导入，导入 JavaScript 时类型从代码推断。
 
 - **运行**：不构建。浏览器请求 `.ts`／`.mts` 时，静态服务用 Node 自带的 `module.stripTypeScriptTypes(source, { mode: "strip" })` 去掉类型，以 `text/javascript` 返回（`lib/static-server.js`）。`strip` 模式把类型换成等长的空白，行号和列号与源文件相同，不需要 source map。结果按文件缓存到修改时间或大小改变；剥离失败时返回 500，不缓存，改好文件后下一次请求即恢复。Node 直接 `require()` 或 `import` 这些文件。每个服务进程第一次剥离时，控制台打印一行 `ExperimentalWarning`，保留（2026-12-12 开发者决定）。
 - **语法**：只用剥离后即为合法 JavaScript 的写法（`erasableSyntaxOnly`）：不用 `enum`、`namespace`、构造函数参数属性，枚举写成字面量联合类型或 `as const` 对象。只导入类型时写 `import type`（`verbatimModuleSyntax`）。导入路径写真实的文件名和扩展名。`.ts`／`.mts` 一律严格模式。
-- **扩展名**：`app/` 用 `.ts`（`app/package.json` 把它们标为模块）；`lib/` 用 `.mts`：根目录的 `package.json` 没有 `"type"`，`.ts` 会像 `.js` 一样按语法猜测模块类型，导入另一个这样的文件时 Node 打印 `MODULE_TYPELESS_PACKAGE_JSON` 警告。还是 CommonJS 的服务端文件写出扩展名来 `require()` 它们，如 `require("./source-reference-model.mts")`；Node 不会为省略扩展名的路径去找 `.mts`。
-- **配置**：`tsconfig.base.json` 放共同的选项（含关闭的 `checkJs`，编辑器因此不为现有 JavaScript 显示类型错误），`tsconfig.browser.json` 加浏览器的模块解析和 DOM 类型并列出文件，`tsconfig.server.json` 加 Node 的模块解析（`nodenext`）和 Node 的类型、不含 DOM，根目录的 `tsconfig.json` 只引用这两份，供编辑器发现。Node 的类型是开发依赖 `@types/node`，固定在 README 要求的最低 Node 主版本（22），服务端代码因此不会误用更新版本才有的接口。`tsconfig.server.json` 用 `exclude` 列出页面加载的 `lib/` 经典脚本：它们也在浏览器运行，按服务端检查会因 DOM 名字失败；新加的服务端文件不用登记。
+- **扩展名**：`app/` 用 `.ts`（`app/package.json` 把它们标为模块）；经典脚本和辅助页的模块也用 `.ts`，浏览器按 `<script>` 标签决定格式，Node 不加载它们（检查除外）；`lib/` 的模块用 `.mts`：根目录的 `package.json` 没有 `"type"`，`.ts` 会像 `.js` 一样按语法猜测模块类型，导入另一个这样的文件时 Node 打印 `MODULE_TYPELESS_PACKAGE_JSON` 警告。还是 CommonJS 的服务端文件写出扩展名来 `require()` 它们，如 `require("./source-reference-model.mts")`；Node 不会为省略扩展名的路径去找 `.mts`。
+- **配置**：`tsconfig.base.json` 放共同的选项（含关闭的 `checkJs`，编辑器因此不为现有 JavaScript 显示类型错误），`tsconfig.browser.json` 加浏览器的模块解析和 DOM 类型并列出文件，`tsconfig.worker.json` 加 WebWorker 的类型并列出 Worker 和几何模块，`tsconfig.server.json` 加 Node 的模块解析（`nodenext`）和 Node 的类型、不含 DOM，根目录的 `tsconfig.json` 只引用这三份，供编辑器发现。Node 的类型是开发依赖 `@types/node`，固定在 README 要求的最低 Node 主版本（22），服务端代码因此不会误用更新版本才有的接口。`tsconfig.server.json` 用 `exclude` 列出 `lib/` 里只在浏览器或 Worker 运行的模块：按服务端检查会因 DOM 名字失败；新加的服务端文件不用登记。
 
 写法：
 

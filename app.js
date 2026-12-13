@@ -27,6 +27,11 @@ import qualityPage from "./app/pages/quality-page.js";
 import settingsPage from "./app/pages/settings-page.js";
 import tagsPage from "./app/pages/tags-page.ts";
 import * as dictionaryDataModel from "./lib/dictionary-data-model.mts";
+import { createEntrySortControl } from "./lib/entry-sort-control.mts";
+import { createEntryToolbarMenus } from "./lib/entry-toolbar-menus.mts";
+import { createEngine as createLiquidGlassEngine } from "./lib/liquid-glass-engine.mts";
+import * as listNavigator from "./lib/list-navigator.mts";
+import * as rootGroupLayout from "./lib/root-group-layout.mts";
 import * as entryQueryModel from "./lib/entry-query-model.mts";
 import * as entrySearchModel from "./lib/entry-search-model.mts";
 import * as exitAutosave from "./lib/exit-autosave.mts";
@@ -110,7 +115,7 @@ const IPA_STRESS_MARKER = ipaModel.IPA_STRESS_MARKER;
 const DEFAULT_ENTRY_LIST_TAG_DISPLAY_LIMIT = 3;
 const NO_PART_FILTER_VALUE = "__conlexicon_no_part__";
 const ENTRY_SEARCH_FIELD_KEYS = entrySearchModel.ENTRY_SEARCH_FIELD_KEYS;
-const rootGroupLayout = window.ConlexiconRootGroupLayout;
+
 const {
   ensureEntityId,
   normalizeDefinition,
@@ -130,15 +135,12 @@ const entryDetailCache = new QueryPageCache({
   maxEntries: 12,
   maxBytes: 12 * 1024 * 1024,
 });
-const liquidGlassOpticalEngine = window.ConlexiconLiquidGlassEngine?.createEngine({
-  workerUrl: "lib/liquid-glass-map-worker.js",
+const liquidGlassOpticalEngine = createLiquidGlassEngine({
+  workerUrl: "lib/liquid-glass-map-worker.mts",
   maxBytes: 32 * 1024 * 1024,
   // The product keeps baked highlights only; refraction stays in the Lab.
   refraction: false,
-}) || null;
-if (liquidGlassOpticalEngine) {
-  window.ConlexiconLiquidGlassRuntime = liquidGlassOpticalEngine;
-}
+});
 const entryFilterFactsByDictionaryVersion = new Map();
 const entryFilterFactsInFlight = new Map();
 let lastPointerPosition = "";
@@ -1214,7 +1216,7 @@ function render(options = {}) {
   renderActiveView(options);
   restoreProcessScroll();
   scheduleListSidebarHeightUpdate();
-  liquidGlassOpticalEngine?.syncMappedSurfaces();
+  liquidGlassOpticalEngine.syncMappedSurfaces();
 }
 
 function renderLocaleChange() {
@@ -1231,14 +1233,14 @@ function renderLocaleChange() {
   renderLocaleActiveView();
   restoreProcessScroll();
   scheduleListSidebarHeightUpdate();
-  liquidGlassOpticalEngine?.syncMappedSurfaces();
+  liquidGlassOpticalEngine.syncMappedSurfaces();
 }
 
 function renderAppearanceChange() {
   hideAppTooltip();
   applyAppearance();
   applyLocale();
-  liquidGlassOpticalEngine?.syncMappedSurfaces();
+  liquidGlassOpticalEngine.syncMappedSurfaces();
 }
 
 function changeThemeAppearance(theme, animate = false) {
@@ -1595,10 +1597,10 @@ function applyAppearance() {
     delete document.body.dataset.uiSkin;
   }
   applyUiDensity();
-  entryToolbarMenus ||= window.createEntryToolbarMenus(document, {
+  entryToolbarMenus ||= createEntryToolbarMenus(document, {
     closeSort: () => entrySortControl?.close(),
   });
-  entrySortControl ||= window.createEntrySortControl(document, {
+  entrySortControl ||= createEntrySortControl(document, {
     translate: t,
     onMenuOpen: () => {
       hideAppTooltip();
@@ -1609,7 +1611,7 @@ function applyAppearance() {
   });
   entryToolbarMenus.sync();
   entrySortControl.sync();
-  liquidGlassOpticalEngine?.setEnabled(currentSkin === "liquid-glass");
+  liquidGlassOpticalEngine.setEnabled(currentSkin === "liquid-glass");
 }
 
 function mobileShellMode() {
@@ -2947,10 +2949,10 @@ function renderVirtualListWindow(virtualList) {
   if (container === elements.entryList) {
     const nextButtons = new Set(container.querySelectorAll(".content-disclosure-button"));
     oldDisclosureButtons.forEach((button) => {
-      if (!nextButtons.has(button)) liquidGlassOpticalEngine?.unregisterMappedSurface(button);
+      if (!nextButtons.has(button)) liquidGlassOpticalEngine.unregisterMappedSurface(button);
     });
     nextButtons.forEach((button) => {
-      if (!oldDisclosureButtons.has(button)) liquidGlassOpticalEngine?.registerMappedSurface(button);
+      if (!oldDisclosureButtons.has(button)) liquidGlassOpticalEngine.registerMappedSurface(button);
     });
   }
   // A replaced (or, without moveBefore, moved) card drops focus to the body and
@@ -2989,7 +2991,7 @@ function virtualListEdgeInset(virtualList) {
 
 // Normal mode positions by result index: an entry covers one result and an
 // unloaded window its whole range. Root mode rows carry a weight instead, their
-// estimated height (lib/root-group-layout.js), and cover that much each.
+// estimated height (lib/root-group-layout.mts), and cover that much each.
 function entryListNavigatorRows() {
   const { items } = entryVirtualList;
   if (entryListNavigatorLayout.items !== items) {
@@ -3009,7 +3011,7 @@ function entryListNavigatorRows() {
 }
 
 function setEntryListNavigatorActive(active) {
-  entryListNavigator ||= window.ConlexiconListNavigator.createListNavigator({
+  entryListNavigator ||= listNavigator.createListNavigator({
     frame: elements.entryListUpdateFrame,
     list: elements.entryList,
     getLayout: entryListNavigatorRows,
@@ -3197,7 +3199,7 @@ function syncEntryListOverview() {
 // A tick press scrolls to the estimate at once, then lands on the segment's
 // first entry, or first root, once its window has loaded.
 function jumpEntryListToSegment(bucket) {
-  elements.entryList.scrollTop = window.ConlexiconListNavigator.scrollTopForIndex(entryListNavigatorRows(), bucket.start);
+  elements.entryList.scrollTop = listNavigator.scrollTopForIndex(entryListNavigatorRows(), bucket.start);
   // Bound to the query it was made in: the same index in another query is another entry.
   entryListPendingJump = { kind: rootMode ? "root" : "entry", index: bucket.target, queryKey: entryListOverviewKey() };
   renderVirtualListWindow(entryVirtualList);
@@ -3307,7 +3309,7 @@ function renderVirtualListEmpty(container, virtualList, content) {
   container.classList.remove("virtualized-list");
   if (container === elements.entryList) {
     container.querySelectorAll(".content-disclosure-button").forEach((button) =>
-      liquidGlassOpticalEngine?.unregisterMappedSurface(button));
+      liquidGlassOpticalEngine.unregisterMappedSurface(button));
     setEntryListNavigatorActive(false);
   }
   container.replaceChildren(content);
@@ -7840,7 +7842,7 @@ appPages.get("editor").init({
   setEntryDetailHasSettledContent: (value) => {
     entryDetailHasSettledContent = value;
   },
-  syncGlassSurfaces: () => liquidGlassOpticalEngine?.syncMappedSurfaces(),
+  syncGlassSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
   openCorpusItem: (itemId) => appPages.get("corpus").commands.openItem(itemId),
   renderPartFilter,
   renderPartFilterLocale,
@@ -7952,7 +7954,7 @@ document.addEventListener("visibilitychange", () => {
   glassReducedTransparencyMediaQuery,
   glassForcedColorsMediaQuery,
 ].forEach((mediaQuery) => mediaQuery.addEventListener("change", () => {
-  liquidGlassOpticalEngine?.setEnabled(currentSkin === "liquid-glass");
+  liquidGlassOpticalEngine.setEnabled(currentSkin === "liquid-glass");
 }));
 // Runs after element handlers, so they can compare against the previous position.
 document.addEventListener("pointermove", (event) => {
@@ -8172,7 +8174,7 @@ appPages.get("analysis").init({
   restoreProcessScroll,
   setupMasonryLayout,
   disconnectMasonryLayoutsWithin,
-  syncOpticalSurfaces: () => liquidGlassOpticalEngine?.syncMappedSurfaces(),
+  syncOpticalSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
 });
 appPages.get("quality").init({
   activeDictionary,
@@ -8195,7 +8197,7 @@ appPages.get("quality").init({
   restoreProcessScroll,
   setupMasonryLayout,
   disconnectMasonryLayoutsWithin,
-  syncOpticalSurfaces: () => liquidGlassOpticalEngine?.syncMappedSurfaces(),
+  syncOpticalSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
 });
 appPages.get("corpus").init({
   activeDictionary,

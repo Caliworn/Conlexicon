@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2023", "webworker"],
+    "types": []
+  },
+  "files": ["lib/liquid-glass-map-worker.mts", "lib/liquid-glass-geometry.mts"]
+}

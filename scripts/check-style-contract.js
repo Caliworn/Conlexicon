@@ -7,8 +7,8 @@ const ROOT_DIR = path.resolve(__dirname, "..");
 const classicPath = path.join(ROOT_DIR, "theme-classic.css");
 const layeredGlassPath = path.join(ROOT_DIR, "theme-layered-glass.css");
 const liquidGlassPath = path.join(ROOT_DIR, "theme-liquid-glass.css");
-const liquidGlassGeometryPath = path.join(ROOT_DIR, "lib", "liquid-glass-geometry.js");
-const liquidGlassEnginePath = path.join(ROOT_DIR, "lib", "liquid-glass-engine.js");
+const liquidGlassGeometryPath = path.join(ROOT_DIR, "lib", "liquid-glass-geometry.mts");
+const liquidGlassEnginePath = path.join(ROOT_DIR, "lib", "liquid-glass-engine.mts");
 const liquidGlassLabPath = path.join(ROOT_DIR, "liquid-glass-lab.html");
 const stylesPath = path.join(ROOT_DIR, "styles.css");
 const indexPath = path.join(ROOT_DIR, "index.html");
@@ -18,6 +18,7 @@ const layeredGlass = fs.readFileSync(layeredGlassPath, "utf8");
 const liquidGlass = fs.readFileSync(liquidGlassPath, "utf8");
 const liquidGlassEngine = fs.readFileSync(liquidGlassEnginePath, "utf8");
 const liquidGlassLab = fs.readFileSync(liquidGlassLabPath, "utf8");
+const liquidGlassLabScript = fs.readFileSync(path.join(ROOT_DIR, "liquid-glass-lab.ts"), "utf8");
 const liquidGlassGeometryApi = require(liquidGlassGeometryPath);
 const liquidGlassEngineApi = require(liquidGlassEnginePath);
 const styles = fs.readFileSync(stylesPath, "utf8");
@@ -30,26 +31,10 @@ const app = [appPath, ...["core", "components", "pages"].flatMap((layer) => fs.r
   .map((file) => fs.readFileSync(file, "utf8"))
   .join("\n");
 
-const liquidGlassGeometryScriptPosition = index.indexOf('src="lib/liquid-glass-geometry.js"');
-const liquidGlassEngineScriptPosition = index.indexOf('src="lib/liquid-glass-engine.js"');
-const appScriptPosition = index.indexOf('src="app.js"');
-const toolbarMenusScriptPosition = index.indexOf('src="lib/entry-toolbar-menus.js"');
 assert(
-  toolbarMenusScriptPosition >= 0 && toolbarMenusScriptPosition < appScriptPosition,
-  "Toolbar menus must load before app.js, which creates them on its first appearance pass",
-);
-const sortControlScriptPosition = index.indexOf('src="lib/entry-sort-control.js"');
-assert(
-  sortControlScriptPosition >= 0 && sortControlScriptPosition < appScriptPosition
-    && /<select id="sortSelect" hidden/.test(index)
+  /<select id="sortSelect" hidden/.test(index)
     && /<select id="partFilter"[^>]* hidden>/.test(index),
   "Sort and part-of-speech choices use the app's own controls in every skin; the native selects only hold state",
-);
-assert(
-  liquidGlassGeometryScriptPosition >= 0
-    && liquidGlassGeometryScriptPosition < liquidGlassEngineScriptPosition
-    && liquidGlassEngineScriptPosition < appScriptPosition,
-  "LQ-4 geometry and engine scripts must load in dependency order before app.js",
 );
 for (const methodName of [
   "normalizeSurfaceOptions",
@@ -66,25 +51,30 @@ for (const methodName of [
 }
 assert.equal(typeof liquidGlassEngineApi.LiquidGlassEngine, "function", "Liquid Glass must expose its runtime engine");
 assert.equal(typeof liquidGlassEngineApi.ByteBudgetLru, "function", "Liquid Glass must expose its byte-budget cache");
-const liquidGlassLabInlineScripts = [...liquidGlassLab.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)]
-  .map((match) => match[1].trim())
-  .filter(Boolean);
-for (const [scriptIndex, source] of liquidGlassLabInlineScripts.entries()) {
-  assert.doesNotThrow(
-    () => new Function(source),
-    `Liquid Glass lab inline script ${scriptIndex + 1} must be valid JavaScript`,
-  );
+assert(
+  liquidGlassLab.includes('id="liquidGlassFilterDefs"'),
+  "The standalone lab hosts the production engine's SVG filters",
+);
+
+// The two Labs and the control gallery stay isolated from product data: neither their markup nor
+// their page modules may call the product API, the network or persistent browser storage. Which
+// modules they may import is checked by scripts/check-types.mjs.
+const ISOLATION_PATTERN = /(?:fetch\s*\(|XMLHttpRequest|WebSocket|EventSource|navigator\.sendBeacon|localStorage|sessionStorage|indexedDB|caches\.|cookieStore|document\.cookie|\/api\/)/;
+for (const [source, label] of [
+  ['await fetch("/api/dictionaries")', "a product API request"],
+  ['const raw = localStorage.getItem("conlexicon:ui-preferences");', "stored preferences"],
+  ['indexedDB.open("conlexicon")', "IndexedDB"],
+  ['new XMLHttpRequest()', "XMLHttpRequest"],
+  ['document.cookie = "x=1"', "cookies"],
+]) {
+  assert(ISOLATION_PATTERN.test(source), `The helper-page isolation scan must catch ${label}`);
 }
-assert(
-  liquidGlassLab.indexOf('src="lib/liquid-glass-geometry.js"')
-    < liquidGlassLab.indexOf('src="lib/liquid-glass-engine.js"')
-    && liquidGlassLab.includes('id="liquidGlassFilterDefs"'),
-  "The standalone lab must load the production geometry and engine in dependency order",
-);
-assert(
-  !/(?:fetch\s*\(|XMLHttpRequest|localStorage|sessionStorage|indexedDB|\/api\/)/.test(liquidGlassLab),
-  "The standalone lab must not access product data, APIs, or persistent browser storage",
-);
+for (const page of ["liquid-glass-lab", "control-gallery", "layered-acrylic-lab"]) {
+  for (const file of [`${page}.html`, `${page}.ts`]) {
+    const match = fs.readFileSync(path.join(ROOT_DIR, file), "utf8").match(ISOLATION_PATTERN);
+    assert(!match, `${file} must not access product data, APIs, or persistent browser storage (found ${match?.[0]})`);
+  }
+}
 // Focus: one zero-specificity fallback gives every focusable element the skin's
 // ring, so component focus rules (and a field's outline: none) always win.
 // A prefix outside :where() would count and override them.
@@ -112,19 +102,14 @@ for (const [name, source] of [["Layered Glass", layeredGlass], ["Liquid Glass", 
 // The control gallery paints specimens only with production stylesheets, in the
 // product's load order, and stays isolated from product data like the Lab.
 const controlGallery = fs.readFileSync(path.join(ROOT_DIR, "control-gallery.html"), "utf8");
+const controlGalleryScript = fs.readFileSync(path.join(ROOT_DIR, "control-gallery.ts"), "utf8");
 const galleryStylesheets = [...controlGallery.matchAll(/<link rel="stylesheet" href="([^"]+)" data-product-style>/g)].map((match) => match[1]);
 assert.deepEqual(
   galleryStylesheets,
   ["theme-classic.css", "theme-layered-glass.css", "theme-liquid-glass.css", "styles.css"],
   "The control gallery must load the production stylesheets in product order",
 );
-for (const [, source] of controlGallery.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
-  assert.doesNotThrow(() => new Function(source), "Control gallery inline script must be valid JavaScript");
-}
-assert(
-  !/(?:fetch\s*\(|XMLHttpRequest|localStorage|sessionStorage|indexedDB|\/api\/)/.test(controlGallery),
-  "The control gallery must not access product data, APIs, or persistent browser storage",
-);
+
 // The switch is a native check box whose state comes only from :checked,
 // :disabled and aria-disabled; skins override recipe inputs, and the shared
 // rules resolve them. Forced colors and reduced motion need their own paths
@@ -162,15 +147,15 @@ assert(
   "The drawn switch needs a forced-colors recipe and no motion under reduced motion",
 );
 assert(
-  controlGallery.includes('id: "switch"') && controlGallery.includes('["switch", "off", "on", "开相对关"]'),
+  controlGalleryScript.includes('id: "switch"') && controlGalleryScript.includes('["switch", "off", "on", "开相对关"]'),
   "The control gallery must show and check the switch states",
 );
 assert(
-  liquidGlassLab.includes('new URL("control-gallery.html?probe", window.location.href)')
-    && !liquidGlassLab.includes("srcdoc")
-    && liquidGlassLab.includes("getComputedStyle(fixture)")
-    && liquidGlassLab.includes('createAppearanceProbe("desktop"')
-    && liquidGlassLab.includes('createAppearanceProbe("mobile"'),
+  liquidGlassLabScript.includes('new URL("control-gallery.html?probe", window.location.href)')
+    && !liquidGlassLabScript.includes("srcdoc")
+    && liquidGlassLabScript.includes("getComputedStyle(fixture)")
+    && liquidGlassLabScript.includes('createAppearanceProbe("desktop"')
+    && liquidGlassLabScript.includes('createAppearanceProbe("mobile"'),
   "Product quality-level appearance comparisons must read the control gallery's fixtures, the single copy of product structure, in isolated desktop and mobile probes",
 );
 assert(
@@ -178,8 +163,8 @@ assert(
     && liquidGlassLab.includes('aria-checked="true" tabindex="0" data-value="q3"')
     && liquidGlassLab.includes('data-value="q2"')
     && liquidGlassLab.includes('data-value="q1"')
-    && liquidGlassLab.includes("activateRequestedProductQuality()")
-    && liquidGlassLab.includes('opticalEngine.stats().quality !== "q3"'),
+    && liquidGlassLabScript.includes("activateRequestedProductQuality()")
+    && liquidGlassLabScript.includes('opticalEngine.stats().quality !== "q3"'),
   "The Product lab must switch between real Q3 optics, Q2 highlights and Q1, rendering diagnostic maps only for Q3",
 );
 

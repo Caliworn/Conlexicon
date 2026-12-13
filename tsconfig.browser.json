@@ -7,8 +7,13 @@
     "types": []
   },
   "files": [
+    "boot.ts",
     "app.js",
+    "liquid-glass-lab.ts",
+    "control-gallery.ts",
+    "layered-acrylic-lab.ts",
     "scripts/browser-globals.d.ts",
+    "lib/layered-acrylic.ts",
     "lib/api-contract.mts",
     "lib/dictionary-data-model.mts",
     "lib/entity-id.mts",
@@ -24,7 +29,13 @@
     "lib/query-page-cache.mts",
     "lib/search-normalization-model.mts",
     "lib/source-reference-model.mts",
-    "lib/tag-model.mts"
+    "lib/tag-model.mts",
+    "lib/entry-sort-control.mts",
+    "lib/entry-toolbar-menus.mts",
+    "lib/list-navigator.mts",
+    "lib/root-group-layout.mts",
+    "lib/liquid-glass-engine.mts",
+    "lib/liquid-glass-geometry.mts"
   ],
   "include": ["app/**/*"]
 }

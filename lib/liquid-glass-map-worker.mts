@@ -1,9 +1,7 @@
-/* global importScripts, self, OffscreenCanvas, ImageData */
-importScripts("liquid-glass-geometry.js");
+// The surface map worker, which the Liquid Glass engine starts as a module worker.
+import * as geometry from "./liquid-glass-geometry.mts";
 
-const geometry = self.ConlexiconLiquidGlassGeometry;
-
-async function mapBlob(bytes, width, height) {
+async function mapBlob(bytes: Uint8ClampedArray<ArrayBuffer>, width: number, height: number): Promise<Blob | null> {
   if (typeof OffscreenCanvas !== "function" || typeof ImageData !== "function") {
     return null;
   }
@@ -18,7 +16,7 @@ async function mapBlob(bytes, width, height) {
 
 // Q2 asks only for the highlight; Q3 also needs the displacement map and the
 // raw normal/rim bytes, which let a light change rebake the highlight.
-self.addEventListener("message", async (event) => {
+self.addEventListener("message", async (event: MessageEvent<geometry.SurfaceMapRequest>) => {
   const requestId = event.data?.id;
   try {
     const outputs = event.data?.outputs || {};
@@ -31,10 +29,11 @@ self.addEventListener("message", async (event) => {
       lighting.light || { x: 0, y: 0 },
       lighting.slope,
     );
-    const encoded = [["highlight", highlight]];
-    if (maps.displacement) encoded.push(["displacement", maps.displacement]);
-    const blobs = await Promise.all(encoded.map(([, bytes]) => mapBlob(bytes, maps.width, maps.height)));
-    const base = {
+    const [highlightBlob, displacementBlob] = await Promise.all([
+      mapBlob(highlight, maps.width, maps.height),
+      maps.displacement ? mapBlob(maps.displacement, maps.width, maps.height) : null,
+    ]);
+    const base: geometry.SurfaceMapResult = {
       id: requestId,
       width: maps.width,
       height: maps.height,
@@ -42,9 +41,9 @@ self.addEventListener("message", async (event) => {
       byteLength: maps.byteLength,
       lighting,
     };
-    if (blobs.every(Boolean)) {
-      const message = { ...base };
-      encoded.forEach(([name], index) => { message[`${name}Blob`] = blobs[index]; });
+    if (highlightBlob && (!maps.displacement || displacementBlob)) {
+      const message: geometry.SurfaceMapResult = { ...base, highlightBlob };
+      if (displacementBlob) message.displacementBlob = displacementBlob;
       if (outputs.normalMap) {
         message.specularBuffer = maps.specular.buffer;
         self.postMessage(message, [maps.specular.buffer]);
@@ -53,7 +52,7 @@ self.addEventListener("message", async (event) => {
       }
       return;
     }
-    const message = { ...base, highlightBuffer: highlight.buffer };
+    const message: geometry.SurfaceMapResult = { ...base, highlightBuffer: highlight.buffer };
     const transfer = [highlight.buffer];
     if (maps.displacement) {
       message.displacementBuffer = maps.displacement.buffer;
@@ -65,9 +64,10 @@ self.addEventListener("message", async (event) => {
     }
     self.postMessage(message, transfer);
   } catch (error) {
-    self.postMessage({
+    const failure: geometry.SurfaceMapFailure = {
       id: requestId,
       error: error instanceof Error ? error.message : String(error),
-    });
+    };
+    self.postMessage(failure);
   }
 });
