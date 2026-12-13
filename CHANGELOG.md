@@ -20,6 +20,7 @@
 - 新增[搜索优化计划](docs/SEARCH_OPTIMIZATION_PLAN.md)：交接文档“搜索优化”一条的内容（命中显示问题、模糊搜索现状、性能基准、已定案的匹配程度优先和模糊语义提案）连同 11 月 20 日模糊算法原型的对比表移入计划，交接文档只留一句指向；审计 A28 和文档索引改为指向计划。
 - [TypeScript 计划](docs/TYPESCRIPT_PLAN.md)记下开发者验收第一次试点；交接文档同步。[标签管理规范](docs/TAG_MANAGER_SPEC.md)第 1 节和[应用外壳规范](docs/APP_SHELL_SPEC.md)的未保存检查写明离开标签页时等保存返回；审计清单删除 A50。
 - [TypeScript 计划](docs/TYPESCRIPT_PLAN.md)写上第二次试点的结果。[后端规范](docs/SQLITE_BACKEND_SPEC.md)第 4 节新增服务端模块格式、接口类型模块和标签修改的调用链，[接口契约](docs/API_CONTRACT.md)写明接口类型的位置和同步改动的要求，[应用外壳规范](docs/APP_SHELL_SPEC.md) 5.7、5.8 写上服务端检查程序、分层和共用的请求与响应类型；README 的检查说明和交接文档同步。
+- [TypeScript 计划](docs/TYPESCRIPT_PLAN.md)新增 2.10 全面迁移（开发者决定全部迁移、不长期共存）：终点（仓库自有的 JavaScript 只剩一行的 `server.js`，首次绘制前的两个经典脚本也写成 TypeScript，页面内联脚本移进文件）、`lib/` 模块按两份配置分为共享、浏览器专用和服务端专用三类、按方法和路径定义的接口表与带类型的 `request()` 客户端、13 个批次和每批的规则；2.1 加上“不长期共存”，2.4 删去原来留作经典脚本的例外，设计取舍和验收同步。交接文档同步。
 
 ## 2026-12-12
 
