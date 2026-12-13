@@ -144,7 +144,11 @@ export default (() => {
     view: "list" as "list" | "compact",
   };
   let tagManagerRenderedSignature = "";
-  let tagManagerChangeQueue = Promise.resolve(true);
+  // Every save on the page, registry changes and display options alike, runs here one at a
+  // time. Leaving the page waits for the queue: each response re-renders the active page, and
+  // on another page that would refill its forms. The saves report their own errors, so the
+  // queue does not reject.
+  let tagSaveQueue: Promise<unknown> = Promise.resolve();
   let tagDragState: {
     tag: string;
     target: DropTarget | null;
@@ -561,12 +565,30 @@ export default (() => {
     return rows.map(({ entryCount: _entryCount, ...row }) => row);
   }
 
+  function queueTagSave<T>(save: () => Promise<T>): Promise<T> {
+    const result = tagSaveQueue.then(save);
+    tagSaveQueue = result;
+    return result;
+  }
+
+  // Leaving commits the field being typed in, as clicking elsewhere does, then waits for the
+  // saves. It never keeps the user on the page: a failed save has shown its toast and put the
+  // saved values back.
+  async function confirmLeaveTagManager() {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && (dom.zones.contains(focused) || dom.displayPanel.contains(focused))) {
+      focused.blur();
+    }
+    await tagSaveQueue;
+    return true;
+  }
+
   // Changes run one at a time, so a quick second drag moves from the first one's
   // result, not from the order it started with.
   // The page's controls are off without a dictionary, so one is active here.
   function changeTagRegistry(change: TagRegistryChange): Promise<boolean> {
     const dictionary = shell.activeDictionary()!;
-    tagManagerChangeQueue = tagManagerChangeQueue.then(async () => {
+    return queueTagSave(async () => {
       try {
         const saved: TagRegistryChangeResponse = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/tag-registry/changes`, {
           method: "POST",
@@ -586,7 +608,6 @@ export default (() => {
         return false;
       }
     });
-    return tagManagerChangeQueue;
   }
 
   async function moveTagRow(change: TagMove) {
@@ -744,22 +765,24 @@ export default (() => {
 
   // Called with a saved preference: other settings are not sent, and the server
   // keeps them.
-  async function saveTagPreference(field: TagPreference, value: string | number | boolean) {
+  function saveTagPreference(field: TagPreference, value: string | number | boolean) {
     const dictionary = shell.activeDictionary()!;
-    try {
-      const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/settings`, {
-        method: "PUT",
-        body: JSON.stringify({ [field]: value }),
-      });
-      const rows = tagManagerRows();
-      shell.applyDictionaryModulePayload(saved);
-      shell.resetEntryReadStateAfterSave();
-      shell.setTagUsageRows(shell.activeDictionary(), rows);
-      shell.render();
-    } catch (error) {
-      showApiErrorToast(error, "saveFailed");
-      fillTagDisplayPanel(shell.activeDictionary());
-    }
+    return queueTagSave(async () => {
+      try {
+        const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/settings`, {
+          method: "PUT",
+          body: JSON.stringify({ [field]: value }),
+        });
+        const rows = tagManagerRows();
+        shell.applyDictionaryModulePayload(saved);
+        shell.resetEntryReadStateAfterSave();
+        shell.setTagUsageRows(shell.activeDictionary(), rows);
+        shell.render();
+      } catch (error) {
+        showApiErrorToast(error, "saveFailed");
+        fillTagDisplayPanel(shell.activeDictionary());
+      }
+    });
   }
 
   function commitTagDisplayLimit(input: HTMLInputElement | HTMLSelectElement) {
@@ -916,6 +939,7 @@ export default (() => {
     id: "tags",
     init,
     render: (dictionary) => renderTagManager(dictionary),
+    confirmLeave: confirmLeaveTagManager,
     renderLocale: () => renderTagManagerZones(),
     onTagUsageLoaded: () => renderTagManagerZones(),
     // open() sets the highlight before switching; any later switch elsewhere clears it.

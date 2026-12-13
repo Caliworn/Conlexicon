@@ -143,6 +143,102 @@ test("typing in a display name survives a save that rebuilds the rows", async ({
   expect((await registry(app)).find((item) => item.tag === "loan").displayLabel).toBe("borrowed");
 });
 
+// A save's response re-renders the page it was made on, so leaving waits for it; otherwise it
+// would refill the next page's forms (docs/AUDIT_OPEN_ISSUES.md, A50).
+test.describe("leaving while a save is under way", () => {
+  function holdRequests(page, pathEnd) {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const bodies = [];
+    const routed = page.route((url) => url.pathname.endsWith(pathEnd), async (route) => {
+      bodies.push(route.request().postDataJSON());
+      await gate;
+      await route.continue();
+    });
+    return { routed, bodies, release: () => release() };
+  }
+
+  test("a display name saved by clicking another page finishes first", async ({ page, app }) => {
+    await openTags(page);
+    const held = holdRequests(page, "/tag-registry/changes");
+    await held.routed;
+    const label = page.getByRole("textbox", { name: "loan 的显示名", exact: true });
+
+    await label.fill("borrowed");
+    await openView(page, "settings");
+    await expect.poll(() => held.bodies.length).toBe(1);
+    await page.waitForTimeout(200);
+    await expect(page.locator("#tagsView")).toHaveClass(/\bactive\b/);
+    await expect(page.locator("#settingsView")).not.toHaveClass(/\bactive\b/);
+
+    const saved = waitForChange(page);
+    held.release();
+    await saved;
+    await expect(page.locator("#settingsView")).toHaveClass(/\bactive\b/);
+    expect(held.bodies).toEqual([{ op: "update", tag: "loan", displayLabel: "borrowed" }]);
+    expect((await registry(app)).find((item) => item.tag === "loan").displayLabel).toBe("borrowed");
+  });
+
+  test("Ctrl+K while typing a display name saves it before the entries show", async ({ page, app }) => {
+    await openTags(page);
+    const held = holdRequests(page, "/tag-registry/changes");
+    await held.routed;
+    const label = page.getByRole("textbox", { name: "loan 的显示名", exact: true });
+
+    await label.fill("borrowed");
+    await page.keyboard.press("Control+k");
+    await expect.poll(() => held.bodies.length).toBe(1);
+    await page.waitForTimeout(200);
+    await expect(page.locator("#tagsView")).toHaveClass(/\bactive\b/);
+
+    const saved = waitForChange(page);
+    held.release();
+    await saved;
+    await expect(page.locator("#editorView")).toHaveClass(/\bactive\b/);
+    await expect(page.locator("#searchInput")).toBeFocused();
+    // The field is hidden with the page; losing the focus then must not save a second time.
+    await page.waitForTimeout(200);
+    expect(held.bodies).toEqual([{ op: "update", tag: "loan", displayLabel: "borrowed" }]);
+    expect((await registry(app)).find((item) => item.tag === "loan").displayLabel).toBe("borrowed");
+  });
+
+  test("a display option saved on the way out finishes first", async ({ page, app }) => {
+    await openTags(page);
+    const held = holdRequests(page, "/settings");
+    await held.routed;
+
+    await page.getByRole("textbox", { name: "标签显示上限" }).fill("5");
+    await openView(page, "settings");
+    await expect.poll(() => held.bodies.length).toBe(1);
+    await page.waitForTimeout(200);
+    await expect(page.locator("#tagsView")).toHaveClass(/\bactive\b/);
+
+    const saved = page.waitForResponse((response) => response.url().endsWith("/settings") && response.ok());
+    held.release();
+    await saved;
+    await expect(page.locator("#settingsView")).toHaveClass(/\bactive\b/);
+    expect((await api(app, "GET", `/api/dictionaries/${app.dictionaryId}`)).settings.entryListTagDisplayLimit).toBe(5);
+  });
+
+  test.describe("when the save fails", () => {
+    test.use({ allowedConsoleErrors: [/tag-registry\/changes|save-failed/] });
+
+    test("the page can still be left", async ({ page }) => {
+      await openTags(page);
+      await page.route((url) => url.pathname.endsWith("/tag-registry/changes"), (route) => (
+        route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"save-failed"}' })
+      ));
+      const label = page.getByRole("textbox", { name: "loan 的显示名", exact: true });
+
+      await label.fill("borrowed");
+      await label.press("Tab");
+      await expect(page.locator("#toast")).toBeVisible();
+      await openView(page, "settings");
+      await expect(page.locator("#settingsView")).toHaveClass(/\bactive\b/);
+    });
+  });
+});
+
 test("the red switch saves the tag's color", async ({ page, app }) => {
   await openTags(page);
   const loanRed = row(page, "loan").getByRole("switch", { name: "红色" });
