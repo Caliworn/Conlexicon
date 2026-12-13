@@ -8,39 +8,16 @@ import { appConfirm, hideSideDrawer, showSideDrawer } from "../core/dialogs.js";
 import { api, showApiErrorToast } from "../core/api.js";
 import { showContextMenu } from "../core/context-menu.js";
 import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
+import type {
+  TagMove,
+  TagRegistryChange,
+  TagRegistryChangeResponse,
+  TagRegistryRow,
+  TagUsageRow,
+} from "../../lib/api-contract.mts";
 
-// A registry row as the dictionary holds it, and with its usage count as the tag registry
-// endpoints return it (docs/API_CONTRACT.md, tag registry).
-interface TagRegistryRow {
-  tag: string;
-  partOfSpeech: boolean;
-  displayLabel: string;
-  color: string;
-  displayAmbiguous: boolean;
-}
-
-interface TagUsageRow extends TagRegistryRow {
-  entryCount: number;
-}
-
-interface TagRegistryChangeResponse {
-  id: string;
-  updatedAt: string;
-  tagRegistry: TagUsageRow[];
-}
-
-interface TagMove {
-  tag: string;
-  partOfSpeech: boolean;
-  before: string | null;
-}
-
-type TagRegistryChange =
-  | { op: "add"; tag: string; partOfSpeech: boolean }
-  | ({ op: "move" } & TagMove)
-  | { op: "update"; tag: string; displayLabel: string; color?: string }
-  | { op: "update"; tag: string; displayLabel?: string; color: string }
-  | { op: "delete"; tag: string };
+// Where a tag goes: a move request without its op.
+type TagPlacement = Omit<TagMove, "op">;
 
 // The preferences on the display panel, by their data-tag-pref names.
 interface TagDisplaySettings {
@@ -610,7 +587,7 @@ export default (() => {
     });
   }
 
-  async function moveTagRow(change: TagMove) {
+  async function moveTagRow(change: TagPlacement) {
     const row = tagManagerRows().find((item) => item.tag === change.tag)!;
     const zone = tagManagerRows().filter((item) => item.partOfSpeech === change.partOfSpeech);
     const next = zone[zone.indexOf(row) + 1]?.tag ?? null;
@@ -664,7 +641,7 @@ export default (() => {
   function openTagRowMenu(trigger: HTMLElement, position: { clientX: number; clientY: number }) {
     const tag = tagOf(trigger);
     const row = tagManagerRows().find((item) => item.tag === tag)!;
-    const moves: [string, TagMove][] = [
+    const moves: [string, TagPlacement][] = [
       ["tagManagerMoveTop", tagModel.tagMoveToIndex(tagManagerRows(), tag, row.partOfSpeech, 0)],
       ["tagManagerMoveBottom", tagModel.tagMoveToIndex(tagManagerRows(), tag, row.partOfSpeech, Number.POSITIVE_INFINITY)],
       [
@@ -912,7 +889,7 @@ export default (() => {
     }
     if (event.altKey && ["ArrowUp", "ArrowDown"].includes(key)) {
       event.preventDefault();
-      const change: TagMove | null = tagModel.tagMoveStep(tagManagerRows(), row.dataset.tag, key === "ArrowUp" ? -1 : 1);
+      const change: TagPlacement | null = tagModel.tagMoveStep(tagManagerRows(), row.dataset.tag, key === "ArrowUp" ? -1 : 1);
       if (change) {
         moveTagRow(change);
       }

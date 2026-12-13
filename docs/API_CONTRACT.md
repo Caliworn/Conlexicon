@@ -26,6 +26,7 @@
 - `message` 保留技术信息，主要用于控制台、诊断和未来错误详情页；普通 toast 不应直接依赖英文 `message`。
 - `details` 可选。重复实体 ID 错误固定返回 `details.duplicates: Array<{ id, types }>`，前端使用应用内弹窗本地化展示；其他错误详情主要用于调试。
 - 前端应继续在控制台保留原始错误对象；普通错误 toast 不直接展示英文 `message`。
+- 请求和响应的形状逐个接口写成 `lib/api-contract.mts` 中的类型，服务端和页面共用（[后端规范](SQLITE_BACKEND_SPEC.md)第 4 节）。已有类型的接口改动时同步改类型；目前是[标签修改](#修改)。
 
 ### 本地 HTTP 访问边界
 
@@ -571,7 +572,7 @@ tagRegistry: [{ tag, partOfSpeech, displayLabel, color, displayAmbiguous }]
 
 #### 修改
 
-`POST /api/dictionaries/:id/tag-registry/changes`，请求体是单个操作，返回 `{ id, updatedAt, tagRegistry }`，`tagRegistry` 的行与读取端点相同，含 `entryCount`：
+`POST /api/dictionaries/:id/tag-registry/changes`，请求体是单个操作，返回 `{ id, updatedAt, tagRegistry }`，`tagRegistry` 的行与读取端点相同，含 `entryCount`。请求和响应的类型是 `lib/api-contract.mts` 的 `TagRegistryChange` 和 `TagRegistryChangeResponse`：
 
 | 操作 | 请求体 | 说明 |
 | --- | --- | --- |

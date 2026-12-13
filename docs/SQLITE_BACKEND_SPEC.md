@@ -72,6 +72,13 @@ data/dictionaries/<dictionary-id>.sqlite
 - SQLite repository 跑完整当前主契约；旧 JSON 转换和目录迁移使用独立定向检查，不存在第二套运行期 repository 契约。
 - 跨功能共享的查询上下文与更细的服务拆分是未实装设想，见 [API Drafts](API_DRAFTS.md)。
 
+### 模块格式与接口类型
+
+- 服务端正在逐个文件改用 TypeScript（[TypeScript 计划](TYPESCRIPT_PLAN.md)），转换后的文件是 ES modules 写的 `.mts`，留在原位置。还是 CommonJS 的文件写出扩展名 `require()` 它们（如 `require("./tag-registry-update.mts")`），整条依赖链不能有顶层 `await`；`.mts` 引用还是 CommonJS 的本地模块时默认导入再解构（`import tagModel from "./tag-model.js"`），依赖转换后改用具名导入。
+- HTTP 请求和响应的类型写在只含类型的 `lib/api-contract.mts`，服务端生成响应时和页面读取时都用 `import type` 引用它，剥离后什么也不剩，浏览器不加载它。接口类型与领域对象、SQLite 行分开：同名字段的形状相同，改动的理由不同。已迁入的是标签修改接口。
+- 类型不代替运行时校验。原始请求体按 `unknown` 接收，在 HTTP 边界校验后才成为接口类型：标签修改由 `lib/tag-registry-change.mts` 的 `parseTagRegistryChange()` 检查形状，`applyTagRegistryChange()` 按类型做业务判断。
+- 标签修改的调用链：路由把请求体交给 repository 的 `changeTagRegistry()`，它在写事务外调用 `lib/tag-registry-update.mts` 的 `planTagRegistryWrite()` 得到新登记表、要改写搜索记录的显示名和是否使查询会话失效，写库后用 `tagRegistryChangeResponse()` 按接口类型构造响应。读取词典、标签使用次数、写事务、搜索记录改写和查询缓存失效仍在 repository。
+
 ### 模块读取与 JSON 错误
 
 - SQLite 中已存在的模块 blob 和形态模板标签列直接用 `JSON.parse` 读取；无效 JSON（包括空字符串）向调用方抛错，HTTP 层沿用 `system_json_parse`，不以默认值掩盖损坏。依赖该数据的保存会在写入前失败，保留原值。

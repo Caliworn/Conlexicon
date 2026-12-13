@@ -293,28 +293,28 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
   1. `index.html` 只用经典脚本加载 `lib/`，唯一的模块脚本是最后的 `app.js`；`app/` 下除 `app/package.json` 外只有直接放在所属层目录里的 `.js` 和 `.ts` 文件，都在静态文件清单中。
   2. 在 Node 中用 `import()` 加载 `app.js` 以外的全部 `app/` 模块。之前按 `index.html` 的顺序运行 `lib/` 的经典脚本，`globalThis` 上只有 `window` 自身和这些脚本留下的名字，没有 `document`，所以加载时访问 DOM 会失败；加载不新增全局属性；每个部件只导出以文件名命名的命名空间对象，每个页面只有默认导出，是带 `id` 和 `render` 的描述对象，`id` 不重复。
   3. `app.js` 的 `PAGES` 数组里每个名字都是从 `app/pages/` 默认导入的，合起来正好是该目录下的全部文件。
-- 类型、名字和导入由 `npm run check:types`（`scripts/check-types.mjs`）检查，`npm run check:e2e` 先运行它。它用开发依赖 TypeScript 的编译器 API（固定在仍提供 JavaScript 编译器 API 的 6.0.3），读 `tsconfig.browser.json` 的选项和文件（`app.js`、`app/`、共享模型和 `scripts/browser-globals.d.ts`），另外打开 `checkJs`：关闭时编译器对 JavaScript 文件一条语义诊断都不产生。以下情况失败：
+- 类型、名字和导入由 `npm run check:types`（`scripts/check-types.mjs`）检查，`npm run check:e2e` 先运行它。它用开发依赖 TypeScript 的编译器 API（固定在仍提供 JavaScript 编译器 API 的 6.0.3）建两个程序，各读一份配置的选项和文件：浏览器读 `tsconfig.browser.json`（`app.js`、`app/`、共享模块和 `scripts/browser-globals.d.ts`），服务端读 `tsconfig.server.json`（`server.js`、页面不加载的 `lib/*.js` 和全部 `lib/*.mts`，共享模块因此在两个环境中各检查一次）。两个程序都另外打开 `checkJs`：关闭时编译器对 JavaScript 文件一条语义诊断都不产生。以下情况失败：
   - TypeScript 文件（`.ts`、`.mts`、`.d.ts`）的任何诊断，都按严格模式；
   - JavaScript 文件里找不到名字（含拼写建议和对象属性简写里的名字）、导入的模块或名字不存在、导入的名字未使用（部分或整条），其余类型错误不报；
   - 语法错误、编译选项错误、文件读不进来；
   - 导入或重新导出未使用相对路径字面量，或路径与磁盘文件名不一致（含扩展名和大小写）。浏览器按字面请求，而 TypeScript 会把 `./a.js` 和 `./a` 解析到 `a.ts`；
-  - 违反 5.1 的方向，或导入配置没有列出的服务端 `lib/*.mts`。路径和分层规则同样适用于动态 `import()`、`import type` 和类型表达式中的 `import()`。
+  - 违反 5.1 的方向；前端或共享模块导入服务端模块（`server.js`、`lib/*.js` 和 `tsconfig.browser.json` 没有列出的 `lib/*.mts`）；服务端以外的模块导入 `node:` 内置模块。服务端模块可以导入服务端模块和共享模块。路径和分层规则同样适用于动态 `import()`、`import type` 和类型表达式中的 `import()`；CommonJS 的 `require()` 按 Node 的规则解析，不在检查之内。
 
   初始化环只检查剥离后仍存在的静态导入和重新导出。纯类型引用会被擦除，动态导入在调用时才加载。哪些 `lib/*.mts` 是共享模型，由 `tsconfig.browser.json` 的 `files` 逐一列出，避免误导入把服务端文件划进共享范围。`scripts/browser-globals.d.ts` 声明经典脚本留下的 `markdownit` 和 `window.ConlexiconTags`，后者通过 `typeof import("../lib/tag-model.js")` 读取 UMD 工厂的导出类型。
 
-  脚本自带应当失败和应当通过的用例，覆盖路径、分层、初始化环、诊断筛选和缓存的类型约束。各用例共用编译器自带声明文件的语法树。脚本用 `.mjs` 扩展名，避免被只收 `check-*.js`、无需安装 npm 依赖的 `check-all.js` 执行。
+  脚本自带应当失败和应当通过的用例，覆盖路径、分层、初始化环、诊断筛选和缓存的类型约束。服务端的用例覆盖使用 `document`、导入 `app/`，以及可以导入 `node:`、CommonJS 和共享模块。各用例共用编译器自带声明文件和 Node 声明文件的语法树，整个检查约 7 秒。脚本用 `.mjs` 扩展名，避免被只收 `check-*.js`、无需安装 npm 依赖的 `check-all.js` 执行。
 - 需要 core 模块的 Node 检查直接 `require()` 真实模块（TypeScript 文件写出扩展名，如 `require("../app/core/overlays.ts")`，Node 自己剥离类型），core 之间的依赖也用真实实现，只在调用前把浏览器环境（`document`）的桩放到 `globalThis` 上：导入的绑定不能从外部替换。`check-overlay-stack.js` 和 `check-style-contract.js` 的对话框部分这样做；`check-all.js` 让每个检查脚本各在一个进程里运行，模块实例互不影响。`check-dictionary-data-model.js` 仍在 VM 中按 `index.html` 的顺序加载 `lib/` 的经典脚本。
 - `scripts/check-style-contract.js` 检查按钮的语义配色时扫描 `index.html`、`app.js` 和 `app/` 下的全部脚本。
 - 浏览器检查在 `e2e/`，用 Playwright 驱动本机的 Microsoft Edge，由 `npm run check:e2e` 运行，不在 `check-all.js` 里；Playwright 是开发依赖，运行应用不需要它。每个测试启动自己的服务（系统分配端口、临时数据目录里的生成词典），页面出现未捕获错误、`console.error` 或 4xx/5xx 请求即失败，所以每条流程也检查了它执行到的代码有没有引用不存在的名字。测试按可访问名称、`id` 和 `data-*` 定位，只断言用户看得见的行为，不依赖文件形态或函数位置，迁移实现时同一组测试前后都要通过。覆盖：各皮肤下打开全部页面、未保存检查（局部编辑、完整编辑、配置表单、放弃新建）、文档和语料的自动保存、编辑期间到达的筛选结果、浮层按键、词条和语料列表的虚拟滚动、标签页（`e2e/tags.spec.js`）、词条详情与编辑（`e2e/editor.spec.js`）、语料库（`e2e/corpus.spec.js`）、配置表单（`e2e/forms.spec.js`）、词典管理（`e2e/manager.spec.js`）、分析页和质量检查页的跳转（`e2e/reports.spec.js`）、快速录入和词汇网络（`e2e/quick-entry.spec.js`）、搜索、筛选、排序和词根模式（`e2e/search.spec.js`）、形态表格（`e2e/morphology.spec.js`，含从其他页面打开筛选时的离开检查）。确认框关闭后的焦点去向不在断言之内，见[触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)第 6 节。
 
 ### 5.8 TypeScript
 
-前端和共享模型正在逐个文件改用 TypeScript，服务端随后（[TypeScript 计划](TYPESCRIPT_PLAN.md)）。已转换的是 `app/core/page-registry.ts`、`app/core/overlays.ts`、`app/pages/tags-page.ts` 和共享模型 `lib/source-reference-model.mts`、`lib/query-page-cache.mts`；其余仍是 JavaScript，两种文件可以互相导入，导入 JavaScript 时类型从代码推断。
+前端和共享模型正在逐个文件改用 TypeScript，服务端随后（[TypeScript 计划](TYPESCRIPT_PLAN.md)）。已转换的是 `app/core/page-registry.ts`、`app/core/overlays.ts`、`app/pages/tags-page.ts`，共享模型 `lib/source-reference-model.mts`、`lib/query-page-cache.mts`，只含类型的接口模块 `lib/api-contract.mts`，以及服务端的 `lib/tag-registry-change.mts`、`lib/tag-registry-update.mts`；其余仍是 JavaScript，两种文件可以互相导入，导入 JavaScript 时类型从代码推断。
 
 - **运行**：不构建。浏览器请求 `.ts`／`.mts` 时，静态服务用 Node 自带的 `module.stripTypeScriptTypes(source, { mode: "strip" })` 去掉类型，以 `text/javascript` 返回（`lib/static-server.js`）。`strip` 模式把类型换成等长的空白，行号和列号与源文件相同，不需要 source map。结果按文件缓存到修改时间或大小改变；剥离失败时返回 500，不缓存，改好文件后下一次请求即恢复。Node 直接 `require()` 或 `import` 这些文件。每个服务进程第一次剥离时，控制台打印一行 `ExperimentalWarning`，保留（2026-12-12 开发者决定）。
 - **语法**：只用剥离后即为合法 JavaScript 的写法（`erasableSyntaxOnly`）：不用 `enum`、`namespace`、构造函数参数属性，枚举写成字面量联合类型或 `as const` 对象。只导入类型时写 `import type`（`verbatimModuleSyntax`）。导入路径写真实的文件名和扩展名。`.ts`／`.mts` 一律严格模式。
 - **扩展名**：`app/` 用 `.ts`（`app/package.json` 把它们标为模块）；`lib/` 用 `.mts`：根目录的 `package.json` 没有 `"type"`，`.ts` 会像 `.js` 一样按语法猜测模块类型，导入另一个这样的文件时 Node 打印 `MODULE_TYPELESS_PACKAGE_JSON` 警告。还是 CommonJS 的服务端文件写出扩展名来 `require()` 它们，如 `require("./source-reference-model.mts")`；Node 不会为省略扩展名的路径去找 `.mts`。
-- **配置**：`tsconfig.base.json` 放共同的选项（含关闭的 `checkJs`，编辑器因此不为现有 JavaScript 显示类型错误），`tsconfig.browser.json` 加浏览器的模块解析和 DOM 类型并列出文件，根目录的 `tsconfig.json` 只引用它，供编辑器发现。
+- **配置**：`tsconfig.base.json` 放共同的选项（含关闭的 `checkJs`，编辑器因此不为现有 JavaScript 显示类型错误），`tsconfig.browser.json` 加浏览器的模块解析和 DOM 类型并列出文件，`tsconfig.server.json` 加 Node 的模块解析（`nodenext`）和 Node 的类型、不含 DOM，根目录的 `tsconfig.json` 只引用这两份，供编辑器发现。Node 的类型是开发依赖 `@types/node`，固定在 README 要求的最低 Node 主版本（22），服务端代码因此不会误用更新版本才有的接口。`tsconfig.server.json` 用 `exclude` 列出页面加载的 `lib/` 经典脚本：它们也在浏览器运行，按服务端检查会因 DOM 名字失败；新加的服务端文件不用登记。
 
 写法：
 
@@ -322,7 +322,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 - **事件目标和标记保证的节点**：委托在页面自己元素上的监听器，事件目标经一个 `event.target as HTMLElement` 的辅助函数取得；标记保证一定存在的祖先和 `data-*` 值用 `closest<HTMLElement>(…)!`、`dataset.tag!` 或封装它们的辅助函数；标记保证是输入框的目标写 `as HTMLInputElement`。这些断言都依赖页面自己的标记，不用于服务端数据。
 - **`init(shell)`**：每个页面在自己的文件里声明它需要的 `shell` 形状（如标签页的 `TagsShell`）。`PageDescriptor` 的 `init` 是 `(shell: never) => void`，任何页面自己的形状都能通过；`app.js` 还是 JavaScript，传入的对象是否满足形状不受检查。
 - **钩子的类型**：`PageDescriptor` 的钩子写成函数类型的属性，不写成方法：方法的参数按双向检查，一个参数比壳层传入的更窄的钩子也能通过。
-- **API 响应**：`api()` 仍是 JavaScript，返回 `any`。页面在自己的文件里声明用到的响应类型，标注在接收结果的变量上（`const saved: TagRegistryChangeResponse = await api(…)`），之后读取字段受检查；响应本身是否符合类型不受检查。
+- **API 请求和响应**：类型写在 `lib/api-contract.mts`（[后端规范](SQLITE_BACKEND_SPEC.md)），页面和服务端都用 `import type` 引用，已迁入的是标签修改接口。`api()` 仍是 JavaScript，返回 `any`：页面给发送的请求对象标注共用类型，并把共用的响应类型标注在接收结果的变量上（`const saved: TagRegistryChangeResponse = await api(…)`），之后读取字段受检查；生成响应的一端由服务端的类型检查。还没迁入的接口，页面在自己的文件里声明用到的响应类型。
 - **`any`、`as` 和 `!`**：不写 `any`；`as` 和 `!` 只用于上面这些标记保证的情况、JavaScript 模块推断出的错误类型（写明原因），以及代码能说明的不变量（写注释）。
 
 ## 6. 设计取舍

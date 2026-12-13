@@ -1,19 +1,22 @@
 #!/usr/bin/env node
-// Types, names and imports of the front-end modules (docs/APP_SHELL_SPEC.md 5.7), checked with the
-// TypeScript compiler (a dev dependency; npm run check:types). The options and files come from
-// tsconfig.browser.json, with checkJs turned on: without it the compiler reports nothing for a
-// JavaScript file. It fails on:
+// Types, names and imports of the front-end and server modules (docs/APP_SHELL_SPEC.md 5.7), checked
+// with the TypeScript compiler (a dev dependency; npm run check:types). There is one program for
+// each environment, its options and files from tsconfig.browser.json or tsconfig.server.json, with
+// checkJs turned on: without it the compiler reports nothing for a JavaScript file. The shared
+// modules are in both. It fails on:
 //   - any diagnostic in a TypeScript file (.ts, .mts, .d.ts), all of them strict;
 //   - in a JavaScript file, a name that is not declared or imported, also in a shorthand property
 //     ({ name }); an import of a module or an exported name that does not exist; an imported name
 //     that is never used. Other type errors in JavaScript are ignored;
 //   - a syntax error, a compiler option error or a file that cannot be read;
 //   - an import or re-export whose path, joined to its file's folder, is not exactly a file on disk,
-//     extension and case included: the browser loads that path as written;
+//     extension and case included: the browser loads that path as written. Only the server may
+//     import node: built-ins; CommonJS require() is left to Node's rules;
 //   - an import against the layers, type-only imports included: core imports core; components
 //     import core and components; pages import core and components; nothing imports app.js; all of
 //     them may import the shared modules, the lib/*.mts files the config lists, which import only
-//     each other. A lib/*.mts file the config does not list belongs to the server;
+//     each other. A lib/*.mts file the config does not list belongs to the server, as do server.js
+//     and the lib/*.js files; server modules import each other and the shared modules;
 //   - an initialization cycle among static imports and re-exports that survive stripping.
 // Names that lib/ classic scripts leave on the global object are declared in
 // scripts/browser-globals.d.ts. Before the real files, the check runs on a set of counter-examples
@@ -25,7 +28,8 @@ import { fileURLToPath } from "node:url";
 
 const ts = createRequire(import.meta.url)("typescript");
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const CONFIG = "tsconfig.browser.json";
+const BROWSER_CONFIG = "tsconfig.browser.json";
+const SERVER_CONFIG = "tsconfig.server.json";
 
 // Diagnostic codes that are failures in a JavaScript file.
 const MISSING_NAME = new Set([
@@ -51,7 +55,7 @@ const UNUSED = new Set([
 
 const isTypeScript = (file) => /\.(?:ts|mts)$/.test(file);
 
-// The compiler's own declaration files, parsed once for all the programs: each counter-example is
+// The declaration files of the compiler and of Node, parsed once for all the programs: each case is
 // a program of its own, and lib.dom.d.ts alone takes a large part of a second to parse.
 const librarySources = new Map();
 
@@ -61,11 +65,12 @@ const ALLOWED = {
   page: new Set(["core", "component", "shared"]),
   shell: new Set(["core", "component", "page", "shared"]),
   shared: new Set(["shared"]),
+  server: new Set(["server", "shared"]),
 };
 
-// The options of tsconfig.browser.json and the files it lists or includes, relative to root.
-function readConfig() {
-  const parsed = ts.getParsedCommandLineOfConfigFile(path.join(ROOT_DIR, CONFIG), { checkJs: true }, {
+// A config's options and the files it lists or includes, relative to root.
+function readConfig(config) {
+  const parsed = ts.getParsedCommandLineOfConfigFile(path.join(ROOT_DIR, config), { checkJs: true }, {
     ...ts.sys,
     onUnRecoverableConfigFileDiagnostic: (diagnostic) => {
       throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, " "));
@@ -75,12 +80,13 @@ function readConfig() {
     throw new Error(parsed.errors.map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")).join("\n"));
   }
   const relative = (fileName) => path.relative(ROOT_DIR, fileName).split(path.sep).join("/");
-  const listed = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, CONFIG), "utf8")).files;
-  return {
-    options: parsed.options,
-    files: parsed.fileNames.map(relative),
-    shared: new Set(listed.filter((file) => /^lib\/[^/]+\.mts$/.test(file))),
-  };
+  return { options: parsed.options, files: parsed.fileNames.map(relative) };
+}
+
+// The shared modules: the lib/*.mts files tsconfig.browser.json lists by name.
+function readShared() {
+  const listed = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, BROWSER_CONFIG), "utf8")).files;
+  return new Set(listed.filter((file) => /^lib\/[^/]+\.mts$/.test(file)));
 }
 
 // files: paths relative to root. readFile(relative) returns the text or undefined, exists(relative)
@@ -96,7 +102,7 @@ export function checkTypes({ root, files, readFile, exists, shared, options }) {
   host.readFile = (fileName) => (isOwn(fileName) ? readFile(relative(fileName)) : read(fileName));
   const getSourceFile = host.getSourceFile;
   host.getSourceFile = (fileName, languageVersion, ...rest) => {
-    if (isOwn(fileName) || !fileName.includes("/node_modules/typescript/lib/")) return getSourceFile(fileName, languageVersion, ...rest);
+    if (isOwn(fileName) || !/\/node_modules\/(?:typescript\/lib|@types\/node|undici-types)\//.test(fileName)) return getSourceFile(fileName, languageVersion, ...rest);
     if (!librarySources.has(fileName)) librarySources.set(fileName, getSourceFile(fileName, languageVersion, ...rest));
     return librarySources.get(fileName);
   };
@@ -112,7 +118,7 @@ export function checkTypes({ root, files, readFile, exists, shared, options }) {
   const layerOf = (file) => {
     if (file === "app.js") return "shell";
     if (shared.has(file)) return "shared";
-    if (/^lib\/[^/]+\.mts$/.test(file)) return "server";
+    if (file === "server.js" || /^lib\/[^/]+\.m?[jt]s$/.test(file)) return "server";
     const [top, layer] = file.split("/");
     return (top === "app" && { core: "core", components: "component", pages: "page" }[layer]) || "outside";
   };
@@ -150,6 +156,7 @@ export function checkTypes({ root, files, readFile, exists, shared, options }) {
         return;
       }
       const specifier = literal.text;
+      if (specifier.startsWith("node:") && layerOf(file) === "server") return;
       if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
         problems.push(`${file}: imports "${specifier}"; modules import each other by relative path`);
         return;
@@ -166,8 +173,8 @@ export function checkTypes({ root, files, readFile, exists, shared, options }) {
       const to = layerOf(target);
       if (target === "app.js") {
         problems.push(`${file}: imports app.js; the shell passes what others need through init(shell)`);
-      } else if (to === "server") {
-        problems.push(`${file}: imports ${target}, which is not a shared module (${CONFIG} lists them)`);
+      } else if (to === "server" && from !== "server") {
+        problems.push(`${file}: imports ${target}, which is not a shared module (${BROWSER_CONFIG} lists them)`);
       } else if (!ALLOWED[from]?.has(to)) {
         problems.push(`${file}: a ${from} module imports the ${to} module ${target}`);
       }
@@ -253,6 +260,20 @@ const COUNTER_EXAMPLES = [
   ["a shared module importing app/", { ...TYPES, "lib/s.mts": 'import { a } from "../app/core/a.ts";\nexport const s = a;\n' }, /a shared module imports the core module app\/core\/a.ts/],
   ["a shared module importing node:", { "lib/s.mts": 'import path from "node:path";\nexport const s = path.sep;\n' }, /lib\/s.mts: imports "node:path"/],
 ];
+// The same, checked with the server's options.
+const SERVER_COUNTER_EXAMPLES = [
+  ["a server module using the DOM", { "lib/server.mts": "export const title = document.title;\n" }, /Cannot find name 'document'/],
+  ["a server module importing app/", { ...TYPES, "lib/server.mts": 'import { a } from "../app/core/a.ts";\nexport const b = a;\n' }, /a server module imports the core module app\/core\/a.ts/],
+  ["a name that is not declared in server JavaScript", { "server.js": "module.exports = missing;\n" }, /Cannot find name 'missing'/],
+  ["a server module importing a module that does not exist", { "lib/server.mts": 'import gone from "./gone.js";\nexport const b = gone;\n' }, /imports ".\/gone.js", which is not a file/],
+];
+const SERVER_ACCEPTED = [
+  ["a server module importing node:, CommonJS and a shared module", {
+    "lib/s.mts": "export interface Row { tag: string }\n",
+    "lib/c.js": "module.exports = { count: 1 };\n",
+    "lib/server.mts": 'import path from "node:path";\nimport c from "./c.js";\nimport type { Row } from "./s.mts";\nexport const row: Row = { tag: path.sep + c.count };\n',
+  }],
+];
 // Valid calls and dependencies that must not be rejected.
 const ACCEPTED = [
   ["cache loads with and without a transform", { ...CACHE, "app/core/b.ts": `
@@ -269,7 +290,7 @@ const ACCEPTED = [
   ["a cycle through import type", { "app/core/a.ts": 'import type { B } from "./b.ts";\nexport interface A { b?: B }\nexport const a = 1;\n', "app/core/b.ts": 'import { a } from "./a.ts";\nexport interface B { a: number }\nexport const b = a;\n' }],
 ];
 
-function checkCounterExamples(options) {
+function checkCounterExamples(options, counterExamples, accepted) {
   const failures = [];
   const root = path.join(ROOT_DIR, ".counter-examples");
   const run = (files) => checkTypes({
@@ -280,13 +301,13 @@ function checkCounterExamples(options) {
     shared: new Set(["lib/s.mts"]),
     options,
   });
-  for (const [name, files, expected] of COUNTER_EXAMPLES) {
+  for (const [name, files, expected] of counterExamples) {
     const problems = run(files);
     if (!problems.some((problem) => expected.test(problem))) {
       failures.push(`counter-example "${name}" was not reported as ${expected}; got: ${problems.join(" | ") || "nothing"}`);
     }
   }
-  for (const [name, files] of ACCEPTED) {
+  for (const [name, files] of accepted) {
     const problems = run(files);
     if (problems.length) failures.push(`${name} was reported: ${problems.join(" | ")}`);
   }
@@ -304,31 +325,33 @@ function existsExactly(file) {
   return fs.statSync(entry).isFile();
 }
 
-const { options, files, shared } = readConfig();
-const selfCheck = checkCounterExamples(options);
+const shared = readShared();
+const browser = readConfig(BROWSER_CONFIG);
+const server = readConfig(SERVER_CONFIG);
+const selfCheck = [
+  ...checkCounterExamples(browser.options, COUNTER_EXAMPLES, ACCEPTED),
+  ...checkCounterExamples(server.options, SERVER_COUNTER_EXAMPLES, SERVER_ACCEPTED),
+];
 if (selfCheck.length) {
   console.error(["The type check does not report its counter-examples:", ...selfCheck].join("\n  "));
   process.exit(1);
 }
-const problems = checkTypes({
-  root: ROOT_DIR,
-  files,
-  readFile: (file) => {
-    try {
-      return fs.readFileSync(path.join(ROOT_DIR, file), "utf8");
-    } catch (error) {
-      if (error.code === "ENOENT") return undefined;
-      throw error;
-    }
-  },
-  exists: existsExactly,
-  shared,
-  options,
-});
+const readFile = (file) => {
+  try {
+    return fs.readFileSync(path.join(ROOT_DIR, file), "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  }
+};
+const problems = [browser, server].flatMap(({ options, files }) => checkTypes({
+  root: ROOT_DIR, files, readFile, exists: existsExactly, shared, options,
+}));
 if (problems.length) {
-  console.error(problems.join("\n"));
-  console.error(`\n${problems.length} type check problem(s).`);
+  console.error([...new Set(problems)].join("\n"));
+  console.error(`\n${new Set(problems).size} type check problem(s).`);
   process.exit(1);
 }
-const modules = files.filter((file) => !file.endsWith(".d.ts")).length;
-console.log(`Type checks passed (${modules} modules, ${COUNTER_EXAMPLES.length + ACCEPTED.length} counter-examples).`);
+const modules = ({ files }) => files.filter((file) => !file.endsWith(".d.ts")).length;
+const cases = COUNTER_EXAMPLES.length + ACCEPTED.length + SERVER_COUNTER_EXAMPLES.length + SERVER_ACCEPTED.length;
+console.log(`Type checks passed (${modules(browser)} browser and ${modules(server)} server modules, ${cases} cases).`);

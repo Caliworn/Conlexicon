@@ -10,7 +10,8 @@
     "app.js",
     "scripts/browser-globals.d.ts",
     "lib/source-reference-model.mts",
-    "lib/query-page-cache.mts"
+    "lib/query-page-cache.mts",
+    "lib/api-contract.mts"
   ],
   "include": ["app/**/*"]
 }

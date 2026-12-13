@@ -1,6 +1,6 @@
 # 改用 TypeScript 计划
 
-状态：第一次试点已实施（2026-12-12），开发者 2026-12-13 验收，结果见 2.9；第二次试点待实施（Claude 实装）。第一次试点的现行设计和写法已写进[应用外壳规范](APP_SHELL_SPEC.md) 5.8。目标是前端、共享模型和服务端的生产代码都改用 TypeScript；本计划定工具链、模块格式、前后端共用的接口类型和两次试点，全面引入的范围、顺序和节奏在试点结果出来后由开发者决定，再写进本计划。开发者 2026-12-12 定先 ES modules、再 TypeScript，JSDoc 加 `checkJs` 不作为长期方案；`app/` 和 `app.js` 已是 ES modules（[应用外壳规范](APP_SHELL_SPEC.md)第 5 节）。检查脚本（`scripts/`）是否转换另议。
+状态：第一次试点已实施（2026-12-12），开发者 2026-12-13 验收，结果见 2.9；第二次试点已实施（2026-12-13），结果见 2.9，待开发者看结果并决定全面引入的范围、顺序和节奏（Claude 实装）。第一次试点的现行设计和写法已写进[应用外壳规范](APP_SHELL_SPEC.md) 5.8。目标是前端、共享模型和服务端的生产代码都改用 TypeScript；本计划定工具链、模块格式、前后端共用的接口类型和两次试点，全面引入的范围、顺序和节奏在试点结果出来后由开发者决定，再写进本计划。开发者 2026-12-12 定先 ES modules、再 TypeScript，JSDoc 加 `checkJs` 不作为长期方案；`app/` 和 `app.js` 已是 ES modules（[应用外壳规范](APP_SHELL_SPEC.md)第 5 节）。检查脚本（`scripts/`）是否转换另议。
 
 ## 1. 问题
 
@@ -110,7 +110,7 @@ API 响应的写法分两步。第一次试点里 `app/core/api.js` 保持原样
 - 保留[应用外壳规范](APP_SHELL_SPEC.md)第 5 节的前端分层。前端和服务端可以引用共享模块，彼此不能互相导入。共享模块只引用共享模块。动态导入和类型表达式中的 `import()` 也要使用相对路径字面量，遵守同样的路径和分层规则。初始化环只检查剥离后仍存在的静态导入和重新导出。
 - 保留原有反例，增加 TS 类型错误、`enum`、漏写 `import type`、错误或省略扩展名、大小写不符。分层反例包括前端误导入一个未使用 Node 接口的服务端 `.mts`、共享模型经 `import type` 引用服务端类型，以及共享模型导入 `node:`。第二次试点另验证服务端可以导入 `node:`，但不能使用 `document`。
 
-TypeScript 固定在 6.0.3：检查脚本要用 JavaScript 编译器 API，7.0 只提供不稳定的 API。全部前端约 2.5 万行，连同 37 个检查用例整个检查约 5 秒；加上服务端以后的耗时在第二次试点时实测。
+TypeScript 固定在 6.0.3：检查脚本要用 JavaScript 编译器 API，7.0 只提供不稳定的 API。浏览器和服务端两个程序（前端约 2.5 万行，服务端约 1.15 万行），连同 42 个检查用例整个检查约 7 秒（2.9）。
 
 `node --check` 不认识 TypeScript 语法，`.ts`／`.mts` 的语法由 `check:types` 检查；`AGENTS.md`“检查”一节随之补上这一条。按扩展名找前端源码的检查（`check-app-modules.js` 的文件形态、`check-style-contract.js` 的按钮语义扫描、`check-http-access.js` 的公开资源扫描）同时认 `.ts`／`.mts`。公开资源扫描把 `.mts` 里的相对导入按模块所在目录解析（与 `app/` 相同），`import type` 和 `export type` 不算加载：它们剥离后不存在，只被类型导入引用的文件（如接口模块）也算没人加载，不进公开静态文件清单。`check-http-access.js` 现在要求静态响应与磁盘文件逐字节相同，`.ts`／`.mts` 改为与 `stripTypeScriptTypes` 的结果相同。
 
@@ -165,6 +165,26 @@ app/pages/tags-page.ts                     构造请求、读取响应
 - 冷启动（无头 Edge 159、1000 条词典、与提交 `9256c56` 交替各 15 轮，两边都是没有 `node_modules` 的副本）：基线中位数 283.8 ms（四分位 274.9–297.8），试点 295.3 ms（274.1–311.0），配对差值中位数 +6.6 ms（−16.5–29.1），在噪声以内。
 - 服务端启动到开始监听：基线 168.6 ms（161.2–210.7），试点 218.8 ms（199.2–226.7），配对差值中位数 +22.7 ms（−3.4–61.6）。同一进程首次 `require()` 加载 `.mts` 需 20–60 ms，涉及 Node 类型剥离的初始化，之后每个文件 3–8 ms。试点数据不足以推断全面迁移后的累计加载耗时，后续沿用同一基准测量。
 - 干净副本：从工作区复制运行所需的文件（不含 `data/` 和 `node_modules`）到仓库外，冷启动测量就在这份副本里运行 `node server.js`，用临时生成的词典打开到第一张词条卡片，页面没有抛出错误。
+
+#### 第二次试点（2026-12-13）
+
+| 文件 | 行数 | 增／删 | `any` | `as` | `!` |
+| --- | --- | --- | --- | --- | --- |
+| `lib/api-contract.mts`（新增） | 53 | +53 | 0 | 0 | 0 |
+| `lib/tag-registry-change.js` → `.mts` | 110 → 123 | +82／−69 | 0 | 1 | 0 |
+| `lib/tag-registry-update.mts`（新增） | 40 | +40 | 0 | 0 | 2 |
+| `lib/sqlite-dictionary-repository.js` | — | +13／−17 | — | — | — |
+| `app/pages/tags-page.ts` | 954 → 931 | +12／−35 | 0 | 16（不变） | 20（不变） |
+
+- 标签页删掉自己声明的登记表行、修改请求和响应，改为 `import type` 共用接口模块，行数反而减少。服务端的类型只用了 3 处断言：请求体在判断是对象之后按 `Record<string, unknown>` 读取字段；计算显示名是否改变时，修改前后的登记表里一定有这一行（修改找不到它就已经报错）。
+- 标签修改模块拆成两步：`parseTagRegistryChange(body: unknown)` 只检查请求体的形状，返回共用请求类型；`applyTagRegistryChange()` 按类型处理业务判断。原来每种操作先查形状、再查业务，拆开后错误码和先后顺序不变，`check-tag-registry.js` 的 9 种非法请求体和全部错误码不改并通过。`lib/tag-registry-update.mts` 的 `planTagRegistryWrite()` 返回新登记表、要改写搜索记录的显示名和是否使查询会话失效，`tagRegistryChangeResponse()` 构造响应；写库用的时间戳是它的参数，仓储照旧在调用前取一次。
+- 类型检查发现的问题：没有发现缺陷。`lib/api-error.js` 的 `apiError(message, status, code, details = undefined)` 让 TypeScript 把 `details` 推断为只能是 `undefined`，删除中带 `{ entryCount }` 的调用报错。与第一次试点的 `context-menu.js` 是同一类问题，这里去掉多余的默认值即可，行为和函数的 `length` 都不变。
+- 服务端其余 `.js`（`server.js` 和 28 个 `lib/` 文件）纳入名字检查，没有报出任何问题。
+- 破坏验证：在真实文件上各改一处，`check:types` 都失败：标签页添加时漏掉 `partOfSpeech`、响应漏掉 `updatedAt`、响应拼错 `tagRegistry`、标签页读取拼错的响应字段、计数回调换成数字（2.8 的四项），以及共用接口模块导入 `node:http`、服务端模块使用 `document`、标签页导入服务端模块。
+- 检查耗时：`npm run check:types` 约 6.7 秒（29 个浏览器模块、33 个服务端模块、42 个用例），第一次试点后约 5 秒。服务端程序本身约 2.4 秒；各用例共用 Node 声明文件的语法树，否则约 8 秒。
+- 冷启动（与提交 `1e15a14` 交替各 15 轮，两边都是没有 `node_modules` 的副本）：基线中位数 295.9 ms（四分位 278.8–305.0），试点 301.5 ms（274.4–308.4），配对差值中位数 −1.7 ms（−25.4–23.4）。
+- 服务端启动到开始监听：基线 197.2 ms（184.3–203.0），试点 192.6 ms（185.4–203.6），配对差值中位数 −5.8 ms（−13.5–−1.8）。启动时多加载两个 `.mts`，没有可见的影响。
+- 干净副本：同第一次试点，在副本里运行 `node server.js` 打开到第一张词条卡片，页面没有抛出错误。仓储在启动时 `require()` `tag-registry-update.mts`，后者导入 `tag-registry-change.mts`，再默认导入 CommonJS 的 `api-error.js` 和 `tag-model.js`，整条链在启动时就加载；`check-tag-registry.js` 实际执行了它。
 
 ## 3. 设计取舍
 

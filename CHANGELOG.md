@@ -6,6 +6,11 @@
 
 ## 2026-12-13
 
+### 改进
+
+- 标签修改接口（`POST /api/dictionaries/:id/tag-registry/changes`）的请求和响应由前后端共用一份 TypeScript 类型（TypeScript 计划第二次试点），接口的请求、响应、错误码和界面行为不变。新增只含类型的 `lib/api-contract.mts`，标签页和服务端都用 `import type` 引用，浏览器不加载它；标签页删掉自己声明的同名类型。`lib/tag-registry-change.js` 转为 `lib/tag-registry-change.mts`，拆成检查请求体形状的 `parseTagRegistryChange()` 和按类型做业务判断的 `applyTagRegistryChange()`，错误码和先后顺序不变；仓储 `changeTagRegistry()` 中写库前的计算和响应构造移到新增的 `lib/tag-registry-update.mts`，事务、搜索记录改写和查询缓存失效仍在仓储，执行顺序不变。`lib/api-error.js` 的 `apiError()` 去掉 `details` 参数多余的默认值 `undefined`（行为和函数的 `length` 都不变），否则 TypeScript 把它推断为只能传 `undefined`。冷启动和服务端启动耗时不变（与改动前交替各 15 轮，配对差值中位数 −1.7 ms 和 −5.8 ms）。
+- `npm run check:types` 加入服务端：新增 `tsconfig.server.json`（`nodenext` 模块解析、Node 的类型、不含 DOM），检查 `server.js`、页面不加载的 `lib/*.js` 和全部 `lib/*.mts`，共享模块在两个环境中各检查一次；新增开发依赖 `@types/node` 22.20.8，固定在 README 要求的最低 Node 主版本；根目录 `tsconfig.json` 同时引用两份配置。新增的规则：`server.js`、`lib/*.js` 和没列为共享的 `lib/*.mts` 算服务端模块，可以导入服务端模块和共享模块，前端和共享模块不能导入它们；只有服务端模块可以导入 `node:` 内置模块。服务端现有的 JavaScript 按名字规则检查，没有报出问题。新增 4 个应报出、1 个不应报出的服务端用例，共 42 个；Node 的声明文件也在各用例间共用语法树，整个检查约 6.7 秒（原来约 5 秒）。在真实文件上做了 8 项临时破坏（标签页添加时漏掉 `partOfSpeech`、响应漏掉 `updatedAt`、响应拼错 `tagRegistry`、标签页读取拼错的响应字段、计数回调换成数字、共用接口模块导入 `node:http`、服务端模块使用 `document`、标签页导入服务端模块），`check:types` 都失败。
+
 ### 修复
 
 - 标签页的保存没返回就离开页面时，响应会重绘已经切换到的页面，清空或还原那里的表单：正在编辑的已有词条被清空并变成新建，再保存就多出一条重复词条，新词条草稿、IPA、其他设置和词典管理的输入也会恢复为已保存的值，都没有提示（审计 A50）。现在标签页的保存（登记表改动和显示选项）依次进行，离开页面时先让焦点所在的输入框失焦，正在输入的显示名或显示上限按失焦规则提交，等全部保存返回后再切换。改变的地方：显示选项的保存原来与登记表改动各自并行，现在排进同一个队列；`Ctrl`/`Cmd` + `K` 在显示名框里按下时，先保存显示名再切到词条页，原来切换后才因失焦保存；保存失败时照常离开。`e2e/tags.spec.js` 新增 4 条：点导航离开、输入中按 `Ctrl` + `K`、显示上限三种情况都等保存返回后才切换且只发一次请求，以及保存失败后仍能离开；前三条在修复前失败。
@@ -14,6 +19,7 @@
 
 - 新增[搜索优化计划](docs/SEARCH_OPTIMIZATION_PLAN.md)：交接文档“搜索优化”一条的内容（命中显示问题、模糊搜索现状、性能基准、已定案的匹配程度优先和模糊语义提案）连同 11 月 20 日模糊算法原型的对比表移入计划，交接文档只留一句指向；审计 A28 和文档索引改为指向计划。
 - [TypeScript 计划](docs/TYPESCRIPT_PLAN.md)记下开发者验收第一次试点；交接文档同步。[标签管理规范](docs/TAG_MANAGER_SPEC.md)第 1 节和[应用外壳规范](docs/APP_SHELL_SPEC.md)的未保存检查写明离开标签页时等保存返回；审计清单删除 A50。
+- [TypeScript 计划](docs/TYPESCRIPT_PLAN.md)写上第二次试点的结果。[后端规范](docs/SQLITE_BACKEND_SPEC.md)第 4 节新增服务端模块格式、接口类型模块和标签修改的调用链，[接口契约](docs/API_CONTRACT.md)写明接口类型的位置和同步改动的要求，[应用外壳规范](docs/APP_SHELL_SPEC.md) 5.7、5.8 写上服务端检查程序、分层和共用的请求与响应类型；README 的检查说明和交接文档同步。
 
 ## 2026-12-12
 

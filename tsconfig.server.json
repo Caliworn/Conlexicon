@@ -1,0 +1,34 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["es2023"],
+    "types": ["node"]
+  },
+  "files": ["server.js"],
+  "include": ["lib/*.js", "lib/*.mts"],
+  "exclude": [
+    "lib/dictionary-data-model.js",
+    "lib/entity-id.js",
+    "lib/entry-query-model.js",
+    "lib/entry-search-model.js",
+    "lib/entry-sort-control.js",
+    "lib/entry-toolbar-menus.js",
+    "lib/etymology-graph-model.js",
+    "lib/exit-autosave.js",
+    "lib/gloss-model.js",
+    "lib/ipa-model.js",
+    "lib/layered-acrylic.js",
+    "lib/liquid-glass-engine.js",
+    "lib/liquid-glass-geometry.js",
+    "lib/liquid-glass-map-worker.js",
+    "lib/list-navigator.js",
+    "lib/morphology-draft-model.js",
+    "lib/morphology-model.js",
+    "lib/orthography-model.js",
+    "lib/root-group-layout.js",
+    "lib/search-normalization-model.js",
+    "lib/tag-model.js"
+  ]
+}
