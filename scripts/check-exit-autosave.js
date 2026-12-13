@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The exit /autosave request (lib/exit-autosave.js): one body for all the pages' fragments, and a
+// The exit /autosave request (lib/exit-autosave.mts): one body for all the pages' fragments, and a
 // keepalive fetch when the browser refuses the beacon. The pages' fragments and the exit events
 // themselves are covered in the browser (e2e/saves.spec.js); a docs draft and a saved corpus item
 // cannot both be unsaved there, because leaving either page saves it.

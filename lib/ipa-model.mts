@@ -1,3 +1,5 @@
+import { isPlainRecord } from "./plain-record.mts";
+
 // Settings as a dictionary stores them, or already normalized. Symbol lists may be arrays or
 // separated text; the separator is text.
 export interface IpaSyllableInput {
@@ -6,13 +8,6 @@ export interface IpaSyllableInput {
   onsetClusters?: unknown;
   codaClusters?: unknown;
   complexPhonemes?: unknown;
-}
-
-export interface IpaRuleInput {
-  from?: unknown;
-  to?: unknown;
-  before?: unknown;
-  after?: unknown;
 }
 
 export interface IpaSettingsInput {
@@ -96,17 +91,19 @@ function normalizeIpaKeyboard(symbols: unknown): string[] {
   return unique.length ? unique : [...DEFAULT_IPA_KEYBOARD];
 }
 
-function normalizeIpaSettings(ipa: IpaSettingsInput = {}): IpaSettings {
+function normalizeIpaSettings(value: unknown = {}): IpaSettings {
+  const ipa = isPlainRecord(value) ? value : {};
+  const syllable = isPlainRecord(ipa.syllable) ? ipa.syllable : {};
   const defaultStress = Number.parseInt(String(ipa.defaultStress), 10);
   const mappings = normalizeIpaRuleList(ipa.mappings);
   return {
     mappings,
     syllable: {
-      vowels: normalizeVowelList(ipa.syllable?.vowels),
-      separator: ipa.syllable?.separator || ".",
-      onsetClusters: normalizeClusterList(ipa.syllable?.onsetClusters),
-      codaClusters: normalizeClusterList(ipa.syllable?.codaClusters),
-      complexPhonemes: normalizeClusterList(ipa.syllable?.complexPhonemes),
+      vowels: normalizeVowelList(syllable.vowels),
+      separator: String(syllable.separator || "."),
+      onsetClusters: normalizeClusterList(syllable.onsetClusters),
+      codaClusters: normalizeClusterList(syllable.codaClusters),
+      complexPhonemes: normalizeClusterList(syllable.complexPhonemes),
     },
     defaultStress: Number.isInteger(defaultStress) ? defaultStress : -2,
     unstressMonosyllables: ipa.unstressMonosyllables !== false,
@@ -141,17 +138,17 @@ function hasStressOutput(value: unknown): boolean {
 }
 
 function normalizeIpaRuleList(rules: unknown): IpaRule[] {
-  return Array.isArray(rules)
-    ? rules.map((rule: IpaRuleInput) => normalizeIpaRule(rule)).filter((rule) => rule.from || rule.to || rule.before || rule.after)
-    : [];
+  const list: readonly unknown[] = Array.isArray(rules) ? rules : [];
+  return list.map((rule) => normalizeIpaRule(rule)).filter((rule) => rule.from || rule.to || rule.before || rule.after);
 }
 
-function normalizeIpaRule(rule: IpaRuleInput = {}): IpaRule {
+function normalizeIpaRule(rule: unknown = {}): IpaRule {
+  const source = isPlainRecord(rule) ? rule : {};
   return {
-    from: String(rule.from || ""),
-    to: String(rule.to || ""),
-    before: String(rule.before || ""),
-    after: String(rule.after || ""),
+    from: String(source.from || ""),
+    to: String(source.to || ""),
+    before: String(source.before || ""),
+    after: String(source.after || ""),
   };
 }
 

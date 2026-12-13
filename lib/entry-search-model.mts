@@ -46,7 +46,7 @@ export interface EntrySearchFieldConfig {
 }
 
 export interface EntrySearchSettings {
-  fields: Record<string, EntrySearchFieldConfig>;
+  fields: Record<EntrySearchField, EntrySearchFieldConfig>;
   etymologyAutocomplete: { fuzzy: boolean };
   normalization: ConfiguredSearchOptions;
 }
@@ -62,7 +62,7 @@ export interface SearchQueryOptions {
 
 // Each searchable value with where it came from (docs/API_CONTRACT.md, search projection).
 export interface EntrySearchValueRecord {
-  field: string;
+  field: EntrySearchField;
   value: string;
   sourceType: string;
   sourceId: string;
@@ -124,6 +124,7 @@ function normalizeEntrySearchSettings(value: unknown = {}): EntrySearchSettings 
   const sourceFields = isPlainRecord(source.fields)
     ? source.fields
     : {};
+  // Object.fromEntries() over the field list has exactly those keys.
   const fields = Object.fromEntries(ENTRY_SEARCH_FIELD_KEYS.map((field) => {
     const configured = sourceFields[field];
     const raw = isPlainRecord(configured)
@@ -133,7 +134,7 @@ function normalizeEntrySearchSettings(value: unknown = {}): EntrySearchSettings 
       enabled: raw.enabled === undefined ? true : Boolean(raw.enabled),
       fuzzy: raw.fuzzy === undefined ? true : Boolean(raw.fuzzy),
     }];
-  }));
+  })) as Record<EntrySearchField, EntrySearchFieldConfig>;
   const sourceAutocomplete = isPlainRecord(source.etymologyAutocomplete)
     ? source.etymologyAutocomplete
     : {};
@@ -280,8 +281,9 @@ function entrySearchFieldValues(
   entry: SearchableEntry,
   dictionary: SearchDictionary = {},
   options: EntrySearchOptions = {},
-): Record<string, string[]> {
-  const values = Object.fromEntries(ENTRY_SEARCH_FIELD_KEYS.map((field): [string, string[]] => [field, []]));
+): Record<EntrySearchField, string[]> {
+  // Object.fromEntries() over the field list has exactly those keys.
+  const values = Object.fromEntries(ENTRY_SEARCH_FIELD_KEYS.map((field): [string, string[]] => [field, []])) as Record<EntrySearchField, string[]>;
   entrySearchValueRecords(entry, dictionary, options).forEach((record) => {
     values[record.field].push(record.value);
   });

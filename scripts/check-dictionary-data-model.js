@@ -1,7 +1,8 @@
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const path = require("node:path");
 const dataModel = require("../lib/dictionary-data-model.mts");
 const { normalizeDictionary } = require("../lib/dictionary-model");
-const { createTable } = require("../lib/morphology-draft-model.mts");
 
 const {
   DEFAULT_TOOL_NAV_ORDER,
@@ -108,6 +109,24 @@ function checkEmptyDefinitionsDropped() {
   assert.deepEqual(entry.definitions.map(({ id }) => id), ["tagged", "example", "meaning"]);
 }
 
+// Stored settings, documents, corpus items, definitions and IPA rules are read as unknown JSON:
+// a value that is not an object counts as empty, and list elements that are not objects are dropped.
+function checkMalformedInputs() {
+  const ipaModel = require("../lib/ipa-model.mts");
+  const settings = normalizeDictionarySettings(null);
+  assert.deepEqual(settings, normalizeDictionarySettings({}));
+  assert.equal(Object.hasOwn(normalizeDictionarySettings(["x"]), "0"), false, "array settings add no index keys");
+  assert.deepEqual(dataModel.normalizeDocs(null), { markdown: "" });
+  const corpus = dataModel.normalizeCorpus({ items: [null, "text", { content: "a" }] });
+  assert.deepEqual(corpus.items.map((item) => item.content), ["a"]);
+  const entry = dataModel.normalizeEntryFields({ definitions: [null, { meaning: "m" }] }, []);
+  assert.deepEqual(entry.definitions.map((definition) => definition.meaning), ["m"]);
+  assert.deepEqual(dataModel.normalizeDefinition({ examples: [null, { content: "e" }] }).examples, [{ content: "e" }]);
+  const ipa = ipaModel.normalizeIpaSettings({ mappings: [null, { from: "a", to: "b" }], syllable: null });
+  assert.deepEqual(ipa.mappings, [{ from: "a", to: "b", before: "", after: "" }]);
+  assert.equal(ipa.syllable.separator, ".");
+}
+
 function checkIdGeneration() {
   assert.equal(dataModel.ensureEntityId(" kept ", "def"), "kept");
   assert.match(dataModel.ensureEntityId("", "def"), /^def-[0-9a-f-]{36}$/);
@@ -115,20 +134,26 @@ function checkIdGeneration() {
 
 // Plain-HTTP LAN origins offer crypto.getRandomValues() but not crypto.randomUUID(), so the
 // browser's dictionary and morphology draft IDs must come from the former alone.
+// A page on the LAN debug server is served over plain HTTP, where browsers offer
+// crypto.getRandomValues() but not crypto.randomUUID(). The models load in a fresh process whose
+// crypto has only getRandomValues(), so a module that reads crypto while loading is covered too.
 function checkIdsWithoutRandomUuid() {
-  const nodeCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
-  Object.defineProperty(globalThis, "crypto", {
-    configurable: true,
-    value: { getRandomValues: (array) => nodeCrypto.get.call(globalThis).getRandomValues(array) },
-  });
-  try {
+  const lib = (name) => JSON.stringify(path.join(__dirname, "..", "lib", name));
+  const script = `
+    const assert = require("node:assert/strict");
+    const webCrypto = globalThis.crypto;
+    Object.defineProperty(globalThis, "crypto", {
+      configurable: true,
+      value: { getRandomValues: (array) => webCrypto.getRandomValues(array) },
+    });
+    const dataModel = require(${lib("dictionary-data-model.mts")});
+    const { createTable } = require(${lib("morphology-draft-model.mts")});
     assert.match(dataModel.uid("entry"), /^entry-[0-9a-f-]{36}$/);
     assert.match(dataModel.ensureEntityId("", "def"), /^def-[0-9a-f-]{36}$/);
     const { tableId } = createTable({ functions: {}, slots: [] });
     assert.match(tableId, /^mtable-[0-9a-f-]{36}$/, "morphology drafts create IDs without randomUUID()");
-  } finally {
-    Object.defineProperty(globalThis, "crypto", nodeCrypto);
-  }
+  `;
+  execFileSync(process.execPath, ["--no-warnings", "-e", script], { stdio: "inherit" });
 }
 
 checkToolNavOrder();
@@ -136,6 +161,7 @@ checkSettingsPreservation();
 checkStability();
 checkGlossPreambleSettings();
 checkEmptyDefinitionsDropped();
+checkMalformedInputs();
 checkIdGeneration();
 checkIdsWithoutRandomUuid();
 console.log("Dictionary data model checks passed.");

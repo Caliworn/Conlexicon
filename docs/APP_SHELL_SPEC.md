@@ -303,7 +303,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
   初始化环只检查剥离后仍存在的静态导入和重新导出。纯类型引用会被擦除，动态导入在调用时才加载。哪些 `lib/*.mts` 是共享模型，由 `tsconfig.browser.json` 的 `files` 逐一列出，避免误导入把服务端文件划进共享范围。`scripts/browser-globals.d.ts` 声明第三方库留下的全局函数 `markdownit`。
 
   脚本自带应当失败和应当通过的用例，覆盖路径、分层、初始化环、诊断筛选和缓存的类型约束。服务端的用例覆盖使用 `document`、导入 `app/`，以及可以导入 `node:`、CommonJS 和共享模块。各用例共用编译器自带声明文件和 Node 声明文件的语法树，整个检查约 7 秒。脚本用 `.mjs` 扩展名，避免被只收 `check-*.js`、无需安装 npm 依赖的 `check-all.js` 执行。
-- 需要 core 模块的 Node 检查直接 `require()` 真实模块（TypeScript 文件写出扩展名，如 `require("../app/core/overlays.ts")`，Node 自己剥离类型），core 之间的依赖也用真实实现，只在调用前把浏览器环境（`document`）的桩放到 `globalThis` 上：导入的绑定不能从外部替换。`check-overlay-stack.js` 和 `check-style-contract.js` 的对话框部分这样做；`check-all.js` 让每个检查脚本各在一个进程里运行，模块实例互不影响。`check-dictionary-data-model.js` 用 `require()` 加载真实的共享模型，并把 `globalThis.crypto` 换成只有 `getRandomValues()` 的对象，确认词典和形态草稿生成 ID 不调用局域网 HTTP 页面里没有的 `crypto.randomUUID()`。
+- 需要 core 模块的 Node 检查直接 `require()` 真实模块（TypeScript 文件写出扩展名，如 `require("../app/core/overlays.ts")`，Node 自己剥离类型），core 之间的依赖也用真实实现，只在调用前把浏览器环境（`document`）的桩放到 `globalThis` 上：导入的绑定不能从外部替换。`check-overlay-stack.js` 和 `check-style-contract.js` 的对话框部分这样做；`check-all.js` 让每个检查脚本各在一个进程里运行，模块实例互不影响。`check-dictionary-data-model.js` 另起一个子进程，先把 `globalThis.crypto` 换成只有 `getRandomValues()` 的对象再加载真实的共享模型，确认词典和形态草稿生成 ID 不调用局域网 HTTP 页面里没有的 `crypto.randomUUID()`，加载时就读取 `crypto` 的模块也在覆盖之内。
 - `scripts/check-style-contract.js` 检查按钮的语义配色时扫描 `index.html`、`app.js` 和 `app/` 下的全部脚本。
 - 浏览器检查在 `e2e/`，用 Playwright 驱动本机的 Microsoft Edge，由 `npm run check:e2e` 运行，不在 `check-all.js` 里；Playwright 是开发依赖，运行应用不需要它。每个测试启动自己的服务（系统分配端口、临时数据目录里的生成词典），页面出现未捕获错误、`console.error` 或 4xx/5xx 请求即失败，所以每条流程也检查了它执行到的代码有没有引用不存在的名字。测试按可访问名称、`id` 和 `data-*` 定位，只断言用户看得见的行为，不依赖文件形态或函数位置，迁移实现时同一组测试前后都要通过。覆盖：各皮肤下打开全部页面、未保存检查（局部编辑、完整编辑、配置表单、放弃新建）、文档和语料的自动保存、编辑期间到达的筛选结果、浮层按键、词条和语料列表的虚拟滚动、标签页（`e2e/tags.spec.js`）、词条详情与编辑（`e2e/editor.spec.js`）、语料库（`e2e/corpus.spec.js`）、配置表单（`e2e/forms.spec.js`）、词典管理（`e2e/manager.spec.js`）、分析页和质量检查页的跳转（`e2e/reports.spec.js`）、快速录入和词汇网络（`e2e/quick-entry.spec.js`）、搜索、筛选、排序和词根模式（`e2e/search.spec.js`）、形态表格（`e2e/morphology.spec.js`，含从其他页面打开筛选时的离开检查）。确认框关闭后的焦点去向不在断言之内，见[触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)第 6 节。
 
@@ -323,7 +323,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 - **`init(shell)`**：每个页面在自己的文件里声明它需要的 `shell` 形状（如标签页的 `TagsShell`）。`PageDescriptor` 的 `init` 是 `(shell: never) => void`，任何页面自己的形状都能通过；`app.js` 还是 JavaScript，传入的对象是否满足形状不受检查。
 - **钩子的类型**：`PageDescriptor` 的钩子写成函数类型的属性，不写成方法：方法的参数按双向检查，一个参数比壳层传入的更窄的钩子也能通过。
 - **API 请求和响应**：类型写在 `lib/api-contract.mts`（[后端规范](SQLITE_BACKEND_SPEC.md)），页面和服务端都用 `import type` 引用，已迁入的是标签修改接口。`api()` 仍是 JavaScript，返回 `any`：页面给发送的请求对象标注共用类型，并把共用的响应类型标注在接收结果的变量上（`const saved: TagRegistryChangeResponse = await api(…)`），之后读取字段受检查；生成响应的一端由服务端的类型检查。还没迁入的接口，页面在自己的文件里声明用到的响应类型。
-- **保存的数据和外部输入**：共享模型的规范化函数把收到的设置、请求体和旧数据当作 `unknown`，用 `lib/plain-record.mts` 的 `isPlainRecord()` 或针对字面量联合的类型守卫收窄后再读字段，不用 `as` 把它们直接当作领域类型。
+- **保存的数据和外部输入**：共享模型中读取保存的数据、请求体和旧数据的规范化函数（设置、文档、语料、释义、IPA 设置、搜索与查询参数等）参数是 `unknown`，用 `lib/plain-record.mts` 的 `isPlainRecord()` 或针对字面量联合的类型守卫收窄后再读字段，不用 `as` 把它们直接当作领域类型。`Array.isArray()` 会把 `unknown` 收窄成 `any[]`，所以数组先赋给 `readonly unknown[]` 的变量，元素再逐个收窄；不是对象的元素丢弃。词条整形 `normalizeEntryFields()` 例外：服务端先校验来源和形态表，它的参数是对应的输入类型，释义仍按 `unknown` 读取。固定键集合的结果写成以字面量联合为键的 `Record`（如 `Record<GlossStyleKey, GlossStyle>`），`Object.fromEntries()` 的结果在注释说明后断言为该类型。
 - **`any`、`as` 和 `!`**：不写 `any`；`as` 和 `!` 只用于上面这些标记保证的情况、JavaScript 模块推断出的错误类型（写明原因），以及代码能说明的不变量（写注释）。
 
 ## 6. 设计取舍

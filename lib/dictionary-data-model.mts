@@ -5,7 +5,7 @@ import * as morphologyModel from "./morphology-model.mts";
 import * as entityId from "./entity-id.mts";
 import { isPlainRecord } from "./plain-record.mts";
 import type { EntrySearchSettings } from "./entry-search-model.mts";
-import type { IpaSettings, IpaSettingsInput } from "./ipa-model.mts";
+import type { IpaSettings } from "./ipa-model.mts";
 import type { EntryMorphologyInput, EntryMorphologyTable, MorphologyMode } from "./morphology-model.mts";
 import type { TagListSeparatorStyle } from "./tag-model.mts";
 
@@ -30,7 +30,7 @@ export interface GlossStyle {
 // Dictionary settings after normalization. Fields this model does not know pass through.
 export interface DictionarySettings {
   [field: string]: unknown;
-  glossStyles: Record<string, GlossStyle>;
+  glossStyles: Record<GlossStyleKey, GlossStyle>;
   corpusAutoSave: boolean;
   docsAutoSave: boolean;
   entryListRawTagDisplay: boolean;
@@ -56,11 +56,6 @@ export interface DictionarySettings {
   toolNavOrder: string[];
 }
 
-export interface DictionarySettingsInput {
-  [field: string]: unknown;
-  ipa?: IpaSettingsInput;
-}
-
 // A saved example points at a corpus item; a new one has only its text.
 export interface DefinitionExample {
   itemId?: string;
@@ -73,14 +68,6 @@ export interface Definition {
   note: string;
   tags: string[];
   examples: DefinitionExample[];
-}
-
-export interface DefinitionInput {
-  id?: unknown;
-  meaning?: string;
-  note?: string;
-  tags?: unknown;
-  examples?: unknown;
 }
 
 // A source is a link to another entry, free text, or both (docs/API_CONTRACT.md, sources).
@@ -124,15 +111,6 @@ export interface CorpusItem {
   updatedAt: string;
 }
 
-export interface CorpusItemInput {
-  id?: unknown;
-  name?: unknown;
-  group?: unknown;
-  content?: unknown;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
 const GLOSS_STYLE_KEYS: readonly GlossStyleKey[] = Object.freeze(["preamble", "gla", "glb", "glc", "ft"]);
 const DEFAULT_TOOL_NAV_ORDER: readonly string[] = Object.freeze([
   "editor",
@@ -171,11 +149,11 @@ function ensureEntityId(value: unknown, prefix: string): string {
 }
 
 // Callers resolve sources first: the server validates them strictly, the
-// browser reads previously stored duplicates leniently.
+// browser reads previously stored duplicates leniently. The server also checks the
+// morphology tables before this runs (morphology-validation); definitions are read as unknown.
 function normalizeEntryFields(entry: EntryInput, sources: EtymologySourceReference[]): Entry {
-  const definitions = Array.isArray(entry.definitions)
-    ? entry.definitions.map(normalizeDefinition).filter(definitionHasContent)
-    : [];
+  const definitionList: readonly unknown[] = Array.isArray(entry.definitions) ? entry.definitions : [];
+  const definitions = definitionList.map((definition) => normalizeDefinition(definition)).filter(definitionHasContent);
   const morphologyState = morphologyModel.normalizeEntryMorphologyState(entry);
   return {
     id: entry.id || uid("entry"),
@@ -201,13 +179,14 @@ function definitionHasContent(definition: Definition): boolean {
   return Boolean(definition.meaning.trim() || definition.note.trim() || definition.tags.length || definition.examples.length);
 }
 
-function normalizeDefinition(definition: DefinitionInput = {}): Definition {
+function normalizeDefinition(definition: unknown = {}): Definition {
+  const source = isPlainRecord(definition) ? definition : {};
   return {
-    id: ensureEntityId(definition.id, "def"),
-    meaning: definition.meaning || "",
-    note: definition.note || "",
-    tags: tagModel.normalizeTagList(definition.tags),
-    examples: normalizeDefinitionExamples(definition.examples),
+    id: ensureEntityId(source.id, "def"),
+    meaning: String(source.meaning || ""),
+    note: String(source.note || ""),
+    tags: tagModel.normalizeTagList(source.tags),
+    examples: normalizeDefinitionExamples(source.examples),
   };
 }
 
@@ -216,9 +195,11 @@ function normalizeDefinition(definition: DefinitionInput = {}): Definition {
 // item yet, and the server creates the item when the entry is saved.
 function normalizeDefinitionExamples(examples: unknown): DefinitionExample[] {
   const itemIds = new Set<string>();
-  return (Array.isArray(examples) ? examples : []).flatMap((example: { itemId?: unknown; content?: unknown } | null | undefined) => {
-    const itemId = String(example?.itemId || "").trim();
-    const content = String(example?.content || "");
+  const list: readonly unknown[] = Array.isArray(examples) ? examples : [];
+  return list.flatMap((example) => {
+    const source = isPlainRecord(example) ? example : {};
+    const itemId = String(source.itemId || "").trim();
+    const content = String(source.content || "");
     if (itemId) {
       if (itemIds.has(itemId)) {
         return [];
@@ -230,7 +211,8 @@ function normalizeDefinitionExamples(examples: unknown): DefinitionExample[] {
   });
 }
 
-function normalizeDictionarySettings(settings: DictionarySettingsInput = {}): DictionarySettings {
+function normalizeDictionarySettings(value: unknown = {}): DictionarySettings {
+  const settings = isPlainRecord(value) ? value : {};
   return {
     ...settings,
     glossStyles: normalizeGlossStyles(settings.glossStyles),
@@ -276,9 +258,10 @@ function normalizeGlossFontSize(value: unknown): GlossFontSize {
   return isOneOf(GLOSS_FONT_SIZES, value) ? value : "medium";
 }
 
-function normalizeGlossStyles(styles: unknown = {}): Record<string, GlossStyle> {
+function normalizeGlossStyles(styles: unknown = {}): Record<GlossStyleKey, GlossStyle> {
   const source = isPlainRecord(styles) ? styles : {};
-  return Object.fromEntries(GLOSS_STYLE_KEYS.map((key): [string, GlossStyle] => {
+  // Object.fromEntries() over the style keys has exactly those keys.
+  return Object.fromEntries(GLOSS_STYLE_KEYS.map((key): [GlossStyleKey, GlossStyle] => {
     const configured = source[key];
     const style = isPlainRecord(configured) ? configured : {};
     // Settings saved before the preamble had its own style used the gla font and size.
@@ -289,7 +272,7 @@ function normalizeGlossStyles(styles: unknown = {}): Record<string, GlossStyle> 
       bold: Boolean(style.bold),
       italic: Boolean(style.italic ?? (key === "ft")),
     }];
-  }));
+  })) as Record<GlossStyleKey, GlossStyle>;
 }
 
 // Keeps valid items in their saved order, drops unknown and repeated ones,
@@ -319,27 +302,32 @@ function normalizeEntrySectionOrder(value: unknown): string[] {
   return normalizeOrderedSubset(value, DEFAULT_ENTRY_SECTION_ORDER);
 }
 
-function normalizeDocs(docs: { markdown?: unknown } = {}): { markdown: string } {
+function normalizeDocs(docs: unknown = {}): { markdown: string } {
+  const source = isPlainRecord(docs) ? docs : {};
   return {
-    markdown: String(docs.markdown || ""),
+    markdown: String(source.markdown || ""),
   };
 }
 
-function normalizeCorpus(corpus: { items?: unknown } = {}): { items: CorpusItem[] } {
+function normalizeCorpus(corpus: unknown = {}): { items: CorpusItem[] } {
+  const source = isPlainRecord(corpus) ? corpus : {};
+  const items: readonly unknown[] = Array.isArray(source.items) ? source.items : [];
+  // An item that is not an object has nothing to keep.
   return {
-    items: Array.isArray(corpus.items) ? corpus.items.map((item: CorpusItemInput) => normalizeCorpusItem(item)) : [],
+    items: items.filter(isPlainRecord).map((item) => normalizeCorpusItem(item)),
   };
 }
 
-function normalizeCorpusItem(item: CorpusItemInput = {}): CorpusItem {
+function normalizeCorpusItem(item: unknown = {}): CorpusItem {
+  const source = isPlainRecord(item) ? item : {};
   const now = new Date().toISOString();
   return {
-    id: ensureEntityId(item.id, "corpus-item"),
-    name: String(item.name || "").trim(),
-    group: String(item.group || "").trim(),
-    content: String(item.content || ""),
-    createdAt: item.createdAt || now,
-    updatedAt: item.updatedAt || now,
+    id: ensureEntityId(source.id, "corpus-item"),
+    name: String(source.name || "").trim(),
+    group: String(source.group || "").trim(),
+    content: String(source.content || ""),
+    createdAt: String(source.createdAt || now),
+    updatedAt: String(source.updatedAt || now),
   };
 }
 
