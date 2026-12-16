@@ -129,7 +129,7 @@ data-browser-state="expanded|drawer"
 
 ## 5. 前端代码结构
 
-前端保持原生 DOM、无构建、运行不需要 npm 依赖，不引入框架或自制的组件、响应式系统。`app/` 和 `app.js` 是浏览器原生加载的 ES modules，依赖写在每个文件开头的 `import` 里，正在逐个文件改用 TypeScript（5.8）；`lib/` 的共享模型和只在浏览器用的模块是 `.mts` 模块，经典脚本只有首次绘制前运行的 `lib/layered-acrylic.ts`、`boot.ts` 和第三方库。代码按层分开，一个页面的渲染、保存和离开行为只登记一次，跨层依赖在调用处看得见。
+前端使用原生 DOM，无构建运行，不依赖 npm 包或自制的响应式系统。`app/` 和 `app.js` 是浏览器原生加载的 ES modules，依赖写在每个文件开头的 `import` 里。`lib/` 的共享模型和浏览器专用模块使用 `.mts`，经典脚本只有首次绘制前运行的 `lib/layered-acrylic.ts`、`boot.ts` 和第三方库。一个页面的渲染、保存和离开行为只登记一次，跨层依赖在调用处可见。本节描述当前实现，目标职责与实施顺序见[前端重构计划](FRONTEND_REFACTOR_PLAN.md)。
 
 ### 5.1 分层与文件形态
 
@@ -311,7 +311,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 ### 5.8 TypeScript
 
-前端和共享模型正在逐个文件改用 TypeScript，服务端随后（[TypeScript 计划](TYPESCRIPT_PLAN.md)）。已转换的是 `app/core/page-registry.ts`、`app/core/overlays.ts`、`app/pages/tags-page.ts`，`lib/` 中前后端共用的全部模型（含只有类型的接口模块 `lib/api-contract.mts`），`lib/` 的全部浏览器专用模块、液态玻璃几何模块和贴图 Worker，首次绘制前的 `boot.ts` 和 `lib/layered-acrylic.ts`，三个辅助页的模块，以及服务端的 `lib/etymology-graph-model.mts`、`lib/tag-registry-change.mts`、`lib/tag-registry-update.mts`；其余仍是 JavaScript，两种文件可以互相导入，导入 JavaScript 时类型从代码推断。
+前端、共享模型和服务端处于[全仓严格 TypeScript 迁移](TYPESCRIPT_PLAN.md)的过渡期。已转换的是 `app/core/page-registry.ts`、`app/core/overlays.ts`、`app/pages/tags-page.ts`，`lib/` 中前后端共用的全部模型（含只有类型的接口模块 `lib/api-contract.mts`），`lib/` 的全部浏览器专用模块、液态玻璃几何模块和贴图 Worker，首次绘制前的 `boot.ts` 和 `lib/layered-acrylic.ts`，三个辅助页的模块，以及服务端的 `lib/etymology-graph-model.mts`、`lib/tag-registry-change.mts`、`lib/tag-registry-update.mts`；其余仍是 JavaScript，两种文件可以互相导入，导入 JavaScript 时类型从代码推断。
 
 - **运行**：不构建。浏览器请求 `.ts`／`.mts` 时，静态服务用 Node 自带的 `module.stripTypeScriptTypes(source, { mode: "strip" })` 去掉类型，以 `text/javascript` 返回（`lib/static-server.js`）。`strip` 模式把类型换成等长的空白，行号和列号与源文件相同，不需要 source map。结果按文件缓存到修改时间或大小改变；剥离失败时返回 500，不缓存，改好文件后下一次请求即恢复。Node 直接 `require()` 或 `import` 这些文件。每个服务进程第一次剥离时，控制台打印一行 `ExperimentalWarning`，保留（2026-12-12 开发者决定）。
 - **语法**：只用剥离后即为合法 JavaScript 的写法（`erasableSyntaxOnly`）：不用 `enum`、`namespace`、构造函数参数属性，枚举写成字面量联合类型或 `as const` 对象。只导入类型时写 `import type`（`verbatimModuleSyntax`）。导入路径写真实的文件名和扩展名。`.ts`／`.mts` 一律严格模式。
@@ -331,9 +331,9 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 ## 6. 设计取舍
 
 - 桌面词条列表不提供收起：它不记忆状态，搜索或筛选出结果时又会自动展开，实际很少能保持收起；词典名旁的“⌄”开关还容易被误认成切换词典的下拉菜单。2026-11-09 删除。
-- **不迁移到前端框架**（2026-12-11 开发者决定）：2026-12 在单独分支上用 React 19 + TypeScript 改写了标签页，外壳不变，基线的全部浏览器测试不改测试通过。声明式写法在行模板、事件绑定和添加校验上明显更好读；但开发者在意的焦点、状态同步、拖动和接入代码合计没有减少（262 行对 271 行），复杂度从“重绘后恢复焦点和输入”转到了“已保存值、待保存值和草稿谁覆盖谁”。试点因此出了一个基线没有的回归：一部词典里改过的显示选项，切到另一部词典后仍显示旧值（`e2e/tags.spec.js` 现有对应用例）。接入现有外壳还要外部 store、portal 宿主、`flushSync`、手写的全局声明和构建步骤。体积和启动时间的代价小，不是原因。现有页面不为统一技术栈重写；以后出现大型动态编辑界面（如多层语料标注、需要大改的释义编辑）时再评估框架。类型检查与框架分开评估。
-- **`app/` 用浏览器原生 ES modules，不引入构建和打包**（2026-12-12 开发者定先 ES modules、再 TypeScript）：依赖写在 `import` 里，由浏览器和 Node 在加载时校验导出名，名字不进入全局作用域；TypeScript 的跨文件类型也依赖 `import`。本地服务不在乎请求数，冷启动与经典脚本相当（无头 Edge、1000 条词典、两版交替各 15 轮，配对差值中位数 −3.9 ms；`scripts/benchmark-cold-start.js`）。构建随 TypeScript 再定；冷启动明显变慢时先看模块请求的加载时序，不预先加 `modulepreload` 或打包。
-- **`lib/` 的共享模型原地改为 `.mts`，不移目录、不给根目录设 `"type": "module"`**：移进带 `package.json` 的子目录也能避免 `MODULE_TYPELESS_PACKAGE_JSON` 警告，但要搬动文件、改全部路径；根目录设 `"type": "module"` 会把还没转换的 CommonJS 文件一起变成模块。转换后的模型去掉 UMD 包装和 `window.Conlexicon*`，不留临时兼容层。仍为经典脚本的：液态玻璃的几何与引擎（Lab 可以从 `file://` 打开，那里没有服务端剥离；贴图 Worker 用 `importScripts()` 读几何），`layered-acrylic.js`（要在首次绘制前运行，模块做不到），第三方库（上游的浏览器单文件），以及还没转换的浏览器专用模块（列表导航条、词根组布局、词条工具栏菜单和排序控件）。
+- **保留原生 DOM 外壳**。声明式模板能简化动态行和事件绑定，编辑器仍需处理草稿、未确认写入、焦点和拖动。现有页面不为统一技术栈重写。模板库的评估范围见[前端重构计划](FRONTEND_REFACTOR_PLAN.md#26-后续规则编辑器)。
+- **使用原生 ES modules**。依赖由 `import` 声明，浏览器和 Node 在加载时校验导出名。源码使用可擦除的 TypeScript 语法，静态服务按请求剥离类型，启动不需要构建或打包。
+- **`lib/` 模块原地使用 `.mts`**。明确模块格式，避免改变根目录的包类型而影响现有 CommonJS 文件。液态玻璃引擎和模块 Worker 都直接导入几何模块。首次绘制的两个脚本必须在解析应用外壳前运行，保留经典脚本格式。
 - **部件和页面保留 IIFE 和缩进**：去掉 IIFE 要整份文件改缩进，diff 和 blame 都失去可读性，收益只是少一层包裹。以后改写某个文件时再顺手去掉。
 - **页面由 `app.js` 的数组登记，不在导入时登记**：导入时登记要靠副作用导入，加载顺序又成了隐含约定。重复登记由 `appPages.register()` 自己报错，漏登记由 `check-app-modules.js` 对照目录发现。
 - **不建通用事件总线**：事件一旦承载业务流程，追踪比直接调用更难。保存后的失效由壳层明确列出，共用的状态不归某个页面所有。
@@ -342,7 +342,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 - **浮层栈接在现有主键盘处理函数里**：放在捕获阶段会先于浮层自己的按键处理执行；另加 `document` 监听器则要重新安排与菜单等监听器的先后。新建快捷键自己查栈，因为改到冒泡阶段会改变它与编辑表单、快速录入的先后。
 - **菜单和 popover 不进栈**：它们的关闭规则（点击外部、再次点击、`Esc`）各不相同，也不拦全局快捷键。
 - **退出补发由壳层合并**：保持 `/autosave` 一次写入文档和已保存语料。
-- **词条列表与筛选留在壳层**（2026-12-10 开发者决定）：分析、质量检查和标签页从外面驱动它（按筛选打开词条列表），词条选择和详情缓存也由分析跳转、词汇网络和保存写回共用。详情和两种编辑共用同一个切换、保存和取消流程，所以放在同一个页面里。
+- **词条列表、筛选与选择由多处共用**。分析、质量检查和标签页可以按筛选打开词条列表。词条选择和详情缓存还服务于分析跳转、词汇网络和保存写回。当前由 `app.js` 协调这些操作。详情和两种编辑共用切换、保存和取消流程，放在同一页面里。
 - **语言文档不按滚动比例同步**：按两栏的滚动百分比对齐最简单，但表格、代码块在两边的高度比例差别很大，越往后偏得越远。
 - **语言文档不改用代码编辑器组件（如 CodeMirror）**：它能直接给出行位置，还有语法高亮，但输入法、撤销、选区和自动保存草稿的接入都要重做，只为行位置不值得，镜像元素足够。需要编辑器级功能时再单独评估。
 - **语言文档的同步不设开关**：默认开启，日常使用中觉得干扰再加设置。

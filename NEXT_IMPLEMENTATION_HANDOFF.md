@@ -4,17 +4,17 @@
 
 ## 1. 接手入口
 
-1. 阅读 `AGENTS.md`、[文档索引](docs/README.md)、[API 契约](docs/API_CONTRACT.md)、本文和 `CHANGELOG.md` 最近的日期段。
-2. 执行 `git status --short`，确认分支、工作树和最新提交；有未提交改动时先判断归属并提醒开发者，不得回滚。
+1. 先执行 `git status --short`，确认分支、工作树和最新提交。有未提交改动时先判断归属。
+2. 阅读 `AGENTS.md`、[文档索引](docs/README.md)、[API 契约](docs/API_CONTRACT.md)、本文和 `CHANGELOG.md` 最近的日期段。接手前端重构从[路线图](#6-路线图)进入。
 3. 运行期后端只有 SQLite。涉及启动或存储时先跑目标功能的定向检查；跨模块或准备提交时运行 `node scripts/check-all.js`。测试只断言当前契约和明确的架构不变量。
 
 ## 2. 仓库速览
 
 - 仓库：`Caliworn/Conlexicon`；本地路径：`C:\Users\scheh\Documents\Conlexicon`。
-- 前端：`index.html`、`styles.css`、三套皮肤 `theme-*.css`、`app.js`。`lib/` 的共享模型和部分服务端模块是 TypeScript 写的 `.mts` 模块，只在浏览器用的模块也是 `.mts`，经典脚本只有首次绘制前运行的 `lib/layered-acrylic.ts`、`boot.ts` 和第三方库；`app.js` 是 `index.html` 加载的唯一 ES module，导入 `app/` 下的其余模块：`app/core/` 是基础设施（i18n、HTML 与 DOM 工具（含边缘渐隐与文本框自动增高）、页面注册表、浮层栈、对话框与 toast、API 客户端、右键菜单），导出各自的接口；`app/components/` 的部件（形态的词条侧 `MorphologyView`，分析页与质量检查共用的 `ReportView`，语料页与词条例句共用的 `GlossView`，快速录入浮层 `QuickEntry`，词汇网络浮层 `LexicalNetwork`，来源卡片与来源补全 `SourceEditor`，释义表单 `DefinitionForm`）各导出一个命名空间；`app/pages/` 的页面（形态表格页、文档页、形态函数页、IPA 页、其他设置页、词典管理页、标签页、分析页、质量检查页、语料库页、词条编辑页）默认导出页面描述对象，由 `app.js` 的 `PAGES` 数组登记。需要的 `app.js` 能力经 `init(shell)` 传入。`scripts/check-app-modules.js` 检查文件形态和加载，`npm run check:types` 检查 TypeScript 文件的类型和 JavaScript 文件的名字、导入路径和依赖方向；分层、页面注册表、浮层栈、跨层接口和 TypeScript 的写法见[应用外壳规范](docs/APP_SHELL_SPEC.md)第 5 节。模块的名字不是全局的，浏览器控制台里读不到 `state`、`elements` 等。`lib/` 只放自成一体的模块，不依赖 `app.js`：还是 JavaScript 的服务端文件经 `module.exports` 暴露；`.mts` 模块用 `export`，服务端写出扩展名来 `require()` 它们。共享模型由前后端共用。
+- 前端入口为 `index.html`、`app.js`，样式为 `styles.css` 和三套 `theme-*.css`。首次绘制前执行 `lib/layered-acrylic.ts`、`boot.ts`。浏览器按 ES modules 加载壳层、`app/core/`、`app/components/`、`app/pages/` 与 `lib/` 中的共享和浏览器模块。现行职责、页面注册、浮层栈和检查见[应用外壳规范](docs/APP_SHELL_SPEC.md)第 5 节。
 - 后端：无外部依赖的 Node HTTP 服务（`server.js` + `lib/api-routes.js` + `lib/sqlite-dictionary-repository.js`）。已转换的服务端文件是 `.mts` 模块，HTTP 请求和响应的共用类型在 `lib/api-contract.mts`，`npm run check:types` 按服务端环境检查（[后端规范](docs/SQLITE_BACKEND_SPEC.md)第 4 节）。
 - 存储：`data/index.json` 加每词典一个 `data/dictionaries/*.sqlite`；旧 JSON 只用于显式导入、导出和目录迁移。
-- 已完成的主要能力及其规范：应用外壳（[APP_SHELL_SPEC](docs/APP_SHELL_SPEC.md)）、SQLite 主存储、查询会话与窗口化（[SQLite 后端规范](docs/SQLITE_BACKEND_SPEC.md)）、JSON 导入导出（[导入导出规范](docs/IMPORT_EXPORT_SPEC.md)）、高级筛选、功能结果与质量查询（[API 契约](docs/API_CONTRACT.md#分析功能结果与质量查询)）、样式皮肤（[STYLE_SKIN_PLAN](docs/STYLE_SKIN_PLAN.md) 及两份玻璃皮肤规范）、语料库（[语料库规范](docs/CORPUS_SPEC.md)）、来源自动补全（[API 契约](docs/API_CONTRACT.md#输入补全与唯一性)，2026-09-30 实装）。
+- 各模块按[文档索引](docs/README.md)查现行规范。计划中的目标结构和当前实现分开阅读。
 
 ## 3. 待决定与待确认
 
@@ -88,13 +88,15 @@
 
 ## 6. 路线图
 
-2026-10-01 修订。原则：
+功能线和界面线各最多推进一项。同一批改动独立验证，架构、视觉和新功能分开交付。两条线涉及同一文件时错开安排。新发现进入[审计清单](docs/AUDIT_OPEN_ISSUES.md)，功能候选记在本节。
 
-- 同时最多推进两条线：功能线和界面线各一条。一批完成并更新[审计清单](docs/AUDIT_OPEN_ISSUES.md)后，再开下一批。
-- 新想法先记入审计清单或本文。
-- 每一批都能独立提交、独立验证，不把架构清理、视觉调整和新功能混在一起。
+### 前端重构与 TypeScript 迁移（当前功能线）
 
-**TypeScript**（Claude 实装，另一工具逐批审查）。按[计划 2.10](docs/TYPESCRIPT_PLAN.md#210-全面迁移)分 13 批实施，第 1 批共享模型已提交，第 2 批浏览器专用模块、Worker、首次绘制脚本和三个辅助页已实施，均待另一工具审查；之后是第 3 批服务端底层与模型。第 6 批实施前单独复评接口表和路由方案。各批单独验证和提交，进行中的批次涉及的文件不安排其他改动。保留原生前端和无构建运行，检查脚本和浏览器测试也转换，不长期保留两套写法。
+- **下一项为 F1a 写入校验**。收到实装指令后，从[前端重构计划的实施路线](docs/FRONTEND_REFACTOR_PLAN.md#25-实施路线)和[验收](docs/FRONTEND_REFACTOR_PLAN.md#5-验收)开始。先做词条与 IPA 写入边界，再按计划处理导入和保存时序测试。问题定位见[审计清单](docs/AUDIT_OPEN_ISSUES.md)。
+- **执行顺序**按重构计划 F1–F6，涉及的模块同时遵循 [TS 计划](docs/TYPESCRIPT_PLAN.md)。其余服务端、页面、入口和工具测试按 [F7 剩余批次](docs/TYPESCRIPT_PLAN.md#f7-剩余批次)收尾。各计划文首维护各自进度。每步核对行为、类型、测试和文档，开发者逐项分派实装，提交另按明确指令执行。
+- **分工**按开发者 2026-12-16 的安排，本线由 Codex 做设计复评和改动审查。Codex 受派实装时也承担这两项检查，分别在动工前和完成后进行。Opus 5.6 发布前不安排 Claude 参与评价，也不等待其发布。此安排只适用于本线。
+
+### 其他路线
 
 **界面线**（视觉定稿按 [Style Skin Plan](docs/STYLE_SKIN_PLAN.md) 4.2 节推进；材质职责收尾与控件对照页已于 2026-10-10～11 完成）
 
@@ -106,6 +108,8 @@
 2. 词条编辑去框化（[设计草案](docs/ENTRY_EDITOR_UNBOXING_PLAN.md)）：U1–U3 已完成；U4（字段材质 token、D9 形态覆盖表单元格实验）待实施，不再等 tint。
 
 **第 3 阶段：音系与形态规则引擎**（开工前写计划并按 `AGENTS.md` 做独立复评；与形态分配的边界见[形态规范](docs/MORPHOLOGY_SPEC.md)第 6 节）
+
+- 规则编辑器沿用[编辑会话、预览与影响计算的边界](docs/FRONTEND_REFACTOR_PLAN.md#26-后续规则编辑器)。届时在一段真实编辑流程中对照原生 DOM 与独立的 `lit-html` 模板，单独决定是否采用。
 
 - 合并“IPA 模块重写”与“形态 DSL v2”：IPA 与形态共用一套规则写法、解析器、报错和推导过程展示；现有引擎适配层 `lib/phonology-engine.js` 是替换入口。
 - 设计重心是造语工作流，而不是理论完备：例子优先（表格可直接填）、规则修改即时预览、应用前展示对整本词典的影响对比、低成本的例外（覆盖单个格子或让词条跳过某条规则）、每个形式可追溯来源。
