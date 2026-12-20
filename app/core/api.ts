@@ -49,16 +49,19 @@ function responseError(text: string): Record<string, unknown> {
   return isPlainRecord(payload) && isPlainRecord(payload.error) ? payload.error : {};
 }
 
-// Also the transitional entry point for callers that still supply a raw URL.
-export async function api(path: string, options: RequestInit = {}): Promise<unknown> {
-  const response = await fetch(path, {
+// Keep dispatch synchronous. A refusal thrown before fetch returns a promise
+// must reach the exit handler before it decides whether to prompt.
+export function api(path: string, options: RequestInit = {}): Promise<unknown> {
+  return fetch(path, {
     ...options,
     headers: {
       "Content-Type": "application/json",
       ...(options.headers || {}),
     },
-  });
+  }).then(readResponse);
+}
 
+async function readResponse(response: Response): Promise<unknown> {
   if (!response.ok) {
     const text = await response.text();
     const error = responseError(text);
@@ -153,20 +156,20 @@ export const { apiErrorToastMessage, showApiErrorToast } = (() => {
     unknown_error: "apiErrorUnknown",
   };
 
-  function apiErrorToastMessage(error: unknown, fallbackKey = "saveFailed"): string {
+  function apiErrorToastMessage(error: unknown, fallbackKey = "saveFailed", separator = "："): string {
     const code = errorCode(error);
     // The server reports the same rule error codes as the settings form check.
     if (code === "invalid_search_normalization_rule") {
       const details = isPlainRecord(error) ? error.details : undefined;
       const first: unknown = isPlainRecord(details) && Array.isArray(details.errors) ? details.errors[0] : undefined;
-      return `${t(fallbackKey)}：${searchNormalizationValidationMessage(first)}`;
+      return `${t(fallbackKey)}${separator}${searchNormalizationValidationMessage(first)}`;
     }
     const key = API_ERROR_TOAST_KEYS[code] || (error instanceof TypeError ? "apiErrorNetwork" : "");
     const detail = key ? t(key) : "";
     if (!detail) {
       return t(fallbackKey);
     }
-    return `${t(fallbackKey)}：${detail}`;
+    return `${t(fallbackKey)}${separator}${detail}`;
   }
 
   function showApiErrorToast(error: unknown, fallbackKey = "saveFailed") {

@@ -96,8 +96,8 @@
 | --- | --- |
 | 导入与整组 ExPex | 经 `request` 发送 JSON。保留导入覆盖、重新生成 ID、profile 和大小限制。ExPex 的 `group` 必填但允许空串，返回文本与计数 |
 | 导出下载 | 按同一端点声明构造下载 URL，保留浏览器导航下载和 `Content-Disposition` |
-| 文档和已有语料补发 | `POST /api/dictionaries/:id/autosave` 的片段合并和响应按契约建模。按 [F4a](FRONTEND_REFACTOR_PLAN.md#文档与语料的队列) 共用保存队列，区分已排队、已确认和结果未知。传输方式变更与等价类型转换分开交付 |
-| 首次创建语料 | 单独的 `POST /api/dictionaries/:id/corpus/items`。自动保存开启且在途请求体合计未超限时使用 `keepalive`。隐藏和退出复用在途请求，不能再创建一次 |
+| 文档和已有语料补发 | `app/workspace/autosave-api.ts` 准备普通写入和 `POST /api/dictionaries/:id/autosave` 请求。`draft-saves.ts` 为每个草稿保留提交快照，合并回执按片段核对。传输方式变更与等价类型转换分开交付 |
+| 首次创建语料 | 独立的 `POST /api/dictionaries/:id/corpus/items` 保留插入位置。开启自动保存且浏览器支持时，与合并请求共享 [`keepalive` 额度](APP_SHELL_SPEC.md#文档和语料的退出保护)。未确认前不自动重建，收到 ID 后才可更新 |
 
 ### 2.10 全面迁移
 

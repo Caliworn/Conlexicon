@@ -36,7 +36,7 @@
 
 1. 所有 API 与静态请求的 Host 必须是 `localhost:<port>`、`127.0.0.1:<port>` 或 `[::1]:<port>`，使用实际监听端口，比较不区分大小写。LAN 调试开启时，额外允许启动时读取的本机非内部 IPv4 地址加该端口，不接受任意主机名或其他设备的地址。
 2. 非 GET／HEAD 的 `/api/` 请求若携带 Origin，必须严格等于 `http://` 加已通过校验的 Host；`null` 也不允许。不带 Origin 的命令行或脚本请求放行。
-3. 同类写请求的媒体类型必须为 `application/json`，忽略参数和大小写；无正文的 POST、DELETE 也必须携带该类型。前端 `api()`、JSON Blob beacon 与 fetch 兜底均使用同一规则。
+3. 同类写请求的媒体类型必须为 `application/json`，忽略参数和大小写；无正文的 POST、DELETE 也必须携带该类型。前端 `api()`、带 `keepalive` 的 `fetch` 及 `sendBeacon` 的 JSON Blob 均遵守此规则。
 
 | 情况 | 状态码 | 响应 |
 | --- | --- | --- |
@@ -99,7 +99,9 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `PUT` | `/api/dictionaries/:id/morphology` | 完整替换形态模块 | `{ id, updatedAt, morphology }` | 保存形态函数、槽位、表、行列及格。可带删除确认和按表的行列映射。请求、校验及投影更新见[形态分配与保存](#形态分配与保存)。 |
 | `POST` | `/api/dictionaries/:id/morphology/assignment-preview` | 预览保存一份分配草稿后自动分配的变化（只读） | `{ changedEntryCount, gainedByTable, lostByTable, sampleEntries }` | 请求体只含槽位、表 ID 和匹配规则，校验与错误码同 `PUT /morphology` 中的相应部分，另要求槽位和表都带 ID。见[分配预览](#分配预览)。 |
 | `PUT` | `/api/dictionaries/:id/settings/ipa` | 保存自动 IPA 设置 | `{ id, updatedAt, settings }` | 请求体是 `settings.ipa` 的字段，可另带 `ipaKeyboard`，两者在同一事务里写入 `settings`；不带时保留已有键盘。IPA 映射是按顺序保存的纯文本规则 `{ from, to, before, after }`，没有实体 ID，也不参与实体 ID 防撞。`syllable.vowels`、`onsetClusters`、`codaClusters`、`complexPhonemes` 都是字符串数组；写入字符串或含分隔符的数组项时，按空白、逗号、顿号拆开。 |
-| `POST` | `/api/dictionaries/:id/autosave` | 页面卸载时保存文档／已有语料 | `{ id, updatedAt, docs?, corpusItem? }` | `corpusItem` 为 `{ id, name, group, content }`，按 `PUT /corpus/items/:itemId` 保存。新草稿首次保存走 `POST /corpus/items`。请求至少须携带 `docs` 或带 `id` 的 `corpusItem`，否则返回 `invalid_autosave_payload`。响应返回已保存的片段，`updatedAt` 取最后一次写入的词典时间。两个片段分开提交，若语料失败，先提交的文档可能已经写入。 |
+| `POST` | `/api/dictionaries/:id/autosave` | 页面隐藏或退出时保存文档和已有语料 | `{ id, updatedAt, docs?, corpusItem? }` | 请求中的 `docs` 为 `{ markdown }`，`corpusItem` 为 `{ id, name, group, content }`，按 `PUT /corpus/items/:itemId` 保存。新草稿首次保存走 `POST /corpus/items`。请求至少须携带 `docs` 或带 `id` 的 `corpusItem`，否则返回 `invalid_autosave_payload`。客户端请求中的 `updatedAt` 不用作版本条件。响应返回已保存的片段，`updatedAt` 取最后一次写入的词典时间。两个片段分开提交，若语料失败，先提交的文档可能已经写入。 |
+
+客户端按[退出保护规则](APP_SHELL_SPEC.md#文档和语料的退出保护)合并片段，并对照回执分别确认。若服务端在事务提交后读取新记录或生成响应时失败，5xx 不能证明写入已回滚。客户端保留待核对状态，尤其不能自动重复创建语料。同一页面带 `keepalive` 的请求共用 64 KiB 在途请求体额度。超限时使用普通的文档和语料保存接口，各端点的服务端大小限制仍然适用。
 
 `settings.glossStyles` 按 `preamble`、`gla`、`glb`、`glc` 和 `ft` 保存字体、字号、粗体与斜体。每项字段为 `fontFamily`（`serif`、`sans`、`mono`）、`fontSize`（`small`、`medium`、`large`）及布尔值 `bold`、`italic`。旧工作区读出的设置可以缺少 `preamble` 或其部分字段。共享模型在前端载入、导入和保存设置时补齐这项，缺省字体和字号取 `gla` 的对应值，缺省粗体和斜体均为 `false`。保存后各项独立。前言的适用范围见 [语料库规范](CORPUS_SPEC.md#3-渲染)。
 

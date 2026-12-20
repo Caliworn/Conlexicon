@@ -7,8 +7,8 @@ import { escapeHtml, initAutoHeightTextareas, initEdgeFades, isSaveShortcutEvent
 import { appPages } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
 import { appEditSwitchPrompt, appInfoDialog, initDialogs, showToast } from "./app/core/dialogs.js";
-import { api, showApiErrorToast } from "./app/core/api.ts";
-import { prepareAutosave, prepareCorpusSave, prepareDocsSave } from "./app/workspace/autosave-api.ts";
+import { api, apiErrorToastMessage, showApiErrorToast } from "./app/core/api.ts";
+import { createDraftSaves } from "./app/workspace/draft-saves.ts";
 import { createEntryFromDraft, readEntry } from "./app/workspace/entry-api.ts";
 import { openEntryEdit } from "./app/workspace/entry-edit.ts";
 import { createEntryWrites } from "./app/workspace/entry-writes.ts";
@@ -39,7 +39,6 @@ import * as listNavigator from "./lib/list-navigator.mts";
 import * as rootGroupLayout from "./lib/root-group-layout.mts";
 import * as entryQueryModel from "./lib/entry-query-model.mts";
 import * as entrySearchModel from "./lib/entry-search-model.mts";
-import * as exitAutosave from "./lib/exit-autosave.mts";
 import * as glossModel from "./lib/gloss-model.mts";
 import * as ipaModel from "./lib/ipa-model.mts";
 import * as morphologyModel from "./lib/morphology-model.mts";
@@ -446,7 +445,6 @@ const elements = {
   docsNoDictionaryNotice: document.querySelector("#docsNoDictionaryNotice"),
   docsPanel: document.querySelector("#docsPanel"),
   docsHeaderTools: document.querySelector("#docsHeaderTools"),
-  saveDocsButton: document.querySelector("#saveDocsButton"),
   corpusNoDictionaryNotice: document.querySelector("#corpusNoDictionaryNotice"),
   corpusOpenDictionaryManagerButton: document.querySelector("#corpusOpenDictionaryManagerButton"),
   corpusPanel: document.querySelector("#corpusPanel"),
@@ -2154,7 +2152,6 @@ function syncEntryVirtualListAfterBrowserLayoutChange(options = {}) {
 
 function renderAvailability() {
   const hasDictionary = Boolean(activeDictionary());
-  const settings = dictionarySettings();
   elements.backendNotice.hidden = backendAvailable;
   elements.managerBackendNotice.hidden = backendAvailable;
   elements.emptyDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "editor";
@@ -2169,7 +2166,6 @@ function renderAvailability() {
   elements.docsNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "docs";
   elements.docsPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "docs";
   elements.docsHeaderTools.hidden = elements.docsPanel.hidden;
-  elements.saveDocsButton.hidden = !backendAvailable || !hasDictionary || state.activeView !== "docs" || settings.docsAutoSave;
   elements.corpusNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "corpus";
   elements.corpusPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "corpus";
   elements.morphologyFunctionsNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "morphology-functions";
@@ -7120,8 +7116,7 @@ async function confirmUnsavedChanges(message, actions = {}) {
       return saved !== false;
     }
     if (action === "discard") {
-      await actions.discard?.();
-      return true;
+      return (await actions.discard?.()) !== false;
     }
   } catch (error) {
     console.error(error);
@@ -7583,17 +7578,44 @@ function hasUnsavedChangesOnExit() {
   return QuickEntry.hasDraft() || appPages.all().some((page) => page.hasUnsavedChangesOnExit?.(dictionary));
 }
 
-// Page fragments for the active dictionary are merged into one /autosave request.
+const draftSaves = createDraftSaves({
+  keepalive: "keepalive" in Request.prototype,
+  sendBeacon: navigator.sendBeacon?.bind(navigator),
+});
+
+// A background failure must not spend the toast's lifetime in a hidden
+// tab. As with other toasts, only the most recent notice is shown.
+let deferredDraftNotice = null;
+function reportDraftFailure(queue, unconfirmedKey) {
+  const { failure } = queue;
+  const notify = () => {
+    if (failure.kind === "unconfirmed") showToast(apiErrorToastMessage(failure.error, unconfirmedKey, " "));
+    else showApiErrorToast(failure.error, "saveFailed");
+  };
+  if (document.visibilityState === "hidden") {
+    deferredDraftNotice = () => {
+      if (queue.failure === failure && queue.dirty()) notify();
+    };
+  } else {
+    notify();
+  }
+}
+
+// Register all outgoing writes before beforeunload checks their coverage.
 function flushAutomaticModuleSaves() {
   const dictionary = activeDictionary();
-  if (!dictionary) {
-    return;
+  if (!dictionary) return;
+  draftSaves.flush(dictionary.id, appPages.all().map((page) => page.exitAutosave?.(dictionary)));
+}
+
+function resumeAutomaticModuleSaves() {
+  const dictionary = activeDictionary();
+  if (!dictionary) return;
+  if (deferredDraftNotice && document.visibilityState === "visible") {
+    deferredDraftNotice();
+    deferredDraftNotice = null;
   }
-  const fragments = appPages.all().map((page) => page.exitAutosave?.(dictionary));
-  const request = prepareAutosave(dictionary.id, fragments, new Date().toISOString());
-  if (request) {
-    exitAutosave.sendExitAutosave(request, { navigator, fetch: window.fetch.bind(window) });
-  }
+  for (const page of appPages.all()) page.resumeAutosave?.(dictionary);
 }
 
 elements.searchInput.addEventListener("input", (event) => {
@@ -8033,8 +8055,14 @@ LexicalNetwork.init({
   hideAppTooltip,
 });
 appPages.get("docs").init({
-  prepareDocsSave,
-  activeDictionary,
+  openDocsQueue: draftSaves.docs,
+  reportDraftFailure,
+  activeDictionaryInstance,
+  isDictionaryLoaded: (instance) => loadedDictionaryInstances.get(instance.id) === instance,
+  readSavedDocs: async (id) => {
+    const { docs, updatedAt } = await fetchDictionaryWorkspace(id);
+    return { id, docs, updatedAt };
+  },
   dictionarySettings,
   applyDictionaryModulePayload,
   confirmUnsavedChanges,
@@ -8163,7 +8191,9 @@ appPages.get("quality").init({
   syncOpticalSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
 });
 appPages.get("corpus").init({
-  prepareCorpusSave,
+  openCorpusQueue: draftSaves.corpus,
+  reportDraftFailure,
+  activeDictionaryInstance,
   activeDictionary,
   activeDictionaryId: () => state.activeDictionaryId,
   activeView: () => state.activeView,
@@ -8504,9 +8534,14 @@ window.addEventListener("beforeunload", (event) => {
 });
 
 window.addEventListener("pagehide", flushAutomaticModuleSaves);
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) resumeAutomaticModuleSaves();
+});
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") {
     flushAutomaticModuleSaves();
+  } else {
+    resumeAutomaticModuleSaves();
   }
 });
 

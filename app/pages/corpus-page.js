@@ -14,8 +14,6 @@ export default (() => {
   let shell;
   const dom = {};
   let stackedMediaQuery;
-  let corpusSaveTimer = null;
-  let corpusSavePromise = null;
   let corpusSearchTimer = null;
   let corpusPreviewFrame = null;
   let corpusListState = null;
@@ -140,7 +138,7 @@ export default (() => {
     dom.editor.addEventListener("input", () => {
       syncCorpusEditorToDraft();
       scheduleCorpusPreview();
-      scheduleCorpusSave();
+      corpusDraftState?.queue.edited();
     });
     // A format button keeps the content box focused, so its selection stays visible.
     dom.editor.addEventListener("mousedown", (event) => {
@@ -635,35 +633,57 @@ export default (() => {
   }
 
   function corpusTextOf(item) {
+    // Compare with the text as the controls present it. A textarea exposes
+    // CRLF and CR as LF, even when the imported source is untouched.
     return {
-      name: String(item.name || "").trim(),
-      group: String(item.group || "").trim(),
-      content: String(item.content || ""),
+      name: item.name.replace(/[\r\n]/g, "").trim(),
+      group: item.group.replace(/[\r\n]/g, "").trim(),
+      content: item.content.replace(/\r\n?/g, "\n"),
     };
-  }
-
-  function corpusTextsEqual(left, right) {
-    const a = corpusTextOf(left);
-    const b = corpusTextOf(right);
-    return a.name === b.name && a.group === b.group && a.content === b.content;
   }
 
   // A new draft has an empty item ID and uses its initial fields as the baseline.
   // Saved items use the last server response as the baseline. A new draft's
   // anchor is the item it is created after, if it is still in that group.
   function setCorpusDraft(dictionary, item, { anchorItemId = "" } = {}) {
-    corpusDraftState = {
+    const instance = shell.activeDictionaryInstance();
+    const draftState = {
       dictionaryId: dictionary.id,
+      instance,
       itemId: item.id,
       item,
       saved: corpusTextOf(item),
       draft: { name: item.name, group: item.group, content: item.content },
       anchorItemId,
-      creating: null,
       links: [],
       linksStatus: item.id ? "loading" : "success",
     };
-    renderCorpusEditor();
+    draftState.queue = shell.openCorpusQueue(dictionary.id, {
+      current: () => corpusDraftState === draftState && shell.activeDictionaryInstance() === instance,
+      automatic: () => shell.dictionarySettings().corpusAutoSave,
+      renaming: () => corpusGroupRenameInFlight,
+      itemId: () => draftState.itemId,
+      anchorItemId,
+      read() {
+        syncCorpusEditorToDraft();
+        return draftState.draft;
+      },
+      saved: () => draftState.saved,
+      apply: (result) => applyCorpusItemSaved(dictionary, draftState, result),
+      failureChanged(problem) {
+        dom.editor.querySelector("[data-corpus-save-actions]").hidden = !problem && shell.dictionarySettings().corpusAutoSave;
+        if (!problem) return;
+        shell.reportDraftFailure(draftState.queue, corpusUnconfirmedKey(draftState));
+        if (problem.kind === "unconfirmed") {
+          // A lost creation reply may still have added a row. Do not select
+          // an item by matching its text or infer an ID from the list.
+          void resetCorpusListData(shell.activeDictionary());
+        }
+      },
+    });
+    corpusDraftState?.queue.cancelTimer();
+    corpusDraftState = draftState;
+    renderCorpusEditor({ force: true });
     if (item.id) {
       void loadCorpusItemLinks(dictionary, corpusDraftState);
     }
@@ -729,27 +749,19 @@ export default (() => {
   // Leaving the edited item saves it under auto-save; otherwise the user
   // chooses to save, discard or stay. Resolves false when the user stays.
   async function resolveCorpusDraft() {
-    syncCorpusEditorToDraft();
-    try {
-      if (corpusSavePromise) {
-        await corpusSavePromise;
-      }
-      if (!corpusFormIsDirty()) {
-        if (corpusDraftState?.itemId === "") {
-          discardCorpusDraft();
-        }
-        return true;
-      }
-      if (shell.dictionarySettings().corpusAutoSave) {
-        return await saveCorpus(false);
-      }
-    } catch (error) {
-      showApiErrorToast(error, "saveFailed");
-      return false;
+    const draft = corpusDraftState;
+    if (!draft) return true;
+    const { queue } = draft;
+    if (queue.pending) return queue.pending;
+    if (!queue.dirty()) {
+      if (!draft.itemId) discardCorpusDraft();
+      return true;
     }
-    return shell.confirmUnsavedChanges(t("unsavedCorpusConfirm"), {
-      save: () => saveCorpus(false),
-      discard: discardCorpusDraft,
+    if (queue.autoSaveEnabled()) return queue.save();
+    const message = queue.failure?.kind === "unconfirmed" ? t(corpusUnconfirmedKey(draft)) : t("unsavedCorpusConfirm");
+    return shell.confirmUnsavedChanges(message, {
+      save: () => queue.save(),
+      discard: () => corpusDraftState === draft && discardCorpusDraft(),
     });
   }
 
@@ -1199,21 +1211,16 @@ export default (() => {
   // dialog stays busy until the result is in the draft and its saved baseline.
   async function confirmCorpusGroupRename(dictionary, from, counts, value) {
     const to = value.trim();
-    try {
-      syncCorpusEditorToDraft();
-      if (shell.dictionarySettings(dictionary).corpusAutoSave && corpusFormIsDirty(dictionary)) {
-        await saveCorpus(false);
-      }
-      if (corpusSavePromise) {
-        await corpusSavePromise;
-      }
-    } catch (error) {
-      showApiErrorToast(error, "saveFailed");
+    const queue = corpusDraftState?.queue;
+    if (queue?.failure?.kind === "unconfirmed") {
+      showToast(t(corpusUnconfirmedKey(corpusDraftState)));
       return false;
     }
+    if (queue?.pending || (shell.dictionarySettings(dictionary).corpusAutoSave && queue?.dirty())) {
+      if (!(await queue.save())) return false;
+    }
     corpusGroupRenameInFlight = true;
-    clearTimeout(corpusSaveTimer);
-    corpusSaveTimer = null;
+    queue?.cancelTimer();
     try {
       let result;
       try {
@@ -1241,7 +1248,7 @@ export default (() => {
       return true;
     } finally {
       corpusGroupRenameInFlight = false;
-      scheduleCorpusSave();
+      corpusDraftState?.queue.schedule();
     }
   }
 
@@ -1358,7 +1365,7 @@ export default (() => {
       return;
     }
     const groupNames = (corpusListState?.groups || []).map((group) => group.name).filter(Boolean);
-    const autoSave = shell.dictionarySettings().corpusAutoSave;
+    const autoSave = shell.dictionarySettings().corpusAutoSave && !draftState.queue.failure;
     const currentForm = dom.editor.querySelector(".corpus-form");
     if (!force && currentForm?.dataset.corpusItemId === draftState.itemId) {
       currentForm.querySelector("[data-corpus-meta]").textContent = shell.corpusGroupLabel(draftState.saved.group);
@@ -1520,14 +1527,19 @@ export default (() => {
   }
 
   function corpusFormIsDirty(dictionary = shell.activeDictionary()) {
-    const draftState = corpusDraftState;
-    return Boolean(dictionary && draftState && draftState.dictionaryId === dictionary.id
-      && !corpusTextsEqual(draftState.draft, draftState.saved));
+    return Boolean(dictionary && corpusDraftState?.dictionaryId === dictionary.id && corpusDraftState.queue.dirty());
   }
 
   function discardCorpusDraft() {
-    clearTimeout(corpusSaveTimer);
-    corpusSaveTimer = null;
+    const unconfirmed = corpusDraftState.queue.failure?.kind === "unconfirmed";
+    corpusDraftState.queue.discard();
+    if (unconfirmed) {
+      // The response may have been lost after a commit. Reload the selected
+      // item on return rather than restoring the previous local baseline.
+      corpusDraftState = null;
+      renderCorpusEditor({ force: true });
+      return;
+    }
     if (corpusDraftState.itemId) {
       corpusDraftState.draft = { ...corpusDraftState.saved };
       refreshCorpusDraftRow();
@@ -1545,17 +1557,14 @@ export default (() => {
     draftState.itemId = result.item.id;
     draftState.item = result.item;
     draftState.saved = corpusTextOf(result.item);
-    draftState.creating = null;
-    if (corpusDraftState === draftState && shell.activeDictionary()?.id === dictionary.id) {
-      const form = dom.editor.querySelector(".corpus-form");
-      if (created) {
-        // Adopt the server ID without replacing the fields or their undo history.
-        activeCorpusViewState().selectedItemId = result.item.id;
-        form.dataset.corpusItemId = result.item.id;
-        form.querySelector("[data-corpus-saved-actions]").hidden = false;
-      }
-      form.querySelector("[data-corpus-meta]").textContent = shell.corpusGroupLabel(draftState.saved.group);
+    const form = dom.editor.querySelector(".corpus-form");
+    if (created) {
+      // Adopt the server ID without replacing the fields or their undo history.
+      activeCorpusViewState().selectedItemId = result.item.id;
+      form.dataset.corpusItemId = result.item.id;
+      form.querySelector("[data-corpus-saved-actions]").hidden = false;
     }
+    form.querySelector("[data-corpus-meta]").textContent = shell.corpusGroupLabel(draftState.saved.group);
     const savedDictionary = shell.updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
     if (savedDictionary && corpusListState?.dictionaryId === dictionary.id) {
       if (created || groupChanged) {
@@ -1571,96 +1580,31 @@ export default (() => {
     }
   }
 
-  async function runCorpusSaveQueue(dictionary, draftState) {
-    do {
-      const snapshot = { ...draftState.draft };
-      const creating = !draftState.itemId;
-      const request = shell.prepareCorpusSave(dictionary.id, draftState.itemId, snapshot, draftState.anchorItemId);
-      // The browser can finish a small first auto-save after the page closes.
-      const keepalive = creating && shell.dictionarySettings(dictionary).corpusAutoSave
-        && new Blob([request.payload]).size <= 64 * 1024;
-      if (creating) {
-        draftState.creating = { snapshot, keepalive };
-      }
-      const result = await request.send(keepalive);
-      if (corpusDraftState === draftState) {
-        clearTimeout(corpusSaveTimer);
-        corpusSaveTimer = null;
-      }
-      applyCorpusItemSaved(dictionary, draftState, result);
-    } while (corpusDraftState === draftState && corpusFormIsDirty());
-    return true;
+  function corpusUnconfirmedKey(draft) {
+    return draft.itemId ? "draftSaveUnconfirmed" : "corpusCreationUnconfirmed";
   }
 
-  function saveCorpus(showSavedToast = true) {
-    const dictionary = shell.activeDictionary();
-    if (!dictionary) {
-      showToast(t("createDictionaryFirstToast"));
-      return Promise.resolve(false);
+  async function saveCorpus() {
+    const draft = corpusDraftState;
+    if (corpusGroupRenameInFlight) return false;
+    if (!draft) {
+      showToast(t("noChangesToSave"));
+      return true;
     }
-    syncCorpusEditorToDraft();
-    clearTimeout(corpusSaveTimer);
-    corpusSaveTimer = null;
-    if (!corpusSavePromise) {
-      const draftState = corpusDraftState;
-      const saveEmptyDraft = showSavedToast && draftState?.dictionaryId === dictionary.id && !draftState.itemId;
-      if (!saveEmptyDraft && !corpusFormIsDirty(dictionary)) {
-        if (showSavedToast) {
-          showToast(t("noChangesToSave"));
-        }
-        return Promise.resolve(true);
-      }
-      corpusSavePromise = runCorpusSaveQueue(dictionary, draftState).finally(() => {
-        draftState.creating = null;
-        corpusSavePromise = null;
-      });
+    const { queue } = draft;
+    if (queue.pending) return queue.pending;
+    if (!draft.itemId && queue.failure?.kind === "unconfirmed") {
+      const returnFocus = document.activeElement;
+      const confirmed = await appConfirm(t(corpusUnconfirmedKey(draft)), { confirmText: t("createEntryAgain") });
+      if (corpusDraftState !== draft) return false;
+      if (dom.editor.contains(returnFocus)) returnFocus.focus({ preventScroll: true });
+      if (!confirmed) return false;
     }
-    const pendingSave = corpusSavePromise;
-    if (!showSavedToast) {
-      return pendingSave;
-    }
-    return pendingSave.then((saved) => {
-      if (saved) {
-        showToast(t("corpusSaved"));
-      }
-      return saved;
-    }).catch((error) => {
-      showApiErrorToast(error, "saveFailed");
-      return false;
-    });
-  }
-
-  function scheduleCorpusSave() {
-    clearTimeout(corpusSaveTimer);
-    const dictionary = shell.activeDictionary();
-    if (!dictionary || corpusGroupRenameInFlight || !shell.dictionarySettings(dictionary).corpusAutoSave || !corpusFormIsDirty(dictionary)) {
-      return;
-    }
-    corpusSaveTimer = setTimeout(() => {
-      saveCorpus(false).catch((error) => showApiErrorToast(error, "saveFailed"));
-    }, 700);
-  }
-
-  function corpusHasUnsavedChangesOnExit(dictionary) {
-    const creation = corpusDraftState?.dictionaryId === dictionary.id ? corpusDraftState.creating : null;
-    return (!shell.dictionarySettings(dictionary).corpusAutoSave && corpusFormIsDirty(dictionary))
-      // A first save needs its response before any newer edits can be sent by ID.
-      || Boolean(creation && (!creation.keepalive || !corpusTextsEqual(creation.snapshot, corpusDraftState.draft)));
-  }
-
-  // A saved item goes into the shell's exit /autosave request. An item without an ID is
-  // created through the save queue instead, so repeated exit events share one request.
-  function corpusExitAutosave(dictionary) {
-    syncCorpusEditorToDraft();
-    // A rename in flight saved the draft before it started.
-    if (!shell.dictionarySettings(dictionary).corpusAutoSave || !corpusFormIsDirty(dictionary) || corpusGroupRenameInFlight) {
-      return null;
-    }
-    if (corpusDraftState.itemId) {
-      return { corpusItem: { id: corpusDraftState.itemId, ...corpusDraftState.draft } };
-    }
-    saveCorpus(false).catch((error) => showApiErrorToast(error, "saveFailed"));
-    return null;
+    const changed = !draft.itemId || queue.dirty();
+    // An explicit save can also create a completely empty corpus item.
+    const saved = await queue.save(!draft.itemId);
+    if (saved && corpusDraftState === draft) showToast(t(changed ? "corpusSaved" : "noChangesToSave"));
+    return saved;
   }
 
   // A new item follows the current one in its group, so a text can be entered
@@ -1719,8 +1663,7 @@ export default (() => {
       }
       const result = await api(links.length ? `${path}?unlink=true` : path, { method: "DELETE" });
       if (corpusDraftState?.itemId === item.id) {
-        clearTimeout(corpusSaveTimer);
-        corpusSaveTimer = null;
+        corpusDraftState.queue.cancelTimer();
         corpusDraftState = null;
         activeCorpusViewState().selectedItemId = "";
       }
@@ -1743,7 +1686,8 @@ export default (() => {
       dom.editor.innerHTML = "";
       return;
     }
-    if (corpusDraftState && corpusDraftState.dictionaryId !== dictionary.id) {
+    if (corpusDraftState && corpusDraftState.instance !== shell.activeDictionaryInstance()) {
+      corpusDraftState.queue.cancelTimer();
       corpusDraftState = null;
     }
     const stale = !corpusListState
@@ -1756,7 +1700,7 @@ export default (() => {
     }
     renderCorpusList();
     const itemId = corpusDraftState?.itemId || viewState.selectedItemId;
-    if (itemId && (!corpusDraftState || (stale && !corpusSavePromise && !corpusFormIsDirty(dictionary)))) {
+    if (itemId && (!corpusDraftState || (stale && !corpusFormIsDirty(dictionary)))) {
       renderCorpusEditor();
       void openCorpusDraft(dictionary, itemId);
     } else {
@@ -1794,17 +1738,19 @@ export default (() => {
       saveCorpus().catch((error) => console.error(error));
       return true;
     },
-    hasUnsavedChangesOnExit: (dictionary) => corpusHasUnsavedChangesOnExit(dictionary),
-    exitAutosave: (dictionary) => corpusExitAutosave(dictionary),
+    hasUnsavedChangesOnExit: () => corpusGroupRenameInFlight || (corpusDraftState?.queue.protectExit() ?? false),
+    exitAutosave: () => corpusDraftState?.queue.exit() ?? null,
+    resumeAutosave: () => corpusDraftState?.queue.resume(),
     commands: {
       openItem: openCorpusItem,
       // The editor keeps its form between renders, so a language change rebuilds it even while
       // the page is hidden.
       refreshEditorLocale: refreshCorpusEditorLocale,
-      cancelScheduledSave: () => clearTimeout(corpusSaveTimer),
+      cancelScheduledSave: () => corpusDraftState?.queue.cancelTimer(),
       forgetViewState(dictionaryId) {
         corpusViewStates.delete(dictionaryId);
         if (corpusDraftState?.dictionaryId === dictionaryId) {
+          corpusDraftState.queue.cancelTimer();
           corpusDraftState = null;
         }
         if (corpusListState?.dictionaryId === dictionaryId) {

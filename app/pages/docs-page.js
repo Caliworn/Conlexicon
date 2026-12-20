@@ -14,10 +14,10 @@ export default (() => {
   // editor until the window is wide again.
   let docsViewMode = "split";
   let narrowQuery;
-  let docsSaveTimer = null;
-  let docsSavePromise = null;
-  let docsSaveRequested = false;
   let docsDraftState = null;
+  // A manual PUT can outlive a discard and even a dictionary switch. Keep
+  // only the submitted version until its reply or a reopen of that instance.
+  const detachedDocs = new Map();
   // The markdown the preview shows; null when it has to be rendered again.
   let previewMarkdown = null;
   // One entry per top-level block in the preview, in order: its HTML and the source line it
@@ -74,7 +74,7 @@ export default (() => {
     resizeObserver.observe(dom.input);
     resizeObserver.observe(dom.preview);
     narrowQuery.addEventListener("change", handleBreakpointChange);
-    dom.saveButton.addEventListener("click", () => saveLanguageDocs(true));
+    dom.saveButton.addEventListener("click", () => saveLanguageDocs().catch((error) => console.error(error)));
     dom.modeControl.addEventListener("click", (event) => {
       const button = event.target.closest("[data-doc-mode]");
       if (!button) {
@@ -86,20 +86,14 @@ export default (() => {
   }
 
   function renderLanguageDocs(dictionary) {
-    const markdown = ensureDocsDraft(dictionary)?.markdown || "";
+    openDocsDraft(dictionary);
     if ((dictionary?.id ?? null) !== scrollDictionaryId) {
       scrollDictionaryId = dictionary?.id ?? null;
       resetScrollState();
     }
-    if (document.activeElement !== dom.input && dom.input.value !== markdown) {
-      dom.input.value = markdown;
-      stale.editor = true;
-    }
+    dom.saveButton.hidden = shell.dictionarySettings(dictionary).docsAutoSave && !docsDraftState?.queue.failure;
     applyDocsMode();
     syncPreviewContent();
-    if (dictionary && shell.dictionarySettings(dictionary).docsAutoSave && docsFormIsDirty(dictionary)) {
-      scheduleDocsSave();
-    }
   }
 
   function resetScrollState() {
@@ -114,10 +108,6 @@ export default (() => {
   }
 
   function handleDocsInput() {
-    const draft = ensureDocsDraft();
-    if (draft) {
-      draft.markdown = dom.input.value;
-    }
     stale.editor = true;
     anchor.pane = "editor";
     const mode = currentDocsMode();
@@ -134,7 +124,7 @@ export default (() => {
       followCaretInPreview();
     }
     scheduleMeasure();
-    scheduleDocsSave();
+    docsDraftState?.queue.edited();
   }
 
   // ---- Modes ----
@@ -200,14 +190,14 @@ export default (() => {
 
   // Edit mode leaves the hidden preview as it is until it shows again.
   function syncPreviewContent() {
-    const markdown = docsDraftState?.markdown || "";
+    const markdown = dom.input.value;
     if (currentDocsMode() !== "edit" && previewMarkdown !== markdown) {
       renderPreview();
     }
   }
 
   function renderPreview() {
-    const markdown = docsDraftState?.markdown || "";
+    const markdown = dom.input.value;
     const top = dom.preview.scrollTop;
     const blocks = renderMarkdownBlocks(markdown);
     if (blocks.length) {
@@ -628,121 +618,103 @@ export default (() => {
 
   // ---- Drafts and saving ----
 
-  function ensureDocsDraft(dictionary = shell.activeDictionary()) {
-    if (!dictionary) {
-      return null;
+  // The textarea is the live draft, including edits that have not yet
+  // dispatched an input event. Only opening a draft fills the control.
+  function openDocsDraft(dictionary) {
+    const instance = shell.activeDictionaryInstance();
+    if (docsDraftState && docsDraftState.instance === instance) return;
+    discardDocsDraft();
+    const detached = detachedDocs.get(instance);
+    const markdown = detached?.snapshot ?? dictionary?.docs?.markdown ?? "";
+    if (dom.input.value !== markdown) {
+      dom.input.value = markdown;
+      stale.editor = true;
     }
-    if (!docsDraftState || docsDraftState.dictionaryId !== dictionary.id) {
-      docsDraftState = {
-        dictionaryId: dictionary.id,
-        markdown: String(dictionary.docs?.markdown || ""),
-      };
+    if (!dictionary) return;
+    if (detached) {
+      detachedDocs.delete(instance);
+      docsDraftState = detached.draft;
+      if (docsDraftState.queue.failure) shell.reportDraftFailure(docsDraftState.queue, "draftSaveUnconfirmed");
+      return;
     }
-    return docsDraftState;
-  }
 
-  function docsFormIsDirty(dictionary = shell.activeDictionary()) {
-    if (!dictionary || docsDraftState?.dictionaryId !== dictionary.id) {
-      return false;
-    }
-    return docsDraftState.markdown !== String(dictionary.docs?.markdown || "");
-  }
-
-  // Without auto-save, closing the page would drop the draft, so the browser asks first.
-  function docsHasUnsavedChangesOnExit(dictionary) {
-    return !shell.dictionarySettings(dictionary).docsAutoSave && docsFormIsDirty(dictionary);
-  }
-
-  // With auto-save, the draft goes into the shell's exit /autosave request.
-  function docsExitAutosave(dictionary) {
-    if (!shell.dictionarySettings(dictionary).docsAutoSave || !docsFormIsDirty(dictionary)) {
-      return null;
-    }
-    return { docs: { ...(dictionary.docs || {}), markdown: docsDraftState.markdown } };
-  }
-
-  async function runDocsSaveQueue() {
-    let savedAny = false;
-    while (docsSaveRequested) {
-      docsSaveRequested = false;
-      const dictionary = shell.activeDictionary();
-      if (!dictionary) {
-        return savedAny;
-      }
-      const draft = ensureDocsDraft(dictionary);
-      const docs = {
-        ...(dictionary.docs || {}),
-        markdown: draft.markdown,
-      };
-      const saved = await shell.prepareDocsSave(dictionary.id, docs).send();
-      shell.applyDictionaryModulePayload(saved);
-      savedAny = true;
-
-      // Preserve the live editor and save input made while the request was pending.
-      if (docsDraftState === draft && shell.activeDictionary()?.id === dictionary.id) {
-        clearTimeout(docsSaveTimer);
-        docsSaveTimer = null;
-        if (docsFormIsDirty()) {
-          docsSaveRequested = true;
+    const draft = { instance, dictionaryId: dictionary.id, saved: dom.input.value };
+    draft.queue = shell.openDocsQueue(dictionary.id, {
+      current: () => (docsDraftState === draft && shell.activeDictionaryInstance() === instance)
+        || detachedDocs.get(instance)?.draft === draft,
+      automatic: () => shell.dictionarySettings().docsAutoSave,
+      read: () => dom.input.value,
+      saved: () => draft.saved,
+      apply(result) {
+        draft.saved = result.docs.markdown;
+        if (shell.isDictionaryLoaded(instance)) shell.applyDictionaryModulePayload(result);
+        detachedDocs.delete(instance);
+      },
+      failureChanged(problem) {
+        if (detachedDocs.has(instance)) {
+          if (problem?.kind === "unconfirmed" && shell.isDictionaryLoaded(instance)) void discardUnconfirmedDocs(draft);
+          else detachedDocs.delete(instance);
+          return;
         }
-      }
-    }
-    return savedAny;
+        dom.saveButton.hidden = !problem && shell.dictionarySettings().docsAutoSave;
+        if (problem) shell.reportDraftFailure(draft.queue, "draftSaveUnconfirmed");
+      },
+    });
+    docsDraftState = draft;
   }
 
-  async function saveLanguageDocs(showSavedToast = true) {
-    const dictionary = shell.activeDictionary();
-    if (!dictionary) {
+  async function saveLanguageDocs() {
+    const draft = docsDraftState;
+    if (!draft) {
       showToast(t("createDictionaryFirstToast"));
       return false;
     }
-    clearTimeout(docsSaveTimer);
-    docsSaveTimer = null;
-    if (!docsSavePromise && !docsFormIsDirty(dictionary)) {
-      if (showSavedToast) {
-        showToast(t("noChangesToSave"));
-      }
-      return true;
+    const changed = draft.queue.dirty();
+    const saved = await draft.queue.save();
+    if (saved && docsDraftState === draft && !draft.queue.dirty()) {
+      showToast(t(changed ? "docsSaved" : "noChangesToSave"));
     }
-    ensureDocsDraft(dictionary);
-    docsSaveRequested = true;
-    if (!docsSavePromise) {
-      docsSavePromise = runDocsSaveQueue().finally(() => {
-        docsSavePromise = null;
-      });
-    }
-    try {
-      await docsSavePromise;
-      if (showSavedToast) {
-        showToast(t("docsSaved"));
-      }
-      return true;
-    } catch (error) {
-      if (showSavedToast) {
-        showApiErrorToast(error, "saveFailed");
-      } else {
-        console.error(error);
-      }
-      return false;
-    }
-  }
-
-  function scheduleDocsSave() {
-    clearTimeout(docsSaveTimer);
-    const dictionary = shell.activeDictionary();
-    if (!dictionary || !shell.dictionarySettings(dictionary).docsAutoSave || !docsFormIsDirty(dictionary)) {
-      return;
-    }
-    docsSaveTimer = setTimeout(() => {
-      saveLanguageDocs(false).catch((error) => console.error(error));
-    }, 700);
+    return saved;
   }
 
   function discardDocsDraft() {
-    clearTimeout(docsSaveTimer);
-    docsSaveTimer = null;
-    docsSaveRequested = false;
+    docsDraftState?.queue.cancelTimer();
     docsDraftState = null;
+  }
+
+  function discardLocalEdits(draft) {
+    if (docsDraftState !== draft) return false;
+    if (draft.queue.failure?.kind === "unconfirmed") return discardUnconfirmedDocs(draft);
+    const snapshot = draft.queue.discard();
+    if (snapshot !== undefined) detachedDocs.set(draft.instance, { draft, snapshot });
+    docsDraftState = null;
+    return true;
+  }
+
+  async function discardUnconfirmedDocs(draft) {
+    // Discarding drops only local edits. If the last write reached the
+    // server we must not show the old cached Markdown on return.
+    const detached = detachedDocs.get(draft.instance);
+    const local = detached ? null : dom.input.value;
+    let result;
+    try {
+      result = await shell.readSavedDocs(draft.dictionaryId);
+    } catch (error) {
+      showApiErrorToast(error, "docsLoadFailed");
+      return false;
+    }
+    if (detached) {
+      // Reopening, importing or deleting the dictionary retires this read.
+      if (detachedDocs.get(draft.instance) !== detached) return false;
+      detachedDocs.delete(draft.instance);
+      if (!shell.isDictionaryLoaded(draft.instance)) return false;
+    } else {
+      if (docsDraftState !== draft || draft.instance !== shell.activeDictionaryInstance()
+        || draft.queue.pending || !draft.queue.failure || dom.input.value !== local) return false;
+      discardDocsDraft();
+    }
+    shell.applyDictionaryModulePayload(result);
+    return true;
   }
 
   // ---- Markdown ----
@@ -805,8 +777,11 @@ export default (() => {
   }
 
   function forgetDraft(dictionaryId) {
+    for (const instance of detachedDocs.keys()) {
+      if (instance.id === dictionaryId) detachedDocs.delete(instance);
+    }
     if (docsDraftState?.dictionaryId === dictionaryId) {
-      docsDraftState = null;
+      discardDocsDraft();
     }
   }
 
@@ -820,20 +795,14 @@ export default (() => {
       renderLanguageDocs(dictionary);
     },
     async confirmLeave() {
-      if (!shell.activeDictionary() || !docsFormIsDirty()) {
-        return true;
-      }
-      if (shell.dictionarySettings().docsAutoSave) {
-        try {
-          return await saveLanguageDocs(false);
-        } catch (error) {
-          console.error(error);
-          return false;
-        }
-      }
-      return shell.confirmUnsavedChanges(t("unsavedDocsConfirm"), {
-        save: () => saveLanguageDocs(false),
-        discard: discardDocsDraft,
+      const draft = docsDraftState;
+      const queue = draft?.queue;
+      if (!queue?.dirty()) return true;
+      if (queue.autoSaveEnabled()) return queue.save();
+      const unconfirmed = queue.failure?.kind === "unconfirmed";
+      return shell.confirmUnsavedChanges(t(unconfirmed ? "draftSaveUnconfirmed" : "unsavedDocsConfirm"), {
+        save: () => docsDraftState === draft && queue.save(),
+        discard: () => discardLocalEdits(draft),
       });
     },
     handleSaveShortcut(event) {
@@ -841,15 +810,15 @@ export default (() => {
         return false;
       }
       event.preventDefault();
-      clearTimeout(docsSaveTimer);
-      saveLanguageDocs(true).catch((error) => console.error(error));
+      saveLanguageDocs().catch((error) => console.error(error));
       return true;
     },
-    hasUnsavedChangesOnExit: (dictionary) => docsHasUnsavedChangesOnExit(dictionary),
-    exitAutosave: (dictionary) => docsExitAutosave(dictionary),
+    hasUnsavedChangesOnExit: () => detachedDocs.size > 0 || (docsDraftState?.queue.protectExit() ?? false),
+    exitAutosave: () => docsDraftState?.queue.exit() ?? null,
+    resumeAutosave: () => docsDraftState?.queue.resume(),
     commands: {
       restorePaneScroll,
-      cancelScheduledSave: () => clearTimeout(docsSaveTimer),
+      cancelScheduledSave: () => docsDraftState?.queue.cancelTimer(),
       forgetDraft,
     },
   };
