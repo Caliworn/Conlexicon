@@ -1,6 +1,6 @@
 # TypeScript 迁移计划
 
-状态：两次试点、原第 1 批共享模型（`36a51aa`、`01db646`）和第 2 批浏览器模块、Worker 与页面入口（`a1f6e87`）已提交并审查。发现的问题见[审计清单](AUDIT_OPEN_ISSUES.md) A58、C20。F0–F6 随[前端重构](FRONTEND_REFACTOR_PLAN.md)推进，进度以该计划文首为准。F7a–F7g 尚未开始。
+状态：两次试点、原第 1 批共享模型（`36a51aa`、`01db646`）和第 2 批浏览器模块、Worker 与页面入口（`a1f6e87`）已提交并审查。检查范围缺口见[审计清单](AUDIT_OPEN_ISSUES.md) C20。F0–F6 随[前端重构](FRONTEND_REFACTOR_PLAN.md)推进，进度以该计划文首为准。F7a–F7g 尚未开始。
 
 ## 1. 问题
 

@@ -43,6 +43,43 @@ async function writeJson(filePath, value) {
   await fs.writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
 }
 
+async function checkMixedDirectory(tempRoot) {
+  const sourceDataDir = path.join(tempRoot, "mixed-source");
+  const targetDataDir = path.join(tempRoot, "mixed-target");
+  const dictionaries = [
+    { id: "dict-bad-sense", entries: [{ lemma: "bad", definitions: [null] }] },
+    { id: "dict-old", entries: [{ lemma: "old", meaning: "legacy", example: "old sentence" }] },
+    { id: "dict-bad-ipa", settings: { ipa: { stressMappings: [{ from: "a", to: {} }] } } },
+    { id: "dict-empty", entries: [], settings: { ipa: { mappings: [] } } },
+  ];
+  const dictionaryIds = dictionaries.map(({ id }) => id);
+  for (const dictionary of dictionaries) {
+    await writeJson(path.join(sourceDataDir, "dictionaries", `${dictionary.id}.json`), dictionary);
+  }
+  await writeJson(path.join(sourceDataDir, "index.json"), { activeDictionaryId: dictionaryIds[0], dictionaryIds });
+  const before = await readSourceSnapshot(sourceDataDir, dictionaryIds);
+  const report = await migrateJsonDataDirectoryToSqlite({ sourceDataDir, targetDataDir });
+  assert.deepEqual(await readSourceSnapshot(sourceDataDir, dictionaryIds), before);
+  assert.equal(report.migratedCount, 2);
+  assert.equal(report.failedCount, 2);
+  assert.deepEqual(report.dictionaries.map((item) => item.error?.code || item.status),
+    ["invalid_import_payload", "migrated", "invalid_import_payload", "migrated"]);
+  assert.match(report.dictionaries[0].error.message, /entries\[0\]\.definitions\[0\]/);
+  assert.match(report.dictionaries[2].error.message, /settings\.ipa\.stressMappings\[0\]\.to/);
+  const repository = new SqliteDictionaryRepository(repositoryOptions(targetDataDir));
+  try {
+    const state = await repository.readState();
+    assert.deepEqual(state.dictionaries.map(({ id }) => id), ["dict-old", "dict-empty"]);
+    assert.equal(state.activeDictionaryId, "dict-old");
+    const old = await repository.getDictionarySnapshot("dict-old");
+    assert.equal(old.entries[0].definitions[0].meaning, "legacy");
+    assert.equal(old.entries[0].definitions[0].examples[0].itemId, old.corpus.items[0].id);
+    assert.equal(old.corpus.items[0].content, "old sentence");
+  } finally {
+    repository.close();
+  }
+}
+
 async function main() {
   requireSqliteRuntime("JSON directory conversion check");
 
@@ -116,6 +153,7 @@ async function main() {
       );
     }
 
+    await checkMixedDirectory(tempRoot);
     console.log("JSON directory conversion check passed.");
   } finally {
     targetRepository.close?.();

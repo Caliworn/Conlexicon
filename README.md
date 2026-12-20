@@ -10,7 +10,7 @@ See [docs/README.md](docs/README.md) for architecture, API, migration, and featu
 
 ## Features / 功能
 
-- **Dictionaries**: create, switch, import, export, configure, and delete dictionaries. Importing a dictionary whose ID already exists asks before overwriting.
+- **Dictionaries**: create, switch, import, export, configure, and delete dictionaries. Conlexicon asks before overwriting a matching ID. If import validation fails, the original dictionary stays intact.
 - **Storage**: each dictionary's entries, morphology templates, corpus, documentation, IPA rules, and settings live in its own SQLite file. Legacy JSON is only an explicit import, export, and migration format.
 - **Entries** have a lemma, pronunciation, tags, definitions, examples, notes, etymology, sources, and derived-entry backlinks. Each definition can carry its own tags. Filters and counts use both levels together. Open a saved entry to read it, edit the whole entry or edit one section in place. Use New Entry for a blank draft.
 - **Saving an entry** temporarily locks the form. Repeated saves share one request. The first page or entry switch waits for success. If the save fails, you can continue editing. If the result is uncertain, check the dictionary before retrying to avoid creating a duplicate.
@@ -32,7 +32,7 @@ See [docs/README.md](docs/README.md) for architecture, API, migration, and featu
 - **Appearance**: Classic, Layered Glass, and Liquid Glass skins, light and dark themes, and Chinese or English UI; the global skin, theme, language, and density are remembered in `data/index.json`. The Appearance menu (palette icon) holds the skin and the density: Auto uses the compact density in desktop windows up to 920px tall, while Compact and Comfortable apply at any window size to the navigation, page heading, entry cards, and entry detail. Liquid Glass is still being tuned and falls back to plain materials when its optics are unavailable or accessibility modes are on.
 - **Layout**: a responsive shell with collapsible navigation and entry list, and mobile drawers. The + button in the entry-list toolbar (also beside the list toggle when the list is collapsed, and in the mobile top bar) opens quick entry: an overlay that asks for lemma, pronunciation, tags and definitions one line at a time (its Definition Tags switch adds a tag line before each definition), submits an entry, and starts a fresh draft without leaving the current entry. Its Full Edit button carries the draft into the full editor for sources, examples and notes. Other pages return to the editor through the navigation.
 
-- **词典**：新建、切换、导入、导出、配置和删除词典；导入与现有词典 ID 相同的词典前会确认是否覆盖。
+- **词典**支持新建、切换、导入、导出、配置和删除。导入时遇到相同的词典 ID 会先确认是否覆盖，校验失败时保留原词典。
 - **存储**：每个词典的词条、形态模板、语料库、语言文档、IPA 规则和设置都保存在各自的 SQLite 文件中；旧 JSON 只作为显式导入、导出和迁移格式。
 - **词条**包含词形、发音、标签、多条释义、例句、备注、词源、来源和反向衍生链接。每条释义可带自己的标签，筛选和统计时合并两层标签。打开已保存的词条后，可阅读、完整编辑或按栏目局部编辑。完整编辑底部提供删除、取消与保存，需要空白草稿时使用“新建词条”。
 - **保存词条**期间，当前表单暂时锁定，重复保存只提交一次。切页或换词会等保存成功后再前往第一次选择的目标。保存失败可继续编辑。若提示保存结果未确认，请核对词典后再重试，以免重复新建。

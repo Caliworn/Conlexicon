@@ -1,69 +1,62 @@
-// Check the original JSON before normalization can discard rows or turn
-// nested objects into text. Missing fields still get their model defaults.
+// Check raw JSON before normalization can drop a row or turn an object into
+// text. The HTTP routes use the error code for the whole request. Import
+// reports also need the position of the first invalid field in a large file.
 import { isPlainRecord } from "./plain-record.mts";
 
-function optionalText(value: unknown): boolean {
-  return value === undefined || typeof value === "string";
+type Row = Record<string, unknown>;
+
+export function invalidTextField(row: Row, fields: readonly string[]): string | undefined {
+  return fields.find((field) => row[field] !== undefined && typeof row[field] !== "string");
 }
 
-function optionalList(value: unknown, accepts: (item: unknown) => boolean): boolean {
-  return value === undefined || (Array.isArray(value) && value.every(accepts));
+function invalidTextList(value: unknown, key: string): string | undefined {
+  if (value === undefined) return;
+  if (!Array.isArray(value)) return key;
+  const index = value.findIndex((item) => typeof item !== "string");
+  if (index >= 0) return `${key}[${index}]`;
 }
 
-function textList(value: unknown): boolean {
-  return optionalList(value, (item) => typeof item === "string");
-}
-
-function validExample(value: unknown): boolean {
-  if (!isPlainRecord(value) || !optionalText(value.content)) return false;
-  // A malformed link must never turn into a new corpus item via its display text.
-  if (value.itemId !== undefined) {
-    return typeof value.itemId === "string" && value.itemId.trim() !== "";
+function invalidRowField(value: unknown, key: string, check: (row: Row) => string | undefined): string | undefined {
+  if (value === undefined) return;
+  if (!Array.isArray(value)) return key;
+  for (const [index, row] of value.entries()) {
+    if (!isPlainRecord(row)) return `${key}[${index}]`;
+    const field = check(row);
+    if (field) return `${key}[${index}].${field}`;
   }
-  return typeof value.content === "string" && value.content.trim() !== "";
 }
 
-function validDefinition(value: unknown): boolean {
-  return isPlainRecord(value)
-    && optionalText(value.id)
-    && optionalText(value.meaning)
-    && optionalText(value.note)
-    && textList(value.tags)
-    && optionalList(value.examples, validExample);
+function invalidExampleField(example: Row): string | undefined {
+  // A malformed link must never turn into a new corpus item via its display text.
+  if (example.itemId !== undefined) {
+    if (typeof example.itemId !== "string" || !example.itemId.trim()) return "itemId";
+    return invalidTextField(example, ["content"]);
+  }
+  if (typeof example.content !== "string" || !example.content.trim()) return "content";
+}
+
+function invalidDefinitionField(definition: Row): string | undefined {
+  return invalidTextField(definition, ["id", "meaning", "note"])
+    ?? invalidTextList(definition.tags, "tags")
+    ?? invalidRowField(definition.examples, "examples", invalidExampleField);
 }
 
 // Source references and morphology have their own validators and error codes.
-export function validEntryFields(entry: Record<string, unknown>): boolean {
-  const etymology = entry.etymology;
-  return optionalText(entry.lemma)
-    && optionalText(entry.pronunciation)
-    && optionalText(entry.notes)
-    && optionalText(entry.createdAt)
-    && optionalText(entry.updatedAt)
-    && textList(entry.tags)
-    && optionalList(entry.definitions, validDefinition)
-    && (etymology === undefined || (isPlainRecord(etymology) && optionalText(etymology.description)));
+export function invalidEntryField(entry: Row): string | undefined {
+  const field = invalidTextField(entry, ["lemma", "pronunciation", "notes", "createdAt", "updatedAt"])
+    ?? invalidTextList(entry.tags, "tags")
+    ?? invalidRowField(entry.definitions, "definitions", invalidDefinitionField);
+  if (field || entry.etymology === undefined) return field;
+  if (!isPlainRecord(entry.etymology)) return "etymology";
+  if (invalidTextField(entry.etymology, ["description"])) return "etymology.description";
 }
 
-function validMapping(value: unknown): boolean {
-  return isPlainRecord(value)
-    && optionalText(value.from)
-    && optionalText(value.to)
-    && optionalText(value.before)
-    && optionalText(value.after);
+export function invalidIpaMappingField(value: unknown, key: "mappings" | "stressMappings"): string | undefined {
+  return invalidRowField(value, key, (rule) => invalidTextField(rule, ["from", "to", "before", "after"]));
 }
 
-function symbolList(value: unknown): boolean {
-  return typeof value === "string" || textList(value);
-}
-
-function validSyllable(value: unknown): boolean {
-  return isPlainRecord(value)
-    && optionalText(value.separator)
-    && symbolList(value.vowels)
-    && symbolList(value.onsetClusters)
-    && symbolList(value.codaClusters)
-    && symbolList(value.complexPhonemes);
+function invalidSymbolList(value: unknown, key: string): string | undefined {
+  return typeof value === "string" ? undefined : invalidTextList(value, key);
 }
 
 function validStress(value: unknown): boolean {
@@ -71,11 +64,22 @@ function validStress(value: unknown): boolean {
     || (typeof value === "string" && /^[+-]?\d+$/.test(value.trim()) && Number.isInteger(Number(value)));
 }
 
-export function validIpaSettings(ipa: unknown, keyboard: unknown): boolean {
-  return isPlainRecord(ipa)
-    && optionalList(ipa.mappings, validMapping)
-    && (ipa.syllable === undefined || validSyllable(ipa.syllable))
-    && (ipa.defaultStress === undefined || validStress(ipa.defaultStress))
-    && (ipa.unstressMonosyllables === undefined || typeof ipa.unstressMonosyllables === "boolean")
-    && symbolList(keyboard);
+export function invalidIpaField(ipa: unknown, keyboard: unknown): string | undefined {
+  if (!isPlainRecord(ipa)) return "ipa";
+  const mapping = invalidIpaMappingField(ipa.mappings, "mappings");
+  if (mapping) return `ipa.${mapping}`;
+  const { syllable } = ipa;
+  if (syllable !== undefined) {
+    if (!isPlainRecord(syllable)) return "ipa.syllable";
+    if (invalidTextField(syllable, ["separator"])) return "ipa.syllable.separator";
+    for (const key of ["vowels", "onsetClusters", "codaClusters", "complexPhonemes"]) {
+      const field = invalidSymbolList(syllable[key], key);
+      if (field) return `ipa.syllable.${field}`;
+    }
+  }
+  if (ipa.defaultStress !== undefined && !validStress(ipa.defaultStress)) return "ipa.defaultStress";
+  if (ipa.unstressMonosyllables !== undefined && typeof ipa.unstressMonosyllables !== "boolean") {
+    return "ipa.unstressMonosyllables";
+  }
+  return invalidSymbolList(keyboard, "ipaKeyboard");
 }

@@ -4,7 +4,6 @@ const { Readable } = require("node:stream");
 const {
   DEFAULT_INDEX,
   assertUniqueDictionaryEntityIds,
-  importDictionaryFromPayload,
   normalizeDictionary,
   normalizeUiLanguage,
   normalizeUiSkin,
@@ -189,6 +188,105 @@ async function checkEntryAndIpaWriteContract(repository) {
     assert.deepEqual(cleared.body.settings.ipa.mappings, []);
     assert.deepEqual(cleared.body.settings.ipaKeyboard, ["ʃ", "ŋ"]);
   } finally {
+    await repository.deleteDictionary(id);
+  }
+}
+
+async function checkImportWriteContract(repository) {
+  const { id } = await repository.createDictionary(normalizeDictionary({
+    id: "dict-import-guard",
+    name: "Original",
+    settings: { ipa: { mappings: [{ from: "a", to: "ɑ" }] } },
+    corpus: { items: [{ id: "sentence", content: "Keep this example" }] },
+    entries: [{
+      id: "original", lemma: "original",
+      definitions: [{ id: "sense", meaning: "Keep this sense", examples: [{ itemId: "sentence" }] }],
+    }],
+  }));
+  const active = await repository.createDictionary(normalizeDictionary({ id: "dict-import-active", name: "Active" }));
+  const newId = "dict-import-new";
+  const readBack = async () => ({
+    state: await repository.readState(),
+    dictionary: await repository.getDictionarySnapshot(id),
+    links: await repository.getCorpusItemLinks(id, "sentence"),
+  });
+  const post = (body, query = "") => callApi(repository, "POST", `/api/import${query}`, body);
+  try {
+    const before = await readBack();
+    assert.equal(before.state.activeDictionaryId, active.id);
+    assert.equal(before.links.links.length, 1);
+    async function rejects(payload, code = "invalid_import_payload", status = 400) {
+      for (const overwrite of [false, true]) {
+        const body = { id: overwrite ? id : newId, name: "Invalid", ...payload };
+        const label = `import ${JSON.stringify(body)}`;
+        const error = await assertRejectStatus(post(body, overwrite ? "?overwrite=true" : ""), status, label);
+        assert.equal(error.code, code, label);
+        assert.deepEqual(await readBack(), before, label);
+      }
+    }
+
+    await rejects({ dictionaries: {} });
+    await rejects({ dictionaries: [{ id: newId, dictionaries: [{ id, entries: [null] }] }] });
+    await rejects({ entries: [null] });
+    await rejects({ entries: "text" });
+    for (const entry of [
+      { definitions: null, meaning: "legacy" },
+      { definitions: [null] }, { definitions: [{ meaning: {} }] }, { definitions: [{ tags: [null] }] },
+      { definitions: [{ notes: {} }] }, { definitions: [{ example: 3 }] },
+      { definitions: [{ meaning: "valid" }, { examples: [null] }] },
+      { definitions: [{ examples: [{ itemId: 3 }] }] },
+      { definitions: [{ example: "legacy", examples: {} }] },
+      { meaning: {} }, { example: [] }, { partOfSpeech: {} }, { roots: {} },
+    ]) await rejects({ entries: [entry] });
+    for (const ipa of [
+      { mappings: [null] }, { mappings: [{ from: "a", to: {} }] }, { mappings: "text" },
+      { stressMappings: [null] }, { stressMappings: [{ from: "a", to: {} }] },
+      { stressMappings: {} }, { syllable: { vowels: ["a", null] } },
+    ]) await rejects({ settings: { ipa } });
+    await rejects({ settings: { ipaKeyboard: [{}] } });
+    await rejects({ corpus: { items: [null] } });
+    await rejects({ corpus: { items: [{ content: {} }] } });
+    await rejects({ corpus: { blocks: [{ layers: [null] }] } });
+    await rejects({ corpus: { units: [{ text: {} }] } });
+    await rejects({ entries: [{ etymology: { sources: [null], source: "legacy" } }] }, "invalid_source_reference");
+    await rejects({ entries: [{ etymology: { sources: "text" } }] }, "invalid_source_reference");
+    await rejects({ entries: [{ definitions: [{ examples: [{ itemId: "missing" }] }] }] }, "invalid_example_reference");
+    await rejects({ entries: [{ definitions: [{ examples: [{ content: "editor draft" }] }] }] }, "invalid_example_reference");
+    await rejects({ entries: [{ id: "same" }, { id: "same" }] }, "duplicate_entity_ids", 409);
+
+    // Only the chosen legacy dictionary is imported. Both generations of
+    // example fields can occur in the same definition.
+    const legacy = {
+      id: newId, name: "Legacy",
+      settings: { ipa: { stressMappings: [{ id: "obsolete", from: "a", to: "ɑ" }], syllable: { vowels: "aə̃" } } },
+      entries: [
+        { id: "root", lemma: "root", meaning: "root sense", example: "first" },
+        { id: "leaf", lemma: "leaf", etymology: { sources: ["root"] }, definitions: [
+          { notes: "legacy note", examples: [{ itemId: "existing" }], example: "second" },
+          { tags: ["standalone"] }, { meaning: "", examples: [] },
+        ] },
+      ],
+      corpus: { items: [{ id: "existing", content: "existing" }] },
+    };
+    const result = await post({ dictionaries: [{ entries: [null] }, legacy], activeDictionaryId: newId }, "?profile=portable-json");
+    assert.equal(result.statusCode, 200);
+    const leaf = await repository.getEntry(newId, "leaf");
+    assert.equal(leaf.etymology.sources[0].entryId, "root");
+    assert.equal(leaf.definitions.length, 2);
+    assert.equal(leaf.definitions[0].note, "legacy note");
+    assert.deepEqual(leaf.definitions[0].examples.map((item) => item.content), ["existing", "second"]);
+    assert.deepEqual(leaf.definitions[1].tags, ["standalone"]);
+    const imported = await repository.getDictionarySnapshot(newId);
+    assert.equal(imported.settings.ipa.mappings[0].to, "ˈɑ");
+    assert.deepEqual(imported.settings.ipa.syllable.vowels, ["a", "ə̃"]);
+    assert.equal(imported.corpus.items.length, 3);
+    assert.equal((await post({ id: newId, entries: [], settings: { ipa: { mappings: [] } } }, "?overwrite=true")).statusCode, 200);
+    const cleared = await repository.getDictionarySnapshot(newId);
+    assert.deepEqual(cleared.entries, []);
+    assert.deepEqual(cleared.settings.ipa.mappings, []);
+    await repository.deleteDictionary(newId);
+  } finally {
+    await repository.deleteDictionary(active.id);
     await repository.deleteDictionary(id);
   }
 }
@@ -1435,7 +1533,8 @@ function checkModelNormalization() {
   });
   assert.deepEqual(normalizedWithoutDefinitions.entries[0].definitions, []);
 
-  const imported = importDictionaryFromPayload({
+  const conversionService = createDictionaryConversionService();
+  const { dictionary: imported } = conversionService.importDictionaryFromJsonPayload({
     activeDictionaryId: "dict-11111111-1111-4111-8111-111111111111",
     dictionaries: [
       {
@@ -1448,7 +1547,6 @@ function checkModelNormalization() {
   assert.equal(imported.id, "dict-11111111-1111-4111-8111-111111111111");
   assert.equal(imported.entries[0].lemma, "item");
 
-  const conversionService = createDictionaryConversionService();
   const legacyConvertedImport = conversionService.importDictionaryFromJsonPayload({
     name: "Legacy",
     entries: [
@@ -1585,7 +1683,7 @@ function checkModelNormalization() {
   assert.equal(convertedExport.payload.id, convertedImport.dictionary.id);
 
   assert.throws(
-    () => importDictionaryFromPayload({ unrelated: true }),
+    () => conversionService.importDictionaryFromJsonPayload({ unrelated: true }),
     (error) => error.status === 400,
   );
 
@@ -2515,6 +2613,7 @@ async function runRepositoryContractTests(options = {}) {
 
     await checkEntityIdSaveScopeInvariants(repository);
     await checkEntryAndIpaWriteContract(repository);
+    await checkImportWriteContract(repository);
     await checkWorkspaceAndEntryBatchContract(repository);
     await checkEntryFilterFactsContract(repository);
     await checkAnalysisQueryContract(repository);
