@@ -5,14 +5,13 @@
 import { currentLanguage, formatText, t } from "../core/i18n.js";
 import { escapeHtml } from "../core/dom.js";
 import { appConfirm, hideSideDrawer, showSideDrawer } from "../core/dialogs.js";
-import { api, showApiErrorToast } from "../core/api.js";
+import { api, request, showApiErrorToast } from "../core/api.ts";
 import { showContextMenu } from "../core/context-menu.js";
 import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
 import * as tagModel from "../../lib/tag-model.mts";
 import type {
   TagMove,
   TagRegistryChange,
-  TagRegistryChangeResponse,
   TagRegistryRow,
   TagUsageRow,
 } from "../../lib/api-contract.mts";
@@ -567,9 +566,9 @@ export default (() => {
     const dictionary = shell.activeDictionary()!;
     return queueTagSave(async () => {
       try {
-        const saved: TagRegistryChangeResponse = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/tag-registry/changes`, {
-          method: "POST",
-          body: JSON.stringify(change),
+        const saved = await request("POST /api/dictionaries/:id/tag-registry/changes", {
+          params: { id: dictionary.id },
+          body: change,
         });
         const updated = shell.updateLoadedDictionary(dictionary.id, {
           updatedAt: saved.updatedAt,

@@ -1,0 +1,39 @@
+// The cache, trial form and editors share these operations. The shell still
+// owns the caches and decides what to do with each successful write.
+import { prepareRequest, request } from "../core/api.ts";
+import type {
+  CreateSourceResponse, DefinitionWrite, EntryDetail, EntryWriteResponse, SourceBinding,
+} from "../../lib/api-contract.mts";
+
+export function readEntry(id: string, entryId: string) {
+  return request("GET /api/dictionaries/:id/entries/:entryId", { params: { id, entryId } });
+}
+
+// Editors submit a complete entry. New definitions can lack an ID and new
+// examples still have text only. A draft's id never determines the operation.
+type Submission = Omit<EntryDetail, "definitions"> & { definitions: DefinitionWrite[] };
+type EntryTarget = { entryId?: string; sourceBinding?: never };
+type SourceTarget = { entryId?: never; sourceBinding: SourceBinding };
+
+// Otherwise the inferred common return type loses the owner's detail.
+export function prepareEntrySave(id: string, draft: Submission, target: EntryTarget, signal?: AbortSignal): () => Promise<EntryWriteResponse>;
+export function prepareEntrySave(id: string, draft: Submission, target: SourceTarget, signal?: AbortSignal): () => Promise<CreateSourceResponse>;
+export function prepareEntrySave(id: string, draft: Submission, target: EntryTarget | SourceTarget, signal?: AbortSignal) {
+  if (target.entryId !== undefined) {
+    return prepareRequest("PUT /api/dictionaries/:id/entries/:entryId", {
+      params: { id, entryId: target.entryId }, body: draft, signal,
+    });
+  }
+  const { id: _draftId, ...entry } = draft;
+  if (target.sourceBinding) {
+    return prepareRequest("POST /api/dictionaries/:id/entries/create-source", {
+      params: { id }, body: { entry, sourceBinding: target.sourceBinding }, signal,
+    }) satisfies () => Promise<CreateSourceResponse>;
+  }
+  return prepareRequest("POST /api/dictionaries/:id/entries", { params: { id }, body: entry, signal });
+}
+
+export function createEntryFromDraft(id: string, draft: Submission) {
+  const send = prepareEntrySave(id, draft, {});
+  return send();
+}

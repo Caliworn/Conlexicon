@@ -7,7 +7,7 @@ import { formatText, t } from "../core/i18n.js";
 import { escapeHtml } from "../core/dom.js";
 import { appOverlays } from "../core/overlays.ts";
 import { showToast } from "../core/dialogs.js";
-import { api, apiErrorToastMessage } from "../core/api.js";
+import { api, apiErrorToastMessage } from "../core/api.ts";
 
 export const QuickEntry = (() => {
   let shell;
@@ -631,10 +631,7 @@ export const QuickEntry = (() => {
     quickEntryState.submitting = true;
     dom.submitButton.setAttribute("aria-busy", "true");
     try {
-      const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/entries`, {
-        method: "POST",
-        body: JSON.stringify(shell.entryApiPayload({ ...candidate, createdAt: now, updatedAt: now }, { omitId: true })),
-      });
+      const saved = await shell.createEntryFromDraft(dictionary.id, { ...candidate, createdAt: now, updatedAt: now });
       const savedEntry = shell.applySavedEntryResponse(dictionary.id, saved);
       shell.resetEntryReadStateAfterSave();
       shell.renderAfterEntryCreated();

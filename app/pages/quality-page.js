@@ -5,7 +5,7 @@
 import { aText, t } from "../core/i18n.js";
 import { captureFocusKey, escapeHtml, restoreFocusKey, syncEdgeFades } from "../core/dom.js";
 import { appInfoDialog } from "../core/dialogs.js";
-import { api } from "../core/api.js";
+import { api } from "../core/api.ts";
 import { ReportView } from "../components/report-view.js";
 
 export default (() => {

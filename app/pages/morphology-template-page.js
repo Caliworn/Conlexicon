@@ -6,7 +6,7 @@ import { aText, t } from "../core/i18n.js";
 import { escapeHtml, scheduleEdgeFade, syncEdgeFades } from "../core/dom.js";
 import { appOverlays } from "../core/overlays.ts";
 import { appConfirm, hideSideDrawer, showSideDrawer, showToast } from "../core/dialogs.js";
-import { api, showApiErrorToast } from "../core/api.js";
+import { api, showApiErrorToast } from "../core/api.ts";
 import { showContextMenu } from "../core/context-menu.js";
 import { MorphologyView } from "../components/morphology-view.js";
 import { SourceEditor } from "../components/source-editor.js";
@@ -1930,7 +1930,7 @@ export default (() => {
     if (input) input.value = page.trial.entryQuery;
     renderMorphologyTemplateDerived(dictionary);
     try {
-      const entry = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/entries/${encodeURIComponent(summary.id)}`);
+      const entry = await shell.readEntry(dictionary.id, summary.id);
       if (!isCurrent()) return;
       page.trial.entry = entry;
       page.trial.entryStatus = "ready";

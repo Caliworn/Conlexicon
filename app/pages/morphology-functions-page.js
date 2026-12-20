@@ -3,7 +3,7 @@
 import { t } from "../core/i18n.js";
 import { submitFormFromSaveShortcut } from "../core/dom.js";
 import { appConfirm, showToast } from "../core/dialogs.js";
-import { api, showApiErrorToast } from "../core/api.js";
+import { api, showApiErrorToast } from "../core/api.ts";
 import * as morphologyModel from "../../lib/morphology-model.mts";
 
 export default (() => {

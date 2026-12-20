@@ -77,6 +77,7 @@ const ALLOWED = {
   component: new Set(["core", "component", ...FRONT_END_LIB]),
   page: new Set(["core", "component", ...FRONT_END_LIB]),
   shell: new Set(["core", "workspace", "component", "page", ...FRONT_END_LIB]),
+  browserTest: new Set(["core", "workspace", "component", "page", ...FRONT_END_LIB]),
   helper: new Set(FRONT_END_LIB),
   shared: new Set(["shared"]),
   browser: new Set(FRONT_END_LIB),
@@ -107,7 +108,7 @@ function checkCoverage(sources, browser, worker, server, pageScripts) {
   const frontEnd = new Set(pageScripts);
   for (const file of sources) {
     if (!listed.has(file)) problems.push(`${file}: not listed or included in any TypeScript project`);
-    if (file.startsWith("app/") || file === "scripts/browser-globals.d.ts") frontEnd.add(file);
+    if (file.startsWith("app/") || file.startsWith("scripts/type-tests/browser/") || file === "scripts/browser-globals.d.ts") frontEnd.add(file);
   }
   for (const file of frontEnd) {
     if (!browserFiles.has(file)) problems.push(`${file}: missing from ${BROWSER_CONFIG}`);
@@ -186,6 +187,7 @@ export function checkTypes({ root, files, readFile, exists, layers, options }) {
 
   const layerOf = (file) => {
     if (file === "app.js") return "shell";
+    if (file.startsWith("scripts/type-tests/browser/")) return "browserTest";
     const listed = LISTED_LAYERS.find((name) => layers[name].has(file));
     if (listed) return listed;
     if (file === "server.js" || /^lib\/[^/]+\.m?[jt]s$/.test(file)) return "server";

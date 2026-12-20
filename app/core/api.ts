@@ -1,8 +1,55 @@
 // The JSON API client and the messages for its errors.
 import { formatText, t } from "./i18n.js";
 import { appConfirm, showToast } from "./dialogs.js";
+import { isPlainRecord } from "../../lib/plain-record.mts";
+import type { ApiEndpoint, ApiRequest, ApiResponse } from "../../lib/api-contract.mts";
 
-export async function api(path, options = {}) {
+type RequestOptions<K extends ApiEndpoint> = ApiRequest<K> & {
+  keepalive?: boolean;
+  signal?: AbortSignal;
+};
+
+// Serialize now, so a form can publish its pending save and lock the controls
+// before dispatching it. Calls that do not need that gap use request().
+export function prepareRequest<K extends ApiEndpoint>(
+  endpoint: K, options: RequestOptions<NoInfer<K>>,
+): () => Promise<ApiResponse<K>> {
+  const [method, pattern] = endpoint.split(" ");
+  const params: Record<string, string> = options.params;
+  const path = pattern.replace(/:([^/]+)/g, (_, key: string) => encodeURIComponent(params[key]));
+  const query = options.query && new URLSearchParams(options.query).toString();
+  const url = query ? `${path}?${query}` : path;
+  const init: RequestInit = {
+    method,
+    body: JSON.stringify(options.body),
+    signal: options.signal,
+    keepalive: options.keepalive,
+  };
+  // The only assertion about a successful JSON response. K is inferred from
+  // the method and path, never from a type supplied by the calling page.
+  return () => api(url, init) as Promise<ApiResponse<K>>;
+}
+
+export function request<K extends ApiEndpoint>(
+  endpoint: K, options: RequestOptions<NoInfer<K>>,
+): Promise<ApiResponse<K>> {
+  return prepareRequest(endpoint, options)();
+}
+
+function responseError(text: string): Record<string, unknown> {
+  let payload: unknown;
+  try {
+    payload = text ? JSON.parse(text) : null;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    // Unmatched methods and paths return plain text. Keep it as the message.
+    return { message: text };
+  }
+  return isPlainRecord(payload) && isPlainRecord(payload.error) ? payload.error : {};
+}
+
+// Also the transitional entry point for callers that still supply a raw URL.
+export async function api(path: string, options: RequestInit = {}): Promise<unknown> {
   const response = await fetch(path, {
     ...options,
     headers: {
@@ -13,17 +60,12 @@ export async function api(path, options = {}) {
 
   if (!response.ok) {
     const text = await response.text();
-    let payload = null;
-    try {
-      payload = text ? JSON.parse(text) : null;
-    } catch (error) {
-      payload = null;
-    }
-    const apiError = new Error(payload?.error?.message || text || `HTTP ${response.status}`);
-    apiError.status = response.status;
-    apiError.code = payload?.error?.code || "";
-    apiError.details = payload?.error?.details;
-    throw apiError;
+    const error = responseError(text);
+    throw Object.assign(new Error(String(error.message || text || `HTTP ${response.status}`)), {
+      status: response.status,
+      code: error.code || "",
+      details: error.details,
+    });
   }
 
   if (response.status === 204) {
@@ -33,21 +75,26 @@ export async function api(path, options = {}) {
   return response.json();
 }
 
-export function searchNormalizationValidationMessage(error = {}) {
-  if (["empty_canonical", "invalid_canonical"].includes(error.code)) {
+function errorCode(error: unknown): string {
+  return isPlainRecord(error) && typeof error.code === "string" ? error.code : "";
+}
+
+export function searchNormalizationValidationMessage(error?: unknown): string {
+  const code = errorCode(error);
+  if (["empty_canonical", "invalid_canonical"].includes(code)) {
     return t("searchNormalizationEmptyCanonical");
   }
-  if (["empty_variants", "empty_variant", "invalid_variants", "invalid_variant"].includes(error.code)) {
+  if (["empty_variants", "empty_variant", "invalid_variants", "invalid_variant"].includes(code)) {
     return t("searchNormalizationEmptyVariants");
   }
-  if (error.code === "conflicting_variant") {
+  if (code === "conflicting_variant") {
     return t("searchNormalizationConflictingVariant");
   }
   return t("searchNormalizationInvalidRule");
 }
 
 export const { apiErrorToastMessage, showApiErrorToast } = (() => {
-  const API_ERROR_TOAST_KEYS = {
+  const API_ERROR_TOAST_KEYS: Record<string, string> = {
     request_body_too_large: "apiErrorRequestBodyTooLarge",
     invalid_json_body: "apiErrorInvalidJsonBody",
     invalid_ui_language: "apiErrorInvalidUiLanguage",
@@ -105,12 +152,15 @@ export const { apiErrorToastMessage, showApiErrorToast } = (() => {
     unknown_error: "apiErrorUnknown",
   };
 
-  function apiErrorToastMessage(error, fallbackKey = "saveFailed") {
+  function apiErrorToastMessage(error: unknown, fallbackKey = "saveFailed"): string {
+    const code = errorCode(error);
     // The server reports the same rule error codes as the settings form check.
-    if (error?.code === "invalid_search_normalization_rule") {
-      return `${t(fallbackKey)}：${searchNormalizationValidationMessage(error.details?.errors?.[0])}`;
+    if (code === "invalid_search_normalization_rule") {
+      const details = isPlainRecord(error) ? error.details : undefined;
+      const first: unknown = isPlainRecord(details) && Array.isArray(details.errors) ? details.errors[0] : undefined;
+      return `${t(fallbackKey)}：${searchNormalizationValidationMessage(first)}`;
     }
-    const key = API_ERROR_TOAST_KEYS[error?.code] || (error instanceof TypeError ? "apiErrorNetwork" : "");
+    const key = API_ERROR_TOAST_KEYS[code] || (error instanceof TypeError ? "apiErrorNetwork" : "");
     const detail = key ? t(key) : "";
     if (!detail) {
       return t(fallbackKey);
@@ -118,7 +168,7 @@ export const { apiErrorToastMessage, showApiErrorToast } = (() => {
     return `${t(fallbackKey)}：${detail}`;
   }
 
-  function showApiErrorToast(error, fallbackKey = "saveFailed") {
+  function showApiErrorToast(error: unknown, fallbackKey = "saveFailed") {
     if (showDuplicateEntityIdError(error)) {
       console.error(error);
       return;
@@ -127,8 +177,8 @@ export const { apiErrorToastMessage, showApiErrorToast } = (() => {
     console.error(error);
   }
 
-  function duplicateEntityTypeLabel(type) {
-    const keys = {
+  function duplicateEntityTypeLabel(type: unknown): string {
+    const keys: Record<string, string> = {
       entry: "entryEntity",
       definition: "definitionEntity",
       morphologyTemplateGroup: "morphologyTemplateGroupEntity",
@@ -138,19 +188,21 @@ export const { apiErrorToastMessage, showApiErrorToast } = (() => {
       morphologyColumn: "morphologyColumnEntity",
       corpusItem: "corpusItem",
     };
-    return keys[type] ? t(keys[type]) : String(type || "");
+    return typeof type === "string" && keys[type] ? t(keys[type]) : String(type || "");
   }
 
-  function showDuplicateEntityIdError(error) {
-    if (!["duplicate_entity_ids", "duplicate_entity_ids_scoped"].includes(error?.code)) {
+  function showDuplicateEntityIdError(error: unknown) {
+    if (!["duplicate_entity_ids", "duplicate_entity_ids_scoped"].includes(errorCode(error))) {
       return false;
     }
-    const duplicates = Array.isArray(error?.details?.duplicates) ? error.details.duplicates : [];
-    if (!duplicates.length) {
+    const info = isPlainRecord(error) ? error.details : undefined;
+    if (!isPlainRecord(info) || !Array.isArray(info.duplicates) || !info.duplicates.length) {
       return false;
     }
-    const details = duplicates.map((duplicate) => {
-      const types = [...new Set((duplicate.types || []).map(duplicateEntityTypeLabel).filter(Boolean))].join(", ");
+    const duplicates: readonly unknown[] = info.duplicates;
+    const details = duplicates.filter(isPlainRecord).map((duplicate) => {
+      const names: readonly unknown[] = Array.isArray(duplicate.types) ? duplicate.types : [];
+      const types = [...new Set(names.map(duplicateEntityTypeLabel).filter(Boolean))].join(", ");
       return types ? `${duplicate.id} (${types})` : String(duplicate.id || "");
     }).filter(Boolean).join("\n");
     appConfirm(formatText("duplicateEntityIdsMessage", { details }), {

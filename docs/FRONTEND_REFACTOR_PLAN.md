@@ -1,6 +1,6 @@
 # 前端重构计划
 
-状态：开发者于 2026-12-16 确定按编辑、保存与离开流程推进重构。F0、F1a 和 F1b 已实施。F2 已补齐类型检查范围和工作区依赖检查，待接入词条接口。F3–F6 尚未开始。F7 的进度见 [TypeScript 迁移计划](TYPESCRIPT_PLAN.md)。分工见[交接路线图](../NEXT_IMPLEMENTATION_HANDOFF.md#6-路线图)。
+状态：开发者于 2026-12-16 确定按编辑、保存与离开流程推进重构。F0、F1a 和 F1b 已实施。F2 已接入词条客户端和工作区，待检查服务端请求解析及响应构造。F3–F6 尚未开始。F7 的进度见 [TypeScript 迁移计划](TYPESCRIPT_PLAN.md)。分工见[交接路线图](../NEXT_IMPLEMENTATION_HANDOFF.md#6-路线图)。
 
 ## 1. 问题
 
@@ -81,7 +81,7 @@ Conlexicon 要同时支持词条录入、长文档、语料和规则编辑。用
 | F0 词条保存保护 | `app/pages/editor-page.js` 的 `saveEntry`、`writeEntry`、`closePendingEditsForPageSwitch` 和保存快捷键 | 按 2.2 保护完整和局部编辑，保存与离开共用一个结果（A59）。用 `e2e/editor.spec.js` 和 `e2e/unsaved-changes.spec.js` 验证。无需先改 API、迁移整页或拆壳层 |
 | F1a 写入校验 | `lib/api-routes.js` 的词条与 IPA 写入入口、共享规范化函数的调用处 | 在规范化之前拒绝会丢数据的异常输入，验证拒绝后原数据不变。只改 HTTP 边界，见 A58 |
 | F1b 导入校验 | 转换服务与旧格式迁移入口 | 先识别受支持的旧格式，防止错误字段被丢弃或转成对象的字符串表示。覆盖新建、覆盖导入和目录转换，见 A58 |
-| F2 词条接口 | `lib/api-contract.mts`、`app/core/api.js`、词条读取与写入调用点 | 贯通详情、创建、更新、创建并绑定来源。按现行接口检查真实 TS 调用点，保留 JS 过渡入口 |
+| F2 词条接口 | `lib/api-contract.mts`、`app/core/api.ts`、`app/workspace/entry-api.ts`、词条读取与写入调用点 | 贯通详情、创建、更新、创建并绑定来源。按现行接口检查真实 TS 调用点，保留 JS 过渡入口 |
 | F3 词条编辑 | F0 的保存、离开和写回路径 | 用严格 TS 表达本次会话、提交结果和打开时的编辑基准。分离词典写回与界面动作。沿用 F0 的测试，移除被替代的过渡代码 |
 | F4a 文档和语料 | 两页现有队列、`lib/exit-autosave.mts` 和壳层退出事件 | 处理 A43、A44。先统一普通保存与退出判断，再接入可确认的隐藏补发。验证真实写入顺序和恢复后的草稿 |
 | F4b 快速录入 | `submitQuickEntry()` | 处理 A60。输入可继续，提交和最近创建记录各一次 |

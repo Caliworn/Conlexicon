@@ -6,7 +6,7 @@
 // passes in what it needs through init() before anything here runs.
 import { formatText, t } from "../core/i18n.js";
 import { showToast } from "../core/dialogs.js";
-import { api } from "../core/api.js";
+import { api } from "../core/api.ts";
 
 export const SourceEditor = (() => {
   let shell;

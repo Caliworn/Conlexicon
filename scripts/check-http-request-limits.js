@@ -75,6 +75,14 @@ async function main() {
 
   const padding = "x".repeat(REQUEST_BODY_LIMITS.default);
   const defaultBody = JSON.stringify({ padding });
+  for (const [method, suffix] of [["POST", ""], ["PUT", "/existing"], ["POST", "/create-source"]]) {
+    await assertTooLarge(
+      callRoute(method, `/api/dictionaries/dict-test/entries${suffix}`, defaultBody, {
+        repository: { saveEntry: async () => assert.fail("oversized entry reached repository") },
+      }),
+      REQUEST_BODY_LIMITS.default,
+    );
+  }
   await assertTooLarge(
     callRoute("PUT", "/api/preferences", defaultBody, {
       repository: { updatePreferences: async () => assert.fail("oversized preferences reached repository") },

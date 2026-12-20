@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Times the cold start of two versions of Conlexicon in headless Edge at 1280x800: from navigation
 // start to the frame after the first entry card is in the list. Each run starts the version's
-// server on its own fresh copy of the generated stress dictionary and opens it in a new browser
-// context, so the HTTP cache is empty. The server's own start, from spawning node server.js to its
+// server on its own fresh copy of the generated stress dictionary and opens it twice in separate
+// browser contexts. Only the server caches survive the second visit, not the browser HTTP cache.
+// The server's own start, from spawning node server.js to its
 // "running at" line, is timed apart: the page timing begins after it. An uncaught error in the page
 // fails the run. The versions alternate, and which one goes first swaps every round. Reports the
 // median and quartiles of each version and of the paired differences (current minus baseline, one
-// pair per round), for both timings.
+// pair per round), for all three timings.
 //
 // Usage: node scripts/benchmark-cold-start.js --baseline <dir> [--current <dir>] [--runs 15] [--entries 1000]
 // <dir> is a checkout or export of that version (for example git archive <commit> | tar -x -C <dir>).
@@ -68,23 +69,35 @@ function recordEntryListReady() {
   observer.observe(document, { subtree: true, childList: true });
 }
 
-async function measure(browser, root, entries) {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-cold-start-"));
-  await generateStressDictionary({ dataDir, entryCount: entries });
-  const server = await startServer(root, dataDir);
+async function timeFirstCard(browser, root, url) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   try {
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error));
     await page.addInitScript(recordEntryListReady);
-    await page.goto(server.url);
+    await page.goto(url);
     await page.waitForFunction(() => window.__entryListReady !== undefined);
     if (errors.length) throw new Error(`${root}: the page threw ${errors.map((error) => error.message).join("; ")}`);
-    return { coldStart: await page.evaluate(() => window.__entryListReady), serverStart: server.startMs };
+    return await page.evaluate(() => window.__entryListReady);
   } finally {
     await context.close();
-    await server.stop();
+  }
+}
+
+async function measure(browser, root, entries) {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-cold-start-"));
+  try {
+    await generateStressDictionary({ dataDir, entryCount: entries });
+    const server = await startServer(root, dataDir);
+    try {
+      const coldStart = await timeFirstCard(browser, root, server.url);
+      const reopen = await timeFirstCard(browser, root, server.url);
+      return { coldStart, reopen, serverStart: server.startMs };
+    } finally {
+      await server.stop();
+    }
+  } finally {
     await fs.rm(dataDir, { recursive: true, force: true });
   }
 }
@@ -118,7 +131,7 @@ async function main() {
     await browser.close();
   }
   console.log(`Edge ${browser.version()}, ${options.entries} entries, ${options.runs} runs per version`);
-  for (const [label, key] of [["Cold start", "coldStart"], ["Server start", "serverStart"]]) {
+  for (const [label, key] of [["Cold start", "coldStart"], ["Reopen", "reopen"], ["Server start", "serverStart"]]) {
     const [baseline, current] = [results.baseline, results.current].map((runs) => runs.map((run) => run[key]));
     console.log(label);
     console.log(`  baseline    ${summary(baseline)}`);

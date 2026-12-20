@@ -8,7 +8,7 @@ import { aText, formatText, t } from "../core/i18n.js";
 import { escapeHtml } from "../core/dom.js";
 import { appConfirm, appEditSwitchPrompt, showToast } from "../core/dialogs.js";
 import { closeContextMenu } from "../core/context-menu.js";
-import { api, showApiErrorToast } from "../core/api.js";
+import { api, showApiErrorToast } from "../core/api.ts";
 import { DefinitionForm } from "../components/definition-form.js";
 import { GlossView } from "../components/gloss-view.js";
 import { LexicalNetwork } from "../components/lexical-network.js";
@@ -1178,17 +1178,11 @@ export default (() => {
     }
     const now = new Date().toISOString();
     const entry = full ? { ...candidate, createdAt: existing?.createdAt || now, updatedAt: now } : candidate;
-    const payload = shell.entryApiPayload(entry, { omitId: !entryId });
-    const suffix = entryId ? `/${encodeURIComponent(entryId)}` : sourceContext ? "/create-source" : "";
-    const path = `/api/dictionaries/${encodeURIComponent(dictionaryId)}/entries${suffix}`;
-    const request = {
-      method: entryId ? "PUT" : "POST",
-      body: JSON.stringify(sourceContext ? { entry: payload, sourceBinding: sourceContext } : payload),
-      signal: AbortSignal.timeout(ENTRY_SAVE_TIMEOUT_MS),
-    };
+    const target = entryId ? { entryId } : sourceContext ? { sourceBinding: sourceContext } : {};
+    const send = shell.prepareEntrySave(dictionaryId, entry, target, AbortSignal.timeout(ENTRY_SAVE_TIMEOUT_MS));
 
     // Publish the result before inert can move focus and run a blur handler.
-    edit.save = Promise.resolve().then(() => writeEntry(edit, path, request));
+    edit.save = Promise.resolve().then(() => writeEntry(edit, send));
     lockEntryForm(edit);
     return edit.save;
   }
@@ -1230,10 +1224,10 @@ export default (() => {
     shell.scrollPageTo(edit.scrollTop);
   }
 
-  async function writeEntry(edit, path, request) {
+  async function writeEntry(edit, send) {
     let saved;
     try {
-      saved = await api(path, request);
+      saved = await send();
       if (!saved?.entry?.id) throw new Error("Missing entry in save response");
     } catch (error) {
       if (edit !== currentEdit) {

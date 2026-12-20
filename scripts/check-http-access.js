@@ -7,6 +7,7 @@ const path = require("node:path");
 const { createHttpServer } = require("../lib/http-server");
 const { createStaticFileServer, PUBLIC_STATIC_FILES } = require("../lib/static-server");
 const { createTempSqliteRepository, requireSqliteRuntime } = require("./sqlite-check-utils");
+const { checkEntryApi } = require("./entry-api-contract");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const isTypeScript = (file) => /\.m?ts$/.test(file);
@@ -281,6 +282,11 @@ async function main() {
       await checkHosts(port);
       await checkWrites(port);
       await checkStaticResources(port);
+      const start = expectedErrors.length;
+      await checkEntryApi(port);
+      const refusals = new Set(["source_binding_conflict", "entry_not_found", "entry_id_not_allowed",
+        "corpus_item_not_found", "invalid_entry_payload"]);
+      for (const error of expectedErrors.splice(start)) assert.ok(refusals.has(error.code), error.stack || error);
     });
     await checkLanMode();
     // Stripping prints Node's experimental warning once per process (docs/TYPESCRIPT_PLAN.md 2.2).

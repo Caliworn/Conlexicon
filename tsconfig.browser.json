@@ -37,5 +37,5 @@
     "lib/liquid-glass-engine.mts",
     "lib/liquid-glass-geometry.mts"
   ],
-  "include": ["app/**/*"]
+  "include": ["app/**/*", "scripts/type-tests/browser/**/*.ts"]
 }

@@ -5,7 +5,7 @@
 import { aText, currentLanguage, formatText, t } from "../core/i18n.js";
 import { escapeHtml, observeAutoHeightTextareas } from "../core/dom.js";
 import { appConfirm, appInfoDialog, appTextPrompt, showToast } from "../core/dialogs.js";
-import { api, showApiErrorToast } from "../core/api.js";
+import { api, showApiErrorToast } from "../core/api.ts";
 import { showContextMenu } from "../core/context-menu.js";
 import { GlossView } from "../components/gloss-view.js";
 import * as glossModel from "../../lib/gloss-model.mts";

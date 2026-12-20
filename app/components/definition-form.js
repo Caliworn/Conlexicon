@@ -6,7 +6,7 @@
 // here runs.
 import { t } from "../core/i18n.js";
 import { escapeHtml, observeAutoHeightTextareas } from "../core/dom.js";
-import { api } from "../core/api.js";
+import { api } from "../core/api.ts";
 import { GlossView } from "./gloss-view.js";
 import * as dictionaryData from "../../lib/dictionary-data-model.mts";
 

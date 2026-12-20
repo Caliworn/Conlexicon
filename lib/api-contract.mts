@@ -2,6 +2,81 @@
 // builds them and the pages that read them. Types only: both sides import them with import type,
 // so stripping leaves nothing and the browser never loads this file. These are the shapes on the
 // wire, kept apart from the domain objects and the SQLite rows even where the fields agree.
+import type { EntryMorphologyTable, MorphologyMode } from "./morphology-model.mts";
+import type { SourceReference } from "./source-reference-model.mts";
+
+// Entry details are complete. A saved example always identifies its corpus item.
+export interface SavedDefinition {
+  id: string;
+  meaning: string;
+  note: string;
+  tags: string[];
+  examples: { itemId: string; content: string }[];
+}
+
+export interface EntryDetail {
+  id: string;
+  lemma: string;
+  pronunciation: string;
+  tags: string[];
+  definitions: SavedDefinition[];
+  etymology: { sources: SourceReference[]; description: string };
+  notes: string;
+  morphologyMode: MorphologyMode;
+  morphologyTables: EntryMorphologyTable[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+// Omitted fields get their model defaults, including on a full PUT. The client
+// may send the text of an existing example but only the link is authoritative.
+export type ExampleWrite =
+  | { itemId: string; content?: string }
+  | { itemId?: never; content: string };
+
+export interface DefinitionWrite {
+  id?: string;
+  meaning?: string;
+  note?: string;
+  tags?: string[];
+  examples?: ExampleWrite[];
+}
+
+export interface EntryWriteFields {
+  lemma?: string;
+  pronunciation?: string;
+  tags?: string[];
+  definitions?: DefinitionWrite[];
+  etymology?: { sources?: SourceReference[]; description?: string };
+  notes?: string;
+  morphologyMode?: MorphologyMode;
+  morphologyTables?: (Pick<EntryMorphologyTable, "tableId"> & Partial<EntryMorphologyTable>)[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+// Explicit exclusions also apply to objects passed through variables.
+export type NewEntry = EntryWriteFields & { id?: never };
+export type EntryUpdate = EntryWriteFields & { id?: string };
+type DirectOrWrapped<T> = (T & { entry?: never; sourceBinding?: never })
+  | { entry: T; id?: never; sourceBinding?: never };
+
+export interface SourceBinding {
+  ownerEntryId: string;
+  sourcePosition: number;
+  expectedUpdatedAt: string;
+  expectedSources: SourceReference[];
+}
+
+export interface EntryWriteResponse {
+  entry: EntryDetail;
+  summary: { entryCount: number; rootCount: number };
+  tagRegistry?: TagRegistryRow[];
+}
+
+export interface CreateSourceResponse extends EntryWriteResponse {
+  ownerEntry: EntryDetail;
+}
 
 // Tag registry (docs/API_CONTRACT.md, tag registry).
 
@@ -51,3 +126,38 @@ export interface TagRegistryChangeResponse {
   updatedAt: string;
   tagRegistry: TagUsageRow[];
 }
+
+// Request and success types only. Routing and decoding stay on the server.
+export interface ApiEndpoints {
+  "GET /api/dictionaries/:id/entries/:entryId": {
+    response: EntryDetail;
+  };
+  "POST /api/dictionaries/:id/entries": {
+    body: DirectOrWrapped<NewEntry>;
+    response: EntryWriteResponse;
+  };
+  "PUT /api/dictionaries/:id/entries/:entryId": {
+    body: DirectOrWrapped<EntryUpdate>;
+    response: EntryWriteResponse;
+  };
+  "POST /api/dictionaries/:id/entries/create-source": {
+    body: { entry: NewEntry; sourceBinding: SourceBinding };
+    response: CreateSourceResponse;
+  };
+  "POST /api/dictionaries/:id/tag-registry/changes": {
+    body: TagRegistryChange;
+    response: TagRegistryChangeResponse;
+  };
+}
+
+export type ApiEndpoint = keyof ApiEndpoints;
+type PathKeys<Path extends string> = Path extends `${string}:${infer Key}/${infer Tail}`
+  ? Key | PathKeys<Tail>
+  : Path extends `${string}:${infer Key}` ? Key : never;
+
+export type ApiRequest<K extends ApiEndpoint> =
+  { params: Record<PathKeys<K>, string> }
+  & (ApiEndpoints[K] extends { body: infer B } ? { body: B } : { body?: never })
+  & (ApiEndpoints[K] extends { query: infer Q extends Record<string, string> } ? { query: Q } : { query?: never });
+
+export type ApiResponse<K extends ApiEndpoint> = ApiEndpoints[K]["response"];

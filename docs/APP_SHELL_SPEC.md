@@ -141,15 +141,17 @@ data-browser-state="expanded|drawer"
 lib/              纯模型与自成一体的浏览器模块：不依赖 app，可在 Node 中测试
 app/core/         基础设施：i18n、HTML 与 DOM 工具、页面注册表、浮层栈、对话框与 toast、
                   API 客户端、右键菜单
+app/workspace/    跨页面的词条读写操作，由壳层传给使用它们的页面和部件
 app/components/   多处共用的界面部件
 app/pages/        每个页面一个文件，默认导出页面描述对象
 app.js            壳层：启动、导航、词典切换、词条选择、列表与筛选、详情与关系缓存
 ```
 
-`index.html` 在应用外壳的标记之前用经典脚本依次运行 `lib/layered-acrylic.ts` 和 `boot.ts`：前者把层叠玻璃的 WinUI 亚克力滤镜工厂放在 `window.ConlexiconAcrylic` 上，后者按上次的偏好设好主题和皮肤并建好亚克力滤镜，所以首次绘制就是对的。模块脚本延后执行，做不到这一点；这两个文件因此不导入也不导出，`ConlexiconAcrylic` 是唯一的 `window.Conlexicon*`。之后是 `lib/vendor/` 的第三方库，最后用 `<script type="module" src="app.js">` 加载壳层；`app.js` 导入 core、部件、页面和 `lib/` 的浏览器专用模块（列表导航条、词根组布局、词条工具栏菜单、排序控件、液态玻璃引擎），它们再导入自己用到的模块。导入的方向：core 只导入 core，部件和页面导入 core 和部件，没有文件导入 `app.js`；各层都可以导入共享模型、浏览器专用模块和液态玻璃几何模块；共享模型只导入共享模型，浏览器专用模块导入共享模型、浏览器专用模块和几何模块，几何模块只导入几何模块，贴图 Worker 只导入几何模块；依赖图里没有环（`npm run check:types` 检查，5.7）。两个 Lab 和控件对照页各自用与页面同名的 `.ts` 模块（`liquid-glass-lab.ts` 等），可以导入共享模型、浏览器专用模块和几何模块，不导入 `app/`；它们只经本地服务打开。部件和页面要用 `app.js` 的能力时，经 `init(shell)` 传入的接口（5.6）。
+`index.html` 在应用外壳的标记之前用经典脚本依次运行 `lib/layered-acrylic.ts` 和 `boot.ts`：前者把层叠玻璃的 WinUI 亚克力滤镜工厂放在 `window.ConlexiconAcrylic` 上，后者按上次的偏好设好主题和皮肤并建好亚克力滤镜，所以首次绘制就是对的。模块脚本延后执行，做不到这一点；这两个文件因此不导入也不导出，`ConlexiconAcrylic` 是唯一的 `window.Conlexicon*`。之后是 `lib/vendor/` 的第三方库，最后用 `<script type="module" src="app.js">` 加载壳层；`app.js` 导入 core、工作区、部件、页面和 `lib/` 的浏览器专用模块（列表导航条、词根组布局、词条工具栏菜单、排序控件、液态玻璃引擎），它们再导入自己用到的模块。导入的方向：core 只导入 core，部件和页面导入 core 和部件，没有文件导入 `app.js`；壳层、core、部件和页面都可以导入共享模型、浏览器专用模块和液态玻璃几何模块；共享模型只导入共享模型，浏览器专用模块导入共享模型、浏览器专用模块和几何模块，几何模块只导入几何模块，贴图 Worker 只导入几何模块；依赖图里没有环（`npm run check:types` 检查，5.7）。两个 Lab 和控件对照页各自用与页面同名的 `.ts` 模块（`liquid-glass-lab.ts` 等），可以导入共享模型、浏览器专用模块和几何模块，不导入 `app/`；它们只经本地服务打开。部件和页面要用 `app.js` 的能力时，经 `init(shell)` 传入的接口（5.6）。
 
 - **`app.js`** 是 `index.html` 加载的唯一模块，它的名字只在本文件内可见。页面描述对象按顺序列在开头的 `PAGES` 数组里，由它逐个 `appPages.register()`；页面集合和登记顺序只看这一处，页面循环（退出提示、退出补发等）按这个顺序访问。
 - **core 文件**导出的顶层声明就是它提供的接口；只供内部用的辅助函数放进闭包。core 不导入 `app.js`、部件或页面，它依赖的状态（如当前语言）也放在 core 里。
+- **工作区**只依赖本目录、core 和共享模型。页面和部件可以引用工作区类型，调用的操作经 `init(shell)` 传入。`app/workspace/entry-api.ts` 负责词条详情、创建、更新及创建并绑定来源。详情缓存与形态试算共用读取函数，词条编辑和快速录入共用创建请求的构造。选词、关闭表单及更新缓存由调用方决定。
 - **部件文件**只导出一个与文件名对应的命名空间对象（`morphology-view.js` → `export const MorphologyView = (() => { …; return { … }; })();`）。
 - **页面文件**只有默认导出：`export default (() => { …; return { id, render, … }; })();`，即页面描述对象（5.4）。页面不自己登记，导入它没有副作用。
 - 模块总是严格模式，给未声明的名字赋值会抛错；任何一个模块加载失败，整个应用都不启动。
@@ -170,7 +172,7 @@ app.js            壳层：启动、导航、词典切换、词条选择、列�
 | `page-registry.ts` | `appPages`（5.4），以及页面描述对象的类型 `PageDescriptor`、`Dictionary`、`RenderOptions` |
 | `overlays.ts` | `appOverlays`（5.5），以及 `LayerOptions`、`Layer`、`ShortcutKind`、`ShortcutRule` |
 | `dialogs.js` | `appConfirm`、`appTextPrompt`、`appEditSwitchPrompt`、`appInfoDialog`、`showToast`、`showSideDrawer`、`hideSideDrawer`、`initDialogs` |
-| `api.js` | `api`、`apiErrorToastMessage`、`showApiErrorToast`、`searchNormalizationValidationMessage` |
+| `api.ts` | `request`、`prepareRequest`、`api`、`apiErrorToastMessage`、`showApiErrorToast`、`searchNormalizationValidationMessage` |
 | `context-menu.js` | `showContextMenu`、`closeContextMenu` |
 
 需要 DOM 的三项由 `app.js` 在组装完 `elements` 后立即初始化：`initDialogs({ tooltip, hideTooltip })` 查询对话框和 toast 的节点（app tooltip 的显示条件读导航状态，属于壳层，由参数传入，抽屉打开时与 toast 一起移入）；`initEdgeFades()` 创建尺寸观察器并在捕获阶段监听滚动；`initAutoHeightTextareas()` 给带 `data-auto-height` 的文本框建共用的尺寸观察器（只在宽度变化时重算高度），并在 `document` 上委托它们的输入。文本框渲染后由渲染方调用 `observeAutoHeightTextareas(root)`。`showContextMenu()` 在页面滚动时关闭，菜单所在的列表由调用方用 `scrollContainers` 给出。测量粘性高度的 `measureStickySidebarHeights()`、`measureStickyViewHeader()` 读工作区和移动端外壳，属于壳层布局，留在 `app.js`。
@@ -312,14 +314,14 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
   初始化环只检查剥离后仍存在的静态导入和重新导出。纯类型引用会被擦除，动态导入在调用时才加载。`lib/` 模块的归属由配置推出，避免误导入把服务端文件划进别的范围：浏览器和服务端都列出的是共享模型，浏览器和 Worker 都列出的是几何模块，只有浏览器列出的是浏览器专用模块，只有 Worker 列出的是贴图 Worker。经典脚本和辅助页的模块从四个页面的 `<script>` 标签读出。`scripts/browser-globals.d.ts` 声明第三方库留下的全局函数 `markdownit` 和 `window.ConlexiconAcrylic`。
 
-  脚本自带应当失败和应当通过的用例，覆盖路径、分层、初始化环、诊断筛选和缓存的类型约束。服务端的用例覆盖使用 `document`、导入 `app/` 和浏览器专用模块，以及可以导入 `node:`、CommonJS 和共享模块。Worker 的用例覆盖 Worker 和几何模块使用 `document`、Worker 导入浏览器专用模块和 `app/`，以及 Worker 可以导入几何模块、按 Worker 的签名带转移列表调用 `self.postMessage()`。浏览器的用例另覆盖共享模型或几何模块导入浏览器专用模块、`app/` 导入 Worker、辅助页导入 `app/` 或服务端模块、经典脚本含导入或导出。各用例共用编译器自带声明文件和 Node 声明文件的语法树，整个检查约 7 秒。脚本用 `.mjs` 扩展名，避免被只收 `check-*.js`、无需安装 npm 依赖的 `check-all.js` 执行。
+  脚本自带应当失败和应当通过的用例，覆盖路径、分层、初始化环、诊断筛选和缓存的类型约束。服务端的用例覆盖使用 `document`、导入 `app/` 和浏览器专用模块，以及可以导入 `node:`、CommonJS 和共享模块。Worker 的用例覆盖 Worker 和几何模块使用 `document`、Worker 导入浏览器专用模块和 `app/`，以及 Worker 可以导入几何模块、按 Worker 的签名带转移列表调用 `self.postMessage()`。浏览器的用例另覆盖共享模型或几何模块导入浏览器专用模块、`app/` 导入 Worker、辅助页导入 `app/` 或服务端模块、经典脚本含导入或导出。各用例共用编译器自带声明文件和 Node 声明文件的语法树，浏览器项目另收录 `scripts/type-tests/browser/` 下的编译用例，直接检查应用使用的接口。预期出错的调用一旦变为合法，`@ts-expect-error` 失效并使检查失败。脚本用 `.mjs` 扩展名，避免被只收 `check-*.js`、无需安装 npm 依赖的 `check-all.js` 执行。
 - 需要 core 模块的 Node 检查直接 `require()` 真实模块（TypeScript 文件写出扩展名，如 `require("../app/core/overlays.ts")`，Node 自己剥离类型），core 之间的依赖也用真实实现，只在调用前把浏览器环境（`document`）的桩放到 `globalThis` 上：导入的绑定不能从外部替换。`check-overlay-stack.js` 和 `check-style-contract.js` 的对话框部分这样做；`check-all.js` 让每个检查脚本各在一个进程里运行，模块实例互不影响。`check-dictionary-data-model.js` 另起一个子进程，先把 `globalThis.crypto` 换成只有 `getRandomValues()` 的对象再加载真实的共享模型，确认词典和形态草稿生成 ID 不调用局域网 HTTP 页面里没有的 `crypto.randomUUID()`，加载时就读取 `crypto` 的模块也在覆盖之内。
 - `scripts/check-style-contract.js` 检查按钮的语义配色时扫描 `index.html`、`app.js` 和 `app/` 下的全部脚本。
 - 浏览器检查在 `e2e/`，用 Playwright 驱动本机的 Microsoft Edge，由 `npm run check:e2e` 运行，不在 `check-all.js` 里；Playwright 是开发依赖，运行应用不需要它。每个测试启动自己的服务（系统分配端口、临时数据目录里的生成词典），页面出现未捕获错误、`console.error` 或 4xx/5xx 请求即失败，所以每条流程也检查了它执行到的代码有没有引用不存在的名字。测试按可访问名称、`id` 和 `data-*` 定位，只断言用户看得见的行为，不依赖文件形态或函数位置，迁移实现时同一组测试前后都要通过。覆盖：各皮肤下打开全部页面、未保存检查（局部编辑、完整编辑、配置表单、放弃新建）、文档和语料的自动保存、编辑期间到达的筛选结果、浮层按键、词条和语料列表的虚拟滚动、标签页（`e2e/tags.spec.js`）、词条详情与编辑（`e2e/editor.spec.js`）、语料库（`e2e/corpus.spec.js`）、配置表单（`e2e/forms.spec.js`）、词典管理（`e2e/manager.spec.js`）、分析页和质量检查页的跳转（`e2e/reports.spec.js`）、快速录入和词汇网络（`e2e/quick-entry.spec.js`）、搜索、筛选、排序和词根模式（`e2e/search.spec.js`）、形态表格（`e2e/morphology.spec.js`，含从其他页面打开筛选时的离开检查）。词条编辑检查取消确认和保存失败后的焦点恢复。其余确认框的焦点规则见[触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)第 6 节。
 
 ### 5.8 TypeScript
 
-前端、共享模型和服务端处于[全仓严格 TypeScript 迁移](TYPESCRIPT_PLAN.md)的过渡期。已转换的是 `app/core/page-registry.ts`、`app/core/overlays.ts`、`app/pages/tags-page.ts`，`lib/` 中前后端共用的全部模型（含只有类型的接口模块 `lib/api-contract.mts`），`lib/` 的全部浏览器专用模块、液态玻璃几何模块和贴图 Worker，首次绘制前的 `boot.ts` 和 `lib/layered-acrylic.ts`，三个辅助页的模块，以及服务端的 `lib/etymology-graph-model.mts`、`lib/tag-registry-change.mts`、`lib/tag-registry-update.mts`；其余仍是 JavaScript，两种文件可以互相导入，导入 JavaScript 时类型从代码推断。
+前端、共享模型和服务端处于[全仓严格 TypeScript 迁移](TYPESCRIPT_PLAN.md)的过渡期。JavaScript 和 TypeScript 文件可以互相导入，导入 JavaScript 时从代码推断类型。各环境收录的文件以项目配置为准。
 
 - **运行**：不构建。浏览器请求 `.ts`／`.mts` 时，静态服务用 Node 自带的 `module.stripTypeScriptTypes(source, { mode: "strip" })` 去掉类型，以 `text/javascript` 返回（`lib/static-server.js`）。`strip` 模式把类型换成等长的空白，行号和列号与源文件相同，不需要 source map。结果按文件缓存到修改时间或大小改变；剥离失败时返回 500，不缓存，改好文件后下一次请求即恢复。Node 直接 `require()` 或 `import` 这些文件。每个服务进程第一次剥离时，控制台打印一行 `ExperimentalWarning`，保留（2026-12-12 开发者决定）。
 - **语法**：只用剥离后即为合法 JavaScript 的写法（`erasableSyntaxOnly`）：不用 `enum`、`namespace`、构造函数参数属性，枚举写成字面量联合类型或 `as const` 对象。只导入类型时写 `import type`（`verbatimModuleSyntax`）。导入路径写真实的文件名和扩展名。`.ts`／`.mts` 一律严格模式。
@@ -332,7 +334,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 - **事件目标和标记保证的节点**：委托在页面自己元素上的监听器，事件目标经一个 `event.target as HTMLElement` 的辅助函数取得；标记保证一定存在的祖先和 `data-*` 值用 `closest<HTMLElement>(…)!`、`dataset.tag!` 或封装它们的辅助函数；标记保证是输入框的目标写 `as HTMLInputElement`。这些断言都依赖页面自己的标记，不用于服务端数据。
 - **`init(shell)`**：每个页面在自己的文件里声明它需要的 `shell` 形状（如标签页的 `TagsShell`）。`PageDescriptor` 的 `init` 是 `(shell: never) => void`，任何页面自己的形状都能通过；`app.js` 还是 JavaScript，传入的对象是否满足形状不受检查。
 - **钩子的类型**：`PageDescriptor` 的钩子写成函数类型的属性，不写成方法：方法的参数按双向检查，一个参数比壳层传入的更窄的钩子也能通过。
-- **API 请求和响应**：类型写在 `lib/api-contract.mts`（[后端规范](SQLITE_BACKEND_SPEC.md)），页面和服务端都用 `import type` 引用，已迁入的是标签修改接口。`api()` 仍是 JavaScript，返回 `any`：页面给发送的请求对象标注共用类型，并把共用的响应类型标注在接收结果的变量上（`const saved: TagRegistryChangeResponse = await api(…)`），之后读取字段受检查；生成响应的一端由服务端的类型检查。还没迁入的接口，页面在自己的文件里声明用到的响应类型。
+- **API 请求和响应**由 `lib/api-contract.mts` 的 `ApiEndpoints` 按方法和路径声明。词条读写及标签修改通过 `app/core/api.ts` 的 `request` 或 `prepareRequest` 推导路径参数、请求体和成功结果。路径参数逐段编码，JSON 在准备时序列化。手动保存先准备请求，登记进行中的保存并锁定表单后才发送。尚未迁移的调用方保留 `api(path, options)`，结果为 `unknown`。两种调用共用发送、错误详情、提示和 204 空响应处理。
 - **保存的数据和外部输入**：共享模型中读取保存的数据、请求体和旧数据的规范化函数（设置、文档、语料、释义、IPA 设置、搜索与查询参数等）参数是 `unknown`，用 `lib/plain-record.mts` 的 `isPlainRecord()` 或针对字面量联合的类型守卫收窄后再读字段，不用 `as` 把它们直接当作领域类型。`Array.isArray()` 会把 `unknown` 收窄成 `any[]`，所以数组先赋给 `readonly unknown[]` 的变量，元素再逐个收窄；不是对象的元素丢弃。词条整形 `normalizeEntryFields()` 例外：服务端先校验来源和形态表，它的参数是对应的输入类型，释义仍按 `unknown` 读取。固定键集合的结果写成以字面量联合为键的 `Record`（如 `Record<GlossStyleKey, GlossStyle>`），`Object.fromEntries()` 的结果在注释说明后断言为该类型。
 - **`any`、`as` 和 `!`**：不写 `any`；`as` 和 `!` 只用于上面这些标记保证的情况、JavaScript 模块推断出的错误类型（写明原因），以及代码能说明的不变量（写注释）。
 

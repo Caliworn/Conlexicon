@@ -3,7 +3,7 @@
 import { t } from "../core/i18n.js";
 import { escapeHtml, submitFormFromSaveShortcut } from "../core/dom.js";
 import { appConfirm, appInfoDialog, showToast } from "../core/dialogs.js";
-import { api, showApiErrorToast } from "../core/api.js";
+import { api, showApiErrorToast } from "../core/api.ts";
 import * as ipaModel from "../../lib/ipa-model.mts";
 
 export default (() => {

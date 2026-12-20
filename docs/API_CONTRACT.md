@@ -140,12 +140,15 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `POST` | `/api/dictionaries/:id/entries/filter-facts` | 批量读取结构筛选是否存在候选 | `{ dictionaryId, generation, facts }` | 最多接受 16 个 filter descriptor；只返回按请求 ID 对应的 `available` 布尔值，不接受搜索、排序或分页语义。 |
 | `GET` | `/api/dictionaries/:id/entry-overview` | 当前查询结果的分段概览，供列表导航条的刻度与气泡使用 | `{ total, sort, grain, buckets: [{ key, start, count }] }` | 接受与 `/entries` 相同的查询 descriptor（cursor 与分页无关），另加 `tz`（IANA 时区名，省略为 UTC；无效返回 400 `invalid_overview_time_zone`）。语义见下文“列表概览”。路径不放在 `/entries/` 下：导入的词条 ID 格式不受限，`/entries/` 下的任何名字都可能是某个词条。 |
 | `GET` | `/api/dictionaries/:id/entries/:entryId/location` | 定位词条在当前查询中的窗口 | `{ items, pageInfo, searchSummary, location }` | 接受与 `/entries` 相同的查询 descriptor 和 `limit`，但不接受客户端 cursor；目标存在但被查询排除时返回 `location.found: false`。 |
-| `POST` | `/api/dictionaries/:id/entries` | 新建词条 | `{ entry, summary }` | 客户端不得携带词条 ID；后端为每次请求生成一次 UUID，并在 `entry.id` 返回。新建为非覆盖式写入，ID 已存在时返回 409 `duplicate_entity_ids_scoped`；不做其他实体 ID 检查，释义 ID 冲突由主键约束拒绝并整体回滚。`summary` 是写入后的轻量词典计数。 |
+| `POST` | `/api/dictionaries/:id/entries` | 新建词条 | `{ entry, summary, tagRegistry? }` | 客户端不得携带词条 ID；后端为每次请求生成一次 UUID，并在 `entry.id` 返回。新建为非覆盖式写入，ID 已存在时返回 409 `duplicate_entity_ids_scoped`；不做其他实体 ID 检查，释义 ID 冲突由主键约束拒绝并整体回滚。`summary` 是写入后的轻量词典计数。 |
+| `POST` | `/api/dictionaries/:id/entries/create-source` | [创建并绑定来源](#创建并绑定来源) | `{ entry, ownerEntry, summary, tagRegistry? }` | 创建与原词条的来源回写在同一事务中完成。 |
 | `GET` | `/api/dictionaries/:id/entries/:entryId` | 读取单个词条 | 词条 JSON | 未找到返回 `entry_not_found`。 |
-| `PUT` | `/api/dictionaries/:id/entries/:entryId` | 保存已有词条 | `{ entry, summary }` | 只更新已有词条，词条不存在时返回 404 `entry_not_found`，不按客户端 ID 新建。不做实体 ID 检查：释义 ID 重复（无论同一词条内还是撞到其他词条）由主键约束失败并整体回滚。`summary` 是写入后的轻量词典计数。 |
+| `PUT` | `/api/dictionaries/:id/entries/:entryId` | 保存已有词条 | `{ entry, summary, tagRegistry? }` | 只更新已有词条，词条不存在时返回 404 `entry_not_found`，不按客户端 ID 新建。不做实体 ID 检查：释义 ID 重复（无论同一词条内还是撞到其他词条）由主键约束失败并整体回滚。`summary` 是写入后的轻量词典计数。 |
 | `DELETE` | `/api/dictionaries/:id/entries/:entryId` | 删除单个词条 | `{ updatedAt, summary }` | 不因无关历史重复 ID 阻断删除；`summary` 是删除后的轻量词典计数。 |
 | `PATCH` | `/api/dictionaries/:id/entries` | 批量更新词条字段 | `{ id, updatedAt, entries, settings? }` | 当前仅允许 patch `tags`（词条级标签）和 `pronunciation`，不接受释义标签；`entries` 只包含本次更新的词条；可附带 `settings` 与本次更新一并保存，附带时与 `PUT /settings` 一样检查搜索自定义规则。 |
 | `POST` | `/api/dictionaries/:id/entries/batch` | 按已保存设置批量改写整本词典 | 试运行：`{ operation, targetCount, dryRun: true }`；执行：`{ id, updatedAt, operation, targetCount, dryRun: false, summary }` | 见下方“整词典批处理”。 |
+
+单条详情和三种写入的接口类型见 `lib/api-contract.mts`。详情包含完整释义及例句的 `itemId` 和 `content`。写入响应的 `entry` 与详情同形，`summary` 包含 `entryCount` 和 `rootCount`。仅在这次写入登记了新标签时返回 `tagRegistry`，行中含显示名消歧信息，不含使用计数。
 
 #### 词条写入校验
 
@@ -700,7 +703,7 @@ tagRegistry: [{ tag, partOfSpeech, displayLabel, color, displayAmbiguous }]
 
 服务端生成新词条 ID，在同一事务内创建词条、核验原词条的更新时间及来源列表，再替换指定未绑定项。仅替换该次出现；即使相同纯文本出现多次也不批量替换。新引用追加在已有引用后，其余纯文本保持相对顺序并置于引用之后；新词条的最终 lemma（可在草稿中修改）作为引用 text。
 
-成功返回 201 `{ entry, ownerEntry, summary }`，前端同时刷新两条详情/摘要并使关系和查询缓存失效。格式错误返回 400 `invalid_source_binding`；原词条不存在、版本/来源列表不符、位置不存在或该项已绑定返回 409 `source_binding_conflict`；普通词条校验错误沿用现有错误码。失败时整次事务回滚，不遗留新词条或半完成绑定。重复提交过期上下文同样返回冲突，不再创建第二条。此端点不是普通同名词条自动关联机制。
+成功返回 201 `{ entry, ownerEntry, summary, tagRegistry? }`，前端同时刷新两条详情/摘要并使关系和查询缓存失效。格式错误返回 400 `invalid_source_binding`；原词条不存在、版本/来源列表不符、位置不存在或该项已绑定返回 409 `source_binding_conflict`；普通词条校验错误沿用现有错误码。失败时整次事务回滚，不遗留新词条或半完成绑定。重复提交过期上下文同样返回冲突，不再创建第二条。此端点不是普通同名词条自动关联机制。
 
 创建意图只保存在当前前端草稿中，取消编辑或放弃草稿会丢弃它；保存失败保留草稿供用户处理。切换为普通新建前须先处理未保存编辑，不提供绕过该流程的清空入口。未保存导航继续沿用当前设置。新建衍生词仍使用普通 `POST /entries`，预填来源 ID；无需额外回写来源词条或持久化反向列表。
 

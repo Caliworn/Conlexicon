@@ -7,7 +7,8 @@ import { escapeHtml, initAutoHeightTextareas, initEdgeFades, isSaveShortcutEvent
 import { appPages } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
 import { appEditSwitchPrompt, appInfoDialog, initDialogs, showToast } from "./app/core/dialogs.js";
-import { api, showApiErrorToast } from "./app/core/api.js";
+import { api, showApiErrorToast } from "./app/core/api.ts";
+import { createEntryFromDraft, prepareEntrySave, readEntry } from "./app/workspace/entry-api.ts";
 import { closeContextMenu, showContextMenu } from "./app/core/context-menu.js";
 import { DefinitionForm } from "./app/components/definition-form.js";
 import { GlossView } from "./app/components/gloss-view.js";
@@ -1054,7 +1055,7 @@ async function ensureSelectedEntryDetailLoaded() {
     selectedEntryDetailLoadPromise = entryDetailCache.load({
       key: entryDetailCacheKey(dictionary.id, entryId),
       dictionaryId: dictionary.id,
-      load: () => api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/entries/${encodeURIComponent(entryId)}`),
+      load: () => readEntry(dictionary.id, entryId),
     });
     const entry = await selectedEntryDetailLoadPromise;
     if (
@@ -7327,14 +7328,6 @@ function entrySaveRequirements(entry, dictionary, section = "") {
   };
 }
 
-function entryApiPayload(entry = {}, options = {}) {
-  if (!options.omitId) {
-    return entry;
-  }
-  const { id: _serverGeneratedId, ...createPayload } = entry;
-  return createPayload;
-}
-
 function createEntryDraft(overrides = {}) {
   return {
     id: "",
@@ -7844,7 +7837,7 @@ appPages.get("editor").init({
   dictionarySettings,
   emptyState,
   ensureSelectedEntryDetailLoaded,
-  entryApiPayload,
+  prepareEntrySave,
   entryEffectiveTags,
   entryPartText,
   entryRelationStateForEntry,
@@ -8023,7 +8016,7 @@ QuickEntry.init({
   generateIpaFromLemma,
   createEntryDraft,
   entrySaveRequirementMessage: (entry, dictionary) => entrySaveRequirements(entry, dictionary).message,
-  entryApiPayload,
+  createEntryFromDraft,
   applySavedEntryResponse,
   resetEntryReadStateAfterSave,
   // A full or partial edit stays open while an entry is created through the overlay.
@@ -8210,6 +8203,7 @@ appPages.get("corpus").init({
 });
 appPages.get("morphology-tables").init({
   activeDictionary,
+  readEntry,
   activeView: () => state.activeView,
   showView,
   confirmUnsavedChanges,
