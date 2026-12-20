@@ -67,6 +67,132 @@ async function callApi(repository, method, urlPath, body) {
   };
 }
 
+// A malformed replacement must leave the previous data intact, including
+// the example links and the version used when creating a pending source.
+async function checkEntryAndIpaWriteContract(repository) {
+  const { id } = await repository.createDictionary(normalizeDictionary({
+    id: "dict-write-contract",
+    name: "Entry and IPA writes",
+    settings: { ipa: { mappings: [{ from: "a", to: "ɑ" }] }, ipaKeyboard: ["ɑ"] },
+    corpus: { items: [{ id: "sentence", content: "Original example" }] },
+    entries: [{
+      id: "owner",
+      lemma: "original",
+      definitions: [{ id: "sense", meaning: "Original meaning", examples: [{ itemId: "sentence" }] }],
+      etymology: { sources: [{ entryId: "", text: "pending" }] },
+    }],
+  }));
+  const base = `/api/dictionaries/${id}`;
+  const request = (method, path, body) => callApi(repository, method, base + path, body);
+  const owner = () => repository.getEntry(id, "owner");
+  const links = () => repository.getCorpusItemLinks(id, "sentence");
+  const readBack = async () => ({
+    snapshot: await repository.getDictionarySnapshot(id),
+    workspace: (await request("GET", "")).body,
+    entry: await owner(),
+    links: await links(),
+  });
+  try {
+    const before = await readBack();
+    assert.equal(before.links.links.length, 1);
+    assert.equal(before.workspace.settings.ipa.mappings.length, 1);
+    const sourceBinding = {
+      ownerEntryId: before.entry.id, sourcePosition: 0,
+      expectedUpdatedAt: before.entry.updatedAt, expectedSources: before.entry.etymology.sources,
+    };
+    async function rejects(method, path, body, code, status = 400) {
+      const label = `${method} ${path} ${JSON.stringify(body)}`;
+      const error = await assertRejectStatus(request(method, path, body), status, label);
+      assert.equal(error.code, code, label);
+      assert.deepEqual(await readBack(), before, label);
+    }
+
+    const invalidEntry = "invalid_entry_payload";
+    for (const fields of [
+      { definitions: [null] }, { definitions: {} }, { definitions: null },
+      { definitions: [{ meaning: "valid" }, "text"] }, { definitions: [[]] },
+      { definitions: [{ id: 1 }] }, { definitions: [{ meaning: {} }] }, { definitions: [{ note: false }] },
+      { definitions: [{ tags: ["first", {}] }] }, { definitions: [{ tags: "text" }] },
+      { definitions: [{ examples: "text" }] }, { definitions: [{ examples: [null] }] },
+      { definitions: [{ examples: [{ content: "new" }, {}] }] },
+      { definitions: [{ examples: [{ itemId: " ", content: "must not create a new item" }] }] },
+      { definitions: [{ examples: [{ itemId: 123 }] }] }, { definitions: [{ examples: [{ content: [] }] }] },
+      { definitions: [{ examples: [{ content: " " }] }] },
+      { definitions: [{ examples: [{ itemId: "sentence", content: {} }] }] },
+      { lemma: {} }, { pronunciation: [] }, { notes: 42 }, { tags: [null] }, { tags: {} },
+      { createdAt: 123 }, { updatedAt: false },
+      { etymology: "text" }, { etymology: { description: {} } },
+    ]) {
+      await rejects("PUT", "/entries/owner", { lemma: "replacement", ...fields }, invalidEntry);
+    }
+    await rejects("PUT", "/entries/owner", { entry: null }, invalidEntry);
+    await rejects("PUT", "/entries/owner", { entry: { definitions: [null] } }, invalidEntry);
+    const broken = { lemma: "pending", tags: ["new tag"], definitions: [{ examples: [{ content: {} }] }] };
+    await rejects("POST", "/entries", broken, invalidEntry);
+    await rejects("POST", "/entries", { entry: broken }, invalidEntry);
+    await rejects("POST", "/entries/create-source", { entry: broken, sourceBinding }, invalidEntry);
+    await rejects("POST", "/entries", { ...broken, id: "client" }, "entry_id_not_allowed");
+    await rejects("POST", "/entries/create-source", { entry: broken }, "invalid_source_binding");
+    await rejects("POST", "/entries/create-source", { entry: { id: "" } }, "entry_id_not_allowed");
+    await rejects("PUT", "/entries/owner", { etymology: { sources: ["old text"] } }, "invalid_source_reference");
+    await rejects("PUT", "/entries/owner", { etymology: { sources: null } }, "invalid_source_reference");
+    await rejects("PUT", "/entries/owner", { morphologyMode: "invalid" }, "invalid_entry_morphology");
+    await rejects("PUT", "/entries/owner", {
+      definitions: [{ examples: [{ itemId: "missing" }] }],
+    }, "corpus_item_not_found");
+    await rejects("POST", "/entries/create-source", {
+      entry: { lemma: "pending" }, sourceBinding: { ...sourceBinding, expectedUpdatedAt: "stale" },
+    }, "source_binding_conflict", 409);
+
+    for (const body of [
+      { mappings: [null] }, { mappings: null }, { mappings: "text" }, { ipa: [] },
+      { ipa: { mappings: [{ from: "a", to: "a" }, []] }, ipaKeyboard: ["b"] },
+      { ipa: null, ipaKeyboard: ["b"] }, { ipa: { mappings: [false] } },
+      { mappings: [{ from: {} }] }, { mappings: [{ to: 0 }] },
+      { mappings: [{ before: false }] }, { mappings: [{ after: [] }] },
+      { syllable: "text" }, { syllable: { vowels: [null] } }, { syllable: { separator: [] } },
+      { ipaKeyboard: [{}] }, { ipa: { mappings: [] }, ipaKeyboard: {} },
+      { defaultStress: "3x" }, { unstressMonosyllables: "false" },
+    ]) {
+      await rejects("PUT", "/settings/ipa", body, "invalid_ipa_settings_payload");
+    }
+
+    const created = await request("POST", "/entries/create-source", { entry: { lemma: "pending" }, sourceBinding });
+    assert.equal(created.statusCode, 201);
+    assert.equal((await owner()).etymology.sources[0].entryId, created.body.entry.id);
+    const saved = await request("PUT", "/entries/owner", { entry: {
+      ...created.body.ownerEntry,
+      definitions: [
+        { meaning: "  ", note: "", examples: [] },
+        { tags: [" kept ", "kept"] },
+        { examples: [{ itemId: "sentence", content: "ignored" }, { itemId: "sentence" }, { content: " New example " }] },
+      ],
+    } });
+    assert.equal(saved.statusCode, 200);
+    const definitions = (await owner()).definitions;
+    assert.equal(definitions.length, 2);
+    assert.deepEqual(definitions[0].tags, ["kept"]);
+    assert.deepEqual(definitions[1].examples.map((example) => example.content), ["Original example", "New example"]);
+    await request("PUT", "/entries/owner", { lemma: "cleared", definitions: [] });
+    assert.deepEqual((await owner()).definitions, []);
+    assert.deepEqual((await links()).links, []);
+
+    const ipa = await request("PUT", "/settings/ipa", {
+      ipa: { mappings: [{ from: "x", to: "" }], syllable: { vowels: "a i", onsetClusters: ["pl,kl"] }, defaultStress: "+2" },
+      ipaKeyboard: "ʃ ŋ",
+    });
+    assert.deepEqual(ipa.body.settings.ipa.mappings, [{ from: "x", to: "", before: "", after: "" }]);
+    assert.deepEqual(ipa.body.settings.ipa.syllable.vowels, ["a", "i"]);
+    assert.deepEqual(ipa.body.settings.ipa.syllable.onsetClusters, ["pl", "kl"]);
+    assert.equal(ipa.body.settings.ipa.defaultStress, 2);
+    const cleared = await request("PUT", "/settings/ipa", { mappings: [] });
+    assert.deepEqual(cleared.body.settings.ipa.mappings, []);
+    assert.deepEqual(cleared.body.settings.ipaKeyboard, ["ʃ", "ŋ"]);
+  } finally {
+    await repository.deleteDictionary(id);
+  }
+}
+
 async function checkWorkspaceAndEntryBatchContract(repository) {
   const ipaSettings = { mappings: [{ from: "a", to: "ɑ" }] };
   const dictionary = await repository.createDictionary(normalizeDictionary({
@@ -2388,6 +2514,7 @@ async function runRepositoryContractTests(options = {}) {
     );
 
     await checkEntityIdSaveScopeInvariants(repository);
+    await checkEntryAndIpaWriteContract(repository);
     await checkWorkspaceAndEntryBatchContract(repository);
     await checkEntryFilterFactsContract(repository);
     await checkAnalysisQueryContract(repository);

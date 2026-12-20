@@ -103,6 +103,13 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 
 `settings.glossStyles` 按 `preamble`、`gla`、`glb`、`glc` 和 `ft` 保存字体、字号、粗体与斜体。每项字段为 `fontFamily`（`serif`、`sans`、`mono`）、`fontSize`（`small`、`medium`、`large`）及布尔值 `bold`、`italic`。旧工作区读出的设置可以缺少 `preamble` 或其部分字段。共享模型在前端载入、导入和保存设置时补齐这项，缺省字体和字号取 `gla` 的对应值，缺省粗体和斜体均为 `false`。保存后各项独立。前言的适用范围见 [语料库规范](CORPUS_SPEC.md#3-渲染)。
 
+#### IPA 写入校验
+
+`PUT /settings/ipa` 接受 IPA 对象本身或 `{ ipa: { … } }`。可选的 `ipaKeyboard` 在请求体最外层。出现 `ipa` 字段时，其值必须是对象。整组设置在规范化前校验，任一格式错误返回 400 `invalid_ipa_settings_payload`，映射、键盘和词典版本均不变。
+
+- `mappings` 缺省或传 `[]` 表示空映射。提供时必须是对象数组，`from`、`to`、`before`、`after` 可省略，提供时必须是字符串。空输出合法，全空规则在规范化时去掉。
+- `syllable` 是可选对象。`separator` 是字符串，四种音节列表及 `ipaKeyboard` 均可传字符串或字符串数组。`defaultStress` 接受整数或带可选正负号的十进制整数字符串，`unstressMonosyllables` 是布尔值。省略键盘保留已有键盘，其余省略项沿用 IPA 模型默认值。
+
 ### 语料与例句连接
 
 语料存于 `corpus_items`，一句一条；例句连接存于 `definition_examples`（schema 见 [SQLite 后端规范](SQLITE_BACKEND_SPEC.md#52-词条核心)，Gloss 格式与界面见[语料库规范](CORPUS_SPEC.md)）。
@@ -139,6 +146,17 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `DELETE` | `/api/dictionaries/:id/entries/:entryId` | 删除单个词条 | `{ updatedAt, summary }` | 不因无关历史重复 ID 阻断删除；`summary` 是删除后的轻量词典计数。 |
 | `PATCH` | `/api/dictionaries/:id/entries` | 批量更新词条字段 | `{ id, updatedAt, entries, settings? }` | 当前仅允许 patch `tags`（词条级标签）和 `pronunciation`，不接受释义标签；`entries` 只包含本次更新的词条；可附带 `settings` 与本次更新一并保存，附带时与 `PUT /settings` 一样检查搜索自定义规则。 |
 | `POST` | `/api/dictionaries/:id/entries/batch` | 按已保存设置批量改写整本词典 | 试运行：`{ operation, targetCount, dryRun: true }`；执行：`{ id, updatedAt, operation, targetCount, dryRun: false, summary }` | 见下方“整词典批处理”。 |
+
+#### 词条写入校验
+
+`POST /entries` 和 `PUT /entries/:entryId` 接受词条本身或 `{ entry: { … } }`。出现 `entry` 字段时，其值必须是对象。`POST /entries/create-source` 要求同时提供 `entry` 和 `sourceBinding`，见[创建并绑定来源](#创建并绑定来源)。新建时先拒绝客户端指定词条 ID，再检查来源绑定外层格式。更新仍以路径 ID 为准。
+
+三条路径共用以下形状检查。字段均可省略，提供时须满足相应类型。任一格式错误整次返回 400 `invalid_entry_payload`，不改写词条、语料、例句连接、标签登记表、摘要或版本。来源引用、来源绑定、形态和缺失语料的具体业务错误码沿用各自契约。
+
+- `lemma`、`pronunciation`、`notes`、`createdAt`、`updatedAt` 为字符串，`etymology` 为对象，`etymology.description` 为字符串。`etymology.sources` 如提供必须是数组，格式错误返回 `invalid_source_reference`。
+- `definitions` 为对象数组，每项的 `id`、`meaning`、`note` 为字符串。词条和释义的 `tags` 均为字符串数组。缺少释义 ID 时自动生成。[空释义和标签](#释义标签与有效标签)按内容处理。
+- `examples` 为对象数组。已有例句必须给出非空字符串 `itemId`，附带的 `content` 必须是字符串，显示文本以语料为准。新例句省略 `itemId`，`content` 必须是去掉首尾空白后仍有内容的字符串。无效的 `itemId` 不会按新例句处理。
+- PUT 替换完整词条。省略 `definitions`、`examples` 或 `tags` 与提供空数组一样会清空相应列表。显式的 `null`、非数组和错误类型的列表项都会被拒绝。
 
 ### 读取侧查询
 
@@ -600,7 +618,7 @@ tagRegistry: [{ tag, partOfSpeech, displayLabel, color, displayAmbiguous }]
 
 释义可以带标签。词条标签描述这个词，释义标签描述那条释义；释义不继承词条标签。需要"整个词"的答案时，取词条的**有效标签**：词条标签与全部释义标签的并集。词性放在哪一层是使用约定：要么只挂在词条上，要么挂在每条释义上（多词性词条原则上放在各条释义上）。程序不强制、不迁移，但质量检查报告不符合约定的释义（见质量规则的"标签层级"）。
 
-- **存储与写入**：详情 DTO 的 `definitions[]` 带 `tags: string[]`；`POST` / `PUT /entries` 与 JSON 导入在边界把它按标签列表规范化（去首尾空白、去空、去重并保持顺序，非数组按空列表），缺省为 `[]`。一条释义可以只有标签，释义文字（`meaning`）、例句和备注都为空也合法，导入时不会被当作空释义丢弃。释义文字、备注、标签和例句全为空的释义在保存和导入时去掉，不写入数据库。`PATCH /entries` 不接受释义标签。
+- **存储与写入**。详情 DTO 的 `definitions[]` 带 `tags: string[]`。[词条写入校验](#词条写入校验)要求提供的标签列表为字符串数组。JSON 导入遵循[导入导出规范](IMPORT_EXPORT_SPEC.md)。规范化时去首尾空白、去空、去重并保持顺序，缺省为 `[]`。一条释义可以只有标签，释义文字（`meaning`）、例句和备注都为空也合法。释义文字、备注、标签和例句全为空的释义在保存和导入时去掉，不写入数据库。`PATCH /entries` 不接受释义标签。
 - **DTO**：详情 DTO 与摘要 DTO 的 `tags` 都只表示词条标签。摘要 DTO 另带 `effectiveTags`，`parts` 从它计算；摘要的 `definitionPreviews[]` 只多带 `parts`（该释义自己的标签中的词性），供列表与悬浮卡片在每条释义前显示它自己的词性，不带其他标签。
 - **规范序**：标签在词条和释义中是集合，不存储顺序。响应里的标签数组（详情、摘要、保存响应、`PATCH` 响应）一律按标签值的二进制序，`effectiveTags` 是词条标签后接各释义新增的标签，保存响应与之后读取的结果相同。规范序没有业务含义，不用于显示。
 - **显示顺序**：标签的先后只由登记表决定：词性区在前，区内按登记顺序。比较函数是共享模型的 `tagRank`，前端在渲染时用 `arrangeTags` 排列所有标签，已保存词条和草稿共用；服务端只在需要最终顺序的地方用它，即 JSON 导出和分析页的组合。这样登记表移动后，前端已缓存的列表页不会显示过期的顺序。尚未登记的标签（只在未保存的草稿中出现）排在所有已登记标签之后，保持输入顺序。
