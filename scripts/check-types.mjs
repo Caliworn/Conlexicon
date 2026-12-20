@@ -85,6 +85,7 @@ const ALLOWED = {
   worker: new Set(["geometry"]),
   classic: new Set(),
   server: new Set(["server", "shared"]),
+  serverTest: new Set(["server", "shared"]),
 };
 // The layers a set of files names; the other lib/ modules are the server's.
 const LISTED_LAYERS = ["classic", "helper", "shared", "browser", "geometry", "worker"];
@@ -109,6 +110,7 @@ function checkCoverage(sources, browser, worker, server, pageScripts) {
   for (const file of sources) {
     if (!listed.has(file)) problems.push(`${file}: not listed or included in any TypeScript project`);
     if (file.startsWith("app/") || file.startsWith("scripts/type-tests/browser/") || file === "scripts/browser-globals.d.ts") frontEnd.add(file);
+    if (file.startsWith("scripts/type-tests/server/") && !serverFiles.has(file)) problems.push(`${file}: missing from ${SERVER_CONFIG}`);
   }
   for (const file of frontEnd) {
     if (!browserFiles.has(file)) problems.push(`${file}: missing from ${BROWSER_CONFIG}`);
@@ -188,6 +190,7 @@ export function checkTypes({ root, files, readFile, exists, layers, options }) {
   const layerOf = (file) => {
     if (file === "app.js") return "shell";
     if (file.startsWith("scripts/type-tests/browser/")) return "browserTest";
+    if (file.startsWith("scripts/type-tests/server/")) return "serverTest";
     const listed = LISTED_LAYERS.find((name) => layers[name].has(file));
     if (listed) return listed;
     if (file === "server.js" || /^lib\/[^/]+\.m?[jt]s$/.test(file)) return "server";
@@ -243,7 +246,7 @@ export function checkTypes({ root, files, readFile, exists, layers, options }) {
         return;
       }
       const specifier = literal.text;
-      if (specifier.startsWith("node:") && layerOf(file) === "server") return;
+      if (specifier.startsWith("node:") && ALLOWED[layerOf(file)]?.has("server")) return;
       if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
         problems.push(`${file}: imports "${specifier}"; modules import each other by relative path`);
         return;
@@ -263,7 +266,7 @@ export function checkTypes({ root, files, readFile, exists, layers, options }) {
         problems.push(`${file}: the API contract is type-only; use import type`);
       } else if (to === "workspace" && (from === "page" || from === "component")) {
         if (kind !== "type") problems.push(`${file}: a ${from} module may only import workspace types; the shell supplies operations`);
-      } else if (to === "server" && from !== "server") {
+      } else if (to === "server" && !ALLOWED[from]?.has("server")) {
         problems.push(`${file}: imports ${target}, which is not a shared module (${BROWSER_CONFIG} and ${SERVER_CONFIG} both list them)`);
       } else if (!ALLOWED[from]?.has(to)) {
         problems.push(`${file}: a ${from} module imports the ${to} module ${target}`);
@@ -324,6 +327,10 @@ const WORKSPACE = { "app/workspace/w.ts": "export interface Draft { lemma: strin
 const SERVER = { "lib/server.mts": "export interface Secret { key: string }\nexport const secret = 1;\n" };
 const CACHE = { "lib/s.mts": fs.readFileSync(path.join(ROOT_DIR, "lib/query-page-cache.mts"), "utf8") };
 const COUNTER_EXAMPLES = [
+  ["the application importing a type test", {
+    "scripts/type-tests/browser/check.ts": "export type Name = string;",
+    "app/core/a.ts": 'export type { Name } from "../../scripts/type-tests/browser/check.ts";',
+  }, /a core module imports the browserTest module/],
   ["a page importing workspace operations", { ...WORKSPACE, "app/pages/p.js": 'export { load } from "../workspace/w.ts";' }, /a page module may only import workspace types/],
   ["a component loading workspace operations", { ...WORKSPACE, "app/components/c.ts": 'export const start = () => import("../workspace/w.ts");' }, /a component module may only import workspace types/],
   ["a core module importing a workspace type", { ...WORKSPACE, "app/core/a.ts": 'export type Draft = import("../workspace/w.ts").Draft;' }, /a core module imports the workspace module/],
@@ -392,6 +399,10 @@ const WORKER_ACCEPTED = [
 ];
 // The same, checked with the server's options.
 const SERVER_COUNTER_EXAMPLES = [
+  ["the server importing a type test", {
+    "scripts/type-tests/server/check.mts": "export const test = 0;",
+    "lib/server.mts": 'export { test } from "../scripts/type-tests/server/check.mts";',
+  }, /a server module imports the serverTest module/],
   ["a server module using the DOM", { "lib/server.mts": "export const title = document.title;\n" }, /Cannot find name 'document'/],
   ["a server module importing app/", { ...TYPES, "lib/server.mts": 'import { a } from "../app/core/a.ts";\nexport const b = a;\n' }, /a server module imports the core module app\/core\/a.ts/],
   ["a name that is not declared in server JavaScript", { "server.js": "module.exports = missing;\n" }, /Cannot find name 'missing'/],
@@ -399,6 +410,10 @@ const SERVER_COUNTER_EXAMPLES = [
   ["a server module importing a browser module", { ...BROWSER_LIB, "lib/server.mts": 'import { b } from "./b.mts";\nexport const s = b;\n' }, /a server module imports the browser module lib\/b.mts/],
 ];
 const SERVER_ACCEPTED = [
+  ["a server type test using the real server module", {
+    ...SERVER,
+    "scripts/type-tests/server/check.mts": 'export type { Secret } from "../../../lib/server.mts";',
+  }],
   ["a server module importing node:, CommonJS and a shared module", {
     "lib/s.mts": "export interface Row { tag: string }\n",
     "lib/c.js": "module.exports = { count: 1 };\n",

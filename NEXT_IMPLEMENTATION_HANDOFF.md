@@ -92,8 +92,8 @@
 
 ### 前端重构与 TypeScript 迁移（当前功能线）
 
-- **F2 服务端**。按 [TS 计划 2.5](docs/TYPESCRIPT_PLAN.md#25-共享的-api-类型)和[首组端点](docs/TYPESCRIPT_PLAN.md#26-f2-的首组端点)检查请求解析、详情与写入响应构造。保留现行 PUT、事务和错误次序，A05 继续搁置。
-- **执行顺序**按[重构计划 F2–F6](docs/FRONTEND_REFACTOR_PLAN.md#25-实施路线)，其余迁移按 [TS 计划 F7](docs/TYPESCRIPT_PLAN.md#f7-剩余批次)收尾。各计划文首维护各自进度。每步核对行为、类型、测试和文档，开发者逐项分派实装，提交另按明确指令执行。
+- **下一项为 F3 词条编辑**。按[手动保存](docs/FRONTEND_REFACTOR_PLAN.md#22-提交后结束编辑的表单)和[验收](docs/FRONTEND_REFACTOR_PLAN.md#5-验收)，从 `app/pages/editor-page.js` 的编辑身份与保存结果入手，沿用 `app/workspace/entry-api.ts` 的请求构造。打开已有词条时固定编辑基准，分离词典写回与界面动作。重点测重开同一词、切词典、重导同 ID 词典及新例句回读。保持现行 PUT，A05 继续搁置。
+- **执行顺序**按[重构计划 F3–F6](docs/FRONTEND_REFACTOR_PLAN.md#25-实施路线)，其余迁移按 [TS 计划 F7](docs/TYPESCRIPT_PLAN.md#f7-剩余批次)收尾。各计划文首维护各自进度。每步核对行为、类型、测试和文档，开发者逐项分派实装，提交另按明确指令执行。
 - **分工**按开发者 2026-12-16 的安排，本线由 Codex 做设计复评和改动审查。受派实装时，在动工前复评，完成后逐项复查。F3 重点核对保存失败和离开，F5 逐步核对状态归属和跨页回归。Opus 5.6 发布前不默认安排 Claude 参与评价。开发者可另请审查，外部意见不作为开工或交付的前置条件。
 
 ### 其他路线

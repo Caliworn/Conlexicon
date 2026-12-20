@@ -133,6 +133,23 @@ async function checkEntryAndIpaWriteContract(repository) {
     await rejects("POST", "/entries", { ...broken, id: "client" }, "entry_id_not_allowed");
     await rejects("POST", "/entries/create-source", { entry: broken }, "invalid_source_binding");
     await rejects("POST", "/entries/create-source", { entry: { id: "" } }, "entry_id_not_allowed");
+    // The binding object is required up front. Its fields are checked in the
+    // transaction, after the entry and its example links have been validated.
+    for (const [entry, code] of [
+      [broken, invalidEntry],
+      [{ morphologyMode: "invalid" }, "invalid_entry_morphology"],
+      [{ etymology: { sources: ["text"] } }, "invalid_source_reference"],
+      [{ definitions: [{ examples: [{ itemId: "missing" }] }] }, "corpus_item_not_found"],
+    ]) await rejects("POST", "/entries/create-source", { entry, sourceBinding: {} }, code);
+    for (const changes of [
+      { ownerEntryId: 3 }, { expectedUpdatedAt: false }, { sourcePosition: -1 }, { sourcePosition: 0.5 },
+      { expectedSources: {} }, { expectedSources: [null] }, { expectedSources: [{ entryId: "", text: 3 }] },
+    ]) {
+      await rejects("POST", "/entries/create-source", {
+        entry: { lemma: "pending", tags: ["rollback"], definitions: [{ examples: [{ content: "rollback" }] }] },
+        sourceBinding: { ...sourceBinding, ...changes },
+      }, "invalid_source_binding");
+    }
     await rejects("PUT", "/entries/owner", { etymology: { sources: ["old text"] } }, "invalid_source_reference");
     await rejects("PUT", "/entries/owner", { etymology: { sources: null } }, "invalid_source_reference");
     await rejects("PUT", "/entries/owner", { morphologyMode: "invalid" }, "invalid_entry_morphology");
@@ -161,6 +178,7 @@ async function checkEntryAndIpaWriteContract(repository) {
     assert.equal((await owner()).etymology.sources[0].entryId, created.body.entry.id);
     const saved = await request("PUT", "/entries/owner", { entry: {
       ...created.body.ownerEntry,
+      id: "ignored-body-id",
       definitions: [
         { meaning: "  ", note: "", examples: [] },
         { tags: [" kept ", "kept"] },
@@ -168,6 +186,7 @@ async function checkEntryAndIpaWriteContract(repository) {
       ],
     } });
     assert.equal(saved.statusCode, 200);
+    assert.equal(saved.body.entry.id, "owner", "the PUT path selects the entry even with a different body ID");
     const definitions = (await owner()).definitions;
     assert.equal(definitions.length, 2);
     assert.deepEqual(definitions[0].tags, ["kept"]);
