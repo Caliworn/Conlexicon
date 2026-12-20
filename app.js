@@ -6083,11 +6083,13 @@ async function loadEntryFilterFacts(dictionary, targets) {
     }),
   })
     .then((result) => {
-      storeEntryFilterFactsResponse(dictionary, targets, result);
+      if (entryFilterFactsInFlight.get(requestKey) === request) {
+        storeEntryFilterFactsResponse(dictionary, targets, result);
+      }
       return result;
     })
     .finally(() => {
-      entryFilterFactsInFlight.delete(requestKey);
+      if (entryFilterFactsInFlight.get(requestKey) === request) entryFilterFactsInFlight.delete(requestKey);
     });
   entryFilterFactsInFlight.set(requestKey, request);
   return request;
@@ -6666,16 +6668,19 @@ function refreshEntryRelationConsumers(entryId, key) {
 }
 
 function fetchEntryRelation(dictionary, entry, key) {
-  entryRelationsCache.set(key, { status: "loading", relation: null, error: null });
+  const pending = { status: "loading", relation: null, error: null };
+  entryRelationsCache.set(key, pending);
   trimEntryRelationsCache(key);
   api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/entry-relations/${encodeURIComponent(entry.id)}`)
     .then((relation) => {
+      if (entryRelationsCache.get(key) !== pending) return;
       entryRelationsCache.set(key, { status: "success", relation, error: null });
       refreshEntryRelationConsumers(entry.id, key);
     })
     .catch((error) => {
-      entryRelationsCache.set(key, { status: "error", relation: null, error });
       console.error("Entry relations API unavailable.", error);
+      if (entryRelationsCache.get(key) !== pending) return;
+      entryRelationsCache.set(key, { status: "error", relation: null, error });
       refreshEntryRelationConsumers(entry.id, key);
     });
 }
@@ -7475,6 +7480,13 @@ function resetEntryReadStateAfterSave() {
 
 // Drops what the pages keep for a dictionary that was deleted or overwritten by an import.
 function forgetDictionaryViewStates(dictionaryId) {
+  // An imported snapshot can keep both its ID and updatedAt. Do not let
+  // applyServerState reuse the workspace or any of its cached entry data.
+  loadedDictionaryIds.delete(dictionaryId);
+  invalidateDictionaryQueryCache(dictionaryId);
+  for (const key of entryRelationsCache.keys()) {
+    if (key.startsWith(`${dictionaryId}|`)) entryRelationsCache.delete(key);
+  }
   appPages.get("analysis").commands.forgetViewState(dictionaryId);
   appPages.get("quality").commands.forgetViewState(dictionaryId);
   appPages.get("corpus").commands.forgetViewState(dictionaryId);
@@ -7502,6 +7514,8 @@ function forgetDeletedDictionary(dictionaryId) {
 function resetAfterImport(dictionaryId, overwrite) {
   if (overwrite) {
     forgetDictionaryViewStates(dictionaryId);
+    resetRootGroupsQueryState();
+    resetRootExpansionState();
   }
   state.selectedEntryId = "";
   editorCommands().closeEditor();

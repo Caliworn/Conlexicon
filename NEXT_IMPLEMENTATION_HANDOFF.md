@@ -11,7 +11,7 @@
 ## 2. 仓库速览
 
 - 仓库：`Caliworn/Conlexicon`；本地路径：`C:\Users\scheh\Documents\Conlexicon`。
-- 前端入口为 `index.html`、`app.js`，样式为 `styles.css` 和三套 `theme-*.css`。首次绘制前执行 `lib/layered-acrylic.ts`、`boot.ts`。浏览器按 ES modules 加载壳层、`app/core/`、`app/components/`、`app/pages/` 与 `lib/` 中的共享和浏览器模块。现行职责、页面注册、浮层栈和检查见[应用外壳规范](docs/APP_SHELL_SPEC.md)第 5 节。
+- 前端入口为 `index.html`、`app.js`，样式为 `styles.css` 和三套 `theme-*.css`。首次绘制前执行 `lib/layered-acrylic.ts`、`boot.ts`。浏览器按 ES modules 加载壳层、`app/core/`、`app/workspace/`、`app/components/`、`app/pages/` 与 `lib/` 中的共享和浏览器模块。现行职责、页面注册、浮层栈和检查见[应用外壳规范](docs/APP_SHELL_SPEC.md)第 5 节。
 - 后端：无外部依赖的 Node HTTP 服务（`server.js` + `lib/api-routes.js` + `lib/sqlite-dictionary-repository.js`）。已转换的服务端文件是 `.mts` 模块，HTTP 请求和响应的共用类型在 `lib/api-contract.mts`，`npm run check:types` 按服务端环境检查（[后端规范](docs/SQLITE_BACKEND_SPEC.md)第 4 节）。
 - 存储：`data/index.json` 加每词典一个 `data/dictionaries/*.sqlite`；旧 JSON 只用于显式导入、导出和目录迁移。
 - 各模块按[文档索引](docs/README.md)查现行规范。计划中的目标结构和当前实现分开阅读。
@@ -92,7 +92,7 @@
 
 ### 前端重构与 TypeScript 迁移（当前功能线）
 
-- **下一项为 F3 词条编辑**。按[手动保存](docs/FRONTEND_REFACTOR_PLAN.md#22-提交后结束编辑的表单)和[验收](docs/FRONTEND_REFACTOR_PLAN.md#5-验收)，从 `app/pages/editor-page.js` 的编辑身份与保存结果入手，沿用 `app/workspace/entry-api.ts` 的请求构造。打开已有词条时固定编辑基准，分离词典写回与界面动作。重点测重开同一词、切词典、重导同 ID 词典及新例句回读。保持现行 PUT，A05 继续搁置。
+- **F3 词条编辑**。按[手动保存](docs/FRONTEND_REFACTOR_PLAN.md#22-提交后结束编辑的表单)和[验收](docs/FRONTEND_REFACTOR_PLAN.md#5-验收)，从 `app/pages/editor-page.js` 的编辑身份与保存结果入手，沿用 `app/workspace/entry-api.ts` 的请求构造。打开已有词条时固定编辑基准，分离词典写回与界面动作。重点测重开同一词、切词典、重导同 ID 词典及新例句回读。保持现行 PUT，A05 继续搁置。
 - **执行顺序**按[重构计划 F3–F6](docs/FRONTEND_REFACTOR_PLAN.md#25-实施路线)，其余迁移按 [TS 计划 F7](docs/TYPESCRIPT_PLAN.md#f7-剩余批次)收尾。各计划文首维护各自进度。每步核对行为、类型、测试和文档，开发者逐项分派实装，提交另按明确指令执行。
 - **分工**按开发者 2026-12-16 的安排，本线由 Codex 做设计复评和改动审查。受派实装时，在动工前复评，完成后逐项复查。F3 重点核对保存失败和离开，F5 逐步核对状态归属和跨页回归。Opus 5.6 发布前不默认安排 Claude 参与评价。开发者可另请审查，外部意见不作为开工或交付的前置条件。
 

@@ -3,7 +3,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test, expect } = require("./support/fixtures");
-const { api, openView } = require("./support/app");
+const { api, holdRequests, openView } = require("./support/app");
 
 const confirmDialog = (page) => page.getByRole("dialog", { name: "确认操作" });
 const toast = (page, text) => page.locator(".toast").filter({ hasText: text });
@@ -133,6 +133,47 @@ test("an exported dictionary imports as a new one or over the old one", async ({
   const copy = (await state(app)).dictionaries.find((item) => item.name === "Imported Copy");
   expect(copy.id).not.toBe(original.id);
   expect(copy.summary.entryCount).toBe(original.summary.entryCount);
+});
+
+test("overwriting the same ID and timestamp replaces the editing baseline, settings and pending relations", async ({ page, app }) => {
+  // The fixture only waits for the list. Leave that document before routing
+  // so its initial relation request cannot be counted and then cancelled.
+  await page.goto("about:blank");
+  const relations = await holdRequests(page, "GET", /\/entry-relations\/[^/]+$/);
+  await page.goto(app.url);
+  const selected = page.locator("#entryList .entry-card.active");
+  await relations.reach(1);
+  const previous = await relations.route(0).fetch();
+  const entryId = await selected.getAttribute("data-entry-id");
+  const dictionary = await api(app, "GET", `/api/export?dictionaryId=${app.dictionaryId}`);
+  const replacement = dictionary.entries.find((entry) => entry.id === entryId);
+  replacement.notes = "From the replacement dictionary";
+  replacement.etymology.sources = [{ entryId: "", text: "neworigin" }];
+  dictionary.settings.allowEmptyPronunciation = false;
+
+  await openView(page, "manager");
+  await page.locator("#importInput").setInputFiles({
+    name: "replacement.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(dictionary)),
+  });
+  await page.getByRole("button", { name: "导入并覆盖" }).click();
+  await expect(toast(page, "数据已导入")).toBeVisible();
+  expect((await state(app)).dictionaries[0].updatedAt).toBe(dictionary.updatedAt);
+  await openView(page, "editor");
+  await expect(selected).toHaveAttribute("data-entry-id", entryId);
+  await expect(page.locator("#displayEntryNotes")).toHaveText(replacement.notes);
+  await relations.reach(2);
+  await relations.pass(1);
+  const pending = page.getByRole("button", { name: "新建来源词条：neworigin" });
+  await expect(pending).toBeVisible();
+  await relations.route(0).fulfill({ response: previous });
+  await page.getByRole("button", { name: "编辑词条" }).click();
+  await expect(page.locator("#notesInput")).toHaveValue(replacement.notes);
+  const pronunciation = page.locator("#pronunciationInput");
+  await pronunciation.fill("");
+  await page.keyboard.press("Control+s");
+  await expect(pronunciation).toBeFocused();
+  await page.locator("#cancelEditButton").click();
+  await expect(pending).toBeVisible();
 });
 
 test("leaving an edited configuration asks first", async ({ page, app }) => {

@@ -295,7 +295,7 @@ export default (() => {
           method: "POST",
           body: JSON.stringify(imported),
         });
-        shell.resetAfterImport(dictionary.id, overwrite);
+        shell.resetAfterImport(dictionaryId, overwrite);
         await shell.refreshState();
         showToast(t("imported"));
       } catch (error) {
