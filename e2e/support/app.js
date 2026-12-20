@@ -53,4 +53,26 @@ async function openView(page, view) {
   await page.locator(`.tool-button[data-view="${view}"]`).click();
 }
 
-module.exports = { api, expectAppearance, getEntry, openView, putPreferences, putSettings, reloadApp };
+// Hold matching requests before the write. Use route.fetch() to perform the real write
+// while keeping its response from the page until the test fulfills or aborts the route.
+async function holdRequests(page, method, pattern) {
+  const held = [];
+  await page.route((url) => pattern.test(url.pathname), (route) => {
+    if (route.request().method() !== method) {
+      return route.fallback();
+    }
+    held.push(route);
+  });
+  return {
+    count: () => held.length,
+    async reach(count) {
+      await expect.poll(() => held.length).toBe(count);
+    },
+    route: (index) => held[index],
+    body: (index) => held[index].request().postDataJSON(),
+    pass: (index) => held[index].continue(),
+    fail: (index) => held[index].fulfill({ status: 500, json: { error: { code: "test_failure", message: "Test failure" } } }),
+  };
+}
+
+module.exports = { api, expectAppearance, getEntry, holdRequests, openView, putPreferences, putSettings, reloadApp };

@@ -1012,6 +1012,16 @@ fieldset {
   margin: 0 auto;
 }
 
+.entry-save-status {
+  pointer-events: none;
+  background: transparent;
+}
+
+.entry-save-status .content-update-indicator {
+  display: flex;
+  background: var(--ui-canvas-bg);
+}
+
 @keyframes contentUpdateSpin {
   to {
     transform: rotate(360deg);

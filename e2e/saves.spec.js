@@ -4,36 +4,15 @@
 // run every time. Merging a docs draft and a saved corpus item into one /autosave, and the
 // fetch that replaces a refused beacon's body, are checked in scripts/check-exit-autosave.js.
 const { test, expect } = require("./support/fixtures");
-const { api, openView, putSettings, reloadApp } = require("./support/app");
+const { api, holdRequests, openView, putSettings, reloadApp } = require("./support/app");
 
 const docsInput = (page) => page.locator("#docsMarkdownInput");
 const content = (page) => page.locator("#corpusContentInput");
 const editor = (page) => page.locator("#corpusEditor");
 const corpusList = (page) => page.locator("#corpusItemList");
 const confirmDialog = (page) => page.getByRole("dialog", { name: "确认操作" });
-const failure = { status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "test_failure", message: "Test failure" } }) };
 // Each failed save answers 500 and logs the error with its message.
 const failureErrors = [/^HTTP 500 |Test failure/];
-
-// Matching requests wait until the test lets each one through or fails it.
-async function holdRequests(page, method, pattern) {
-  const held = [];
-  await page.route((url) => pattern.test(url.pathname), (route) => {
-    if (route.request().method() !== method) {
-      return route.fallback();
-    }
-    held.push(route);
-  });
-  return {
-    count: () => held.length,
-    async reach(count) {
-      await expect.poll(() => held.length).toBe(count);
-    },
-    body: (index) => held[index].request().postDataJSON(),
-    pass: (index) => held[index].continue(),
-    fail: (index) => held[index].fulfill(failure),
-  };
-}
 
 // Records every beacon and fetch the page sends, with the options the browser would act on, then
 // sends it as usual. Setting window.refuseBeacon makes sendBeacon() return false.

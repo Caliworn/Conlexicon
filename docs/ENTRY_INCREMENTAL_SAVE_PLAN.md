@@ -40,12 +40,8 @@
 **版本与冲突**
 
 - `PUT /entries/:entryId` 不比较客户端的编辑基准，后保存的旧草稿会静默覆盖先保存的修改（A05）。目前只有 `create-source` 的 `sourceBinding.expectedUpdatedAt` 对原词条做了版本检查。
-- 前端只有两个 PUT 调用方：
-  - `savePartialEdit()`：用缓存的词条详情加上当前分区的表单拼出完整词条；
-  - `saveEntry()`：完整编辑。
-
-  两者都把整条词条作为请求体，客户端自带的 `updatedAt` 会被服务端覆盖。前端没有 `PATCH /entries` 的调用方。
-- 离开当前编辑时，`closePendingEditsForPageSwitch()` 选择"保存"后，如果保存函数返回 `false`，就中断这次切换。保存失败不会丢失草稿。
+- 前端完整和局部编辑共用 `app/pages/editor-page.js` 的 `saveEntry()`。局部编辑把当前分区的表单值合入打开时的词条详情。两种编辑均用 PUT 发送整条词条，服务端覆盖客户端传入的 `updatedAt`。前端没有 `PATCH /entries` 的调用方。
+- `closePendingEditsForPageSwitch()` 等待已经发出的保存。未提交时按词典设置处理。失败或结果未确认时中断切换并保留草稿，详见[未保存检查](APP_SHELL_SPEC.md#未保存检查)。
 
 ## 2. 目标与不做的事
 
@@ -182,7 +178,7 @@ writeEntryChanges(db, previous, next, position, dictionary, options)
 
 **请求体**
 
-- `savePartialEdit()` 和 `saveEntry()` 发送 `{ entry, expectedUpdatedAt }`。
+- 完整和局部编辑通过同一个更新入口发送 `{ entry, expectedUpdatedAt }`。
 - 新建词条的请求体不变。
 
 **冲突处理**

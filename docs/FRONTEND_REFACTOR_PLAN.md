@@ -1,12 +1,12 @@
 # 前端重构计划
 
-状态：开发者于 2026-12-16 确定按编辑、保存与离开流程推进重构。F0–F6 尚未实施，先做 F0 词条保存保护。F7 的进度见 [TypeScript 迁移计划](TYPESCRIPT_PLAN.md)。分工与下一项任务见[交接路线图](../NEXT_IMPLEMENTATION_HANDOFF.md#6-路线图)。
+状态：开发者于 2026-12-16 确定按编辑、保存与离开流程推进重构。F0 词条保存保护已实施。F1–F6 尚未开始，下一项为 F1a HTTP 写入校验。F7 的进度见 [TypeScript 迁移计划](TYPESCRIPT_PLAN.md)。分工见[交接路线图](../NEXT_IMPLEMENTATION_HANDOFF.md#6-路线图)。
 
 ## 1. 问题
 
 Conlexicon 要同时支持词条录入、长文档、语料和规则编辑。用户可以在一次保存期间继续输入、查询、切换对象。编辑器必须知道这次写入属于哪次编辑、确认了哪些内容，哪些动作仍可执行。
 
-- 完整编辑的 `saveEntry()` 从表单取值，等待请求后调用 `applySavedEntryResponse(…, { select: true })`，清空草稿并要求整个应用重绘。离开检查也能调用 `saveEntry()`。两个入口可以同时创建同一份草稿，上一次编辑的响应也能关闭下一次编辑。
+- 同一份词条草稿可以从按钮、快捷键和离开检查提交。入口各自写入会重复创建，迟到的响应还可能关闭另一次编辑。完整和局部编辑共用的[手动保存规则](APP_SHELL_SPEC.md#未保存检查)在类型迁移和壳层拆分时都要保持。
 - 文档和语料把当前内容与上次确认值比较。编辑从 A 到 B 又回到 A 时，尚未确认的 B 可能已经写入。退出补发和普通请求的写入顺序也可能与发起顺序不同。
 - `app.js` 同时管理词典、查询、选择、导航和视图。列表重绘会启动查询并尝试选中首项。配置页重绘会回填表单。标签页替换整组行后再恢复焦点，仍会丢失选区和原生撤销。
 - 严格类型能约束参数和结果。异常输入能否写入、两次操作的先后、草稿和 DOM 能否保留，都需要单独的运行时契约与测试。
@@ -78,7 +78,7 @@ Conlexicon 要同时支持词条录入、长文档、语料和规则编辑。用
 
 | 步骤 | 从哪里开始 | 完成条件 |
 | --- | --- | --- |
-| F0 词条保存保护 | `app/pages/editor-page.js` 的 `saveEntry`、`savePartialEdit`、`closePendingEditsForPageSwitch` 和保存快捷键 | 先修 A59。按 2.2 保护完整和局部编辑，保存与离开共用一个结果。用 `e2e/editor.spec.js` 和 `e2e/unsaved-changes.spec.js` 验证。无需先改 API、迁移整页或拆壳层 |
+| F0 词条保存保护 | `app/pages/editor-page.js` 的 `saveEntry`、`writeEntry`、`closePendingEditsForPageSwitch` 和保存快捷键 | 按 2.2 保护完整和局部编辑，保存与离开共用一个结果（A59）。用 `e2e/editor.spec.js` 和 `e2e/unsaved-changes.spec.js` 验证。无需先改 API、迁移整页或拆壳层 |
 | F1a 写入校验 | `lib/api-routes.js` 的词条与 IPA 写入入口、共享规范化函数的调用处 | 在规范化之前拒绝会丢数据的异常输入，验证拒绝后原数据不变。只改 HTTP 边界，见 A58 |
 | F1b 导入校验 | 转换服务与旧格式迁移入口 | 先识别受支持的旧格式，防止错误字段被丢弃或转成对象的字符串表示。覆盖新建、覆盖导入和目录转换，见 A58 |
 | F2 词条接口 | `lib/api-contract.mts`、`app/core/api.js`、词条读取与写入调用点 | 贯通详情、创建、更新、创建并绑定来源。按现行接口检查真实 TS 调用点，保留 JS 过渡入口 |

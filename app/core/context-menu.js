@@ -5,7 +5,7 @@ export const { showContextMenu, closeContextMenu } = (() => {
   // An action with `disabledReason` stays in the menu and says why it cannot run.
   // `returnFocus` takes the focus back when Esc closes the menu. The page scrolling closes it, and
   // so do the `scrollContainers` the caller names, such as the list the menu was opened from.
-  function showContextMenu(event, label, actions, { returnFocus = null, scrollContainers = [] } = {}) {
+  function showContextMenu(event, label, actions, { returnFocus = null, scrollContainers = [], onClose } = {}) {
     closeContextMenu();
     const menu = document.createElement("div");
     menu.className = "entry-context-menu";
@@ -67,6 +67,7 @@ export const { showContextMenu, closeContextMenu } = (() => {
     scrollContainers.forEach((container) => container.addEventListener("scroll", closeOnScroll, { passive: true }));
     activeMenu = {
       element: menu,
+      onClose,
       cleanup: [
         () => document.removeEventListener("pointerdown", closeOnPointerDown, true),
         () => document.removeEventListener("keydown", closeOnKeydown),
@@ -81,9 +82,11 @@ export const { showContextMenu, closeContextMenu } = (() => {
     if (!activeMenu) {
       return;
     }
-    activeMenu.cleanup?.forEach((cleanup) => cleanup());
-    activeMenu.element.remove();
+    const menu = activeMenu;
     activeMenu = null;
+    menu.cleanup.forEach((cleanup) => cleanup());
+    menu.element.remove();
+    menu.onClose?.();
   }
 
   function positionMenu(menu, x, y) {

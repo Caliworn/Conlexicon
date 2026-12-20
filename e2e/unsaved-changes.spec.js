@@ -2,7 +2,7 @@
 // "未保存检查"): the dictionary setting saves, discards or asks "保存 / 放弃更改 / 取消", and
 // cancelling stops the navigation with the draft intact.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, openView, putSettings, reloadApp } = require("./support/app");
+const { api, getEntry, holdRequests, openView, putSettings, reloadApp } = require("./support/app");
 
 const confirmDialog = (page) => page.getByRole("dialog", { name: "确认操作" });
 const entryCards = (page) => page.locator("#entryList .entry-card");
@@ -18,6 +18,166 @@ async function editLemmaInPlace(page, lemma) {
   await page.locator('#entryDisplay [data-edit-section="basic"]').click({ button: "right" });
   await partialLemma(page).fill(lemma);
 }
+
+test.describe("leaving during an entry save", () => {
+  test("a save chosen in the prompt keeps the first target and consumes further shortcuts", async ({ page, app }) => {
+    await promptOnSwitch(page, app);
+    const target = await getEntry(app, await entryCards(page).nth(1).getAttribute("data-entry-id"));
+    const writes = await holdRequests(page, "POST", /\/entries$/);
+    await page.keyboard.press("Control+Shift+Enter");
+    await page.locator("#lemmaInput").fill("fromprompt");
+    await entryCards(page).nth(1).click();
+    await expect(confirmDialog(page)).toBeVisible();
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    await page.keyboard.press("Control+s");
+    await page.keyboard.press("Control+Shift+Enter");
+    await expect(confirmDialog(page)).toBeHidden();
+    await expect(page.locator("#lemmaInput")).toHaveValue("fromprompt");
+    await writes.pass(0);
+    await expect(detailLemma(page)).toHaveText(target.lemma);
+    await expect(page.locator("#entryList .entry-card.active")).toHaveAttribute("data-entry-id", target.id);
+    expect(writes.count()).toBe(1);
+  });
+
+  test("a delayed receipt cannot take the next edit back to the saved entry", async ({ page, app }) => {
+    await putSettings(app, { fullEditPageSwitchAction: "discard" });
+    await reloadApp(page);
+    const firstId = await entryCards(page).first().getAttribute("data-entry-id");
+    const second = await getEntry(app, await entryCards(page).nth(1).getAttribute("data-entry-id"));
+    const writes = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
+    await page.getByRole("button", { name: "编辑词条" }).click();
+    const lemma = page.locator("#lemmaInput");
+    await lemma.fill("savedfirst");
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    const response = await writes.route(0).fetch();
+    expect(response.ok()).toBe(true);
+    await entryCards(page).nth(1).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "编辑词条" }).click();
+    await expect(lemma).toHaveValue("savedfirst");
+    await writes.route(0).fulfill({ response });
+    await expect(lemma).toHaveValue(second.lemma);
+    await lemma.fill("editedsecond");
+    await page.keyboard.press("Control+s");
+    await writes.reach(2);
+    await writes.pass(1);
+    await expect(detailLemma(page)).toHaveText("editedsecond");
+    expect((await getEntry(app, firstId)).lemma).toBe("savedfirst");
+    expect((await getEntry(app, second.id)).lemma).toBe("editedsecond");
+  });
+
+  for (const action of ["save", "discard", "prompt"]) {
+    test(`full edit waits for the write before switching pages with "${action}"`, async ({ page, app }) => {
+      await putSettings(app, { fullEditPageSwitchAction: action });
+      await reloadApp(page);
+      const writes = await holdRequests(page, "POST", /\/entries$/);
+      await page.keyboard.press("Control+Shift+Enter");
+      await page.locator("#lemmaInput").fill("savedonleave");
+      if (action === "save") {
+        await page.locator("#definitionFormList").getByRole("textbox", { name: "释义", exact: true }).first().fill("test meaning");
+      }
+      await page.keyboard.press("Control+s");
+      await writes.reach(1);
+      await openView(page, "tags");
+      await expect(confirmDialog(page)).toBeHidden();
+      await expect(page.locator("#editorView")).toHaveClass(/\bactive\b/);
+      await openView(page, "settings");
+      await writes.pass(0);
+      await expect(page.locator("#tagsView")).toHaveClass(/\bactive\b/);
+      expect(writes.count()).toBe(1);
+      const entries = await api(app, "GET", `/api/dictionaries/${app.dictionaryId}/entries?limit=200`);
+      expect(entries.items.filter((entry) => entry.lemma === "savedonleave")).toHaveLength(1);
+    });
+
+    test(`local edit waits for the receipt before switching entries with "${action}"`, async ({ page, app }) => {
+      await putSettings(app, { partialEditPageSwitchAction: action });
+      await reloadApp(page);
+      const firstId = await entryCards(page).first().getAttribute("data-entry-id");
+      const second = await getEntry(app, await entryCards(page).nth(1).getAttribute("data-entry-id"));
+      const writes = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
+      await editLemmaInPlace(page, "updatedfirst");
+      await page.keyboard.press("Control+Enter");
+      await writes.reach(1);
+      const response = await writes.route(0).fetch();
+      expect(response.ok()).toBe(true);
+      expect((await getEntry(app, firstId)).lemma).toBe("updatedfirst");
+      await page.keyboard.press("Control+s");
+      await entryCards(page).nth(1).click();
+      await expect(confirmDialog(page)).toBeHidden();
+      await expect(partialLemma(page)).toHaveValue("updatedfirst");
+      await entryCards(page).nth(2).click();
+      await writes.route(0).fulfill({ response });
+      await expect(detailLemma(page)).toHaveText(second.lemma);
+      await expect(page.locator("#entryList .entry-card.active")).toHaveAttribute("data-entry-id", second.id);
+      expect(writes.count()).toBe(1);
+    });
+  }
+});
+
+test.describe("a lost entry save receipt", () => {
+  test.use({ allowedConsoleErrors: [/TypeError: Failed to fetch/] });
+
+  test("the draft survives and save on leave does not silently create it again", async ({ page, app }) => {
+    await putSettings(app, { fullEditPageSwitchAction: "save" });
+    await reloadApp(page);
+    await page.locator("#searchInput").fill("lostreceipt");
+    await expect(page.locator("#entryListStatusCount")).toHaveText("0 条结果");
+    await page.locator("#entryListNewEntryButton").focus();
+    const writes = await holdRequests(page, "POST", /\/entries$/);
+    await page.keyboard.press("Control+Shift+Enter");
+    const lemma = page.locator("#lemmaInput");
+    await lemma.fill("lostreceipt");
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    const response = await writes.route(0).fetch();
+    expect(response.status()).toBe(201);
+    const { entry } = await response.json();
+    await openView(page, "tags");
+    await writes.route(0).abort("failed");
+    await expect(page.locator("#toast")).toContainText("保存结果未确认");
+    await expect(lemma).toBeFocused();
+    await expect(lemma).toHaveValue("lostreceipt");
+    expect((await getEntry(app, entry.id)).lemma).toBe("lostreceipt");
+    // Let the user check the actual list before deciding what to do with the draft.
+    await expect(entryCards(page)).toHaveAttribute("data-entry-id", entry.id);
+    await expect(lemma).toHaveValue("lostreceipt");
+
+    await page.keyboard.press("Control+s");
+    await expect(confirmDialog(page).getByRole("button", { name: "仍要新建" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(lemma).toBeFocused();
+    await openView(page, "tags");
+    await expect(confirmDialog(page)).toContainText("保存结果未确认");
+    await page.keyboard.press("Escape");
+    await expect(lemma).toHaveValue("lostreceipt");
+    await openView(page, "tags");
+    await confirmDialog(page).getByRole("button", { name: "放弃更改" }).click();
+    await expect(page.locator("#tagsView")).toHaveClass(/\bactive\b/);
+    await openView(page, "editor");
+    await expect(page.locator("#entryListStatusCount")).toHaveText("1 条结果");
+    await expect(entryCards(page)).toHaveAttribute("data-entry-id", entry.id);
+    expect(writes.count()).toBe(1);
+  });
+
+  test("discarding after a lost update reloads the detail, even if the draft has changed again", async ({ page, app }) => {
+    const entryId = await entryCards(page).first().getAttribute("data-entry-id");
+    const writes = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
+    await editLemmaInPlace(page, "writtenonce");
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    const response = await writes.route(0).fetch();
+    expect(response.ok()).toBe(true);
+    await writes.route(0).abort("failed");
+    await expect(page.locator("#toast")).toContainText("保存结果未确认");
+    await expect(partialLemma(page)).toBeFocused();
+    await partialLemma(page).fill("onlylocal");
+    await page.locator('[data-action="cancel-partial-edit"]').click();
+    await expect(detailLemma(page)).toHaveText("writtenonce");
+    expect((await getEntry(app, entryId)).lemma).toBe("writtenonce");
+    expect(writes.count()).toBe(1);
+  });
+});
 
 test.describe("local edit", () => {
   test("cancel or Esc in the prompt stays on the page with the draft", async ({ page, app }) => {
@@ -214,6 +374,55 @@ test.describe("a refused save", () => {
     ));
   }
 
+  for (const full of [true, false]) {
+    test(`${full ? "full" : "local"} edit restores selection, scroll and undo before retry`, async ({ page, app }) => {
+      const entryId = await entryCards(page).first().getAttribute("data-entry-id");
+      const writes = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
+      if (full) {
+        await page.getByRole("button", { name: "编辑词条" }).click();
+      } else {
+        await editLemmaInPlace(page, "localdraft");
+      }
+      const input = full ? page.locator("#notesInput") : partialLemma(page);
+      await input.fill("draft");
+      await input.press("End");
+      await input.pressSequentially("text");
+      const top = await input.evaluate((field) => {
+        field.setSelectionRange(1, 4, "backward");
+        return window.scrollY;
+      });
+      await page.keyboard.press("Control+s");
+      await writes.reach(1);
+      await expect(page.getByRole("status").filter({ hasText: "正在保存词条" })).toBeVisible();
+      await page.keyboard.type("ignored");
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Control+Enter");
+      await page.keyboard.press("Control+s");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(input).toHaveValue("drafttext");
+      await openView(page, "editor");
+      await openView(page, "tags");
+      await page.evaluate(() => window.scrollTo(0, window.scrollY ? 0 : document.body.scrollHeight));
+      await writes.route(0).fulfill({ status: 500, json: { error: { message: "test refusal" } } });
+
+      await expect(input).toBeFocused();
+      await expect(page.locator("#editorView")).toHaveClass(/\bactive\b/);
+      await expect(page.locator("#entrySaveStatus")).toBeHidden();
+      expect(await input.evaluate((field) => [
+        field.selectionStart, field.selectionEnd, field.selectionDirection, window.scrollY,
+      ])).toEqual([1, 4, "backward", top]);
+      await page.keyboard.press("Control+z");
+      await expect(input).toHaveValue("draft");
+      await input.fill("corrected");
+      await page.keyboard.press("Control+s");
+      await writes.reach(2);
+      await writes.pass(1);
+      await expect(input).toBeHidden();
+      const saved = await getEntry(app, entryId);
+      expect(full ? saved.notes : saved.lemma).toBe("corrected");
+    });
+  }
+
   test("saving from the cancel prompt keeps the edit open", async ({ page, app }) => {
     const entryId = await entryCards(page).first().getAttribute("data-entry-id");
     const before = await getEntry(app, entryId);
@@ -231,14 +440,18 @@ test.describe("a refused save", () => {
 
   test("saving from the page switch prompt stays on the page with the draft", async ({ page, app }) => {
     await promptOnSwitch(page, app);
+    await page.setViewportSize({ width: 320, height: 660 });
     await refuseEntrySaves(page);
     await page.getByRole("button", { name: "编辑词条" }).click();
     await page.locator("#lemmaInput").fill("refusedlemma");
 
+    await page.locator("#mobileNavButton").click();
     await openView(page, "tags");
     await confirmDialog(page).getByRole("button", { name: "保存", exact: true }).click();
     await expect(confirmDialog(page)).toBeHidden();
+    await expect(page.locator("#mobileNavButton")).toHaveAttribute("aria-expanded", "false");
     await expect(page.locator("#editorView")).toHaveClass(/\bactive\b/);
+    await expect(page.locator("#lemmaInput")).toBeFocused();
     await expect(page.locator("#lemmaInput")).toHaveValue("refusedlemma");
   });
 });

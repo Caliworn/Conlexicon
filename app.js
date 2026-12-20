@@ -5423,9 +5423,10 @@ function showEntryContextMenu(event, entry, options = {}) {
       key: "delete",
       label: t("delete"),
       danger: true,
+      disabledReason: editorCommands().isSaving() ? t("savingEntry") : "",
       handler: () => editorCommands().deleteEntry(entry),
     },
-  ], { scrollContainers: [elements.entryList] });
+  ], { scrollContainers: [elements.entryList], onClose: syncAppTooltipVisibility });
 }
 
 // A cancelled switch ends the whole action, also when the entry was already selected.
@@ -7300,47 +7301,30 @@ function emptyState(title, body) {
   return empty;
 }
 
-function joinEntryRequirementMessages(messages) {
-  return messages.join(currentLanguage === "en" ? " · " : "；");
-}
-
-function entrySaveRequirementMessage(entry, dictionary = activeDictionary()) {
-  return joinEntryRequirementMessages([
-    ...entryBasicRequirementMessages(entry, dictionary),
-    ...entryDefinitionsRequirementMessages(entry, dictionary),
-  ]);
-}
-
-function entryBasicRequirementMessages(entry, dictionary = activeDictionary()) {
+// A local edit validates only its own section. The full editor and quick
+// entry report all missing fields in the same order.
+function entrySaveRequirements(entry, dictionary, section = "") {
   const settings = dictionarySettings(dictionary);
-  const messages = [];
-  if (!entry.lemma?.trim()) {
-    messages.push(t("requiredEntry"));
+  const missing = [];
+  if (!section || section === "basic") {
+    if (!entry.lemma?.trim()) {
+      missing.push({ field: "lemma", message: t("requiredEntry") });
+    }
+    if (!settings.allowEmptyPronunciation && !entry.pronunciation?.trim()) {
+      missing.push({ field: "pronunciation", message: t("requiredPronunciation") });
+    }
+    if (!settings.allowEmptyTags && !tagModel.effectiveEntryTags(entry).length) {
+      missing.push({ field: "tags", message: t("requiredTags") });
+    }
   }
-  if (!settings.allowEmptyPronunciation && !entry.pronunciation?.trim()) {
-    messages.push(t("requiredPronunciation"));
+  if ((!section || section === "definitions") && !settings.allowEmptyDefinitions
+    && !(entry.definitions || []).some((definition) => definition.meaning)) {
+    missing.push({ field: "meaning", message: t("requiredDefinition") });
   }
-  if (!settings.allowEmptyTags && !tagModel.effectiveEntryTags(entry).length) {
-    messages.push(t("requiredTags"));
-  }
-  return messages;
-}
-
-function entryDefinitionsRequirementMessages(entry, dictionary = activeDictionary()) {
-  const settings = dictionarySettings(dictionary);
-  const messages = [];
-  if (!settings.allowEmptyDefinitions && !(entry.definitions || []).some((definition) => definition.meaning)) {
-    messages.push(t("requiredDefinition"));
-  }
-  return messages;
-}
-
-function entryBasicRequirementMessage(entry, dictionary = activeDictionary()) {
-  return joinEntryRequirementMessages(entryBasicRequirementMessages(entry, dictionary));
-}
-
-function entryDefinitionsRequirementMessage(entry, dictionary = activeDictionary()) {
-  return joinEntryRequirementMessages(entryDefinitionsRequirementMessages(entry, dictionary));
+  return {
+    field: missing[0]?.field,
+    message: missing.map((item) => item.message).join(currentLanguage === "en" ? " · " : "；"),
+  };
 }
 
 function entryApiPayload(entry = {}, options = {}) {
@@ -7408,11 +7392,11 @@ function adjacentLoadedEntryId(entryId) {
   return ids[index + 1] || ids[index - 1] || "";
 }
 
-function invalidateDictionaryQueryCache(dictionaryId) {
+function invalidateDictionaryQueryCache(dictionaryId, { preserveSelection = false } = {}) {
   queryPageCache.invalidateDictionary(dictionaryId);
   entryDetailCache.invalidateDictionary(dictionaryId);
   invalidateEntryFilterFacts(dictionaryId);
-  if (selectedEntryDetailState.dictionaryId === dictionaryId) {
+  if (!preserveSelection && selectedEntryDetailState.dictionaryId === dictionaryId) {
     resetSelectedEntryDetailState();
   }
 }
@@ -7833,7 +7817,6 @@ elements.toolButtons.forEach((button) => {
 });
 
 appPages.get("editor").init({
-  activeView: () => state.activeView,
   selectedEntryId: () => state.selectedEntryId,
   setSelectedEntryId: (entryId) => {
     state.selectedEntryId = entryId;
@@ -7856,27 +7839,29 @@ appPages.get("editor").init({
   applyTagFilter,
   arrangedTags,
   cacheSavedEntryDetail,
+  closeMobileDrawers,
   createEntryDraft,
   dictionarySettings,
   emptyState,
   ensureSelectedEntryDetailLoaded,
   entryApiPayload,
-  entryBasicRequirementMessage,
-  entryDefinitionsRequirementMessage,
   entryEffectiveTags,
   entryPartText,
   entryRelationStateForEntry,
-  entrySaveRequirementMessage,
+  entrySaveRequirements,
   entrySearchQueryOptions,
   finishStaleContentUpdate,
   generateIpaFromLemma,
   highlightSearchText,
+  invalidateDictionaryQueryCache,
   normalizeTagList,
+  pageScrollTop,
   parseTagListText,
   prepareRootModeEntryNavigation,
   render,
   resetEntryReadStateAfterSave,
   scheduleEntryCardScroll,
+  scrollPageTo,
   selectedEntry,
   serializeTagList,
   showView,
@@ -8037,7 +8022,7 @@ QuickEntry.init({
   arrangedTags,
   generateIpaFromLemma,
   createEntryDraft,
-  entrySaveRequirementMessage,
+  entrySaveRequirementMessage: (entry, dictionary) => entrySaveRequirements(entry, dictionary).message,
   entryApiPayload,
   applySavedEntryResponse,
   resetEntryReadStateAfterSave,
@@ -8429,6 +8414,8 @@ function handleNewEntryShortcut(event) {
   event.preventDefault();
   event.stopPropagation();
   // Inside an open edit the same key saves, as it submits in quick entry.
+  // While the form is inert its focus may already have moved to the body.
+  if (!event.shiftKey && editorCommands().isSaving()) return true;
   const editForm = event.shiftKey ? null : editorCommands().editFormAt(event.target);
   if (editForm) {
     if (!event.repeat && !event.isComposing) {

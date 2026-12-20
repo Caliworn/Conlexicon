@@ -120,7 +120,11 @@ data-browser-state="expanded|drawer"
 
 ### 未保存检查
 
-- 词条编辑分为完整编辑和局部编辑。离开当前词条或切换页面前，按当前词典设置分别处理两者：直接保存、直接放弃，或弹出“保存 / 放弃更改 / 取消”。用户选“取消”时，中断当前的切换、跳转、新建或其他会离开编辑上下文的操作。
+- 词条完整编辑和局部编辑分别使用当前词典的离开设置。尚未提交的改动可直接保存、直接放弃，或弹出“保存 / 放弃更改 / 取消”。选“取消”中断离开。再次打开当前词条页时保留有改动、正在保存或结果未确认的表单。
+- **手动保存**由本次打开的编辑器负责。完整编辑校验所有必填字段，局部编辑只校验本区。校验未通过时定位第一个缺失字段，无改动时直接结束编辑。校验通过且需要写入时，按钮、快捷键、确认框和离开检查共用同一份请求和结果。只锁定提交的表单，禁止修改、重排和取消。词条菜单临时禁用删除。慢请求在表单外显示“正在保存词条”，列表、搜索和导航仍可用。
+- **保存期间离开**只接受第一个离开目标。即使离开设置为“放弃”，也要等已发出的写入完成。成功时更新词典摘要、标签、详情及相关缓存，创建来源还要更新原词条。只有本次编辑仍有效时才能关闭表单和定位。已有离开目标时优先跳转，跳过默认选词和滚动。重开同一词条或覆盖导入同 ID 词典都会结束旧编辑。
+- **保存失败**中断离开，解除锁定，保留草稿和撤销记录。窄屏先收起抽屉，再恢复原控件的焦点、选区和页面滚动位置。明确拒绝后可以修正重试。
+- **结果未确认**包括发送后失联、等待超过 30 秒或未收到有效的词条回执。按保存失败保留现场，刷新列表供核对，不根据同名词条判断写入结果。以后再离开时必须询问，直接重试创建也要确认重复新建的风险。放弃本地草稿后使相关缓存失效，按需重读。
 - 词典管理、其他设置、自动 IPA、形态函数等配置页有未保存表单时，离开前复用同一确认流程。再次打开当前的配置页，或在词典管理里再点正在配置的词典的“配置”，不算离开：有未保存改动时表单保持原样。形态表格的结构视图和表格视图共用一份草稿，两者之间切换不检查；离开页面、点词条数跳到词条列表、点删除确认里的示例词条时检查整份草稿，有未保存的草稿时关闭浏览器也会提示。
 - 标签页没有未保存状态，离开时等页面上的保存返回再切换（[标签管理规范](TAG_MANAGER_SPEC.md)第 1 节）。
 - 语言文档和语料库受各自的自动保存开关控制：开启时持续保存，不退出编辑状态；关闭时离开前走同样的确认流程。自动保存不得退出编辑状态、清空草稿、重置选择、改变滚动位置或破坏撤销历史。
@@ -189,7 +193,7 @@ app.js            壳层：启动、导航、词典切换、词条选择、列�
 
 | 文件 | `id` | 职责 | `commands` | 留在壳层的 |
 | --- | --- | --- | --- | --- |
-| `editor-page.js` | `editor` | 词条详情、局部编辑、完整编辑（含 IPA 键盘与自动 IPA、形态预览）、新建、新建衍生词和从待建来源新建；编辑模式、草稿和局部编辑的宿主是页面的私有变量 | `refreshDetail`、`relationLoaded`、`closePendingEdits`、`closeEditor`、`mode`、`editorSurfaceIsOpen`、`beginNewEntry`、`beginEditEntry`、`beginDerivedEntry`、`deleteEntry`、`focusLemmaInput`、`fullEditEntryId`、`draftSourceSummaries`、`editFormAt`、`handleEscape`、`refreshFormLocale` | 词条选择、列表与筛选、详情与关系缓存、旧内容占位、悬停卡片、保存后的写回与失效、根模式跳转；`ipa-single-line` 文本框的换行处理（IPA 页和快速录入也用） |
+| `editor-page.js` | `editor` | 词条详情、局部和完整编辑（含 IPA 键盘与自动 IPA、形态预览）、新建、新建衍生词和从待建来源新建。页面保管本次编辑的词条、草稿、表单、保存结果和离开状态 | `refreshDetail`、`relationLoaded`、`closePendingEdits`、`closeEditor`、`mode`、`isSaving`、`editorSurfaceIsOpen`、`beginNewEntry`、`beginEditEntry`、`beginDerivedEntry`、`deleteEntry`、`focusLemmaInput`、`fullEditEntryId`、`draftSourceSummaries`、`editFormAt`、`handleEscape`、`refreshFormLocale` | 词条选择、列表与筛选、详情与关系缓存、旧内容占位、悬停卡片、保存后的写回与失效、根模式跳转、`ipa-single-line` 文本框的换行处理（IPA 页和快速录入也用） |
 | `manager-page.js` | `manager` | 词典列表、资料表单、新建、删除、导出和导入 | — | 切换当前词典和新建、删除、导入之后对工作区的改动（`adoptCreatedDictionary`、`forgetDeletedDictionary`、`resetAfterImport`、`forgetDictionaryViewStates`）；正在配置的词典 `state.selectedDictionaryConfigId` |
 | `settings-page.js` | `settings` | 显示、搜索、编辑和导航设置 | — | — |
 | `docs-page.js` | `docs` | Markdown 编辑与预览、视口内布局与两栏同步滚动（见[语言文档页](#语言文档页)）、手动和自动保存 | `restorePaneScroll`、`cancelScheduledSave`、`forgetDraft` | — |
@@ -217,7 +221,7 @@ export default (() => {
     renderLocale(dictionary),             // 切换语言时本页专用的刷新
     confirmLeave(),                       // 离开本页前的未保存检查，返回 boolean 或 Promise<boolean>
     handleSaveShortcut(event),            // Ctrl/Cmd+S；处理了返回 true
-    formIsDirty(),                        // 配置表单有未保存的改动；showView() 重复打开本页时不重绘
+    formIsDirty(),                        // 词条或配置表单需要保留时，showView() 重复打开本页不重绘
     hasUnsavedChangesOnExit(dictionary),  // 关闭浏览器时是否提示
     exitAutosave(dictionary),             // 页面隐藏、卸载时要补发的内容
     onOtherPageShown(),                   // 切换的目标是其他页面
@@ -231,9 +235,9 @@ export default (() => {
 除 `id` 和 `render` 外都可以省略，钩子只在有页面用到时才加。`render` 不多调用：它会用已保存的值重填设置、IPA 等表单，文档页还可能安排自动保存。
 
 - **语言刷新**：`renderLocale` 不回退到 `render`，回退会静默覆盖未保存的输入；没登记的页面只更新 `applyLocale()` 的公共文案。`refreshEditableSurfaceLocale()` 在页面隐藏时也刷新词条编辑的模式与标题和语料编辑框，语料页可见时它的 `renderLocale` 会再刷新一次，两次都保留。
-- **离开检查**：所有离开当前页面的途径都经过 `leaveActiveView()`：`showView()` 和从分析页、质量检查页、形态表格页打开词条筛选的 `activateFilter()` 都调用它，页面不必自己补检查。它先记住滚动位置，再调用当前页面的 `confirmLeave`，通过后调用 `closePendingEditsForPageSwitch()`（转给编辑页的 `commands.closePendingEdits()`），它按局部表单是否打开、完整编辑是否在词条页显示来检查词条编辑。词典管理的检查不看有没有当前词典；其余页面的 `confirmLeave` 和 `formIsDirty` 在没有当前词典时放行、视为没有改动。钩子的结果原样返回，只有没登记钩子的页面直接放行。
+- **离开检查**由 `leaveActiveView()` 统一执行。`showView()` 和从分析页、质量检查页、形态表格页打开词条筛选的 `activateFilter()` 都调用它。先记住滚动位置，再调用当前页面的 `confirmLeave`。通过后由 `closePendingEditsForPageSwitch()` 转给编辑页的 `commands.closePendingEdits()`，按[未保存检查](#未保存检查)处理本次编辑。词典管理的检查不看有没有当前词典。其余页面的 `confirmLeave` 和 `formIsDirty` 在没有当前词典时放行、视为没有改动。钩子的结果原样返回，只有没登记钩子的页面直接放行。
 - **`onOtherPageShown`** 由 `announcePageShown()` 对目标以外的所有页面调用，`showView()` 和 `activateFilter()` 都会调用。不用只在旧页面上触发的 `onLeave`：标签页的 `commands.open()` 先设置高亮再切页，切页被取消后高亮仍在，要由下一次 `showView()` 清除，而那时旧页面不是标签页。
-- **保存快捷键**：`Ctrl`/`Cmd` + `S` 交给当前页面的 `handleSaveShortcut`，编辑页先提交打开的局部表单，其次是完整编辑。返回 `true` 表示已拦下浏览器默认行为，不等于发起了保存：形态表格页在按键重复或正在保存时只拦下。配置表单用 `requestSubmit()`，保留原生校验。
+- **保存快捷键**由当前页面的 `handleSaveShortcut` 处理 `Ctrl`/`Cmd` + `S`。返回 `true` 表示已拦下浏览器默认行为。词条编辑和形态表格在按键重复或保存期间只拦截。词条表单锁定后焦点可能回到页面，此时 `Ctrl`/`Cmd` + `Enter` 不打开快速录入，`Esc` 不取消编辑。配置表单用 `requestSubmit()` 保留原生校验。
 - **退出提示**：遍历所有页面的 `hasUnsavedChangesOnExit`，再加上快速录入的草稿；不限当前页面。配置表单和词条编辑有改动时不提示。
 - **退出补发**：遍历所有页面的 `exitAutosave(dictionary)`，钩子返回要并入 `/autosave` 的片段（`{ docs }`、`{ corpusItem }`）或 `null`，壳层合并后发一次（`lib/exit-autosave.mts`：先用 `sendBeacon`，被拒时改用带 `keepalive` 的 `fetch`）。未首次保存的语料由钩子发起自己的 `POST` 并返回 `null`。全过程同步：`beforeunload` 先补发再判断是否提示；语料复用保存队列，请求体不超过 64 KiB 才用 `keepalive`。只处理当前词典。
 - **标签用量**：`renderAfterTagUsageLoad()` 先执行 `renderPartFilter()`，再调用当前页面的 `onTagUsageLoaded()`。
@@ -288,6 +292,8 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 ### 5.7 测试与文件形态检查
 
+- 词条保存和离开见 `e2e/editor.spec.js`、`e2e/unsaved-changes.spec.js`。`e2e/support/app.js` 的 `holdRequests()` 可在写入前暂停，也可通过 `route.fetch()` 完成写入后暂缓或丢弃回执。检查请求次数、落库内容、跳转目标和失败后的草稿。
+
 - 页面的行为由浏览器检查覆盖，不在 VM 中拼接页面源码或从 `app.js` 切函数运行。文档和语料的保存队列、退出补发和退出提示在 `e2e/saves.spec.js`：要让保存停住或失败时用 `page.route()` 挂起或改写请求；退出时在页面里派发 `pagehide`、`visibilitychange`（先把 `document.visibilityState` 报成 `hidden`）和可取消的 `beforeunload`，看处理函数是否取消了它，不真正关闭页面（真正关闭时，离开确认要求页面先有过用户交互，补发的请求也可能在页面关闭后才发出，结果不稳定；派发事件跑的是同一个处理函数）；`sendBeacon` 和 `fetch` 由初始化脚本包一层，记下地址、请求体和 `keepalive`。文档草稿和已保存语料在界面上不会同时未保存（离开任一页面都会先保存），所以退出请求体的合并和 `sendBeacon` 被拒后的回退放在 `lib/exit-autosave.mts`，由 `scripts/check-exit-autosave.js` 在 Node 中检查。
 - 文件形态和加载由 `scripts/check-app-modules.js`（登记在 `scripts/check-all.js`，不需要 `npm install`）检查：
   1. 四个页面的脚本按顺序和格式与清单一致：`index.html` 依次是经典脚本 `lib/layered-acrylic.ts`、`boot.ts`、`lib/vendor/markdown-it.min.js`，最后是模块 `app.js`，`boot.ts` 在应用外壳的标记之前；三个辅助页各加载与页面同名的模块，亚克力 Lab 在它之前加载 `lib/layered-acrylic.ts`。页面没有内联脚本，脚本都在静态文件清单中。`app/` 下除 `app/package.json` 外只有直接放在所属层目录里的 `.js` 和 `.ts` 文件，都在静态文件清单中。
@@ -307,7 +313,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
   脚本自带应当失败和应当通过的用例，覆盖路径、分层、初始化环、诊断筛选和缓存的类型约束。服务端的用例覆盖使用 `document`、导入 `app/` 和浏览器专用模块，以及可以导入 `node:`、CommonJS 和共享模块。Worker 的用例覆盖 Worker 和几何模块使用 `document`、Worker 导入浏览器专用模块和 `app/`，以及 Worker 可以导入几何模块、按 Worker 的签名带转移列表调用 `self.postMessage()`。浏览器的用例另覆盖共享模型或几何模块导入浏览器专用模块、`app/` 导入 Worker、辅助页导入 `app/` 或服务端模块、经典脚本含导入或导出。各用例共用编译器自带声明文件和 Node 声明文件的语法树，整个检查约 7 秒。脚本用 `.mjs` 扩展名，避免被只收 `check-*.js`、无需安装 npm 依赖的 `check-all.js` 执行。
 - 需要 core 模块的 Node 检查直接 `require()` 真实模块（TypeScript 文件写出扩展名，如 `require("../app/core/overlays.ts")`，Node 自己剥离类型），core 之间的依赖也用真实实现，只在调用前把浏览器环境（`document`）的桩放到 `globalThis` 上：导入的绑定不能从外部替换。`check-overlay-stack.js` 和 `check-style-contract.js` 的对话框部分这样做；`check-all.js` 让每个检查脚本各在一个进程里运行，模块实例互不影响。`check-dictionary-data-model.js` 另起一个子进程，先把 `globalThis.crypto` 换成只有 `getRandomValues()` 的对象再加载真实的共享模型，确认词典和形态草稿生成 ID 不调用局域网 HTTP 页面里没有的 `crypto.randomUUID()`，加载时就读取 `crypto` 的模块也在覆盖之内。
 - `scripts/check-style-contract.js` 检查按钮的语义配色时扫描 `index.html`、`app.js` 和 `app/` 下的全部脚本。
-- 浏览器检查在 `e2e/`，用 Playwright 驱动本机的 Microsoft Edge，由 `npm run check:e2e` 运行，不在 `check-all.js` 里；Playwright 是开发依赖，运行应用不需要它。每个测试启动自己的服务（系统分配端口、临时数据目录里的生成词典），页面出现未捕获错误、`console.error` 或 4xx/5xx 请求即失败，所以每条流程也检查了它执行到的代码有没有引用不存在的名字。测试按可访问名称、`id` 和 `data-*` 定位，只断言用户看得见的行为，不依赖文件形态或函数位置，迁移实现时同一组测试前后都要通过。覆盖：各皮肤下打开全部页面、未保存检查（局部编辑、完整编辑、配置表单、放弃新建）、文档和语料的自动保存、编辑期间到达的筛选结果、浮层按键、词条和语料列表的虚拟滚动、标签页（`e2e/tags.spec.js`）、词条详情与编辑（`e2e/editor.spec.js`）、语料库（`e2e/corpus.spec.js`）、配置表单（`e2e/forms.spec.js`）、词典管理（`e2e/manager.spec.js`）、分析页和质量检查页的跳转（`e2e/reports.spec.js`）、快速录入和词汇网络（`e2e/quick-entry.spec.js`）、搜索、筛选、排序和词根模式（`e2e/search.spec.js`）、形态表格（`e2e/morphology.spec.js`，含从其他页面打开筛选时的离开检查）。确认框关闭后的焦点去向不在断言之内，见[触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)第 6 节。
+- 浏览器检查在 `e2e/`，用 Playwright 驱动本机的 Microsoft Edge，由 `npm run check:e2e` 运行，不在 `check-all.js` 里；Playwright 是开发依赖，运行应用不需要它。每个测试启动自己的服务（系统分配端口、临时数据目录里的生成词典），页面出现未捕获错误、`console.error` 或 4xx/5xx 请求即失败，所以每条流程也检查了它执行到的代码有没有引用不存在的名字。测试按可访问名称、`id` 和 `data-*` 定位，只断言用户看得见的行为，不依赖文件形态或函数位置，迁移实现时同一组测试前后都要通过。覆盖：各皮肤下打开全部页面、未保存检查（局部编辑、完整编辑、配置表单、放弃新建）、文档和语料的自动保存、编辑期间到达的筛选结果、浮层按键、词条和语料列表的虚拟滚动、标签页（`e2e/tags.spec.js`）、词条详情与编辑（`e2e/editor.spec.js`）、语料库（`e2e/corpus.spec.js`）、配置表单（`e2e/forms.spec.js`）、词典管理（`e2e/manager.spec.js`）、分析页和质量检查页的跳转（`e2e/reports.spec.js`）、快速录入和词汇网络（`e2e/quick-entry.spec.js`）、搜索、筛选、排序和词根模式（`e2e/search.spec.js`）、形态表格（`e2e/morphology.spec.js`，含从其他页面打开筛选时的离开检查）。词条编辑检查取消确认和保存失败后的焦点恢复。其余确认框的焦点规则见[触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)第 6 节。
 
 ### 5.8 TypeScript
 

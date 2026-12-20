@@ -2,7 +2,7 @@
 // (docs/APP_SHELL_SPEC.md, "词条区"). Saved values are read back through the API. Leaving
 // an edit is covered in unsaved-changes.spec.js.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry } = require("./support/app");
+const { api, getEntry, holdRequests, putSettings, reloadApp } = require("./support/app");
 
 const entryCards = (page) => page.locator("#entryList .entry-card");
 const detailLemma = (page) => page.locator("#displayLemma");
@@ -33,7 +33,146 @@ async function openFullEdit(page) {
   await expect(page.locator("#lemmaInput")).toBeVisible();
 }
 
+test.describe("saving a new entry", () => {
+  test("validation focuses the first missing field without locking the editor", async ({ page, app }) => {
+    await putSettings(app, { allowEmptyPronunciation: false, allowEmptyTags: false, allowEmptyDefinitions: false });
+    await reloadApp(page);
+    const writes = await holdRequests(page, "POST", /\/entries$/);
+    await page.keyboard.press("Control+Shift+Enter");
+    const fields = [
+      [page.locator("#lemmaInput"), "validation"],
+      [page.locator("#pronunciationInput"), "val"],
+      [page.locator("#tagsInput"), "loan"],
+      [page.locator('#definitionFormList [data-field="meaning"]').first(), "meaning"],
+    ];
+    for (const [field, value] of fields) {
+      await page.getByRole("button", { name: "保存词条" }).click();
+      await expect(field).toBeFocused();
+      await field.fill(value);
+    }
+    expect(writes.count()).toBe(0);
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    await writes.pass(0);
+    await expect(detailLemma(page)).toHaveText("validation");
+  });
+
+  test("only the submitted form is locked and examples keep their order and links", async ({ page, app }) => {
+    const writes = await holdRequests(page, "POST", /\/entries$/);
+    await page.keyboard.press("Control+Shift+Enter");
+    await page.locator("#lemmaInput").fill("exampleorder");
+    const definition = entryForm(page).locator(".definition-form-card").first();
+    await definition.locator('[data-field="meaning"]').fill("meaning");
+    await definition.locator('[data-optional-definition-field="example"]').click();
+    for (const text of ["first example", "second example"]) {
+      await definition.locator('[data-action="write-new-example"]').click();
+      await definition.locator('[data-field="example-new"]').last().fill(text);
+    }
+
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    await expect(entryForm(page)).toHaveJSProperty("inert", true);
+    await expect(page.locator("#entrySaveStatus")).toBeVisible();
+    const handles = definition.locator(".definition-example-handle");
+    await handles.first().dragTo(handles.last(), { force: true });
+    await handles.first().dispatchEvent("keydown", { key: "ArrowDown", altKey: true });
+    await definition.locator('[data-action="remove-new-example"]').first().evaluate((button) => button.click());
+    await page.locator("#cancelEditButton").evaluate((button) => button.click());
+    await expect(definition.locator('[data-field="example-new"]')).toHaveCount(2);
+    await expect(definition.locator('[data-field="example-new"]').first()).toHaveValue("first example");
+    await entryCards(page).first().click({ button: "right" });
+    const remove = entryMenu(page).getByRole("menuitem", { name: "删除" });
+    await expect(remove).toBeDisabled();
+    await remove.hover();
+    await expect(page.getByRole("tooltip")).toHaveText("正在保存词条");
+    await remove.evaluate((button) => button.click());
+    await expect(confirmDialog(page)).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("tooltip")).toBeHidden();
+    await page.locator("#searchInput").focus();
+    await expect(page.locator("#searchInput")).toBeFocused();
+    await writes.pass(0);
+    await expect(detailLemma(page)).toHaveText("exampleorder");
+    const entryId = await selectedEntryId(page);
+    const saved = await getEntry(app, entryId);
+    expect(saved.definitions[0].examples.map((example) => example.content)).toEqual(["first example", "second example"]);
+    await openFullEdit(page);
+    const links = entryForm(page).locator("[data-definition-example][data-item-id]");
+    await expect(links).toHaveCount(2);
+    expect(await links.evaluateAll((rows) => rows.map((row) => row.dataset.itemId)))
+      .toEqual(saved.definitions[0].examples.map((example) => example.itemId));
+  });
+
+  test("creating a pending source binds the owner once", async ({ page, app }) => {
+    const ownerId = await selectedEntryId(page);
+    await openFullEdit(page);
+    await page.locator("#sourceEntryInput").fill("pendingorigin");
+    await page.keyboard.press("Control+s");
+    const pending = page.getByRole("button", { name: "新建来源词条：pendingorigin" });
+    await pending.click();
+    await expect(page.locator("#lemmaInput")).toHaveValue("pendingorigin");
+    const writes = await holdRequests(page, "POST", /\/entries(\/create-source)?$/);
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    expect(writes.body(0).sourceBinding.ownerEntryId).toBe(ownerId);
+    const response = await writes.route(0).fetch();
+    expect(response.status()).toBe(201);
+    const { entry } = await response.json();
+    await page.keyboard.press("Control+s");
+    await entryForm(page).evaluate((form) => form.requestSubmit());
+    await writes.route(0).fulfill({ response });
+    await expect(detailLemma(page)).toHaveText("pendingorigin");
+    expect(writes.count()).toBe(1);
+    const owner = await getEntry(app, ownerId);
+    expect(owner.etymology.sources.filter((source) => source.entryId === entry.id)).toHaveLength(1);
+    await page.locator("#displayDerived .derived-link").filter({ hasText: owner.lemma }).click();
+    await expect(detailLemma(page)).toHaveText(owner.lemma);
+    await expect(page.locator("#displayEtymology .source-link").filter({ hasText: "pendingorigin" })).toBeVisible();
+    await expect(pending).toHaveCount(0);
+  });
+
+  for (const withMeaning of [false, true]) {
+    test(`double click and repeated save shortcuts create one entry ${withMeaning ? "with" : "without"} a definition`, async ({ page, app }) => {
+      const writes = await holdRequests(page, "POST", /\/entries$/);
+      await page.keyboard.press("Control+Shift+Enter");
+      await page.locator("#lemmaInput").fill("singlecreation");
+      if (withMeaning) {
+        await page.locator("#definitionFormList").getByRole("textbox", { name: "释义", exact: true }).first().fill("new meaning");
+      }
+
+      await page.getByRole("button", { name: "保存词条" }).dblclick();
+      await writes.reach(1);
+      await page.keyboard.press("Control+s");
+      await page.keyboard.press("Meta+s");
+      await page.keyboard.press("Control+Enter");
+      await entryForm(page).evaluate((form) => form.requestSubmit());
+      await writes.pass(0);
+
+      await expect(detailLemma(page)).toHaveText("singlecreation");
+      await expect(entryForm(page)).toBeHidden();
+      expect(writes.count()).toBe(1);
+      const matches = (await listEntries(app)).filter((entry) => entry.lemma === "singlecreation");
+      expect(matches).toHaveLength(1);
+      expect(await selectedEntryId(page)).toBe(matches[0].id);
+      const saved = await getEntry(app, matches[0].id);
+      expect(saved.definitions.map((definition) => definition.meaning)).toEqual(withMeaning ? ["new meaning"] : []);
+    });
+  }
+});
+
 test.describe("full edit", () => {
+  test("unchanged full and local edits close without a write", async ({ page }) => {
+    const writes = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
+    await openFullEdit(page);
+    await page.keyboard.press("Control+s");
+    await expect(entryForm(page)).toBeHidden();
+    await page.locator('#entryDisplay [data-edit-section="basic"]').click({ button: "right" });
+    await expect(partialForm(page)).toBeVisible();
+    await page.keyboard.press("Control+s");
+    await expect(partialForm(page)).toHaveCount(0);
+    expect(writes.count()).toBe(0);
+  });
+
   test("saving writes every field and shows the saved entry", async ({ page, app }) => {
     const entryId = await selectedEntryId(page);
     await openFullEdit(page);
@@ -99,7 +238,9 @@ test.describe("full edit", () => {
     await page.locator("#lemmaInput").fill("");
     await page.getByRole("button", { name: "保存词条" }).click();
     await expect(page.locator(".toast").filter({ hasText: "请填写词形" })).toBeVisible();
-    await expect(page.locator("#lemmaInput")).toBeVisible();
+    await expect(page.locator("#lemmaInput")).toBeFocused();
+    await expect(page.locator("#lemmaInput")).toBeEditable();
+    await expect(entryForm(page)).toHaveJSProperty("inert", false);
     expect(writes).toBe(0);
     expect((await getEntry(app, entryId)).lemma).toBe(before.lemma);
   });
@@ -150,6 +291,7 @@ test.describe("local edit", () => {
     await saved;
     await expect(partialForm(page)).toHaveCount(0);
     await expect(page.locator("#displayDefinitions")).toContainText("partial meaning");
+    await expect(page.locator('#entryDisplay [data-edit-section="definitions"]')).toBeFocused();
     let entry = await getEntry(app, entryId);
     expect(entry.definitions[0].meaning).toBe("partial meaning");
     expect(entry.lemma).toBe(before.lemma);
