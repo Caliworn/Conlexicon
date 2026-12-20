@@ -1,6 +1,7 @@
 // One descriptor per page, keyed by its state.activeView value. The shell dispatches through
 // these hooks instead of testing the page ID; hooks other than `render` are optional
 // (docs/APP_SHELL_SPEC.md 5.4).
+import type { AutosaveFragment } from "../../lib/exit-autosave.mts";
 
 // The loaded dictionary as the shell holds it. Only the fields typed pages read are declared;
 // the rest are typed when the dictionary data model is converted.
@@ -25,7 +26,7 @@ export interface PageDescriptor {
   formIsDirty?: () => boolean;
   hasUnsavedChangesOnExit?: (dictionary: Dictionary | null) => boolean;
   // A fragment the shell merges into one /autosave body, or null.
-  exitAutosave?: (dictionary: Dictionary | null) => object | null;
+  exitAutosave?: (dictionary: Dictionary | null) => AutosaveFragment | null;
   onOtherPageShown?: () => void;
   onTagUsageLoaded?: () => void;
   updateLayout?: () => void;

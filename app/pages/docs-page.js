@@ -5,7 +5,7 @@
 import { t } from "../core/i18n.js";
 import { escapeHtml } from "../core/dom.js";
 import { showToast } from "../core/dialogs.js";
-import { api, showApiErrorToast } from "../core/api.ts";
+import { showApiErrorToast } from "../core/api.ts";
 
 export default (() => {
   let shell;
@@ -674,10 +674,7 @@ export default (() => {
         ...(dictionary.docs || {}),
         markdown: draft.markdown,
       };
-      const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/docs`, {
-        method: "PUT",
-        body: JSON.stringify(docs),
-      });
+      const saved = await shell.prepareDocsSave(dictionary.id, docs).send();
       shell.applyDictionaryModulePayload(saved);
       savedAny = true;
 

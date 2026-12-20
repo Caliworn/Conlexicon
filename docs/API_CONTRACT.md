@@ -99,7 +99,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `PUT` | `/api/dictionaries/:id/morphology` | 完整替换形态模块 | `{ id, updatedAt, morphology }` | 保存形态函数、槽位、表、行列及格。可带删除确认和按表的行列映射。请求、校验及投影更新见[形态分配与保存](#形态分配与保存)。 |
 | `POST` | `/api/dictionaries/:id/morphology/assignment-preview` | 预览保存一份分配草稿后自动分配的变化（只读） | `{ changedEntryCount, gainedByTable, lostByTable, sampleEntries }` | 请求体只含槽位、表 ID 和匹配规则，校验与错误码同 `PUT /morphology` 中的相应部分，另要求槽位和表都带 ID。见[分配预览](#分配预览)。 |
 | `PUT` | `/api/dictionaries/:id/settings/ipa` | 保存自动 IPA 设置 | `{ id, updatedAt, settings }` | 请求体是 `settings.ipa` 的字段，可另带 `ipaKeyboard`，两者在同一事务里写入 `settings`；不带时保留已有键盘。IPA 映射是按顺序保存的纯文本规则 `{ from, to, before, after }`，没有实体 ID，也不参与实体 ID 防撞。`syllable.vowels`、`onsetClusters`、`codaClusters`、`complexPhonemes` 都是字符串数组；写入字符串或含分隔符的数组项时，按空白、逗号、顿号拆开。 |
-| `POST` | `/api/dictionaries/:id/autosave` | 页面卸载时保存文档／已有语料 | `{ id, updatedAt, docs?, corpusItem? }` | `corpusItem` 为 `{ id, name, group, content }`，按 `PUT /corpus/items/:itemId` 保存。新草稿首次保存走 `POST /corpus/items`。请求至少须携带 `docs` 或带 `id` 的 `corpusItem`，否则返回 `invalid_autosave_payload`。 |
+| `POST` | `/api/dictionaries/:id/autosave` | 页面卸载时保存文档／已有语料 | `{ id, updatedAt, docs?, corpusItem? }` | `corpusItem` 为 `{ id, name, group, content }`，按 `PUT /corpus/items/:itemId` 保存。新草稿首次保存走 `POST /corpus/items`。请求至少须携带 `docs` 或带 `id` 的 `corpusItem`，否则返回 `invalid_autosave_payload`。响应返回已保存的片段，`updatedAt` 取最后一次写入的词典时间。两个片段分开提交，若语料失败，先提交的文档可能已经写入。 |
 
 `settings.glossStyles` 按 `preamble`、`gla`、`glb`、`glc` 和 `ft` 保存字体、字号、粗体与斜体。每项字段为 `fontFamily`（`serif`、`sans`、`mono`）、`fontSize`（`small`、`medium`、`large`）及布尔值 `bold`、`italic`。旧工作区读出的设置可以缺少 `preamble` 或其部分字段。共享模型在前端载入、导入和保存设置时补齐这项，缺省字体和字号取 `gla` 的对应值，缺省粗体和斜体均为 `false`。保存后各项独立。前言的适用范围见 [语料库规范](CORPUS_SPEC.md#3-渲染)。
 

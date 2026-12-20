@@ -22,15 +22,15 @@ export function prepareEntrySave(id: string, draft: Submission, target: EntryTar
   if (target.entryId !== undefined) {
     return prepareRequest("PUT /api/dictionaries/:id/entries/:entryId", {
       params: { id, entryId: target.entryId }, body: draft, signal,
-    });
+    }).send;
   }
   const { id: _draftId, ...entry } = draft;
   if (target.sourceBinding) {
     return prepareRequest("POST /api/dictionaries/:id/entries/create-source", {
       params: { id }, body: { entry, sourceBinding: target.sourceBinding }, signal,
-    }) satisfies () => Promise<CreateSourceResponse>;
+    }).send satisfies () => Promise<CreateSourceResponse>;
   }
-  return prepareRequest("POST /api/dictionaries/:id/entries", { params: { id }, body: entry, signal });
+  return prepareRequest("POST /api/dictionaries/:id/entries", { params: { id }, body: entry, signal }).send;
 }
 
 export function createEntryFromDraft(id: string, draft: Submission) {

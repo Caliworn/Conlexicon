@@ -1,6 +1,11 @@
 // What the shell sends when the page is hidden or closed (docs/APP_SHELL_SPEC.md 5.4): the pages'
 // fragments for one dictionary merged into one /autosave body, sent as a beacon or, when the
 // browser refuses the beacon, as a fetch the browser may finish after the page is gone.
+import type { AutosaveBody, CorpusText, LanguageDocs } from "./api-contract.mts";
+
+export type AutosaveFragment =
+  | { docs: LanguageDocs }
+  | { corpusItem: CorpusText & { id: string } };
 
 export interface ExitAutosaveRequest {
   path: string;
@@ -14,19 +19,19 @@ export interface ExitAutosaveTransport {
 }
 
 // Fragments are the pages' exitAutosave() results; null means the page has nothing to send.
-function exitAutosaveRequest(
-  dictionaryId: string,
-  fragments: readonly (object | null | undefined)[],
+export function autosaveBody(
+  fragments: readonly (AutosaveFragment | null | undefined)[],
   updatedAt: string,
-): ExitAutosaveRequest | null {
-  const present = fragments.filter(Boolean);
-  if (!present.length) {
-    return null;
+): AutosaveBody | null {
+  let docs;
+  let corpusItem;
+  for (const fragment of fragments) {
+    if (!fragment) continue;
+    if ("docs" in fragment) docs = fragment.docs;
+    else corpusItem = fragment.corpusItem;
   }
-  return {
-    path: `/api/dictionaries/${encodeURIComponent(dictionaryId)}/autosave`,
-    payload: JSON.stringify(Object.assign({ updatedAt }, ...present)),
-  };
+  if (docs) return { updatedAt, docs, corpusItem };
+  return corpusItem ? { updatedAt, corpusItem } : null;
 }
 
 function sendExitAutosave({ path, payload }: ExitAutosaveRequest, { navigator, fetch }: ExitAutosaveTransport): void {
@@ -43,4 +48,4 @@ function sendExitAutosave({ path, payload }: ExitAutosaveRequest, { navigator, f
   }).catch((error) => console.error(error));
 }
 
-export { exitAutosaveRequest, sendExitAutosave };
+export { sendExitAutosave };

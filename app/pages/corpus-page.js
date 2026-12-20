@@ -1575,21 +1575,14 @@ export default (() => {
     do {
       const snapshot = { ...draftState.draft };
       const creating = !draftState.itemId;
-      const body = JSON.stringify(creating && draftState.anchorItemId
-        ? { item: snapshot, afterItemId: draftState.anchorItemId }
-        : { item: snapshot });
+      const request = shell.prepareCorpusSave(dictionary.id, draftState.itemId, snapshot, draftState.anchorItemId);
       // The browser can finish a small first auto-save after the page closes.
       const keepalive = creating && shell.dictionarySettings(dictionary).corpusAutoSave
-        && new Blob([body]).size <= 64 * 1024;
+        && new Blob([request.payload]).size <= 64 * 1024;
       if (creating) {
         draftState.creating = { snapshot, keepalive };
       }
-      const path = creating ? shell.corpusApiPath(dictionary, "/items") : corpusItemApiPath(dictionary, draftState.itemId);
-      const result = await api(path, {
-        method: creating ? "POST" : "PUT",
-        body,
-        keepalive,
-      });
+      const result = await request.send(keepalive);
       if (corpusDraftState === draftState) {
         clearTimeout(corpusSaveTimer);
         corpusSaveTimer = null;

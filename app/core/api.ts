@@ -9,31 +9,32 @@ type RequestOptions<K extends ApiEndpoint> = ApiRequest<K> & {
   signal?: AbortSignal;
 };
 
-// Serialize now, so a form can publish its pending save and lock the controls
-// before dispatching it. Calls that do not need that gap use request().
+// Expose the exact serialized body for keepalive accounting. A form can
+// also publish its pending save before dispatching the prepared request.
 export function prepareRequest<K extends ApiEndpoint>(
   endpoint: K, options: RequestOptions<NoInfer<K>>,
-): () => Promise<ApiResponse<K>> {
+) {
   const [method, pattern] = endpoint.split(" ");
   const params: Record<string, string> = options.params;
   const path = pattern.replace(/:([^/]+)/g, (_, key: string) => encodeURIComponent(params[key]));
   const query = options.query && new URLSearchParams(options.query).toString();
   const url = query ? `${path}?${query}` : path;
-  const init: RequestInit = {
-    method,
-    body: JSON.stringify(options.body),
-    signal: options.signal,
-    keepalive: options.keepalive,
-  };
-  // The only assertion about a successful JSON response. K is inferred from
-  // the method and path, never from a type supplied by the calling page.
-  return () => api(url, init) as Promise<ApiResponse<K>>;
+  const { signal, keepalive } = options;
+  const body = JSON.stringify(options.body);
+  return {
+    path: url,
+    // A GET contributes zero bytes. Keep its fetch body undefined.
+    payload: body ?? "",
+    // The only assertion about a successful JSON response. K is inferred
+    // from the method and path, never supplied by the calling page.
+    send: (keep = keepalive) => api(url, { method, body, signal, keepalive: keep }) as Promise<ApiResponse<K>>,
+  } as const;
 }
 
 export function request<K extends ApiEndpoint>(
   endpoint: K, options: RequestOptions<NoInfer<K>>,
 ): Promise<ApiResponse<K>> {
-  return prepareRequest(endpoint, options)();
+  return prepareRequest(endpoint, options).send();
 }
 
 function responseError(text: string): Record<string, unknown> {

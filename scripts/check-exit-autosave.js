@@ -4,14 +4,15 @@
 // themselves are covered in the browser (e2e/saves.spec.js); a docs draft and a saved corpus item
 // cannot both be unsaved there, because leaving either page saves it.
 const assert = require("node:assert/strict");
-const { exitAutosaveRequest, sendExitAutosave } = require("../lib/exit-autosave.mts");
+const { sendExitAutosave } = require("../lib/exit-autosave.mts");
+const { prepareAutosave } = require("../app/workspace/autosave-api.ts");
 
 async function main() {
-  assert.equal(exitAutosaveRequest("one", [null, null], "now"), null, "Nothing to send makes no request");
+  assert.equal(prepareAutosave("one", [null, null], "now"), null, "Nothing to send makes no request");
 
   const docs = { docs: { markdown: "edited docs" } };
   const corpusItem = { corpusItem: { id: "existing", name: "", group: "story", content: "edited item" } };
-  const request = exitAutosaveRequest("dict one", [docs, null, corpusItem], "2026-12-12T00:00:00.000Z");
+  const request = prepareAutosave("dict one", [docs, null, corpusItem], "2026-12-12T00:00:00.000Z");
   assert.equal(request.path, "/api/dictionaries/dict%20one/autosave");
   assert.deepEqual(JSON.parse(request.payload), {
     updatedAt: "2026-12-12T00:00:00.000Z",

@@ -127,8 +127,62 @@ export interface TagRegistryChangeResponse {
   tagRegistry: TagUsageRow[];
 }
 
+// The editor keeps complete text fields. Missing fields on the wire have
+// the same defaults as the ordinary PUTs.
+export interface LanguageDocs {
+  markdown: string;
+}
+
+export interface CorpusText {
+  name: string;
+  group: string;
+  content: string;
+}
+
+export interface CorpusItemDetail extends CorpusText {
+  id: string;
+  linkCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface DictionaryWrite {
+  id: string;
+  updatedAt: string;
+}
+
+export interface DocsSaveResponse extends DictionaryWrite {
+  docs: LanguageDocs;
+}
+
+export interface CorpusSaveResponse extends DictionaryWrite {
+  item: CorpusItemDetail;
+}
+
+type CorpusWrite = Partial<CorpusText> & { id?: never };
+type AutosaveParts<D, C> = { docs: D; corpusItem?: C } | { docs?: D; corpusItem: C };
+export type AutosaveBody = { updatedAt?: string }
+  & AutosaveParts<Partial<LanguageDocs>, Partial<CorpusText> & { id: string }>;
+export type AutosaveResponse = DictionaryWrite & AutosaveParts<LanguageDocs, CorpusItemDetail>;
+
 // Request and success types only. Routing and decoding stay on the server.
 export interface ApiEndpoints {
+  "PUT /api/dictionaries/:id/docs": {
+    body: Partial<LanguageDocs> | { docs: Partial<LanguageDocs> };
+    response: DocsSaveResponse;
+  };
+  "POST /api/dictionaries/:id/corpus/items": {
+    body: { item: CorpusWrite; afterItemId?: string };
+    response: CorpusSaveResponse;
+  };
+  "PUT /api/dictionaries/:id/corpus/items/:itemId": {
+    body: { item: CorpusWrite; afterItemId?: never };
+    response: CorpusSaveResponse;
+  };
+  "POST /api/dictionaries/:id/autosave": {
+    body: AutosaveBody;
+    response: AutosaveResponse;
+  };
   "GET /api/dictionaries/:id/entries/:entryId": {
     response: EntryDetail;
   };

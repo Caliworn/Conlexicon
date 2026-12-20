@@ -8,6 +8,7 @@ import { appPages } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
 import { appEditSwitchPrompt, appInfoDialog, initDialogs, showToast } from "./app/core/dialogs.js";
 import { api, showApiErrorToast } from "./app/core/api.ts";
+import { prepareAutosave, prepareCorpusSave, prepareDocsSave } from "./app/workspace/autosave-api.ts";
 import { createEntryFromDraft, readEntry } from "./app/workspace/entry-api.ts";
 import { openEntryEdit } from "./app/workspace/entry-edit.ts";
 import { createEntryWrites } from "./app/workspace/entry-writes.ts";
@@ -7589,7 +7590,7 @@ function flushAutomaticModuleSaves() {
     return;
   }
   const fragments = appPages.all().map((page) => page.exitAutosave?.(dictionary));
-  const request = exitAutosave.exitAutosaveRequest(dictionary.id, fragments, new Date().toISOString());
+  const request = prepareAutosave(dictionary.id, fragments, new Date().toISOString());
   if (request) {
     exitAutosave.sendExitAutosave(request, { navigator, fetch: window.fetch.bind(window) });
   }
@@ -8032,6 +8033,7 @@ LexicalNetwork.init({
   hideAppTooltip,
 });
 appPages.get("docs").init({
+  prepareDocsSave,
   activeDictionary,
   dictionarySettings,
   applyDictionaryModulePayload,
@@ -8161,6 +8163,7 @@ appPages.get("quality").init({
   syncOpticalSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
 });
 appPages.get("corpus").init({
+  prepareCorpusSave,
   activeDictionary,
   activeDictionaryId: () => state.activeDictionaryId,
   activeView: () => state.activeView,
