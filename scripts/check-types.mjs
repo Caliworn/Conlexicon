@@ -15,13 +15,15 @@
 //   - an import or re-export whose path, joined to its file's folder, is not exactly a file on disk,
 //     extension and case included: the browser loads that path as written. Only the server may
 //     import node: built-ins; CommonJS require() is left to Node's rules;
-//   - an import against the layers, type-only imports included: core imports core; components
-//     import core and components; pages import core and components; nothing imports app.js. All of
-//     them, and the helper pages, may import the shared, browser and geometry modules. Shared
+//   - an import against the layers, type-only imports included: core imports core; the workspace
+//     uses core, shared models and itself; pages and components can refer to workspace types but
+//     get its operations from the shell. Nothing imports app.js. The other front-end layers
+//     and the helper pages may import the shared, browser and geometry modules. Shared
 //     modules import only each other; browser modules import shared, browser and geometry ones;
 //     geometry imports only geometry; the worker imports geometry; server.js and the server
 //     modules import each other and the shared modules;
-//   - a classic script that imports or exports: the browser runs it as a script;
+//   - an unlisted source or a page or worker entry missing from its own project;
+//   - a classic script that imports, exports or cannot be parsed as a script after stripping;
 //   - a geometry or worker module that the server config lists;
 //   - an initialization cycle among static imports and re-exports that survive stripping.
 // Names that lib/ classic scripts leave on the global object are declared in
@@ -29,7 +31,8 @@
 // kept in this file and fails unless it reports each one.
 import fs from "node:fs";
 import path from "node:path";
-import { createRequire } from "node:module";
+import { createRequire, stripTypeScriptTypes } from "node:module";
+import { Script } from "node:vm";
 import { fileURLToPath } from "node:url";
 
 const ts = createRequire(import.meta.url)("typescript");
@@ -61,7 +64,7 @@ const UNUSED = new Set([
   6192, // All imports in import declaration are unused.
 ]);
 
-const isTypeScript = (file) => /\.(?:ts|mts)$/.test(file);
+const isTypeScript = (file) => /\.(?:[cm]?ts|tsx)$/.test(file);
 
 // The declaration files of the compiler and of Node, parsed once for all the programs: each case is
 // a program of its own, and lib.dom.d.ts alone takes a large part of a second to parse.
@@ -70,9 +73,10 @@ const librarySources = new Map();
 const FRONT_END_LIB = ["shared", "browser", "geometry"];
 const ALLOWED = {
   core: new Set(["core", ...FRONT_END_LIB]),
+  workspace: new Set(["workspace", "core", "shared"]),
   component: new Set(["core", "component", ...FRONT_END_LIB]),
   page: new Set(["core", "component", ...FRONT_END_LIB]),
-  shell: new Set(["core", "component", "page", ...FRONT_END_LIB]),
+  shell: new Set(["core", "workspace", "component", "page", ...FRONT_END_LIB]),
   helper: new Set(FRONT_END_LIB),
   shared: new Set(["shared"]),
   browser: new Set(FRONT_END_LIB),
@@ -83,6 +87,37 @@ const ALLOWED = {
 };
 // The layers a set of files names; the other lib/ modules are the server's.
 const LISTED_LAYERS = ["classic", "helper", "shared", "browser", "geometry", "worker"];
+
+// The compiler also resolves imports outside the project roots. Discover sources
+// independently, including unreferenced files and declarations, so neither that
+// resolution nor omitting a file from every config can hide a missing root.
+function sourceFiles() {
+  const dirs = ["app", "lib", "scripts", "e2e"];
+  const files = ts.sys.readDirectory(ROOT_DIR, [".ts", ".mts", ".cts", ".tsx"],
+    ["lib/vendor", "**/node_modules", "**/.tmp", "**/test-results"],
+    ["*", ...dirs.map((dir) => `${dir}/**/*`)]);
+  return files.map((file) => path.relative(ROOT_DIR, file).split(path.sep).join("/"));
+}
+
+function checkCoverage(sources, browser, worker, server, pageScripts) {
+  const problems = [];
+  const browserFiles = new Set(browser.files);
+  const serverFiles = new Set(server.files);
+  const listed = new Set([...browser.files, ...worker.files, ...server.files]);
+  const frontEnd = new Set(pageScripts);
+  for (const file of sources) {
+    if (!listed.has(file)) problems.push(`${file}: not listed or included in any TypeScript project`);
+    if (file.startsWith("app/") || file === "scripts/browser-globals.d.ts") frontEnd.add(file);
+  }
+  for (const file of frontEnd) {
+    if (!browserFiles.has(file)) problems.push(`${file}: missing from ${BROWSER_CONFIG}`);
+    if (serverFiles.has(file)) problems.push(`${file}: ${SERVER_CONFIG} must exclude the browser script`);
+  }
+  for (const file of worker.files) {
+    if (serverFiles.has(file)) problems.push(`${file}: ${SERVER_CONFIG} must exclude it; it runs in the browser and the worker only`);
+  }
+  return problems;
+}
 
 // A config's options and the files it lists or includes, relative to root.
 function readConfig(config) {
@@ -155,7 +190,7 @@ export function checkTypes({ root, files, readFile, exists, layers, options }) {
     if (listed) return listed;
     if (file === "server.js" || /^lib\/[^/]+\.m?[jt]s$/.test(file)) return "server";
     const [top, layer] = file.split("/");
-    return (top === "app" && { core: "core", components: "component", pages: "page" }[layer]) || "outside";
+    return (top === "app" && { core: "core", workspace: "workspace", components: "component", pages: "page" }[layer]) || "outside";
   };
 
   for (const file of files) {
@@ -177,9 +212,18 @@ export function checkTypes({ root, files, readFile, exists, layers, options }) {
     const imports = sourceFile.statements.filter(ts.isImportDeclaration);
     const isExported = (statement) => ts.canHaveModifiers(statement)
       && (ts.getModifiers(statement) || []).some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
-    if (layerOf(file) === "classic" && sourceFile.statements.some((statement) => ts.isImportDeclaration(statement)
-      || ts.isImportEqualsDeclaration(statement) || ts.isExportDeclaration(statement) || ts.isExportAssignment(statement) || isExported(statement))) {
-      problems.push(`${file}: a classic script cannot import or export; the page runs it as a script`);
+    if (layerOf(file) === "classic") {
+      if (sourceFile.statements.some((statement) => ts.isImportDeclaration(statement)
+        || ts.isImportEqualsDeclaration(statement) || ts.isExportDeclaration(statement) || ts.isExportAssignment(statement) || isExported(statement))) {
+        problems.push(`${file}: a classic script cannot import or export; the page runs it as a script`);
+      }
+      // moduleDetection: force accepts top-level await. Parse the code the
+      // browser actually receives with the Script goal, without executing it.
+      try {
+        new Script(stripTypeScriptTypes(sourceFile.text, { mode: "strip" }), { filename: file });
+      } catch (error) {
+        problems.push(`${file}: invalid classic script after stripping: ${error.message}`);
+      }
     }
     const inImport = (position) => imports.some((statement) => position >= statement.getStart(sourceFile) && position < statement.end);
     for (const diagnostic of program.getSemanticDiagnostics(sourceFile)) {
@@ -191,7 +235,7 @@ export function checkTypes({ root, files, readFile, exists, layers, options }) {
     // All module references follow the same path and layer rules. Only static runtime
     // dependencies determine the order in which the modules initialize.
     const targets = [];
-    function checkReference(literal, eager) {
+    function checkReference(literal, kind) {
       if (!literal || !ts.isStringLiteralLike(literal)) {
         problems.push(`${file}: import() requires a literal module path so its layer can be checked`);
         return;
@@ -207,11 +251,16 @@ export function checkTypes({ root, files, readFile, exists, layers, options }) {
         problems.push(`${file}: imports "${specifier}", which is not a file; the path must name it exactly, extension and case included`);
         return;
       }
-      if (eager) targets.push(target);
+      if (kind === "static") targets.push(target);
+      if (!isOwn(absolute(target))) problems.push(`${file}: imports ${target} outside this project's root files`);
       const from = layerOf(file);
       const to = layerOf(target);
       if (target === "app.js") {
         problems.push(`${file}: imports app.js; the shell passes what others need through init(shell)`);
+      } else if (target === "lib/api-contract.mts" && kind !== "type") {
+        problems.push(`${file}: the API contract is type-only; use import type`);
+      } else if (to === "workspace" && (from === "page" || from === "component")) {
+        if (kind !== "type") problems.push(`${file}: a ${from} module may only import workspace types; the shell supplies operations`);
       } else if (to === "server" && from !== "server") {
         problems.push(`${file}: imports ${target}, which is not a shared module (${BROWSER_CONFIG} and ${SERVER_CONFIG} both list them)`);
       } else if (!ALLOWED[from]?.has(to)) {
@@ -220,13 +269,21 @@ export function checkTypes({ root, files, readFile, exists, layers, options }) {
     }
     function visitReference(node) {
       if (ts.isImportDeclaration(node)) {
-        checkReference(node.moduleSpecifier, !node.importClause?.isTypeOnly);
+        checkReference(node.moduleSpecifier, node.importClause?.isTypeOnly ? "type" : "static");
       } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
-        checkReference(node.moduleSpecifier, !node.isTypeOnly);
+        checkReference(node.moduleSpecifier, node.isTypeOnly ? "type" : "static");
       } else if (ts.isImportTypeNode(node)) {
-        checkReference(node.argument.literal, false);
+        checkReference(node.argument.literal, "type");
       } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-        checkReference(node.arguments[0], false);
+        checkReference(node.arguments[0], "dynamic");
+      } else if (ts.isPropertyAssignment(node) && node.name.text === "workerUrl"
+        && (layerOf(file) === "shell" || layerOf(file) === "helper")) {
+        // The application and helper pages start the map worker by URL, not import.
+        if (!ts.isStringLiteralLike(node.initializer)) {
+          problems.push(`${file}: workerUrl requires a literal worker entry`);
+        } else if (!layers.worker.has(node.initializer.text)) {
+          problems.push(`${file}: ${node.initializer.text} must be a worker entry in ${WORKER_CONFIG}`);
+        }
       }
       ts.forEachChild(node, visitReference);
     }
@@ -261,9 +318,19 @@ const BROWSER_LIB = { "lib/b.mts": "export const b = 1;\n" };
 const GEOMETRY = { "lib/g.mts": "export const g = 1;\n" };
 const CORE = { "app/core/a.js": "export const a = 1;\nexport const b = 2;\n" };
 const TYPES = { "app/core/a.ts": "export interface Row { tag: string }\nexport const a = 1;\n" };
+const WORKSPACE = { "app/workspace/w.ts": "export interface Draft { lemma: string }\nexport const load = () => 1;\n" };
 const SERVER = { "lib/server.mts": "export interface Secret { key: string }\nexport const secret = 1;\n" };
 const CACHE = { "lib/s.mts": fs.readFileSync(path.join(ROOT_DIR, "lib/query-page-cache.mts"), "utf8") };
 const COUNTER_EXAMPLES = [
+  ["a page importing workspace operations", { ...WORKSPACE, "app/pages/p.js": 'export { load } from "../workspace/w.ts";' }, /a page module may only import workspace types/],
+  ["a component loading workspace operations", { ...WORKSPACE, "app/components/c.ts": 'export const start = () => import("../workspace/w.ts");' }, /a component module may only import workspace types/],
+  ["a core module importing a workspace type", { ...WORKSPACE, "app/core/a.ts": 'export type Draft = import("../workspace/w.ts").Draft;' }, /a core module imports the workspace module/],
+  ["the workspace importing a page", { "app/pages/p.ts": "export const render = () => 1;", "app/workspace/w.ts": 'export { render } from "../pages/p.ts";' }, /a workspace module imports the page module/],
+  ["the workspace importing a component type", { "app/components/c.ts": "export type Form = string;", "app/workspace/w.ts": 'export type { Form } from "../components/c.ts";' }, /a workspace module imports the component module/],
+  ["the workspace importing a browser module", { ...BROWSER_LIB, "app/workspace/w.ts": 'export { b } from "../../lib/b.mts";' }, /a workspace module imports the browser module/],
+  ["a runtime import of the API contract", { "lib/api-contract.mts": "export type Id = string;", "app/core/a.ts": 'import "../../lib/api-contract.mts";' }, /the API contract is type-only/],
+  ["a worker URL missing from the worker project", { "app.js": 'export const options = { workerUrl: "lib/unlisted.mts" };' }, /lib\/unlisted.mts must be a worker entry/],
+  ["a computed worker URL", { "lab.ts": 'const url = "lib/w.mts"; export const options = { workerUrl: url };' }, /workerUrl requires a literal worker entry/],
   ["wrong cache transform in a variable", { ...CACHE, "app/core/b.ts": `
     import { QueryPageCache } from "../../lib/s.mts";
     const options = { key: "x", load: () => 1, transform: (n: number) => String(n) };
@@ -308,6 +375,8 @@ const COUNTER_EXAMPLES = [
   ["a helper page importing a server module", { ...SERVER, "lab.ts": 'import { secret } from "./lib/server.mts";\nconsole.log(secret);\n' }, /lab.ts: imports lib\/server.mts, which is not a shared module/],
   ["a classic script with an import", { "lib/s.mts": "export const s = 1;\n", "first.ts": 'import { s } from "./lib/s.mts";\nconsole.log(s);\n' }, /first.ts: a classic script cannot import or export/],
   ["a classic script with an export", { "first.ts": "export const first = 1;\n" }, /first.ts: a classic script cannot import or export/],
+  ["a classic script with top-level await", { "first.ts": "await Promise.resolve();\n" }, /invalid classic script after stripping/],
+  ["a classic script with import.meta", { "first.ts": "console.log(import.meta.url);\n" }, /invalid classic script after stripping/],
 ];
 // The same, checked with the worker's options.
 const WORKER_COUNTER_EXAMPLES = [
@@ -336,6 +405,14 @@ const SERVER_ACCEPTED = [
 ];
 // Valid calls and dependencies that must not be rejected.
 const ACCEPTED = [
+  ["the shell injects workspace operations, pages and components only refer to types", {
+    ...TYPES,
+    "lib/s.mts": "export type Id = string;",
+    "app/workspace/w.ts": 'import { a } from "../core/a.ts"; import type { Id } from "../../lib/s.mts"; export const load = (id: Id) => id + a;',
+    "app/pages/p.ts": 'import type { load } from "../workspace/w.ts"; export type Read = typeof load;',
+    "app/components/c.ts": 'export type Read = typeof import("../workspace/w.ts").load;',
+    "app.js": 'import { load } from "./app/workspace/w.ts"; export const config = { load, workerUrl: "lib/w.mts" };',
+  }],
   ["cache loads with and without a transform", { ...CACHE, "app/core/b.ts": `
     import { QueryPageCache } from "../../lib/s.mts";
     const cache = new QueryPageCache<number>();
@@ -355,7 +432,7 @@ const ACCEPTED = [
     "app/core/a.ts": 'import { b } from "../../lib/b.mts";\nexport const a = b;\n',
     "lab.ts": 'import { b } from "./lib/b.mts";\nimport { g } from "./lib/g.mts";\nimport { s } from "./lib/s.mts";\nconsole.log(b, g, s);\n',
   }],
-  ["a classic script without imports or exports", { "first.ts": "(() => {\n  document.body.dataset.ready = \"\";\n})();\n" }],
+  ["a classic script without imports or exports", { "first.ts": "(() => {\n  const ready: string = \"\"; document.body.dataset.ready = ready;\n})();\n" }],
 ];
 
 function checkCounterExamples(options, counterExamples, accepted) {
@@ -404,7 +481,17 @@ const browser = readConfig(BROWSER_CONFIG);
 const worker = readConfig(WORKER_CONFIG);
 const server = readConfig(SERVER_CONFIG);
 const layers = readLayers(browser, worker, server);
+const coverageCases = [
+  ["forgotten.ts", /not listed or included/],
+  ["scripts/nested/types.d.ts", /not listed or included/],
+  ["lib/w.mts", /not listed or included/],
+  ["first.ts", /missing from tsconfig.browser/],
+];
+const empty = { files: [] };
+const missing = checkCoverage(coverageCases.map(([file]) => file), empty, empty, { files: ["first.ts"] }, ["first.ts"]);
 const selfCheck = [
+  ...coverageCases.filter(([file, message]) => !missing.some((problem) => problem.startsWith(file + ":") && message.test(problem)))
+    .map(([file]) => `coverage check did not report ${file}`),
   ...checkCounterExamples(browser.options, COUNTER_EXAMPLES, ACCEPTED),
   ...checkCounterExamples(worker.options, WORKER_COUNTER_EXAMPLES, WORKER_ACCEPTED),
   ...checkCounterExamples(server.options, SERVER_COUNTER_EXAMPLES, SERVER_ACCEPTED),
@@ -421,11 +508,8 @@ const readFile = (file) => {
     throw error;
   }
 };
-// The geometry and the worker never run on the server, so its config must leave them out.
-const serverFiles = new Set(server.files);
-const misplaced = [...layers.geometry, ...layers.worker].filter((file) => serverFiles.has(file))
-  .map((file) => `${file}: ${SERVER_CONFIG} must exclude it; it runs in the browser and the worker only`);
-const problems = [...misplaced, ...[browser, worker, server].flatMap(({ options, files }) => checkTypes({
+const coverage = checkCoverage(sourceFiles(), browser, worker, server, ["app.js", ...layers.classic, ...layers.helper]);
+const problems = [...coverage, ...[browser, worker, server].flatMap(({ options, files }) => checkTypes({
   root: ROOT_DIR, files, readFile, exists: existsExactly, layers, options,
 }))];
 if (problems.length) {
@@ -434,6 +518,6 @@ if (problems.length) {
   process.exit(1);
 }
 const modules = ({ files }) => files.filter((file) => !file.endsWith(".d.ts")).length;
-const cases = [COUNTER_EXAMPLES, ACCEPTED, WORKER_COUNTER_EXAMPLES, WORKER_ACCEPTED, SERVER_COUNTER_EXAMPLES, SERVER_ACCEPTED]
+const cases = [coverageCases, COUNTER_EXAMPLES, ACCEPTED, WORKER_COUNTER_EXAMPLES, WORKER_ACCEPTED, SERVER_COUNTER_EXAMPLES, SERVER_ACCEPTED]
   .reduce((total, list) => total + list.length, 0);
 console.log(`Type checks passed (${modules(browser)} browser, ${modules(worker)} worker and ${modules(server)} server modules, ${cases} cases).`);

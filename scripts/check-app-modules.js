@@ -67,7 +67,7 @@ const files = appFiles("app").filter((file) => file !== "app/package.json");
 assert.deepEqual(JSON.parse(read("app/package.json")), { type: "module" }, "app/package.json only sets the module type");
 for (const file of files) {
   assert.ok(/\.(?:js|ts)$/.test(file), `${file}: app/ only holds modules, in JavaScript or TypeScript`);
-  assert.equal(file.split("/").length, 3, `${file} sits directly in app/core, app/components or app/pages`);
+  assert.match(file, /^app\/(?:core|workspace|components|pages)\/[^/]+$/, `${file} sits directly in its application layer`);
   assert.ok(served.has(file), `${file} is in the public static file list`);
 }
 const components = files.filter((file) => file.startsWith("app/components/"));

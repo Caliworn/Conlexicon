@@ -305,7 +305,9 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
   - 语法错误、编译选项错误、文件读不进来；
   - 导入或重新导出未使用相对路径字面量，或路径与磁盘文件名不一致（含扩展名和大小写）。浏览器按字面请求，而 TypeScript 会把 `./a.js` 和 `./a` 解析到 `a.ts`；
   - 违反 5.1 的方向；前端或共享模块导入服务端模块（`server.js`、`lib/*.js` 和浏览器、Worker 配置都没有列出的 `lib/*.mts`）；服务端以外的模块导入 `node:` 内置模块。服务端模块可以导入服务端模块和共享模块；
-  - 经典脚本（页面不带 `type="module"` 加载的自有脚本）含导入或导出；
+  - 独立扫描根目录和 `app/`、`lib/`、`scripts/`、`e2e/` 子目录时，自有 TS 源码或声明文件没有任何配置直接收录。每个项目通过相对路径导入的文件也要在该项目的 `files` 或 `include` 中。页面入口必须列入浏览器项目，应用和辅助页的 `workerUrl` 指向 Worker 项目中的入口；
+  - 经典脚本（页面不带 `type="module"` 加载的自有脚本）含导入或导出，或剥离类型后无法按经典脚本解析，如顶层 `await` 和 `import.meta`；
+  - `app/workspace/` 导入本层、core 和共享模块以外的文件，core 依赖工作区，页面或部件在运行时导入工作区，或在运行时导入只含类型的 `lib/api-contract.mts`；
   - 服务端配置列出了几何模块或贴图 Worker。路径和分层规则同样适用于动态 `import()`、`import type` 和类型表达式中的 `import()`；CommonJS 的 `require()` 按 Node 的规则解析，不在检查之内。
 
   初始化环只检查剥离后仍存在的静态导入和重新导出。纯类型引用会被擦除，动态导入在调用时才加载。`lib/` 模块的归属由配置推出，避免误导入把服务端文件划进别的范围：浏览器和服务端都列出的是共享模型，浏览器和 Worker 都列出的是几何模块，只有浏览器列出的是浏览器专用模块，只有 Worker 列出的是贴图 Worker。经典脚本和辅助页的模块从四个页面的 `<script>` 标签读出。`scripts/browser-globals.d.ts` 声明第三方库留下的全局函数 `markdownit` 和 `window.ConlexiconAcrylic`。
