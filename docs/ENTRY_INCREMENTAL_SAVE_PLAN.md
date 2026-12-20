@@ -1,6 +1,6 @@
 # 词条增量持久化与版本条件保存计划（A20＋A05）
 
-设计日期：2026-10-22。状态：设计草案，未实施。实施前须按 `AGENTS.md` 做独立复评；完成后把仍然有效的契约迁入 `docs/API_CONTRACT.md`，本文删除，`docs/AUDIT_OPEN_ISSUES.md` 中的 A20、A05 随之删除。
+状态：A20 与 A05 为未实施的设计草案。A05 仍按[交接路线图](../NEXT_IMPLEMENTATION_HANDOFF.md#6-路线图)搁置，第 4.4 节的两项开发者决定保留。实施前按 `AGENTS.md` 复评。完成后将有效契约迁入 [API 契约](API_CONTRACT.md)，按实现和验收结果关闭对应审计项并删除本计划。
 
 **2026-10-25 释义标签阶段 1 先于本计划实施**（[Definition Tag Specification](DEFINITION_TAG_SPEC.md)），下文第 1 节的事实和依赖清单尚未据此修订。实施前须吸收：
 
@@ -142,7 +142,7 @@ writeEntryChanges(db, previous, next, position, dictionary, options)
 
 - 直接使用词条现有的 `updated_at`。它由服务端在每次接受写入时生成，是毫秒精度的 ISO 字符串。这与 `API_DRAFTS.md` §5"基于目标对象 `updatedAt` 做轻量乐观锁"的方向一致，不引入 revision 列，也不改 schema。
 - 旧数据中 `updated_at` 可能为空串。空串也是合法的基准值，按字符串严格相等比较。
-- 毫秒碰撞不会造成漏检：对方的写入一定发生在本方读取基准之后，生成的时间必然不同于基准。
+- 先后两次读取系统时间可能得到相同毫秒，时钟也可能回拨。启用 A05 前须保证同一词条的连续有效写入不会复用旧基准。核对普通保存、批量更新、来源绑定和解除例句连接等会修改词条的路径。不能只凭调用了 `new Date().toISOString()` 推定版本已变化。
 
 ### 4.2 服务端
 
@@ -173,12 +173,12 @@ writeEntryChanges(db, previous, next, position, dictionary, options)
 
 ### 4.3 前端
 
+[前端重构](FRONTEND_REFACTOR_PLAN.md#22-提交后结束编辑的表单)的 F0 解决单个窗口内的重复提交。F2 沿用现行 PUT，F3 在打开编辑器时记录基准。以下版本条件、409 处理和冲突弹窗随 A05 一起启用，届时同步切换 [TS 端点声明](TYPESCRIPT_PLAN.md#26-f2-的首组端点)、服务端和两个编辑入口。
+
 **记录基准**
 
-- 进入编辑时记录基准，而不是在保存时读取缓存。原因：编辑期间词条详情缓存可能被刷新，那时再读就会把基准悄悄推进。
-  - `openPartialEdit()` 记录 `entry.updatedAt`；
-  - `beginEditEntry()` 记录 `selectedEntry().updatedAt`。完整编辑已有词条时 `entryDraft` 为 `null`，`saveEntry()` 在保存时才读取 `selectedEntry()`，所以基准必须在入口处另外保存。
-- 保存成功后，用响应中的 `entry.updatedAt` 更新基准。
+- 在 `openPartialEdit()` 或 `beginEditEntry()` 打开已有词条时记录该词条的 `updatedAt`，由这次编辑会话保管。中途刷新详情缓存不得推进基准，保存前不得重新取值。
+- 保存成功后，用响应中的 `entry.updatedAt` 更新基准。取消冲突确认保留原基准和草稿。
 
 **请求体**
 
@@ -198,7 +198,7 @@ writeEntryChanges(db, previous, next, position, dictionary, options)
 1. **冲突框的选项**（2026-10-22 已定）：只提供"覆盖保存 / 取消"，不加"放弃修改并载入最新"。后者用"取消"再"放弃更改"就能做到，单独设一个选项只会多一个会丢失草稿的按钮。
 2. **PUT 是否强制要求 `expectedUpdatedAt`**（2026-10-22 已定）：强制。缺失时返回 400，不保留不受版本保护的写入路径。
 
-## 5. 复评记录与取舍
+## 5. 设计取舍
 
 **5.1 为什么 definitions 按 ID 比较，其他子表整组比较**
 
@@ -242,6 +242,7 @@ PATCH 是把指定字段合并到数据库的最新状态上，不会把整条�
 3. **A05 服务端**：repository 选项、HTTP 校验和错误码，同步 `docs/API_CONTRACT.md`，包括 PUT 行、错误码表，以及更新时保留 `created_at` 的说明。测试覆盖：
    - 基准匹配时保存成功；
    - 基准不匹配时返回 409，且没有写入；
+   - 在测试进程模拟同一毫秒与时钟回拨。两个窗口基于同一版本，第一笔修改成功后，用旧基准发出的第二笔仍返回 409，数据库保留第一笔内容。
    - 缺少基准时返回 400；
    - 空串基准；
    - 被删除的词条返回 404。
