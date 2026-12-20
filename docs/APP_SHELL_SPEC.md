@@ -121,7 +121,8 @@ data-browser-state="expanded|drawer"
 ### 未保存检查
 
 - 词条完整编辑和局部编辑分别使用当前词典的离开设置。尚未提交的改动可直接保存、直接放弃，或弹出“保存 / 放弃更改 / 取消”。选“取消”中断离开。再次打开当前词条页时保留有改动、正在保存或结果未确认的表单。
-- **手动保存**由本次打开的编辑器负责。完整编辑校验所有必填字段，局部编辑只校验本区。校验未通过时定位第一个缺失字段，无改动时直接结束编辑。校验通过且需要写入时，按钮、快捷键、确认框和离开检查共用同一份请求和结果。只锁定提交的表单，禁止修改、重排和取消。词条菜单临时禁用删除。慢请求在表单外显示“正在保存词条”，列表、搜索和导航仍可用。
+- **编辑基准**在打开词条时确定。每次打开都建立独立会话，保留当时的词典实例、词条详情和 `updatedAt`。详情缓存刷新不改变基准。新词条只持有本地草稿，预填的内容算改动。完整编辑只在打开时填入控件，局部编辑仅采集本区字段，提交时与打开时的详情合并。
+- **手动保存**由本次会话负责。完整编辑校验所有必填字段，局部编辑只校验本区。校验未通过时定位第一个缺失字段，无改动时直接结束编辑。校验通过且需要写入时，按钮、快捷键、确认框和离开检查共用同一份请求和结果。只锁定提交的表单，禁止修改、重排和取消。词条菜单临时禁用删除。慢请求在表单外显示“正在保存词条”，列表、搜索和导航仍可用。
 - **保存期间离开**只接受第一个离开目标。即使离开设置为“放弃”，也要等已发出的写入完成。成功时更新词典摘要、标签、详情及相关缓存，创建来源还要更新原词条。只有本次编辑仍有效时才能关闭表单和定位。已有离开目标时优先跳转，跳过默认选词和滚动。重开同一词条或覆盖导入同 ID 词典都会结束旧编辑。
 - **保存失败**中断离开，解除锁定，保留草稿和撤销记录。窄屏先收起抽屉，再恢复原控件的焦点、选区和页面滚动位置。明确拒绝后可以修正重试。
 - **结果未确认**包括发送后失联、等待超过 30 秒或未收到有效的词条回执。按保存失败保留现场，刷新列表供核对，不根据同名词条判断写入结果。以后再离开时必须询问，直接重试创建也要确认重复新建的风险。放弃本地草稿后使相关缓存失效，按需重读。
@@ -141,7 +142,7 @@ data-browser-state="expanded|drawer"
 lib/              纯模型与自成一体的浏览器模块：不依赖 app，可在 Node 中测试
 app/core/         基础设施：i18n、HTML 与 DOM 工具、页面注册表、浮层栈、对话框与 toast、
                   API 客户端、右键菜单
-app/workspace/    跨页面的词条读写操作，由壳层传给使用它们的页面和部件
+app/workspace/    词条接口、手动编辑会话和词典写回，由壳层传给页面和部件
 app/components/   多处共用的界面部件
 app/pages/        每个页面一个文件，默认导出页面描述对象
 app.js            壳层：启动、导航、词典切换、词条选择、列表与筛选、详情与关系缓存
@@ -151,7 +152,9 @@ app.js            壳层：启动、导航、词典切换、词条选择、列�
 
 - **`app.js`** 是 `index.html` 加载的唯一模块，它的名字只在本文件内可见。页面描述对象按顺序列在开头的 `PAGES` 数组里，由它逐个 `appPages.register()`；页面集合和登记顺序只看这一处，页面循环（退出提示、退出补发等）按这个顺序访问。
 - **core 文件**导出的顶层声明就是它提供的接口；只供内部用的辅助函数放进闭包。core 不导入 `app.js`、部件或页面，它依赖的状态（如当前语言）也放在 core 里。
-- **工作区**只依赖本目录、core 和共享模型。页面和部件可以引用工作区类型，调用的操作经 `init(shell)` 传入。`app/workspace/entry-api.ts` 负责词条详情、创建、更新及创建并绑定来源。详情缓存与形态试算共用读取函数，词条编辑和快速录入共用创建请求的构造。选词、关闭表单及更新缓存由调用方决定。
+- **工作区**只依赖本目录、core 和共享模型。页面和部件可以引用工作区类型，调用的操作经 `init(shell)` 传入。`app/workspace/entry-api.ts` 负责词条详情、创建、更新及创建并绑定来源。详情缓存与形态试算共用读取函数，词条编辑和快速录入共用创建请求的构造。工作区不访问 DOM。
+- **编辑会话**由 `app/workspace/entry-edit.ts` 管理。`lib/entry-edit-model.mts` 提供草稿、必填规则与内容比较。控件保管实时输入。提交前先序列化，登记共用的保存结果，再锁定表单。只有仍属本次编辑的结果才能触发页面操作。
+- **词典写回**由 `app/workspace/entry-writes.ts` 协调。手动保存与快速录入共用写回路径。壳层为每次加载的词典保留独立标识，普通写入替换数据快照但沿用标识。写入后按原实例更新数据，离开编辑器不妨碍归并。实例已删除或被替换时丢弃旧回执，即使词典 ID 与时间戳相同。请求期间若数据快照被另一笔更新替换，先使受影响的读取失效，再重读摘要和标签，详情按需重读。同一快照上有多次回读时只接纳最后发起的一次，期间词典实例或快照再次变更则放弃该结果。手动提交与回读共用 30 秒时限。回读失败不重发已确认的写入。写回不选词、不关表单、不定位。
 - **部件文件**只导出一个与文件名对应的命名空间对象（`morphology-view.js` → `export const MorphologyView = (() => { …; return { … }; })();`）。
 - **页面文件**只有默认导出：`export default (() => { …; return { id, render, … }; })();`，即页面描述对象（5.4）。页面不自己登记，导入它没有副作用。
 - 模块总是严格模式，给未声明的名字赋值会抛错；任何一个模块加载失败，整个应用都不启动。
@@ -195,7 +198,7 @@ app.js            壳层：启动、导航、词典切换、词条选择、列�
 
 | 文件 | `id` | 职责 | `commands` | 留在壳层的 |
 | --- | --- | --- | --- | --- |
-| `editor-page.js` | `editor` | 词条详情、局部和完整编辑（含 IPA 键盘与自动 IPA、形态预览）、新建、新建衍生词和从待建来源新建。页面保管本次编辑的词条、草稿、表单、保存结果和离开状态 | `refreshDetail`、`relationLoaded`、`closePendingEdits`、`closeEditor`、`mode`、`isSaving`、`editorSurfaceIsOpen`、`beginNewEntry`、`beginEditEntry`、`beginDerivedEntry`、`deleteEntry`、`focusLemmaInput`、`fullEditEntryId`、`draftSourceSummaries`、`editFormAt`、`handleEscape`、`refreshFormLocale` | 词条选择、列表与筛选、详情与关系缓存、旧内容占位、悬停卡片、保存后的写回与失效、根模式跳转、`ipa-single-line` 文本框的换行处理（IPA 页和快速录入也用） |
+| `editor-page.js` | `editor` | 词条详情、局部和完整编辑（含 IPA 键盘与自动 IPA、形态预览）、新建、新建衍生词和从待建来源新建。页面采集输入，控制表单锁定、提示、焦点、选区和滚动 | `refreshDetail`、`relationLoaded`、`closePendingEdits`、`closeEditor`、`mode`、`isSaving`、`editorSurfaceIsOpen`、`beginNewEntry`、`beginEditEntry`、`beginDerivedEntry`、`deleteEntry`、`focusLemmaInput`、`fullEditEntryId`、`draftSourceSummaries`、`editFormAt`、`handleEscape`、`refreshFormLocale` | 词条选择、列表与筛选、详情与关系缓存、旧内容占位、悬停卡片、词典实例与缓存失效、根模式跳转、`ipa-single-line` 文本框的换行处理（IPA 页和快速录入也用） |
 | `manager-page.js` | `manager` | 词典列表、资料表单、新建、删除、导出和导入 | — | 切换当前词典和新建、删除、导入之后对工作区的改动（`adoptCreatedDictionary`、`forgetDeletedDictionary`、`resetAfterImport`、`forgetDictionaryViewStates`）；正在配置的词典 `state.selectedDictionaryConfigId` |
 | `settings-page.js` | `settings` | 显示、搜索、编辑和导航设置 | — | — |
 | `docs-page.js` | `docs` | Markdown 编辑与预览、视口内布局与两栏同步滚动（见[语言文档页](#语言文档页)）、手动和自动保存 | `restorePaneScroll`、`cancelScheduledSave`、`forgetDraft` | — |
@@ -290,11 +293,11 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 - `app.js` 启动时按页面和部件分别组装 `shell` 传给 `init(shell)`，只含它用到的能力。代码写 `shell.showView(…)`，依赖在调用处和组装处都看得见；core 的名字直接使用。`shell` 传实时读取的函数，不传词典对象或状态的快照。
 - `app.js` 调用页面只经钩子和 `commands`（`appPages.get(id).commands`；编辑页经 `editorCommands()`）。页面之间不直接调用，需要时经 `shell` 转给对方的 `commands`，例如分析页的 `openTemplateTable`、多处的 `openCorpusItem`。跨页入口保留跳转后的目标页检查，因为切页可能被取消。
-- 多个页面共用的状态和查询留在壳层，由各页经 `shell` 读取和请求，例如分析查询、标签用量、词条选择和关系缓存。保存后的失效由 `resetEntryReadStateAfterSave()` 明确列出。
+- 多个页面共用的状态和查询留在壳层，由各页经 `shell` 读取和请求，例如分析查询、标签用量、词条选择和关系缓存。`resetEntryReadStateAfterSave()` 按词典清理关系缓存，仅在写入当前词典时重置列表、标签用量和词根查询。
 
 ### 5.7 测试与文件形态检查
 
-- 词条保存和离开见 `e2e/editor.spec.js`、`e2e/unsaved-changes.spec.js`。`e2e/support/app.js` 的 `holdRequests()` 可在写入前暂停，也可通过 `route.fetch()` 完成写入后暂缓或丢弃回执。检查请求次数、落库内容、跳转目标和失败后的草稿。
+- `scripts/check-entry-edit.js` 直接驱动编辑会话和词典写回，检查重开、替换、交错回执和未确认状态。浏览器中检查词条保存和离开见 `e2e/editor.spec.js`、`e2e/unsaved-changes.spec.js`，覆盖导入和交错写入见 `e2e/manager.spec.js`、`e2e/quick-entry.spec.js`。`e2e/support/app.js` 的 `holdRequests()` 可在写入前暂停，也可通过 `route.fetch()` 完成写入后暂缓或丢弃回执。检查请求次数、落库内容、跳转目标和失败后的草稿。
 
 - 页面的行为由浏览器检查覆盖，不在 VM 中拼接页面源码或从 `app.js` 切函数运行。文档和语料的保存队列、退出补发和退出提示在 `e2e/saves.spec.js`：要让保存停住或失败时用 `page.route()` 挂起或改写请求；退出时在页面里派发 `pagehide`、`visibilitychange`（先把 `document.visibilityState` 报成 `hidden`）和可取消的 `beforeunload`，看处理函数是否取消了它，不真正关闭页面（真正关闭时，离开确认要求页面先有过用户交互，补发的请求也可能在页面关闭后才发出，结果不稳定；派发事件跑的是同一个处理函数）；`sendBeacon` 和 `fetch` 由初始化脚本包一层，记下地址、请求体和 `keepalive`。文档草稿和已保存语料在界面上不会同时未保存（离开任一页面都会先保存），所以退出请求体的合并和 `sendBeacon` 被拒后的回退放在 `lib/exit-autosave.mts`，由 `scripts/check-exit-autosave.js` 在 Node 中检查。
 - 文件形态和加载由 `scripts/check-app-modules.js`（登记在 `scripts/check-all.js`，不需要 `npm install`）检查：
@@ -352,7 +355,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 - **浮层栈接在现有主键盘处理函数里**：放在捕获阶段会先于浮层自己的按键处理执行；另加 `document` 监听器则要重新安排与菜单等监听器的先后。新建快捷键自己查栈，因为改到冒泡阶段会改变它与编辑表单、快速录入的先后。
 - **菜单和 popover 不进栈**：它们的关闭规则（点击外部、再次点击、`Esc`）各不相同，也不拦全局快捷键。
 - **退出补发由壳层合并**：保持 `/autosave` 一次写入文档和已保存语料。
-- **词条列表与筛选留在壳层**（2026-12-10 开发者决定，见提交 `25605de`）。分析、质量检查和标签页可以按筛选打开词条列表。词条选择和详情缓存还服务于分析跳转、词汇网络和保存写回。这些状态由应用外壳统一协调，当前实现集中在 `app.js`。详情和两种编辑共用切换、保存和取消流程，放在同一页面里。
+- **词条列表与筛选留在壳层**（2026-12-10 开发者决定，见提交 `25605de`）。分析、质量检查和标签页可以按筛选打开词条列表。词条选择和详情缓存还服务于分析跳转、词汇网络和保存写回。这些状态由应用外壳统一协调，`app.js` 负责选择、列表与缓存，`app/workspace/` 负责编辑会话和写回协调。详情与两种编辑共用一个页面。
 - **语言文档不按滚动比例同步**：按两栏的滚动百分比对齐最简单，但表格、代码块在两边的高度比例差别很大，越往后偏得越远。
 - **语言文档不改用代码编辑器组件（如 CodeMirror）**：它能直接给出行位置，还有语法高亮，但输入法、撤销、选区和自动保存草稿的接入都要重做，只为行位置不值得，镜像元素足够。需要编辑器级功能时再单独评估。
 - **语言文档的同步不设开关**：默认开启，日常使用中觉得干扰再加设置。

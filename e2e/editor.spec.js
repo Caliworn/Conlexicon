@@ -58,6 +58,11 @@ test.describe("saving a new entry", () => {
   });
 
   test("only the submitted form is locked and examples keep their order and links", async ({ page, app }) => {
+    const corpusIds = async () => {
+      const { corpus } = await api(app, "GET", `/api/export?dictionaryId=${app.dictionaryId}`);
+      return corpus.items.map((item) => item.id).sort();
+    };
+    const before = await corpusIds();
     const writes = await holdRequests(page, "POST", /\/entries$/);
     await page.keyboard.press("Control+Shift+Enter");
     await page.locator("#lemmaInput").fill("exampleorder");
@@ -99,8 +104,19 @@ test.describe("saving a new entry", () => {
     await openFullEdit(page);
     const links = entryForm(page).locator("[data-definition-example][data-item-id]");
     await expect(links).toHaveCount(2);
-    expect(await links.evaluateAll((rows) => rows.map((row) => row.dataset.itemId)))
-      .toEqual(saved.definitions[0].examples.map((example) => example.itemId));
+    const ids = saved.definitions[0].examples.map((example) => example.itemId);
+    expect(await links.evaluateAll((rows) => rows.map((row) => row.dataset.itemId))).toEqual(ids);
+    expect(await corpusIds()).toEqual([...before, ...ids].sort());
+
+    await page.locator("#notesInput").fill("only the notes changed");
+    const updated = waitForEntryWrite(page, "PUT");
+    await page.keyboard.press("Control+s");
+    await updated;
+    await expect(entryForm(page)).toBeHidden();
+    const reopened = await getEntry(app, entryId);
+    expect(reopened.notes).toBe("only the notes changed");
+    expect(reopened.definitions).toEqual(saved.definitions);
+    expect(await corpusIds()).toEqual([...before, ...ids].sort());
   });
 
   test("creating a pending source binds the owner once", async ({ page, app }) => {

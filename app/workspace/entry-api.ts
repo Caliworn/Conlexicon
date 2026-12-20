@@ -1,5 +1,5 @@
-// The cache, trial form and editors share these operations. The shell still
-// owns the caches and decides what to do with each successful write.
+// The cache, trial form and editors share these operations. The editors
+// pass confirmed writes to entry-writes.ts for their original dictionary.
 import { prepareRequest, request } from "../core/api.ts";
 import type {
   CreateSourceResponse, DefinitionWrite, EntryDetail, EntryWriteResponse, SourceBinding,

@@ -631,9 +631,8 @@ export const QuickEntry = (() => {
     quickEntryState.submitting = true;
     dom.submitButton.setAttribute("aria-busy", "true");
     try {
-      const saved = await shell.createEntryFromDraft(dictionary.id, { ...candidate, createdAt: now, updatedAt: now });
-      const savedEntry = shell.applySavedEntryResponse(dictionary.id, saved);
-      shell.resetEntryReadStateAfterSave();
+      const savedEntry = await shell.createQuickEntry(dictionary.id, { ...candidate, createdAt: now, updatedAt: now });
+      if (!savedEntry) return false;
       shell.renderAfterEntryCreated();
       quickEntryLastTags = { dictionaryId: dictionary.id, tags: shell.arrangedTags(savedEntry.tags) };
       addQuickEntryRecentSessionEntry(savedEntry);

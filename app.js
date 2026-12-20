@@ -8,7 +8,10 @@ import { appPages } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
 import { appEditSwitchPrompt, appInfoDialog, initDialogs, showToast } from "./app/core/dialogs.js";
 import { api, showApiErrorToast } from "./app/core/api.ts";
-import { createEntryFromDraft, prepareEntrySave, readEntry } from "./app/workspace/entry-api.ts";
+import { createEntryFromDraft, readEntry } from "./app/workspace/entry-api.ts";
+import { openEntryEdit } from "./app/workspace/entry-edit.ts";
+import { createEntryWrites } from "./app/workspace/entry-writes.ts";
+import { createEntryDraft, entrySaveRequirements } from "./lib/entry-edit-model.mts";
 import { closeContextMenu, showContextMenu } from "./app/core/context-menu.js";
 import { DefinitionForm } from "./app/components/definition-form.js";
 import { GlossView } from "./app/components/gloss-view.js";
@@ -87,7 +90,8 @@ let currentTheme = "light";
 let themeChangePending = false;
 let currentSkin = "classic";
 let currentDensity = "auto";
-let loadedDictionaryIds = new Set();
+// A token survives ordinary writes and metadata refreshes, never a reload.
+let loadedDictionaryInstances = new Map();
 const UI_PREFERENCES_STORAGE_KEY = "conlexicon:ui-preferences";
 const shellState = {
   navCollapsed: false,
@@ -686,29 +690,27 @@ function mergeDictionaryMetadataSnapshot(previous, metadata) {
   };
 }
 
-async function fetchDictionaryWorkspace(dictionaryId) {
-  return api(`/api/dictionaries/${encodeURIComponent(dictionaryId)}`);
+async function fetchDictionaryWorkspace(dictionaryId, signal) {
+  return api(`/api/dictionaries/${encodeURIComponent(dictionaryId)}`, { signal });
 }
 
 async function ensureDictionarySnapshotLoaded(dictionaryId) {
-  if (!dictionaryId || loadedDictionaryIds.has(dictionaryId)) {
+  if (!dictionaryId || loadedDictionaryInstances.has(dictionaryId)) {
     return null;
   }
   const workspace = await fetchDictionaryWorkspace(dictionaryId);
-  const normalized = replaceDictionaryInState(workspace);
-  loadedDictionaryIds.add(normalized.id);
-  return normalized;
+  return replaceDictionaryInState(workspace);
 }
 
 async function applyServerState(source) {
   const previousDictionaryIds = new Set(state.dictionaries.map((dictionary) => dictionary.id));
   const previousLoadedById = new Map(
     state.dictionaries
-      .filter((dictionary) => loadedDictionaryIds.has(dictionary.id))
+      .filter((dictionary) => loadedDictionaryInstances.has(dictionary.id))
       .map((dictionary) => [dictionary.id, dictionary]),
   );
   const normalizedState = normalizeState(source);
-  const nextLoadedDictionaryIds = new Set();
+  const nextLoadedDictionaryInstances = new Map();
   const nextDictionaryIds = new Set(normalizedState.dictionaries.map((dictionary) => dictionary.id));
 
   previousDictionaryIds.forEach((dictionaryId) => {
@@ -720,7 +722,7 @@ async function applyServerState(source) {
   normalizedState.dictionaries = normalizedState.dictionaries.map((dictionary) => {
     const previous = previousLoadedById.get(dictionary.id);
     if (previous && previous.updatedAt === dictionary.updatedAt) {
-      nextLoadedDictionaryIds.add(dictionary.id);
+      nextLoadedDictionaryInstances.set(dictionary.id, loadedDictionaryInstances.get(dictionary.id));
       return mergeDictionaryMetadataSnapshot(previous, dictionary);
     }
     if (previous) {
@@ -731,7 +733,7 @@ async function applyServerState(source) {
   });
 
   state = normalizedState;
-  loadedDictionaryIds = nextLoadedDictionaryIds;
+  loadedDictionaryInstances = nextLoadedDictionaryInstances;
   await ensureDictionarySnapshotLoaded(state.activeDictionaryId);
 }
 
@@ -913,10 +915,6 @@ function toolNavLabel(view) {
     manager: t("dictionaryManager"),
   };
   return labels[view] || view;
-}
-
-function normalizeTagList(value) {
-  return tagModel.normalizeTagList(value);
 }
 
 function parseTagListText(value) {
@@ -7307,64 +7305,30 @@ function emptyState(title, body) {
   return empty;
 }
 
-// A local edit validates only its own section. The full editor and quick
-// entry report all missing fields in the same order.
-function entrySaveRequirements(entry, dictionary, section = "") {
-  const settings = dictionarySettings(dictionary);
-  const missing = [];
-  if (!section || section === "basic") {
-    if (!entry.lemma?.trim()) {
-      missing.push({ field: "lemma", message: t("requiredEntry") });
-    }
-    if (!settings.allowEmptyPronunciation && !entry.pronunciation?.trim()) {
-      missing.push({ field: "pronunciation", message: t("requiredPronunciation") });
-    }
-    if (!settings.allowEmptyTags && !tagModel.effectiveEntryTags(entry).length) {
-      missing.push({ field: "tags", message: t("requiredTags") });
-    }
-  }
-  if ((!section || section === "definitions") && !settings.allowEmptyDefinitions
-    && !(entry.definitions || []).some((definition) => definition.meaning)) {
-    missing.push({ field: "meaning", message: t("requiredDefinition") });
-  }
-  return {
-    field: missing[0]?.field,
-    message: missing.map((item) => item.message).join(currentLanguage === "en" ? " · " : "；"),
-  };
+function requirementMessage(missing) {
+  return missing.map(({ key }) => t(key)).join(currentLanguage === "en" ? " · " : "；");
 }
 
-function createEntryDraft(overrides = {}) {
-  return {
-    id: "",
-    lemma: "",
-    pronunciation: "",
-    tags: [],
-    definitions: [],
-    etymology: { sources: [], description: "" },
-    morphologyMode: "auto",
-    morphologyTables: [],
-    notes: "",
-    ...overrides,
-  };
+function activeDictionaryInstance() {
+  return loadedDictionaryInstances.get(state.activeDictionaryId);
 }
 
-// Applies an entry save response to the loaded dictionary and read caches.
-// `select` makes the saved entry current before its detail is cached.
-function applySavedEntryResponse(dictionaryId, saved, { select = false } = {}) {
-  const savedEntry = saved.entry;
-  applyEntryWriteToDictionary(dictionaryId, {
-    updatedAt: savedEntry.updatedAt,
-    summary: saved.summary,
-    tagRegistry: saved.tagRegistry,
-  });
-  if (saved.ownerEntry) {
-    cacheSavedEntryDetail(dictionaryId, saved.ownerEntry);
-  }
-  if (select) {
-    state.selectedEntryId = savedEntry.id;
-  }
-  cacheSavedEntryDetail(dictionaryId, savedEntry);
-  return savedEntry;
+const entryWrites = createEntryWrites({
+  instance: (id) => loadedDictionaryInstances.get(id),
+  snapshot: (id) => state.dictionaries.find((item) => item.id === id),
+  readMetadata: fetchDictionaryWorkspace,
+  merge: applyEntryWriteToDictionary,
+  cacheDetail: cacheSavedEntryDetail,
+  invalidate: invalidateDictionaryQueryCache,
+  resetReads: resetEntryReadStateAfterSave,
+});
+
+async function createQuickEntry(id, draft) {
+  const dictionary = loadedDictionaryInstances.get(id);
+  const record = entryWrites.begin(dictionary);
+  const saved = await createEntryFromDraft(id, draft);
+  await record(saved);
+  return activeDictionaryInstance() === dictionary ? saved.entry : null;
 }
 
 function loadedEntryNavigationIds() {
@@ -7408,7 +7372,7 @@ function replaceDictionaryInState(saved) {
   } else {
     state.dictionaries.push(normalized);
   }
-  loadedDictionaryIds.add(normalized.id);
+  loadedDictionaryInstances.set(normalized.id, { id: normalized.id });
   return normalized;
 }
 
@@ -7467,11 +7431,18 @@ function applyEntryWriteToDictionary(dictionaryId, { updatedAt, summary, tagRegi
   });
 }
 
-function resetEntryReadStateAfterSave() {
+function forgetEntryRelations(dictionaryId) {
+  for (const key of entryRelationsCache.keys()) {
+    if (key.startsWith(`${dictionaryId}|`)) entryRelationsCache.delete(key);
+  }
+}
+
+function resetEntryReadStateAfterSave(dictionaryId = state.activeDictionaryId) {
+  forgetEntryRelations(dictionaryId);
+  if (dictionaryId !== state.activeDictionaryId) return;
   resetEntryQueryState();
   resetTagUsageState();
   resetRootGroupsQueryState();
-  entryRelationsCache.clear();
   rootGroupDerivedStates.clear();
   if (activeFilterUsesEntryQuery()) {
     refreshActiveFilterFacts(activeDictionary());
@@ -7482,11 +7453,9 @@ function resetEntryReadStateAfterSave() {
 function forgetDictionaryViewStates(dictionaryId) {
   // An imported snapshot can keep both its ID and updatedAt. Do not let
   // applyServerState reuse the workspace or any of its cached entry data.
-  loadedDictionaryIds.delete(dictionaryId);
+  loadedDictionaryInstances.delete(dictionaryId);
   invalidateDictionaryQueryCache(dictionaryId);
-  for (const key of entryRelationsCache.keys()) {
-    if (key.startsWith(`${dictionaryId}|`)) entryRelationsCache.delete(key);
-  }
+  forgetEntryRelations(dictionaryId);
   appPages.get("analysis").commands.forgetViewState(dictionaryId);
   appPages.get("quality").commands.forgetViewState(dictionaryId);
   appPages.get("corpus").commands.forgetViewState(dictionaryId);
@@ -7842,26 +7811,29 @@ appPages.get("editor").init({
   adjacentLoadedEntryId,
   applyEntrySummaryTooltip,
   applyEntryWriteToDictionary,
-  applySavedEntryResponse,
   applyTagFilter,
   arrangedTags,
   cacheSavedEntryDetail,
   closeMobileDrawers,
-  createEntryDraft,
+  activeDictionaryInstance,
+  openEntryEdit: (opening, form) => openEntryEdit({
+    dictionary: activeDictionaryInstance(),
+    activeDictionary: activeDictionaryInstance,
+    selectedEntryId: () => state.selectedEntryId,
+    settings: dictionarySettings,
+    writes: entryWrites,
+  }, opening, form),
   dictionarySettings,
   emptyState,
   ensureSelectedEntryDetailLoaded,
-  prepareEntrySave,
   entryEffectiveTags,
   entryPartText,
   entryRelationStateForEntry,
-  entrySaveRequirements,
+  requirementMessage,
   entrySearchQueryOptions,
   finishStaleContentUpdate,
   generateIpaFromLemma,
   highlightSearchText,
-  invalidateDictionaryQueryCache,
-  normalizeTagList,
   pageScrollTop,
   parseTagListText,
   prepareRootModeEntryNavigation,
@@ -7872,7 +7844,6 @@ appPages.get("editor").init({
   selectedEntry,
   serializeTagList,
   showView,
-  stableJson,
   staleContentUpdateRetainsContent,
   switchToEntry,
   tagIdentityText,
@@ -8029,10 +8000,8 @@ QuickEntry.init({
   arrangedTags,
   generateIpaFromLemma,
   createEntryDraft,
-  entrySaveRequirementMessage: (entry, dictionary) => entrySaveRequirements(entry, dictionary).message,
-  createEntryFromDraft,
-  applySavedEntryResponse,
-  resetEntryReadStateAfterSave,
+  entrySaveRequirementMessage: (entry, dictionary) => requirementMessage(entrySaveRequirements(entry, dictionarySettings(dictionary))),
+  createQuickEntry,
   // A full or partial edit stays open while an entry is created through the overlay.
   renderAfterEntryCreated: () => render({ preserveEditorSurface: editorSurfaceIsOpen() }),
   beginNewEntry: (...args) => editorCommands().beginNewEntry(...args),

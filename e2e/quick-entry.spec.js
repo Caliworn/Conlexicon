@@ -1,7 +1,7 @@
 // Quick entry and the lexical network, beyond the keys covered in overlays.spec.js: creating
 // entries in a row, handing a draft to the full editor, and moving through related entries.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, reloadApp } = require("./support/app");
+const { api, getEntry, holdRequests, reloadApp } = require("./support/app");
 
 const quickEntry = (page) => page.getByRole("dialog", { name: "快速录入" });
 const field = (page, name) => quickEntry(page).getByRole("textbox", { name, exact: true });
@@ -56,6 +56,41 @@ test.describe("quick entry", () => {
     await page.keyboard.press("Enter");
     await page.keyboard.press("Tab");
     await expect(field(page, "标签")).toHaveValue("n");
+  });
+
+  test("an earlier full edit receipt keeps the entry and tags added through quick entry", async ({ page, app }) => {
+    const base = `/api/dictionaries/${app.dictionaryId}`;
+    const entryId = await page.locator("#entryList .entry-card.active").getAttribute("data-entry-id");
+    const { summary } = await api(app, "GET", base);
+    const updates = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
+    await page.getByRole("button", { name: "编辑词条" }).click();
+    await page.locator("#notesInput").fill("earlier update");
+    await page.keyboard.press("Control+s");
+    await updates.reach(1);
+    const previous = await updates.route(0).fetch();
+    expect(previous.ok()).toBe(true);
+
+    await openQuickEntry(page);
+    await field(page, "词形").fill("latercreation");
+    await field(page, "标签").fill("laterlabel");
+    await page.keyboard.press("Control+Enter");
+    await expect(quickEntry(page).locator("#quickEntryRecentList")).toContainText("latercreation");
+    await page.keyboard.press("Escape");
+    await expect(quickEntry(page)).toBeHidden();
+    await expect(page.locator("#notesInput")).toHaveValue("earlier update");
+    await expect(page.locator("#entryForm")).toHaveJSProperty("inert", true);
+
+    const refreshed = page.waitForResponse((response) => new URL(response.url()).pathname === base && response.ok());
+    await updates.route(0).fulfill({ response: previous });
+    const latest = await (await refreshed).json();
+    expect(latest.summary.entryCount).toBe(summary.entryCount + 1);
+    expect(latest.tagRegistry.some((row) => row.tag === "laterlabel")).toBe(true);
+    await expect(page.locator("#displayEntryNotes")).toHaveText("earlier update");
+    await expect(page.locator("#dictionaryMeta")).toContainText(`${summary.entryCount + 1} 个词条`);
+    await expect(page.locator("#entryList .entry-card.active")).toHaveAttribute("data-entry-id", entryId);
+    await page.locator("#searchInput").fill("latercreation");
+    await expect(page.locator("#entryList .entry-card")).toHaveCount(1);
+    await expect(page.locator("#entryList .entry-card")).toContainText("latercreation");
   });
 
   test("a missing lemma is reported and nothing is created", async ({ page }) => {

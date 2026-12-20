@@ -1,9 +1,5 @@
-// The entry editor page: the detail of the selected entry, its partial edits and the full
-// editor, with their drafts, forms and events. The shell keeps the selection, the list and
-// filters, the detail and relation caches, the stale content placeholders, the hover cards, the
-// write-back after saving and the root mode navigation; the page reads and changes the
-// selection and uses those through init(shell) (docs/APP_SHELL_SPEC.md 5.3).
-import { orderSourceReferences } from "../../lib/source-reference-model.mts";
+// The page owns controls, focus and scroll. The workspace owns each
+// manual edit and applies writes without selecting entries or navigating.
 import { aText, formatText, t } from "../core/i18n.js";
 import { escapeHtml } from "../core/dom.js";
 import { appConfirm, appEditSwitchPrompt, showToast } from "../core/dialogs.js";
@@ -15,24 +11,15 @@ import { LexicalNetwork } from "../components/lexical-network.js";
 import { MorphologyView } from "../components/morphology-view.js";
 import { SourceEditor } from "../components/source-editor.js";
 import * as dictionaryData from "../../lib/dictionary-data-model.mts";
-import * as morphologyModel from "../../lib/morphology-model.mts";
 import * as tagModel from "../../lib/tag-model.mts";
 
 export default (() => {
-  const ENTRY_SAVE_TIMEOUT_MS = 30_000;
   let shell;
   const dom = {};
   // The full form is reused, even when reopening the same entry. Each opening
   // owns its save and at most one continuation that can leave the editor.
   let currentEdit = null;
-  let partialEditSection = "";
   let partialEditHost = null;
-  let entryDraft = null;
-  // Summaries for sources prefilled into an unsaved draft, which has no relation DTO yet.
-  const entryDraftSourceSummaries = new WeakMap();
-  const sourceCreationContexts = new WeakMap();
-  // The entry shown before a new entry was started, for going back to it when the draft is dropped.
-  const newEntryReturnIds = new WeakMap();
 
   function init(shellApi) {
     shell = shellApi;
@@ -85,7 +72,7 @@ export default (() => {
       // scripts, including a drop from a drag started before the save.
       for (const type of ["click", "keydown", "dragstart", "drop"]) {
         root.addEventListener(type, (event) => {
-          if (currentEdit?.save && currentEdit.form.contains(event.target)) {
+          if (currentEdit?.session.saving && currentEdit.form.contains(event.target)) {
             event.preventDefault();
             event.stopImmediatePropagation();
           }
@@ -120,7 +107,7 @@ export default (() => {
         return;
       }
       event.preventDefault();
-      if (section !== partialEditHost || !currentEdit?.save) openPartialEdit(section.dataset.editSection);
+      if (section !== partialEditHost || !currentEdit?.session.saving) openPartialEdit(section.dataset.editSection);
     });
 
     dom.entryDisplay.addEventListener("click", async (event) => {
@@ -207,16 +194,39 @@ export default (() => {
     });
   }
 
-  function startEdit(form) {
-    currentEdit = {
+  function startEdit(form, opening, { returnEntryId = "", sourceSummaries = [] } = {}) {
+    const edit = {
       form,
-      dictionaryId: shell.activeDictionary().id,
-      entry: shell.selectedEntry(),
       focus: null,
-      save: null,
-      leaving: false,
-      unconfirmed: false,
+      returnEntryId,
+      sourceSummaries: sourceSummaries.length ? new Map(sourceSummaries.map((summary) => [summary.id, summary])) : undefined,
     };
+    edit.session = shell.openEntryEdit(opening, {
+      invalid: (missing) => {
+        shell.closeMobileDrawers();
+        showToast(shell.requirementMessage(missing));
+        const { field } = missing[0];
+        form.querySelector(`[name="${field}"], [data-field="${field}"]`)?.focus();
+      },
+      lock: () => lockEntryForm(edit),
+      unlock: () => unlockEntryForm(edit),
+      failed: (result) => entrySaveFailed(edit, result),
+      finish: (savedEntry, navigating) => finishEntrySave(edit, savedEntry, navigating),
+      discard: (navigating) => discardEntryEdit(edit, navigating),
+      prompt: async (reason) => {
+        const action = await appEditSwitchPrompt(editSwitchMessage());
+        if (reason === "escape" && action === "cancel" && currentEdit === edit) {
+          edit.focus?.focus({ preventScroll: true });
+        }
+        return action;
+      },
+      confirmCreationRetry: async () => {
+        const confirmed = await appConfirm(editSwitchMessage(), { confirmText: t("createEntryAgain") });
+        if (!confirmed && currentEdit === edit) edit.focus?.focus({ preventScroll: true });
+        return confirmed;
+      },
+    });
+    currentEdit = edit;
   }
 
   function editingFullEntry() {
@@ -224,52 +234,27 @@ export default (() => {
   }
 
   function entryFormIsDirty() {
-    if (!currentEdit) return false;
-    if (currentEdit.save || currentEdit.unconfirmed) return true;
-    return editingFullEntry() ? fullEntryFormIsDirty() : partialEntryFormIsDirty();
+    return currentEdit?.session.dirty() ?? false;
   }
 
   async function closePendingEditsForPageSwitch() {
-    const edit = currentEdit;
-    if (!edit) return true;
-    if (edit.leaving || edit.confirmingRetry) return false;
-
-    edit.leaving = true;
     try {
-      // Discard cannot undo a write already sent. Only this caller may
-      // continue to its destination when the shared result arrives.
-      if (edit.save) return await edit.save;
-      const full = editingFullEntry();
-      const settings = shell.dictionarySettings();
-      let action = "discard";
-      if (entryFormIsDirty()) {
-        action = full ? settings.fullEditPageSwitchAction : settings.partialEditPageSwitchAction;
-        if (edit.unconfirmed || action === "prompt") {
-          action = await appEditSwitchPrompt(editSwitchMessage());
-        }
-      }
-      if (edit !== currentEdit) return false;
-      if (action === "save") return await saveEntry();
-      if (action !== "discard") return false;
-      discardEntryEdit();
-      return true;
+      return currentEdit ? await currentEdit.session.leave() : true;
     } catch (error) {
       console.error(error);
       return false;
-    } finally {
-      edit.leaving = false;
     }
   }
 
   function editSwitchMessage() {
-    if (currentEdit.unconfirmed) return t(currentEdit.entry ? "entrySaveUnconfirmed" : "entryCreationUnconfirmed");
+    const { initial, unconfirmed } = currentEdit.session;
+    if (unconfirmed) return t(initial.id ? "entrySaveUnconfirmed" : "entryCreationUnconfirmed");
     return t(editingFullEntry() ? "fullEditSwitchPrompt" : "partialEditSwitchPrompt");
   }
 
-  function renderDetail(options = {}) {
-    if (currentEdit?.save || currentEdit?.unconfirmed) return;
+  function renderDetail() {
+    if (editingFullEntry() || currentEdit?.session.saving || currentEdit?.session.unconfirmed) return;
     const dictionary = shell.activeDictionary();
-    const isEditing = editingFullEntry();
 
     if (!dictionary) {
       shell.finishStaleContentUpdate("detail");
@@ -277,16 +262,6 @@ export default (() => {
       dom.entryDisplay.hidden = true;
       dom.entryForm.hidden = true;
       SourceEditor.stopCompletion(dom.sourceEntryInput);
-      return;
-    }
-
-    if (isEditing) {
-      shell.finishStaleContentUpdate("detail");
-      dom.entryDisplay.hidden = true;
-      dom.entryForm.hidden = false;
-      if (!options.preserveEditorForm) {
-        fillEntryForm(currentEdit.entry || entryDraft);
-      }
       return;
     }
 
@@ -578,16 +553,13 @@ export default (() => {
     if (!lemma || source.entryId) {
       return false;
     }
-    const context = {
-      dictionaryId: shell.activeDictionary().id,
+    const sourceBinding = {
       ownerEntryId: owner.id,
       sourcePosition,
       expectedUpdatedAt: owner.updatedAt,
       expectedSources: owner.etymology.sources.map((item) => ({ ...item })),
     };
-    const started = await beginNewEntry({ lemma });
-    if (started) sourceCreationContexts.set(entryDraft, context);
-    return started;
+    return beginNewEntry({ lemma }, { sourceBinding });
   }
 
   function renderDerivedEntries(entry, relationState = shell.entryRelationStateForEntry(shell.activeDictionary(), entry)) {
@@ -631,20 +603,15 @@ export default (() => {
     });
   }
 
-  function fillEntryForm(entry) {
-    const isEditing = Boolean(entry?.id);
-    const blankEntry = {
-      id: "",
-      lemma: "",
-      pronunciation: "",
-      tags: [],
-      definitions: [],
-      etymology: { sources: [], description: "" },
-      morphologyMode: "auto",
-      morphologyTables: [],
-      notes: "",
-    };
-    const formEntry = entry || blankEntry;
+  // Only opening an edit fills its controls. An unrelated render or a
+  // refreshed detail must not replace the live values and undo history.
+  function startFullEdit(opening, options) {
+    startEdit(dom.entryForm, { ...opening, section: "full", read: fullEntryFields }, options);
+    shell.finishStaleContentUpdate("detail");
+    dom.entryDisplay.hidden = true;
+    dom.entryForm.hidden = false;
+    const formEntry = currentEdit.session.initial;
+    const isEditing = Boolean(formEntry.id);
 
     dom.entryMode.textContent = isEditing ? t("edit") : t("new");
     dom.entryFormTitle.textContent = isEditing ? formEntry.lemma : t("entry");
@@ -661,6 +628,8 @@ export default (() => {
     renderFullEditDerivedEntries(formEntry);
     applyFullEntrySectionOrder();
     renderIpaKeyboard(shell.activeDictionary());
+    shell.render();
+    dom.lemmaInput.focus();
   }
 
   function applyFullEntrySectionOrder() {
@@ -680,57 +649,11 @@ export default (() => {
     return DefinitionForm.definitions(dom.definitionFormList);
   }
 
-  // Tags are a set: reordering them in an input is not an edit.
-  function tagSetSnapshot(tags) {
-    return shell.normalizeTagList(tags).sort();
-  }
-
-  function entrySemanticSnapshot(entry = {}) {
-    const morphologyState = morphologyModel.normalizeEntryMorphologyState(entry);
-    return {
-      lemma: String(entry.lemma || "").trim(),
-      pronunciation: String(entry.pronunciation || "").trim(),
-      tags: tagSetSnapshot(entry.tags),
-      definitions: (entry.definitions || [])
-        .map((definition) => ({
-          id: String(definition?.id || ""),
-          meaning: String(definition?.meaning || "").trim(),
-          note: String(definition?.note || "").trim(),
-          tags: tagSetSnapshot(definition?.tags),
-          examples: (definition?.examples || []).map((example) => (
-            example.itemId ? { itemId: example.itemId } : { content: String(example.content || "").trim() }
-          )),
-        }))
-        .filter(dictionaryData.definitionHasContent),
-      etymology: {
-        sources: orderSourceReferences(entry.etymology?.sources || []).map((source) => source.entryId
-          ? { entryId: source.entryId } : { entryId: "", text: source.text.trim() }),
-        description: String(entry.etymology?.description || "").trim(),
-      },
-      morphologyMode: morphologyState.morphologyMode,
-      morphologyTables: morphologyState.morphologyTables.map((table) => ({
-        tableId: table.tableId,
-        notes: table.notes.trim(),
-        // Overrides are keyed by cell, so their order is not an edit.
-        overrides: [...table.overrides].sort((left, right) => (
-          left.rowId.localeCompare(right.rowId) || left.columnId.localeCompare(right.columnId)
-        )),
-      })),
-      notes: String(entry.notes || "").trim(),
-    };
-  }
-
-  function entriesHaveSameSemantics(left, right) {
-    return shell.stableJson(entrySemanticSnapshot(left)) === shell.stableJson(entrySemanticSnapshot(right));
-  }
-
-  function fullEntryFormCandidate(existing) {
+  function fullEntryFields() {
     const lemma = dom.lemmaInput.value.trim();
     const tags = shell.parseTagListText(dom.tagsInput.value);
     const morphologyState = MorphologyView.editorFor(dom.entryMorphologyControls).collect();
     return {
-      ...(existing || {}),
-      id: existing?.id || "",
       lemma,
       pronunciation: dom.pronunciationInput.value.trim(),
       tags,
@@ -761,21 +684,10 @@ export default (() => {
     const edit = currentEdit;
     clearTimeout(edit.morphologyTimer);
     edit.morphologyTimer = setTimeout(() => {
-      if (edit !== currentEdit || edit.save) return;
+      if (edit !== currentEdit || edit.session.saving) return;
       edit.morphologyTimer = 0;
       MorphologyView.editorFor(dom.entryMorphologyControls)?.refresh();
     }, 200);
-  }
-
-  function fullEntryFormIsDirty() {
-    if (dom.entryForm.hidden) {
-      return false;
-    }
-    const existing = currentEdit.entry;
-    const candidate = fullEntryFormCandidate(existing);
-    return existing
-      ? !entriesHaveSameSemantics(candidate, existing)
-      : !entriesHaveSameSemantics(candidate, shell.createEntryDraft());
   }
 
   function renderIpaKeyboard(dictionary = shell.activeDictionary()) {
@@ -835,23 +747,25 @@ export default (() => {
     showToast(t("ipaGenerated"));
   }
 
-  async function openPartialEdit(section) {
-    if (partialEditHost && !(await closePendingEditsForPageSwitch())) {
-      return false;
-    }
+  async function entryToEdit() {
+    const dictionary = shell.activeDictionaryInstance();
+    const id = shell.selectedEntryId();
+    if (!dictionary || !id || !(await closePendingEditsForPageSwitch())) return null;
     // Discarding an unconfirmed update invalidates the selected detail.
     if (!shell.selectedEntry()) await shell.ensureSelectedEntryDetailLoaded();
-    const entry = shell.selectedEntry();
-    if (!entry || currentEdit) {
-      return false;
-    }
+    if (dictionary !== shell.activeDictionaryInstance() || id !== shell.selectedEntryId()) return null;
+    return shell.selectedEntry();
+  }
+
+  async function openPartialEdit(section) {
+    const entry = await entryToEdit();
+    if (!entry || currentEdit) return false;
 
     const host = dom.entryDisplay.querySelector(`[data-edit-section="${section}"]`);
     if (!host) {
       return;
     }
 
-    partialEditSection = section;
     partialEditHost = host;
     host.classList.add("partial-editing");
 
@@ -947,7 +861,7 @@ export default (() => {
       return;
     }
 
-    startEdit(form);
+    startEdit(form, { section, entry, read: () => partialEntryFields(section) });
     // Definitions open on the meaning; the tags field before it is secondary.
     (body.querySelector('[data-field="meaning"]') || body.querySelector("input, textarea"))?.focus();
     return true;
@@ -962,40 +876,30 @@ export default (() => {
     return DefinitionForm.definitions(partialDefinitionList());
   }
 
-  function partialEntryFormCandidate(entry) {
+  function partialEntryFields(section) {
     const body = partialEditBody();
-    if (partialEditSection === "basic") {
+    if (section === "basic") {
       return {
-        ...entry,
         lemma: body.querySelector('[data-field="lemma"]').value.trim(),
         pronunciation: body.querySelector('[data-field="pronunciation"]').value.trim(),
         tags: shell.parseTagListText(body.querySelector('[data-field="tags"]').value),
       };
     }
-    if (partialEditSection === "definitions") {
-      return { ...entry, definitions: collectPartialDefinitions() };
+    if (section === "definitions") {
+      return { definitions: collectPartialDefinitions() };
     }
-    if (partialEditSection === "etymology") {
+    if (section === "etymology") {
       return {
-        ...entry,
         etymology: {
           sources: SourceEditor.collectReferences(body.querySelector('[data-field="sources"]')),
           description: body.querySelector('[data-field="description"]').value.trim(),
         },
       };
     }
-    if (partialEditSection === "notes") {
-      return { ...entry, notes: body.querySelector('[data-field="notes"]').value.trim() };
+    if (section === "notes") {
+      return { notes: body.querySelector('[data-field="notes"]').value.trim() };
     }
-    if (partialEditSection === "morphology") {
-      return { ...entry, ...MorphologyView.editorFor(body.querySelector(".partial-morphology-controls")).collect() };
-    }
-    return { ...entry };
-  }
-
-  function partialEntryFormIsDirty() {
-    const entry = currentEdit.entry;
-    return !entriesHaveSameSemantics(partialEntryFormCandidate(entry), entry);
+    return MorphologyView.editorFor(body.querySelector(".partial-morphology-controls")).collect();
   }
 
   function partialEditBody() {
@@ -1015,7 +919,6 @@ export default (() => {
     partialEditHost.querySelector(".partial-edit-status")?.remove();
     partialEditHost.classList.remove("partial-editing");
     partialEditHost = null;
-    partialEditSection = "";
   }
 
   // Keep keyboard users at the section they just edited instead of the body.
@@ -1028,28 +931,20 @@ export default (() => {
     host.focus({ preventScroll: true });
   }
 
-  async function beginNewEntry(draft = null, { sourceSummaries = [] } = {}) {
-    if (!shell.activeDictionary()) {
+  async function beginNewEntry(draft = {}, { sourceSummaries = [], sourceBinding } = {}) {
+    const dictionary = shell.activeDictionaryInstance();
+    if (!dictionary) {
       await shell.showView("manager");
       showToast(t("createDictionaryFirstToast"));
       return false;
     }
-    if (!(await closePendingEditsForPageSwitch())) {
+    if (!(await closePendingEditsForPageSwitch()) || currentEdit || dictionary !== shell.activeDictionaryInstance()) {
       return false;
     }
 
     const returnEntryId = shell.selectedEntryId();
     shell.setSelectedEntryId("");
-    entryDraft = shell.createEntryDraft(draft || {});
-    if (returnEntryId) {
-      newEntryReturnIds.set(entryDraft, returnEntryId);
-    }
-    if (sourceSummaries.length) {
-      entryDraftSourceSummaries.set(entryDraft, new Map(sourceSummaries.map((summary) => [summary.id, summary])));
-    }
-    startEdit(dom.entryForm);
-    shell.render();
-    dom.lemmaInput.focus();
+    startFullEdit({ draft, sourceBinding }, { returnEntryId, sourceSummaries });
     return true;
   }
 
@@ -1070,121 +965,37 @@ export default (() => {
   }
 
   async function beginEditEntry() {
-    if (!shell.selectedEntryId()) {
-      return false;
-    }
-    if (!(await closePendingEditsForPageSwitch())) {
-      return false;
-    }
-    if (!shell.selectedEntry()) await shell.ensureSelectedEntryDetailLoaded();
-    if (!shell.selectedEntry() || currentEdit) return false;
-    startEdit(dom.entryForm);
-    shell.render();
-    dom.lemmaInput.focus();
+    const entry = await entryToEdit();
+    if (!entry || currentEdit) return false;
+    startFullEdit({ entry });
     return true;
   }
 
   // Dropping a new entry goes back to the entry shown before it was started; dropping an edit
   // keeps the entry.
-  function discardEntryEdit() {
-    const edit = currentEdit;
-    const returnEntryId = entryDraft ? newEntryReturnIds.get(entryDraft) : "";
+  function discardEntryEdit(edit, navigating) {
+    const host = partialEditHost;
+    const refresh = editingFullEntry() || edit.session.unconfirmed;
     closeEditor();
-    if (returnEntryId) {
-      shell.setSelectedEntryId(returnEntryId);
-    }
-    if (edit.unconfirmed) {
-      // Discard only drops the local draft. The write may have reached disk.
-      shell.invalidateDictionaryQueryCache(edit.dictionaryId);
-      shell.resetEntryReadStateAfterSave();
+    if (edit.returnEntryId) shell.setSelectedEntryId(edit.returnEntryId);
+    if (!navigating) {
+      if (refresh) shell.render();
+      focusClosedPartialEditHost(host);
     }
   }
 
   function cancelEntryEdit() {
-    if (!currentEdit || currentEdit.save) return;
-    const host = partialEditHost;
-    const refresh = editingFullEntry() || currentEdit.unconfirmed;
-    discardEntryEdit();
-    if (refresh) shell.render();
-    focusClosedPartialEditHost(host);
+    currentEdit?.session.cancel();
   }
 
-  // Escape is an explicit cancel, so unsaved changes always ask instead of
-  // following the dictionary's page-switch action.
   async function requestEditCancel() {
-    const edit = currentEdit;
     const full = editingFullEntry();
-    const action = entryFormIsDirty()
-      ? await appEditSwitchPrompt(editSwitchMessage())
-      : "discard";
-    if (edit !== currentEdit || edit.save) return;
-    if (action === "discard") {
-      cancelEntryEdit();
-    } else if (action === "save") {
-      if (!(await saveEntry()) || edit.leaving) return;
-    } else {
-      edit.focus?.focus({ preventScroll: true });
-      return;
-    }
-    if (full) dom.editEntryButton.focus({ preventScroll: true });
-  }
-
-  async function confirmCreationRetry(edit) {
-    edit.confirmingRetry = true;
-    const confirmed = await appConfirm(editSwitchMessage(), { confirmText: t("createEntryAgain") });
-    edit.confirmingRetry = false;
-    if (edit !== currentEdit) return false;
-    if (!confirmed) {
-      edit.focus?.focus({ preventScroll: true });
-      return false;
-    }
-    return saveEntry();
+    if (await currentEdit.session.leave("escape") && full) dom.editEntryButton.focus({ preventScroll: true });
   }
 
   function saveEntry(event) {
-    event?.preventDefault();
-    const edit = currentEdit;
-    if (!edit || (event && event.target !== edit.form)) return false;
-    if (edit.save) return edit.save;
-    if (edit.confirmingRetry || (event && edit.leaving)) return false;
-    // Saving from a leave or Escape prompt was already an explicit choice.
-    if (event && edit.unconfirmed && !edit.entry) return confirmCreationRetry(edit);
-
-    const dictionary = shell.activeDictionary();
-    const { entry: existing, dictionaryId } = edit;
-    const entryId = existing?.id || "";
-    if (dictionary?.id !== dictionaryId || shell.selectedEntryId() !== entryId) {
-      showToast(t("apiErrorEntryNotFound"));
-      return false;
-    }
-
-    const full = editingFullEntry();
-    const candidate = full ? fullEntryFormCandidate(existing) : partialEntryFormCandidate(existing);
-    const { field, message } = shell.entrySaveRequirements(candidate, dictionary, partialEditSection);
-    if (message) {
-      shell.closeMobileDrawers();
-      showToast(message);
-      edit.form.querySelector(`[name="${field}"], [data-field="${field}"]`)?.focus();
-      return false;
-    }
-    if (existing && !edit.unconfirmed && entriesHaveSameSemantics(candidate, existing)) {
-      return finishEntrySave(edit);
-    }
-
-    const sourceContext = entryDraft && sourceCreationContexts.get(entryDraft);
-    if (sourceContext && sourceContext.dictionaryId !== dictionaryId) {
-      showToast(t("sourceBindingConflict"));
-      return false;
-    }
-    const now = new Date().toISOString();
-    const entry = full ? { ...candidate, createdAt: existing?.createdAt || now, updatedAt: now } : candidate;
-    const target = entryId ? { entryId } : sourceContext ? { sourceBinding: sourceContext } : {};
-    const send = shell.prepareEntrySave(dictionaryId, entry, target, AbortSignal.timeout(ENTRY_SAVE_TIMEOUT_MS));
-
-    // Publish the result before inert can move focus and run a blur handler.
-    edit.save = Promise.resolve().then(() => writeEntry(edit, send));
-    lockEntryForm(edit);
-    return edit.save;
+    event.preventDefault();
+    if (event.target === currentEdit?.form) currentEdit.session.submit().catch((error) => console.error(error));
   }
 
   function lockEntryForm(edit) {
@@ -1196,8 +1007,8 @@ export default (() => {
       ? [focus.selectionStart, focus.selectionEnd, focus.selectionDirection]
       : null;
     form.setAttribute("aria-busy", "true");
-    form.inert = true;
     edit.statusTimer = setTimeout(() => { dom.saveStatus.hidden = false; }, 200);
+    form.inert = true;
   }
 
   function unlockEntryForm(edit) {
@@ -1206,7 +1017,6 @@ export default (() => {
     dom.saveStatus.hidden = true;
     edit.form.inert = false;
     edit.form.removeAttribute("aria-busy");
-    edit.save = null;
   }
 
   function restoreEntryFocus(edit) {
@@ -1224,59 +1034,32 @@ export default (() => {
     shell.scrollPageTo(edit.scrollTop);
   }
 
-  async function writeEntry(edit, send) {
-    let saved;
-    try {
-      saved = await send();
-      if (!saved?.entry?.id) throw new Error("Missing entry in save response");
-    } catch (error) {
-      if (edit !== currentEdit) {
-        console.error(error);
-        return false;
-      }
-      unlockEntryForm(edit);
-      restoreEntryFocus(edit);
-      if (error.status) {
-        showApiErrorToast(error, "saveFailed");
-      } else {
-        // The server might already have committed. Even "save on leave"
-        // must ask before issuing another write from this draft.
-        edit.unconfirmed = true;
-        showToast(editSwitchMessage());
-        console.error(error);
-        // Let the user check the list while keeping this draft and its
-        // selection. A matching lemma does not confirm the write.
-        shell.invalidateDictionaryQueryCache(edit.dictionaryId, { preserveSelection: true });
-        shell.resetEntryReadStateAfterSave();
-        shell.renderEntries();
-      }
-      return false;
+  function entrySaveFailed(edit, result) {
+    restoreEntryFocus(edit);
+    if (result.kind === "rejected") {
+      showApiErrorToast(result.error, "saveFailed");
+    } else {
+      showToast(editSwitchMessage());
+      console.error(result.error);
+      // Let the user check the list while keeping this draft and its
+      // selection. A matching lemma does not confirm the write.
+      shell.renderEntries();
     }
-
-    // Closing the editor on dictionary replacement also ends this edit,
-    // including an overwrite that keeps the dictionary and entry IDs.
-    if (edit !== currentEdit) {
-      shell.invalidateDictionaryQueryCache(edit.dictionaryId, { preserveSelection: true });
-      return false;
-    }
-    unlockEntryForm(edit);
-    const savedEntry = shell.applySavedEntryResponse(edit.dictionaryId, saved, { select: !edit.leaving });
-    return finishEntrySave(edit, savedEntry);
   }
 
-  function finishEntrySave(edit, savedEntry) {
+  function finishEntrySave(edit, savedEntry, navigating) {
     const host = partialEditHost;
-    const restoreFocus = !edit.leaving && (document.activeElement === document.body || edit.form.contains(document.activeElement));
+    const restoreFocus = !navigating && (document.activeElement === document.body || edit.form.contains(document.activeElement));
     closeEditor();
-    if (savedEntry) shell.resetEntryReadStateAfterSave();
+    if (savedEntry && !navigating) shell.setSelectedEntryId(savedEntry.id);
     shell.render();
     // Rendering reorders the sections, which would drop focus set before it.
     if (restoreFocus) focusClosedPartialEditHost(host);
-    if (savedEntry && !edit.leaving && (!edit.entry || edit.entry.lemma !== savedEntry.lemma)) {
+    const { initial } = edit.session;
+    if (savedEntry && !navigating && (!initial.id || initial.lemma !== savedEntry.lemma)) {
       shell.scheduleEntryCardScroll(savedEntry.id, shell.prepareRootModeEntryNavigation(savedEntry.id));
     }
     showToast(t(savedEntry ? "savedEntry" : "noChangesToSave"));
-    return true;
   }
 
   async function deleteSelectedEntry() {
@@ -1285,12 +1068,12 @@ export default (() => {
 
   async function deleteEntryById(entry) {
     const dictionary = shell.activeDictionary();
-    if (currentEdit?.save || !dictionary || !entry?.id) {
+    if (currentEdit?.session.saving || !dictionary || !entry?.id) {
       return false;
     }
 
     const confirmed = await appConfirm(`${t("deleteConfirmEntry")} “${entry.lemma}”?`, { danger: true });
-    if (!confirmed || currentEdit?.save) {
+    if (!confirmed || currentEdit?.session.saving) {
       return false;
     }
 
@@ -1310,9 +1093,7 @@ export default (() => {
         shell.cacheSavedEntryDetail(dictionary.id, preservedSelectedEntry);
       }
       // A new entry started from the deleted one no longer goes back to it.
-      if (entryDraft && newEntryReturnIds.get(entryDraft) === entry.id) {
-        newEntryReturnIds.delete(entryDraft);
-      }
+      if (currentEdit?.returnEntryId === entry.id) currentEdit.returnEntryId = "";
       shell.resetEntryReadStateAfterSave();
       shell.render({ preserveEditorSurface });
       if (replacementEntryId) {
@@ -1332,10 +1113,9 @@ export default (() => {
 
   // Back to the detail, without a draft or a partial form; the caller re-renders and moves focus.
   function closeEditor() {
-    if (currentEdit?.save) unlockEntryForm(currentEdit);
+    currentEdit?.session.close();
     if (partialEditHost) removePartialEdit();
     currentEdit = null;
-    entryDraft = null;
   }
 
   // The selected entry's relations arrived: the open full editor refreshes its derived entries,
@@ -1353,12 +1133,10 @@ export default (() => {
   // Escape keeps its own meaning.
   function handleEscape(event) {
     if (!currentEdit || event.isComposing) return false;
-    const onBody = event.target === document.body && (editingFullEntry() || currentEdit.save);
+    const onBody = event.target === document.body && (editingFullEntry() || currentEdit.session.saving);
     if (!onBody && !entryEditFormAt(event.target)) return false;
     event.preventDefault();
-    if (!currentEdit.save && !currentEdit.leaving) {
-      requestEditCancel().catch((error) => console.error(error));
-    }
+    requestEditCancel().catch((error) => console.error(error));
     return true;
   }
 
@@ -1366,7 +1144,7 @@ export default (() => {
   function handleSaveShortcut(event) {
     if (!currentEdit) return false;
     event.preventDefault();
-    if (!currentEdit.save && !event.repeat) currentEdit.form.requestSubmit();
+    if (!currentEdit.session.saving && !event.repeat) currentEdit.form.requestSubmit();
     return true;
   }
 
@@ -1392,7 +1170,7 @@ export default (() => {
     renderLocale() {
       shell.renderPartFilterLocale();
       shell.renderEntries({ allowQueryStart: false });
-      renderDetail({ preserveEditorForm: true });
+      renderDetail();
       LexicalNetwork.render();
     },
     handleSaveShortcut,
@@ -1403,7 +1181,7 @@ export default (() => {
       closePendingEdits: closePendingEditsForPageSwitch,
       closeEditor,
       mode: () => editingFullEntry() ? "edit" : "display",
-      isSaving: () => Boolean(currentEdit?.save),
+      isSaving: () => Boolean(currentEdit?.session.saving),
       editorSurfaceIsOpen,
       beginNewEntry,
       beginEditEntry,
@@ -1411,7 +1189,7 @@ export default (() => {
       deleteEntry: deleteEntryById,
       focusLemmaInput: () => dom.lemmaInput.focus(),
       fullEditEntryId: () => dom.entryId.value,
-      draftSourceSummaries: () => entryDraftSourceSummaries.get(entryDraft),
+      draftSourceSummaries: () => currentEdit?.sourceSummaries,
       editFormAt: entryEditFormAt,
       handleEscape,
       refreshFormLocale,

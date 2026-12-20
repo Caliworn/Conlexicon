@@ -176,6 +176,60 @@ test("overwriting the same ID and timestamp replaces the editing baseline, setti
   await expect(pending).toBeVisible();
 });
 
+test("a save receipt from before an overwrite cannot unlock or navigate away from the reopened edit", async ({ page, app }) => {
+  const selected = page.locator("#entryList .entry-card.active");
+  const entryId = await selected.getAttribute("data-entry-id");
+  const dictionary = await api(app, "GET", `/api/export?dictionaryId=${app.dictionaryId}`);
+  const replacement = dictionary.entries.find((entry) => entry.id === entryId);
+  replacement.notes = "imported notes";
+  const imports = await holdRequests(page, "POST", /\/api\/import$/);
+  const updates = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
+  await openView(page, "manager");
+  await page.locator("#importInput").setInputFiles({
+    name: "same.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(dictionary)),
+  });
+  await page.getByRole("button", { name: "导入并覆盖" }).click();
+  await imports.reach(1);
+
+  // The old PUT commits before the import. Keep its reply (and a pending
+  // navigation) until a second PUT locks the same form for the same ID.
+  await openView(page, "editor");
+  const form = page.locator("#entryForm");
+  const notes = page.locator("#notesInput");
+  const edit = page.getByRole("button", { name: "编辑词条" });
+  await edit.click();
+  await notes.fill("old draft");
+  await page.keyboard.press("Control+s");
+  await updates.reach(1);
+  const old = await updates.route(0).fetch();
+  expect(old.ok()).toBe(true);
+  await openView(page, "tags");
+  await expect(form).toHaveJSProperty("inert", true);
+
+  await imports.pass(0);
+  await expect(toast(page, "数据已导入")).toBeVisible();
+  await expect(page.locator("#displayEntryNotes")).toHaveText(replacement.notes);
+  await expect(selected).toHaveAttribute("data-entry-id", entryId);
+  await edit.click();
+  await expect(notes).toHaveValue(replacement.notes);
+  await notes.fill("new draft");
+  await page.keyboard.press("Control+s");
+  await updates.reach(2);
+  const delivered = page.waitForResponse((response) => response.request() === updates.route(0).request());
+  await updates.route(0).fulfill({ response: old });
+  await (await delivered).finished();
+  await page.keyboard.press("Escape");
+  await expect(form).toBeVisible();
+  await expect(form).toHaveJSProperty("inert", true);
+  await expect(notes).toHaveValue("new draft");
+  await expect(confirmDialog(page)).toBeHidden();
+  await updates.pass(1);
+  await expect(form).toBeHidden();
+  await expect(page.locator("#displayEntryNotes")).toHaveText("new draft");
+  await expect(selected).toHaveAttribute("data-entry-id", entryId);
+  expect(updates.count()).toBe(2);
+});
+
 test("leaving an edited configuration asks first", async ({ page, app }) => {
   await openView(page, "manager");
   await createDictionary(page, "Other Dictionary");
