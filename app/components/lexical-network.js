@@ -13,7 +13,6 @@ export const LexicalNetwork = (() => {
   function init(shellApi) {
     shell = shellApi;
     dom.openButton = document.querySelector("#openLexicalNetworkButton");
-    dom.detailPanel = document.querySelector("#entryDetailPanel");
     dom.overlay = document.querySelector("#lexicalNetworkOverlay");
     dom.panel = document.querySelector("#lexicalNetworkPanel");
     dom.closeButton = document.querySelector("#closeLexicalNetworkButton");
@@ -55,7 +54,7 @@ export const LexicalNetwork = (() => {
       return;
     }
 
-    const entry = shell.selectedEntry();
+    const entry = shell.selectedEntry() || await shell.waitForDetailFocus();
     if (!entry) {
       return;
     }
@@ -85,16 +84,8 @@ export const LexicalNetwork = (() => {
     shell.renderEditorEntrySelection();
     shell.scheduleEntryCardScroll(target, options);
 
-    // The trigger is inside the inert previous detail. Keep a keyboard
-    // destination outside it until the new detail is ready. A later choice
-    // of focus, another overlay or a changed selection takes precedence.
-    if (!shell.selectedEntry()) {
-      dom.detailPanel.focus({ preventScroll: true });
-      const result = await detail;
-      if (result?.status !== "success" || result.entry !== shell.selectedEntry()
-        || document.activeElement !== dom.detailPanel || appOverlays.top()) return;
-    }
-    dom.openButton.focus();
+    const entry = shell.selectedEntry() || await shell.waitForDetailFocus(detail);
+    if (entry) dom.openButton.focus();
   }
 
   function closeLexicalNetworkLayer() {

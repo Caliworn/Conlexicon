@@ -242,7 +242,7 @@ for (const destination of ["search", "quick entry"]) {
   });
 }
 
-test.describe("network destination failure", () => {
+test.describe("detail recovery failure", () => {
   test.use({ allowedConsoleErrors: [/HTTP 500 GET .*\/entries\/|Test failure/] });
 
   test("the detail panel keeps focus through a failed read", async ({ page, app }) => {
@@ -252,4 +252,112 @@ test.describe("network destination failure", () => {
     await expect(lemma(page)).toHaveText("无法加载词条详情");
     await expect(detailPanel(page)).toBeFocused();
   });
+
+  test("a failed refresh after partial cancel leaves a retryable selection", async ({ page, app }) => {
+    const { entry, reads, section } = await quickSaveOverPartial(page, app);
+    await section.getByRole("button", { name: "取消" }).click();
+    await reads.reach(1);
+    await reads.fail(0);
+    await expect(lemma(page)).toHaveText("无法加载词条详情");
+    await expect(detailPanel(page)).toBeFocused();
+    await expect(selected(page)).toHaveAttribute("data-entry-id", entry.id);
+    await selected(page).click();
+    await reads.reach(2);
+    await reads.pass(1);
+    await expect(lemma(page)).toHaveText(entry.lemma);
+    await expect(section).not.toContainText("unsaved local draft");
+    expect(await getEntry(app, entry.id)).toEqual(entry);
+  });
+});
+
+// Quick entry commits to the same dictionary without closing an underlying
+// edit. A partial cancel normally just removes its form, but the previous
+// detail may have been invalidated while the draft was still on screen.
+async function quickSaveOverPartial(page, app, { dirty = true } = {}) {
+  const entry = await getEntry(app, await selected(page).getAttribute("data-entry-id"));
+  await expect(lemma(page)).toHaveText(entry.lemma);
+  const reads = await holdDetail(page, entry.id);
+  const section = page.locator('#entryDisplay [data-edit-section="definitions"]');
+  await section.click({ button: "right" });
+  const field = section.getByRole("textbox", { name: "释义", exact: true }).first();
+  const draft = dirty ? "unsaved local draft" : await field.inputValue();
+  if (dirty) await field.fill(draft);
+  await page.getByRole("button", { name: "快速录入", exact: true }).click();
+  const quick = page.getByRole("dialog", { name: "快速录入" });
+  await quick.getByRole("textbox", { name: "词形", exact: true }).fill("zzquickpartial");
+  await page.keyboard.press("Control+Enter");
+  await expect(quick.locator("#quickEntryRecentList")).toContainText("zzquickpartial");
+  await page.keyboard.press("Escape");
+  await expect(quick).toBeHidden();
+  await expect(field).toHaveValue(draft);
+  expect(reads.count()).toBe(0);
+  return { entry, reads, section, field };
+}
+
+test("cancelling a partial edit after quick entry restores the section and network", async ({ page, app }) => {
+  const { entry, reads, section } = await quickSaveOverPartial(page, app);
+  await section.getByRole("button", { name: "取消" }).click();
+  await reads.reach(1);
+  await expect(detailPanel(page)).toBeFocused();
+  await reads.pass(0);
+  await expect(section).toBeFocused();
+  await expect(section).not.toContainText("unsaved local draft");
+  await expect(lemma(page)).toHaveText(entry.lemma);
+  await networkButton(page).click();
+  await expect(page.locator("#lexicalNetworkPanel")).toBeFocused();
+  await expect(page.locator("#networkTitle")).toHaveText(entry.lemma);
+  await page.keyboard.press("Escape");
+  await expect(networkButton(page)).toBeFocused();
+  expect(await getEntry(app, entry.id)).toEqual(entry);
+  expect(reads.count()).toBe(1);
+});
+
+test("discarding a partial edit after quick entry leaves later search focus alone", async ({ page, app }) => {
+  const { entry, reads, field } = await quickSaveOverPartial(page, app);
+  await field.press("Escape");
+  await page.getByRole("button", { name: "放弃更改" }).click();
+  await reads.reach(1);
+  const search = page.locator("#searchInput");
+  await search.focus();
+  await deliver(page, reads.route(0), () => reads.pass(0));
+  await expect(lemma(page)).toHaveText(entry.lemma);
+  await expect(search).toBeFocused();
+  await page.keyboard.type("keep");
+  await expect(search).toHaveValue("keep");
+  expect(reads.count()).toBe(1);
+});
+
+for (const moved of [false, true]) {
+  test(`opening the network directly from a partial edit after quick entry ${moved ? "respects new focus" : "waits for the entry"}`, async ({ page, app }) => {
+    const { entry, reads } = await quickSaveOverPartial(page, app, { dirty: false });
+    await networkButton(page).click();
+    await reads.reach(1);
+    await expect(detailPanel(page)).toBeFocused();
+    const search = page.locator("#searchInput");
+    if (moved) await search.focus();
+    await deliver(page, reads.route(0), () => reads.pass(0));
+    await expect(lemma(page)).toHaveText(entry.lemma);
+    const network = page.locator("#lexicalNetworkPanel");
+    if (moved) {
+      await expect(network).toBeHidden();
+      await expect(search).toBeFocused();
+    } else {
+      await expect(network).toBeFocused();
+      await expect(page.locator("#networkTitle")).toHaveText(entry.lemma);
+    }
+    expect(reads.count()).toBe(1);
+  });
+}
+
+test("ordinary partial cancel uses the displayed detail without another read", async ({ page, app }) => {
+  const entry = await getEntry(app, await selected(page).getAttribute("data-entry-id"));
+  await expect(lemma(page)).toHaveText(entry.lemma);
+  const reads = await holdDetail(page, entry.id);
+  const section = page.locator('#entryDisplay [data-edit-section="definitions"]');
+  await section.click({ button: "right" });
+  await section.getByRole("button", { name: "取消" }).click();
+  await expect(section).toBeFocused();
+  await networkButton(page).click();
+  await expect(page.locator("#lexicalNetworkPanel")).toBeFocused();
+  expect(reads.count()).toBe(0);
 });

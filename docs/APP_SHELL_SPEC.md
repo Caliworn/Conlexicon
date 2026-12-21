@@ -116,6 +116,7 @@ data-browser-state="expanded|drawer"
 - 同一目标的在途详情读取只处理一次。选词与编辑共用处理后的结果，绘制只读取当前状态。目标仍为当前选择时，读取失败显示“无法加载词条详情”并记录一次错误。重新选择可重试。已换词时忽略旧错误，调用方不收到未处理的拒绝。
 - 新建词条期间，旧请求可以填充详情缓存，不能覆盖草稿。取消新建返回先前选择时，优先使用缓存，仍在读取则等同一请求，已失败则重新读取。
 - 关闭词汇网络后显示最后选中的词条。详情可用时焦点回到“词汇网络”按钮。若详情还没加载完，先把焦点放在详情面板（`tabindex="-1"`），不滚动页面。目标仍是本次读取的词条、面板仍有焦点且没有新的浮层时，读取成功才将焦点转给按钮。读取失败时保留面板焦点。
+- 快速录入保存时保留底下正在编辑的局部表单。如果退出局部编辑时详情已经失效，编辑页按当前选择重新读取。若已有有效详情，直接恢复原栏目焦点。等待时沿用详情面板的焦点规则。成功后仅在词条页仍然可见、没有新的编辑或浮层且焦点仍在面板时，返回可见的原栏目。直接从局部编辑打开词汇网络，也要通过未保存检查并等待有效详情。
 - 虚拟列表窗口重渲染（滚动、补窗、刷新）复用内容未变的卡片节点（词条列表两种模式与语料列表），内容签名不含选中状态，选中状态就地同步；复用的词条卡片监听器读取当前数据。卡片内容变化而被替换、或保留的行被移动导致焦点丢失时，焦点恢复到同一行同一位置的可聚焦元素，否则 Tab 会回到列表开头形成循环。
 
 - 触发标签、词性和高级筛选等词条结果入口时，移动端打开词条列表抽屉。
@@ -219,7 +220,7 @@ app.js            壳层的启动与接线、导航、词典切换、词条选�
 
 | 文件 | `id` | 职责 | `commands` | 留在壳层的 |
 | --- | --- | --- | --- | --- |
-| `editor-page.js` | `editor` | 词条详情、局部和完整编辑（含 IPA 键盘与自动 IPA、形态预览）、新建、新建衍生词和从待建来源新建。页面采集输入，控制表单锁定、提示、焦点、选区和滚动 | `refreshDetail`、`relationLoaded`、`closePendingEdits`、`closeEditor`、`mode`、`isSaving`、`editorSurfaceIsOpen`、`beginNewEntry`、`beginEditEntry`、`beginDerivedEntry`、`deleteEntry`、`focusLemmaInput`、`editFormAt`、`handleEscape`、`refreshFormLocale` | 词条选择、列表与筛选、详情与关系缓存、旧内容占位、悬停卡片、词典实例与缓存失效、根模式跳转、`ipa-single-line` 文本框的换行处理（IPA 页和快速录入也用） |
+| `editor-page.js` | `editor` | 词条详情、局部和完整编辑（含 IPA 键盘与自动 IPA、形态预览）、新建、新建衍生词和从待建来源新建。页面采集输入，控制表单锁定、提示、焦点、选区和滚动 | `refreshDetail`、`waitForDetailFocus`、`relationLoaded`、`closePendingEdits`、`closeEditor`、`mode`、`isSaving`、`editorSurfaceIsOpen`、`beginNewEntry`、`beginEditEntry`、`beginDerivedEntry`、`deleteEntry`、`focusLemmaInput`、`editFormAt`、`handleEscape`、`refreshFormLocale` | 词条选择、列表与筛选、详情与关系缓存、旧内容占位、悬停卡片、词典实例与缓存失效、根模式跳转、`ipa-single-line` 文本框的换行处理（IPA 页和快速录入也用） |
 | `manager-page.js` | `manager` | 词典列表、资料表单、新建、删除、导出和导入 | `isChangingDictionary()`、`changingWorkspace()`、`ensureWorkspace()` | 切换当前词典和新建、删除、导入之后对工作区的改动（`adoptCreatedDictionary`、`forgetDeletedDictionary`、`resetAfterImport`、`forgetDictionaryViewStates`）；正在配置的词典 `state.selectedDictionaryConfigId` |
 | `settings-page.js` | `settings` | 显示、搜索、编辑和导航设置 | — | — |
 | `docs-page.js` | `docs` | Markdown 编辑与预览、视口内布局与两栏同步滚动（见[语言文档页](#语言文档页)）、手动和自动保存 | `restorePaneScroll`、`cancelScheduledSave`、`forgetDraft` | — |

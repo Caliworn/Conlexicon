@@ -27,6 +27,7 @@ export default (() => {
     Object.assign(dom, {
       entryForm: document.querySelector("#entryForm"),
       entryDisplay: document.querySelector("#entryDisplay"),
+      detailPanel: document.querySelector("#entryDetailPanel"),
       saveStatus: document.querySelector("#entrySaveStatus"),
       sourceEntryInput: document.querySelector("#sourceEntryInput"),
       displayLemma: document.querySelector("#displayLemma"),
@@ -907,11 +908,28 @@ export default (() => {
     partialEditHost = null;
   }
 
-  // Keep keyboard users at the section they just edited instead of the body.
-  function focusClosedPartialEditHost(host) {
-    if (!host?.isConnected || host.hidden) {
-      return;
+  // Closing the network passes its pending read. Leaving a partial edit
+  // after quick entry may still need to reload the invalidated detail.
+  async function waitForDetailFocus(pending) {
+    if (!pending) {
+      const loading = shell.detailStatus() === "loading";
+      pending = shell.loadSelectedDetail();
+      if (!loading) renderDetail();
     }
+    // The trigger or section may be hidden or inert until the read settles.
+    if (!appOverlays.top()) dom.detailPanel.focus({ preventScroll: true });
+    const result = await pending;
+    if (result?.status !== "success" || result.entry !== shell.selectedEntry()
+      || shell.activeView() !== "editor" || currentEdit
+      || document.activeElement !== dom.detailPanel || appOverlays.top()) return null;
+    return result.entry;
+  }
+
+  // Keep keyboard users at the section they just edited instead of the body.
+  async function focusClosedPartialEditHost(host) {
+    if (!host) return;
+    const entry = shell.selectedEntry() || await waitForDetailFocus();
+    if (!entry || !host.isConnected || host.hidden) return;
     host.tabIndex = -1;
     host.addEventListener("blur", () => host.removeAttribute("tabindex"), { once: true });
     host.focus({ preventScroll: true });
@@ -968,7 +986,7 @@ export default (() => {
     if (edit.returnEntryId) shell.setSelectedEntryId(edit.returnEntryId);
     if (!navigating) {
       if (refresh) shell.refreshAfterEntryChange();
-      focusClosedPartialEditHost(host);
+      void focusClosedPartialEditHost(host);
     }
   }
 
@@ -1043,7 +1061,7 @@ export default (() => {
     if (savedEntry && !navigating) shell.setSelectedEntryId(savedEntry.id);
     shell.refreshAfterEntryChange();
     // Rendering reorders the sections, which would drop focus set before it.
-    if (restoreFocus) focusClosedPartialEditHost(host);
+    if (restoreFocus) void focusClosedPartialEditHost(host);
     const { initial } = edit.session;
     if (savedEntry && !navigating && (!initial.id || initial.lemma !== savedEntry.lemma)) {
       shell.scheduleEntryCardScroll(savedEntry.id, shell.prepareRootModeEntryNavigation(savedEntry.id));
@@ -1175,6 +1193,7 @@ export default (() => {
     formIsDirty: entryFormIsDirty,
     commands: {
       refreshDetail: renderDetail,
+      waitForDetailFocus,
       relationLoaded,
       closePendingEdits: closePendingEditsForPageSwitch,
       closeEditor,

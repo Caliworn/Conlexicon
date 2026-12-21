@@ -7670,6 +7670,7 @@ LexicalNetwork.init({
   },
   prepareRootModeEntryNavigation,
   loadSelectedDetail: entryReads.loadSelected,
+  waitForDetailFocus: (pending) => editorCommands().waitForDetailFocus(pending),
   renderEditorEntrySelection,
   scheduleEntryCardScroll,
   loadRelations: entryReads.loadRelations,
