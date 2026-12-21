@@ -9,6 +9,7 @@ const { createStaticFileServer, PUBLIC_STATIC_FILES } = require("../lib/static-s
 const { createTempSqliteRepository, requireSqliteRuntime } = require("./sqlite-check-utils");
 const { checkEntryApi } = require("./entry-api-contract");
 const { checkAutosaveApi } = require("./autosave-api-contract");
+const { checkConfigApi } = require("./config-api-contract");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const isTypeScript = (file) => /\.m?ts$/.test(file);
@@ -286,6 +287,7 @@ async function main() {
       const start = expectedErrors.length;
       await checkEntryApi(port);
       await checkAutosaveApi(port);
+      await checkConfigApi(port);
       const refusals = new Set(["source_binding_conflict", "entry_not_found", "entry_id_not_allowed",
         "corpus_item_not_found", "invalid_entry_payload", "invalid_corpus_payload", "invalid_autosave_payload"]);
       for (const error of expectedErrors.splice(start)) assert.ok(refusals.has(error.code), error.stack || error);

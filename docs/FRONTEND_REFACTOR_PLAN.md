@@ -1,6 +1,6 @@
 # 前端重构计划
 
-状态：开发者于 2026-12-16 确定按编辑、保存与离开流程推进重构。F0–F4b 已实施，下一步是 F4c 配置页。F7 的进度见 [TypeScript 迁移计划](TYPESCRIPT_PLAN.md)。分工见[交接路线图](../NEXT_IMPLEMENTATION_HANDOFF.md#6-路线图)。
+状态：开发者于 2026-12-16 确定按编辑、保存与离开流程推进重构。F0–F4b 已实施。F4c 已接入配置页请求，待处理保存和离开检查。F7 的进度见 [TypeScript 迁移计划](TYPESCRIPT_PLAN.md)。分工见[交接路线图](../NEXT_IMPLEMENTATION_HANDOFF.md#6-路线图)。
 
 ## 1. 问题
 

@@ -98,6 +98,7 @@
 | --- | --- |
 | 导入与整组 ExPex | 经 `request` 发送 JSON。保留导入覆盖、重新生成 ID、profile 和大小限制。ExPex 的 `group` 必填但允许空串，返回文本与计数 |
 | 导出下载 | 按同一端点声明构造下载 URL，保留浏览器导航下载和 `Content-Disposition` |
+| 配置表单 | `app/workspace/config-api.ts` 分别准备词典资料、新建词典、其他设置、自动 IPA、形态函数和批量生成发音的请求。资料编辑的词典 ID 只在路径里。形态函数保存整个形态模块。IPA 的试运行、零目标与实际写入按响应分别处理 |
 | 文档和已有语料补发 | `app/workspace/autosave-api.ts` 准备普通写入和 `POST /api/dictionaries/:id/autosave` 请求。`draft-saves.ts` 为每个草稿保留提交快照，合并回执按片段核对。传输方式变更与等价类型转换分开交付 |
 | 首次创建语料 | 独立的 `POST /api/dictionaries/:id/corpus/items` 保留插入位置。开启自动保存且浏览器支持时，与合并请求共享 [`keepalive` 额度](APP_SHELL_SPEC.md#文档和语料的退出保护)。未确认前不自动重建，收到 ID 后才可更新 |
 

@@ -176,21 +176,14 @@ export default (() => {
     }
 
     try {
+      const saved = await shell.prepareSave(dictionaryId, payload).send();
       if (dictionaryId) {
-        const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionaryId)}/meta`, {
-          method: "PUT",
-          body: JSON.stringify(payload),
-        });
         shell.updateDictionaryMetadataInState(saved);
         shell.selectDictionaryConfig(dictionaryId);
         shell.render();
         showToast(t("dictionarySaved"));
       } else {
-        const created = await api("/api/dictionaries", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-        shell.adoptCreatedDictionary(created.id);
+        shell.adoptCreatedDictionary(saved.id);
         showToast(t("dictionaryCreated"));
       }
 

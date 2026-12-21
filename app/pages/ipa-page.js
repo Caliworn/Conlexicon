@@ -3,7 +3,7 @@
 import { t } from "../core/i18n.js";
 import { escapeHtml, submitFormFromSaveShortcut } from "../core/dom.js";
 import { appConfirm, appInfoDialog, showToast } from "../core/dialogs.js";
-import { api, showApiErrorToast } from "../core/api.ts";
+import { showApiErrorToast } from "../core/api.ts";
 import * as ipaModel from "../../lib/ipa-model.mts";
 
 export default (() => {
@@ -222,10 +222,9 @@ export default (() => {
 
     const ipa = ipaSettingsFromForm();
     try {
-      const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/settings/ipa`, {
-        method: "PUT",
-        body: JSON.stringify({ ...ipa, ipaKeyboard: ipaModel.normalizeIpaKeyboard(dom.ipaKeyboardInput.value) }),
-      });
+      const saved = await shell.prepareSave(dictionary.id, {
+        ...ipa, ipaKeyboard: ipaModel.normalizeIpaKeyboard(dom.ipaKeyboardInput.value),
+      }).send();
       shell.applyDictionaryModulePayload(saved);
       shell.resetEntryReadStateAfterSave();
       shell.render();
@@ -312,10 +311,7 @@ export default (() => {
 
   // Runs a whole-dictionary edit on the server from its saved settings.
   async function runEntryBatch(dictionary, body) {
-    const result = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/entries/batch`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
+    const result = await shell.prepareIpaBatch(dictionary.id, body).send();
     if (!body.dryRun && result.targetCount) {
       shell.applyEntryWriteToDictionary(dictionary.id, result);
       shell.resetEntryReadStateAfterSave();

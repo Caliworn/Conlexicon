@@ -3,7 +3,7 @@
 import { t } from "../core/i18n.js";
 import { submitFormFromSaveShortcut } from "../core/dom.js";
 import { appConfirm, showToast } from "../core/dialogs.js";
-import { api, showApiErrorToast } from "../core/api.ts";
+import { showApiErrorToast } from "../core/api.ts";
 import * as morphologyModel from "../../lib/morphology-model.mts";
 
 export default (() => {
@@ -67,10 +67,7 @@ export default (() => {
       return false;
     }
     try {
-      const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/morphology`, {
-        method: "PUT",
-        body: JSON.stringify(morphology),
-      });
+      const saved = await shell.prepareSave(dictionary.id, morphology).send();
       shell.applyDictionaryModulePayload(saved);
       shell.resetEntryReadStateAfterSave();
       shell.render();

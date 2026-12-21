@@ -2,7 +2,9 @@
 // builds them and the pages that read them. Types only: both sides import them with import type,
 // so stripping leaves nothing and the browser never loads this file. These are the shapes on the
 // wire, kept apart from the domain objects and the SQLite rows even where the fields agree.
-import type { EntryMorphologyTable, MorphologyMode } from "./morphology-model.mts";
+import type { DictionarySettings } from "./dictionary-data-model.mts";
+import type { IpaRule, IpaSyllableSettings } from "./ipa-model.mts";
+import type { EntryMorphologyTable, Morphology, MorphologyMode } from "./morphology-model.mts";
 import type { SourceReference } from "./source-reference-model.mts";
 
 // Entry details are complete. A saved example always identifies its corpus item.
@@ -151,6 +153,44 @@ interface DictionaryWrite {
   updatedAt: string;
 }
 
+export interface DictionaryFields {
+  name: string;
+  language: string;
+  description: string;
+}
+
+interface DictionaryMetadata extends DictionaryWrite, DictionaryFields {
+  createdAt: string;
+}
+
+// The manager sends only the three editable fields. The ID is assigned by
+// the server on creation and belongs in the path on an update.
+type DictionaryFormBody = DictionaryFields & { id?: never };
+type SettingsChange = Partial<DictionarySettings>;
+type Symbols = string | string[];
+type IpaChange = {
+  mappings?: Partial<IpaRule>[];
+  syllable?: { [K in keyof IpaSyllableSettings]?: K extends "separator" ? string : Symbols };
+  defaultStress?: number | string;
+  unstressMonosyllables?: boolean;
+};
+type IpaBody = ((IpaChange & { ipa?: never }) | { ipa: IpaChange }) & { ipaKeyboard?: Symbols };
+
+export interface SettingsSaveResponse extends DictionaryWrite {
+  settings: DictionarySettings;
+}
+
+export interface MorphologySaveResponse extends DictionaryWrite {
+  morphology: Morphology;
+}
+
+export type IpaBatch = { operation: "generateIpa"; mode: "missing" | "all"; dryRun?: boolean };
+type IpaBatchResponse = { operation: "generateIpa" } & (
+  | { dryRun: true; targetCount: number }
+  | { dryRun: false; targetCount: 0 }
+  | (DictionaryWrite & { dryRun: false; targetCount: number; summary: EntryWriteResponse["summary"] })
+);
+
 export interface DocsSaveResponse extends DictionaryWrite {
   docs: LanguageDocs;
 }
@@ -167,6 +207,33 @@ export type AutosaveResponse = DictionaryWrite & AutosaveParts<LanguageDocs, Cor
 
 // Request and success types only. Routing and decoding stay on the server.
 export interface ApiEndpoints {
+  "POST /api/dictionaries": {
+    body: DictionaryFormBody;
+    // The configuration form consumes the metadata from the full response.
+    response: DictionaryMetadata;
+  };
+  "PUT /api/dictionaries/:id/meta": {
+    body: DictionaryFormBody;
+    response: DictionaryMetadata;
+  };
+  "PUT /api/dictionaries/:id/settings": {
+    body: SettingsChange | { settings: SettingsChange };
+    response: SettingsSaveResponse;
+  };
+  "PUT /api/dictionaries/:id/settings/ipa": {
+    body: IpaBody;
+    response: SettingsSaveResponse;
+  };
+  "PUT /api/dictionaries/:id/morphology": {
+    // The functions page submits the whole module. The template editor
+    // uses a separate envelope for coordinate mappings and confirmations.
+    body: Morphology;
+    response: MorphologySaveResponse;
+  };
+  "POST /api/dictionaries/:id/entries/batch": {
+    body: IpaBatch;
+    response: IpaBatchResponse;
+  };
   "PUT /api/dictionaries/:id/docs": {
     body: Partial<LanguageDocs> | { docs: Partial<LanguageDocs> };
     response: DocsSaveResponse;

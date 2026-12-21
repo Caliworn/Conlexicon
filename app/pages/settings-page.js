@@ -3,7 +3,7 @@
 import { t } from "../core/i18n.js";
 import { escapeHtml, submitFormFromSaveShortcut } from "../core/dom.js";
 import { showToast } from "../core/dialogs.js";
-import { api, searchNormalizationValidationMessage, showApiErrorToast } from "../core/api.ts";
+import { searchNormalizationValidationMessage, showApiErrorToast } from "../core/api.ts";
 import * as dictionaryData from "../../lib/dictionary-data-model.mts";
 import * as entrySearchModel from "../../lib/entry-search-model.mts";
 import * as searchNormalizationModel from "../../lib/search-normalization-model.mts";
@@ -375,10 +375,7 @@ export default (() => {
       shell.cancelScheduledCorpusSave();
     }
     try {
-      const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/settings`, {
-        method: "PUT",
-        body: JSON.stringify(settings),
-      });
+      const saved = await shell.prepareSave(dictionary.id, settings).send();
       shell.applyDictionaryModulePayload(saved);
       shell.resetEntryReadStateAfterSave();
       shell.render();

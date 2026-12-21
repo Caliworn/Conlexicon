@@ -8,6 +8,9 @@ import { appPages } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
 import { appEditSwitchPrompt, appInfoDialog, initDialogs, showToast } from "./app/core/dialogs.js";
 import { api, apiErrorToastMessage, showApiErrorToast } from "./app/core/api.ts";
+import {
+  prepareDictionarySave, prepareFunctionsSave, prepareIpaBatch, prepareIpaSave, prepareSettingsSave,
+} from "./app/workspace/config-api.ts";
 import { createDraftSaves } from "./app/workspace/draft-saves.ts";
 import { readEntry } from "./app/workspace/entry-api.ts";
 import { openEntryEdit } from "./app/workspace/entry-edit.ts";
@@ -8066,6 +8069,7 @@ appPages.get("docs").init({
   showView,
 });
 appPages.get("morphology-functions").init({
+  prepareSave: prepareFunctionsSave,
   activeDictionary,
   showView,
   confirmUnsavedChanges,
@@ -8075,6 +8079,8 @@ appPages.get("morphology-functions").init({
   render,
 });
 appPages.get("ipa").init({
+  prepareSave: prepareIpaSave,
+  prepareIpaBatch,
   activeDictionary,
   dictionarySettings,
   showView,
@@ -8088,6 +8094,7 @@ appPages.get("ipa").init({
   stickyViewHeaderObserver,
 });
 appPages.get("settings").init({
+  prepareSave: prepareSettingsSave,
   activeDictionary,
   dictionarySettings,
   showView,
@@ -8104,6 +8111,7 @@ appPages.get("settings").init({
   cancelScheduledCorpusSave: () => appPages.get("corpus").commands.cancelScheduledSave(),
 });
 appPages.get("manager").init({
+  prepareSave: prepareDictionarySave,
   dictionaries: () => state.dictionaries,
   activeDictionaryId: () => state.activeDictionaryId,
   selectedDictionaryConfigId: () => state.selectedDictionaryConfigId,
