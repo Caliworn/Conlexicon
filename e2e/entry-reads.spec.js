@@ -1,7 +1,7 @@
 // Entry reads can outlive their selection. Stop the actual HTTP request
 // and decide whether to return the response before or after navigating.
 const { test, expect } = require("./support/fixtures");
-const { getEntry, holdRequests } = require("./support/app");
+const { api, getEntry, holdRequests, reloadApp } = require("./support/app");
 
 const cards = (page) => page.locator("#entryList .entry-card");
 const selected = (page) => page.locator("#entryList .entry-card.active");
@@ -53,3 +53,67 @@ for (const timing of ["success", "failure", "pending"]) {
     });
   });
 }
+
+const networkButton = (page) => page.locator("#openLexicalNetworkButton");
+const detailPanel = (page) => page.locator("#entryDetailPanel");
+
+async function leaveNetworkForChild(page, app) {
+  const parent = await getEntry(app, await selected(page).getAttribute("data-entry-id"));
+  const { entry } = await api(app, "POST", `/api/dictionaries/${app.dictionaryId}/entries`, {
+    lemma: "zznetworkchild", etymology: { sources: [{ entryId: parent.id, text: parent.lemma }] },
+  });
+  await reloadApp(page);
+  await expect(lemma(page)).toHaveText(parent.lemma);
+  const target = await holdDetail(page, entry.id);
+  await networkButton(page).click();
+  const network = page.locator("#lexicalNetworkPanel");
+  const child = network.locator('.network-svg-node.derived[data-network-active="true"]')
+    .filter({ has: page.locator("text", { hasText: entry.lemma }) });
+  await child.focus();
+  await page.keyboard.press("Enter");
+  await expect(network.locator('.network-svg-node.focus[data-network-active="true"]')).toHaveAccessibleName(/^zznetworkchild/);
+  await page.keyboard.press("Escape");
+  await expect(network).toBeHidden();
+  await target.reach(1);
+  return { entry, target };
+}
+
+test("closing the network restores focus once the target can be used", async ({ page, app }) => {
+  const { entry, target } = await leaveNetworkForChild(page, app);
+  await expect(page.locator("#entryDisplay")).toHaveJSProperty("inert", true);
+  await target.pass(0);
+  await expect(lemma(page)).toHaveText(entry.lemma);
+  await expect(networkButton(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#lexicalNetworkPanel")).toBeFocused();
+  await page.locator("#closeLexicalNetworkButton").click();
+  await expect(networkButton(page)).toBeFocused();
+  expect(target.count()).toBe(1);
+});
+
+for (const destination of ["search", "quick entry"]) {
+  test(`a delayed network destination leaves focus in ${destination}`, async ({ page, app }) => {
+    const { entry, target } = await leaveNetworkForChild(page, app);
+    const input = destination === "search" ? page.locator("#searchInput")
+      : page.locator("#quickEntryPanel").getByRole("textbox", { name: "词形", exact: true });
+    if (destination === "quick entry") await page.keyboard.press("Control+Enter");
+    await input.focus();
+    await deliver(page, target.route(0), () => target.pass(0));
+    await expect(lemma(page)).toHaveText(entry.lemma);
+    await expect(input).toBeFocused();
+    await page.keyboard.type("keep");
+    await expect(input).toHaveValue("keep");
+  });
+}
+
+test.describe("network destination failure", () => {
+  test.use({ allowedConsoleErrors: [/HTTP 500 GET .*\/entries\/|Test failure/] });
+
+  test("the detail panel keeps focus through a failed read", async ({ page, app }) => {
+    const { target } = await leaveNetworkForChild(page, app);
+    await expect(detailPanel(page)).toBeFocused();
+    await target.fail(0);
+    await expect(lemma(page)).toHaveText("无法加载词条详情");
+    await expect(detailPanel(page)).toBeFocused();
+  });
+});

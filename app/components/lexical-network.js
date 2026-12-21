@@ -13,6 +13,7 @@ export const LexicalNetwork = (() => {
   function init(shellApi) {
     shell = shellApi;
     dom.openButton = document.querySelector("#openLexicalNetworkButton");
+    dom.detailPanel = document.querySelector("#entryDetailPanel");
     dom.overlay = document.querySelector("#lexicalNetworkOverlay");
     dom.panel = document.querySelector("#lexicalNetworkPanel");
     dom.closeButton = document.querySelector("#closeLexicalNetworkButton");
@@ -73,22 +74,23 @@ export const LexicalNetwork = (() => {
     window.requestAnimationFrame(() => dom.panel.focus());
   }
 
-  function closeLexicalNetwork() {
-    let targetEntryId = "";
-    let navigationOptions = {};
-    if (networkEntryId) {
-      targetEntryId = networkEntryId;
-      navigationOptions = shell.prepareRootModeEntryNavigation(targetEntryId);
-      shell.selectEntryForDisplay(targetEntryId);
-    }
+  async function closeLexicalNetwork() {
+    const target = networkEntryId;
+    const options = shell.prepareRootModeEntryNavigation(target);
+    shell.selectEntryForDisplay(target);
     closeLexicalNetworkLayer();
     resetLexicalNetworkScene();
-    if (targetEntryId) {
-      shell.ensureSelectedEntryDetailLoaded();
-    }
+    const detail = shell.ensureSelectedEntryDetailLoaded();
     shell.renderEditorEntrySelection();
-    if (targetEntryId) {
-      shell.scheduleEntryCardScroll(targetEntryId, navigationOptions);
+    shell.scheduleEntryCardScroll(target, options);
+
+    // The trigger is inside the inert previous detail. Keep a keyboard
+    // destination outside it until the new detail is ready. A later choice
+    // of focus, another overlay or a changed selection takes precedence.
+    if (!shell.selectedEntry()) {
+      dom.detailPanel.focus({ preventScroll: true });
+      const entry = await detail;
+      if (!entry || entry !== shell.selectedEntry() || document.activeElement !== dom.detailPanel || appOverlays.top()) return;
     }
     dom.openButton.focus();
   }
