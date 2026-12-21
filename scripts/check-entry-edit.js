@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { createEntryDraft, entryEditSnapshot, entrySaveRequirements } = require("../lib/entry-edit-model.mts");
 const { openEntryEdit } = require("../app/workspace/entry-edit.ts");
 const { createEntryWrites } = require("../app/workspace/entry-writes.ts");
+const { openQuickEntrySession } = require("../app/workspace/quick-entry.ts");
 
 function detail(id = "A") {
   return { ...createEntryDraft({ lemma: id }), id, createdAt: "created", updatedAt: "opened" };
@@ -69,7 +70,10 @@ function workspace() {
   const writes = createEntryWrites({
     instance: (id) => data.loaded?.id === id ? data.loaded : undefined,
     snapshot: () => data.snapshot,
-    readMetadata: () => data.refresh.promise,
+    readMetadata: (id, signal) => {
+      data.readStarted?.resolve(signal);
+      return data.refresh.promise;
+    },
     merge(id, meta) {
       data.events.push(["merge", id]);
       data.snapshot = meta;
@@ -158,6 +162,107 @@ async function checkSubmission() {
   assert.deepEqual(data.snapshot.summary, receipt().summary);
   assert.deepEqual(data.details.get("A"), receipt().entry);
   assert.equal((await edit.submit()).kind, "superseded");
+}
+
+function quickSession({ data, dictionary, writes }) {
+  const fields = { lemma: " first ", pronunciation: " a ", tags: "", definitions: [
+    { meaning: "  ", tags: "，" }, { meaning: " word ", tags: "blue,green、blue" }, { meaning: "", tags: "red" },
+  ] };
+  const session = openQuickEntrySession({
+    dictionary, writes, activeDictionary: () => data.active, settings: () => data.settings,
+  }, () => fields);
+  return { fields, session };
+}
+
+async function checkQuickEntry() {
+  const context = workspace();
+  const { data } = context;
+  const { fields, session } = quickSession(context);
+  data.settings.allowEmptyTags = false;
+  fields.lemma = "  ";
+  assert.deepEqual(session.submit(), { kind: "invalid", missing: [{ field: "lemma", key: "requiredEntry" }] });
+  assert.equal(session.saving, false);
+  fields.lemma = " first ";
+  const draft = session.draft();
+  assert.deepEqual(draft, createEntryDraft({ lemma: "first", pronunciation: "a", definitions: [
+    { meaning: "word", tags: ["blue", "green"], note: "" }, { meaning: "", tags: ["red"], note: "" },
+  ] }));
+
+  const pending = session.submit();
+  assert.equal(pending.kind, "started");
+  fields.lemma = "second";
+  fields.definitions[1].meaning = "new";
+  assert.equal(session.saving, true);
+  assert.equal(session.submit().kind, "blocked");
+  assert.equal(session.draft().lemma, "second");
+  const request = await nextRequest();
+  assert.equal(request.method, "POST");
+  assert.ok(request.signal instanceof AbortSignal);
+  assert.equal(request.body.lemma, "first");
+  assert.deepEqual(request.body.definitions, draft.definitions);
+  assert.ok(request.body.createdAt);
+  assert.equal(request.body.createdAt, request.body.updatedAt);
+  request.resolve(Response.json(receipt("first")));
+  assert.deepEqual(await pending.result, { kind: "saved", entry: receipt("first").entry });
+  assert.equal(session.saving, false);
+  assert.deepEqual(data.details.get("first"), receipt("first").entry);
+
+  const lost = session.submit();
+  const second = await nextRequest();
+  assert.equal(second.body.lemma, "second");
+  second.reject(new DOMException("Timed out", "TimeoutError"));
+  assert.equal((await lost.result).kind, "unconfirmed");
+  assert.equal(session.submit().kind, "confirm");
+  assert.deepEqual(data.events.slice(-2), [["invalidate", "dict", true], ["reset", "dict"]]);
+  const refused = session.submit(true);
+  (await nextRequest()).resolve(Response.json({}, { status: 400 }));
+  assert.equal((await refused.result).kind, "rejected");
+  assert.equal(session.unconfirmed, true);
+  assert.equal(session.submit().kind, "confirm");
+  fields.lemma = "third";
+  const retry = session.submit(true);
+  const third = await nextRequest();
+  assert.equal(third.body.lemma, "third");
+  third.resolve(Response.json(receipt("third")));
+  assert.equal((await retry.result).kind, "saved");
+  assert.equal(session.unconfirmed, false);
+}
+
+async function checkQuickEntryOwnership() {
+  for (const reimport of [false, true]) {
+    const context = workspace();
+    const { session } = quickSession(context);
+    const { data, dictionary } = context;
+    const pending = session.submit();
+    const request = await nextRequest();
+    if (reimport) data.active = data.loaded = { id: dictionary.id };
+    else data.active = { id: "another" };
+    request.resolve(Response.json(receipt("earlier")));
+    assert.equal((await pending.result).kind, "superseded");
+    assert.equal(session.active, false);
+    assert.equal(session.submit().kind, "blocked");
+    assert.equal(data.details.has("earlier"), !reimport, "only the original instance can take the receipt");
+  }
+
+  // A concurrent edit can force a metadata read after creation. Its
+  // completion must still belong to this opening and dictionary.
+  const context = workspace();
+  const { data, dictionary, writes } = context;
+  const { session } = quickSession(context);
+  const pending = session.submit();
+  const request = await nextRequest();
+  await writes.begin(dictionary)(receipt("other"));
+  data.refresh = Promise.withResolvers();
+  data.readStarted = Promise.withResolvers();
+  request.resolve(Response.json(receipt("earlier")));
+  assert.equal(await Promise.race([data.readStarted.promise, pending.result]), request.signal,
+    "the refresh shares the write deadline");
+  assert.equal(session.submit().kind, "blocked");
+  data.active = data.loaded = { id: dictionary.id };
+  const before = data.snapshot;
+  data.refresh.resolve({ ...receipt("earlier"), updatedAt: "older" });
+  assert.equal((await pending.result).kind, "superseded");
+  assert.equal(data.snapshot, before);
 }
 
 async function checkReplacement() {
@@ -312,14 +417,16 @@ async function checkDecisions() {
 
 async function main() {
   const fetch = globalThis.fetch;
-  globalThis.fetch = (url, { method, body }) => {
+  globalThis.fetch = (url, { method, body, signal }) => {
     const request = Promise.withResolvers();
-    calls.push({ method, body: JSON.parse(body), resolve: request.resolve });
+    calls.push({ method, body: JSON.parse(body), signal, resolve: request.resolve, reject: request.reject });
     return request.promise;
   };
   try {
     checkModel();
     await checkSubmission();
+    await checkQuickEntry();
+    await checkQuickEntryOwnership();
     await checkReplacement();
     await checkConcurrentWrites();
     await checkUnknown();

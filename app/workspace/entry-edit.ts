@@ -6,7 +6,7 @@ import {
   createEntryDraft, entryEditSnapshot, entrySaveRequirements,
   type EditFields, type EntryRequirement, type NewEntryDraft,
 } from "../../lib/entry-edit-model.mts";
-import { prepareEntrySave } from "./entry-api.ts";
+import { ENTRY_SAVE_TIMEOUT_MS, prepareEntrySave } from "./entry-api.ts";
 import type { DictionaryInstance, EntryWrites } from "./entry-writes.ts";
 
 type Controls = { [K in keyof EditFields]: { section: K; read(): EditFields[K] } };
@@ -40,8 +40,6 @@ interface EntryForm {
   prompt(reason: LeaveReason): Promise<"save" | "discard" | "cancel" | false>;
   confirmCreationRetry(): Promise<boolean>;
 }
-
-const ENTRY_SAVE_TIMEOUT_MS = 30_000;
 
 export function openEntryEdit(workspace: Workspace, opening: Opening, form: EntryForm) {
   const { dictionary, writes } = workspace;

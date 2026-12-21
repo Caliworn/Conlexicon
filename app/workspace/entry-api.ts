@@ -5,6 +5,9 @@ import type {
   CreateSourceResponse, DefinitionWrite, EntryDetail, EntryWriteResponse, SourceBinding,
 } from "../../lib/api-contract.mts";
 
+// An entry write and any metadata refresh it triggers share this budget.
+export const ENTRY_SAVE_TIMEOUT_MS = 30_000;
+
 export function readEntry(id: string, entryId: string) {
   return request("GET /api/dictionaries/:id/entries/:entryId", { params: { id, entryId } });
 }

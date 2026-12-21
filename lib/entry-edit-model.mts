@@ -4,7 +4,7 @@ import type { EntryDetail, ExampleWrite, SavedDefinition } from "./api-contract.
 import { definitionHasContent, type DictionarySettings } from "./dictionary-data-model.mts";
 import { normalizeEntryMorphologyState } from "./morphology-model.mts";
 import { orderSourceReferences } from "./source-reference-model.mts";
-import { effectiveEntryTags, normalizeTagList } from "./tag-model.mts";
+import { effectiveEntryTags, normalizeTagList, parseTagListText } from "./tag-model.mts";
 
 type DraftDefinition = Pick<SavedDefinition, "meaning" | "note" | "tags"> & {
   id?: string;
@@ -38,6 +38,25 @@ export function createEntryDraft(overrides: NewEntryDraft = {}): EntryDraft & { 
     ...overrides,
     id: "",
   };
+}
+
+export interface QuickEntryFields {
+  lemma: string;
+  pronunciation: string;
+  tags: string;
+  definitions: { meaning: string; tags: string }[];
+}
+
+// Creation and transfer to the full editor interpret the same text.
+export function quickEntryDraft(fields: QuickEntryFields) {
+  return createEntryDraft({
+    lemma: fields.lemma.trim(),
+    pronunciation: fields.pronunciation.trim(),
+    tags: parseTagListText(fields.tags),
+    definitions: fields.definitions
+      .map(({ meaning, tags }) => ({ meaning: meaning.trim(), note: "", tags: parseTagListText(tags) }))
+      .filter(({ meaning, tags }) => meaning || tags.length),
+  });
 }
 
 export type EntryRequirement =

@@ -9,10 +9,10 @@ import { appOverlays } from "./app/core/overlays.ts";
 import { appEditSwitchPrompt, appInfoDialog, initDialogs, showToast } from "./app/core/dialogs.js";
 import { api, apiErrorToastMessage, showApiErrorToast } from "./app/core/api.ts";
 import { createDraftSaves } from "./app/workspace/draft-saves.ts";
-import { createEntryFromDraft, readEntry } from "./app/workspace/entry-api.ts";
+import { readEntry } from "./app/workspace/entry-api.ts";
 import { openEntryEdit } from "./app/workspace/entry-edit.ts";
 import { createEntryWrites } from "./app/workspace/entry-writes.ts";
-import { createEntryDraft, entrySaveRequirements } from "./lib/entry-edit-model.mts";
+import { openQuickEntrySession } from "./app/workspace/quick-entry.ts";
 import { closeContextMenu, showContextMenu } from "./app/core/context-menu.js";
 import { DefinitionForm } from "./app/components/definition-form.js";
 import { GlossView } from "./app/components/gloss-view.js";
@@ -7319,22 +7319,6 @@ const entryWrites = createEntryWrites({
   resetReads: resetEntryReadStateAfterSave,
 });
 
-async function createQuickEntry(dictionary, draft) {
-  const signal = AbortSignal.timeout(30_000);
-  const record = entryWrites.begin(dictionary, signal);
-  let saved;
-  try {
-    saved = await createEntryFromDraft(dictionary.id, draft, signal);
-    if (!saved?.entry?.id) throw new Error("Missing entry in quick entry response");
-  } catch (error) {
-    if (error.status >= 400 && error.status < 500) return { kind: "rejected", error };
-    entryWrites.invalidate(dictionary, true);
-    return { kind: "unconfirmed", error };
-  }
-  await record(saved);
-  return { kind: "saved", entry: saved.entry };
-}
-
 function loadedEntryNavigationIds() {
   const ids = [];
   const seen = new Set();
@@ -8031,9 +8015,13 @@ QuickEntry.init({
   serializeTagList,
   arrangedTags,
   generateIpaFromLemma,
-  createEntryDraft,
-  entrySaveRequirementMessage: (entry, dictionary) => requirementMessage(entrySaveRequirements(entry, dictionarySettings(dictionary))),
-  createQuickEntry,
+  requirementMessage,
+  openQuickEntrySession: (read) => openQuickEntrySession({
+    dictionary: activeDictionaryInstance(),
+    activeDictionary: activeDictionaryInstance,
+    settings: dictionarySettings,
+    writes: entryWrites,
+  }, read),
   // A full or partial edit stays open while an entry is created through the overlay.
   renderAfterEntryCreated: () => render({ preserveEditorSurface: editorSurfaceIsOpen() }),
   beginNewEntry: (readDraft) => editorCommands().beginNewEntry(readDraft),

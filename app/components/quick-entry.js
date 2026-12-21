@@ -33,7 +33,7 @@ export const QuickEntry = (() => {
     dom.panel.addEventListener("keydown", handleQuickEntryKeydown);
     dom.fields.addEventListener("input", (event) => quickEntryEdited(event.target));
     dom.fields.addEventListener("compositionstart", (event) => {
-      quickEntryState.submitting?.delete(event.target);
+      quickEntryState.submitted?.delete(event.target);
     });
     // aria-disabled keeps the tooltip reachable; the click (also sent by Space)
     // is cancelled here.
@@ -141,7 +141,7 @@ export const QuickEntry = (() => {
     const state = quickEntryState;
     if (!state) return false;
     const { draft } = state;
-    return Boolean(state.submitting || state.unconfirmed || draft.lemma.value.trim()
+    return Boolean(state.session.saving || state.session.unconfirmed || draft.lemma.value.trim()
       || draft.pronunciation.value.trim() || draft.tags.value.trim()
       || draft.definitions.some(quickEntryDefinitionHasContent));
   }
@@ -167,7 +167,7 @@ export const QuickEntry = (() => {
 
   function quickEntryEdited(input) {
     // Deleting the mark also protects a value retyped exactly as submitted.
-    quickEntryState.submitting?.delete(input);
+    quickEntryState.submitted?.delete(input);
     setQuickEntryMessage();
     updateQuickEntryRowState();
     updateQuickEntryDefinitionTagsSwitch();
@@ -302,20 +302,14 @@ export const QuickEntry = (() => {
       || (field.key === "definition" && field.definitionIndex === 0 && !settings.allowEmptyDefinitions);
   }
 
-  function quickEntryEntryDraft() {
-    const draft = quickEntryState.draft;
-    return shell.createEntryDraft({
-      lemma: draft.lemma.value.trim(),
-      pronunciation: draft.pronunciation.value.trim(),
-      tags: shell.parseTagListText(draft.tags.value),
-      definitions: draft.definitions
-        .map((definition) => ({
-          meaning: definition.meaning.value.trim(),
-          note: "",
-          tags: shell.parseTagListText(definition.tags.value),
-        }))
-        .filter((definition) => definition.meaning || definition.tags.length),
-    });
+  function readQuickEntry() {
+    const { lemma, pronunciation, tags, definitions } = quickEntryState.draft;
+    return {
+      lemma: lemma.value,
+      pronunciation: pronunciation.value,
+      tags: tags.value,
+      definitions: definitions.map((row) => ({ meaning: row.meaning.value, tags: row.tags.value })),
+    };
   }
 
   // Fills the suggestion for an empty IPA or tags field; returns whether the
@@ -541,7 +535,7 @@ export const QuickEntry = (() => {
     updateQuickEntryRecentChrome();
     let page;
     try {
-      page = await api(`/api/dictionaries/${encodeURIComponent(quickEntryState.dictionary.id)}/entries?${params}`);
+      page = await api(`/api/dictionaries/${encodeURIComponent(quickEntryState.session.dictionary.id)}/entries?${params}`);
     } catch (error) {
       if (quickEntryState?.recent !== recent || recent.requestId !== requestId) {
         return;
@@ -606,11 +600,11 @@ export const QuickEntry = (() => {
   }
 
   function currentQuickEntry(state) {
-    return state === quickEntryState && state.dictionary === shell.activeDictionaryInstance();
+    return state === quickEntryState && state.session.active;
   }
 
   function canStartQuickEntryAction(state) {
-    return state && !state.submitting && !state.transferring && currentQuickEntry(state);
+    return state && !state.session.saving && !state.transferring && currentQuickEntry(state);
   }
 
   // Return whether a pending close or jump can continue. Retyping a value,
@@ -658,38 +652,34 @@ export const QuickEntry = (() => {
 
   async function submitQuickEntry(confirmed = false) {
     const state = quickEntryState;
-    if (!canStartQuickEntryAction(state)) return false;
-    const dictionary = shell.activeDictionary();
-    const settings = shell.dictionarySettings(dictionary);
-    const fields = quickEntryFields();
-    const candidate = quickEntryEntryDraft();
-    const requirementMessage = shell.entrySaveRequirementMessage(candidate, dictionary);
-    if (requirementMessage) {
-      setQuickEntryMessage(requirementMessage);
+    if (!state || state.transferring) return false;
+    const submission = state.session.submit(confirmed);
+    if (submission.kind === "blocked") return false;
+    if (submission.kind === "invalid") {
+      setQuickEntryMessage(shell.requirementMessage(submission.missing));
+      const settings = shell.dictionarySettings();
       // Tags text can parse to no tags (e.g. only separators); stay put then.
-      const missingIndex = fields.findIndex((field) => (
+      const missingIndex = quickEntryFields().findIndex((field) => (
         quickEntryFieldIsRequired(field, settings) && !field.input.value.trim()
       ));
       moveQuickEntryFocus(missingIndex >= 0 ? missingIndex : state.current);
       return false;
     }
 
-    if (state.unconfirmed && !confirmed) {
+    if (submission.kind === "confirm") {
       if (!(await confirmQuickEntryRetry(state, t("createEntryAgain")))) return false;
       return submitQuickEntry(true);
     }
 
     // Include hidden tag rows. Showing them alone does not start another entry.
     const submitted = new Map(quickEntryFields(true).map(({ input }) => [input, input.value]));
-    const now = new Date().toISOString();
-    state.submitting = submitted;
+    state.submitted = submitted;
     dom.submitButton.setAttribute("aria-busy", "true");
     try {
-      const result = await shell.createQuickEntry(state.dictionary, { ...candidate, createdAt: now, updatedAt: now });
-      if (!currentQuickEntry(state)) return false;
+      const result = await submission.result;
+      if (result.kind === "superseded" || !currentQuickEntry(state)) return false;
       if (result.kind !== "saved") {
         if (result.kind === "unconfirmed") {
-          state.unconfirmed = true;
           // The POST may have committed. Refresh the list for inspection,
           // without inferring an ID or a session entry from the lemma.
           state.recent.status = "idle";
@@ -697,22 +687,21 @@ export const QuickEntry = (() => {
           ensureQuickEntryRecentLoaded();
           shell.renderAfterEntryCreated();
         }
-        setQuickEntryMessage(state.unconfirmed
+        setQuickEntryMessage(state.session.unconfirmed
           ? apiErrorToastMessage(result.error, "entryCreationUnconfirmed", " ")
           : apiErrorToastMessage(result.error, "saveFailed"));
         return false;
       }
 
-      state.unconfirmed = false;
       const { entry } = result;
-      quickEntryLastTags = { dictionary: state.dictionary, tags: shell.arrangedTags(entry.tags) };
+      quickEntryLastTags = { dictionary: state.session.dictionary, tags: shell.arrangedTags(entry.tags) };
       addQuickEntryRecentSessionEntry(entry);
       const canClose = clearSubmittedFields(state, submitted);
       shell.renderAfterEntryCreated();
       return canClose;
     } finally {
       if (quickEntryState === state) {
-        state.submitting = null;
+        state.submitted = null;
         dom.submitButton.removeAttribute("aria-busy");
       }
     }
@@ -744,12 +733,11 @@ export const QuickEntry = (() => {
     if (!shell.activeDictionaryInstance()) return false;
     shell.closeMobileDrawers();
     quickEntryState = {
-      dictionary: shell.activeDictionaryInstance(),
+      session: shell.openQuickEntrySession(readQuickEntry),
       draft: createQuickEntryDraft(),
       current: 0,
-      submitting: null,
+      submitted: null,
       transferring: false,
-      unconfirmed: false,
       returnFocus: document.activeElement,
       recent: createQuickEntryRecentState(),
     };
@@ -790,7 +778,7 @@ export const QuickEntry = (() => {
     const state = quickEntryState;
     if (!canStartQuickEntryAction(state)) return false;
     if (quickEntryHasDraft()) {
-      const message = t(state.unconfirmed ? "entryCreationUnconfirmed" : "quickEntryUnsaved");
+      const message = t(state.session.unconfirmed ? "entryCreationUnconfirmed" : "quickEntryUnsaved");
       const confirmed = await shell.confirmUnsavedChanges(message, {
         save: () => {
           if (!currentQuickEntry(state)) return false;
@@ -811,10 +799,10 @@ export const QuickEntry = (() => {
   async function transferQuickEntryToFullEditor() {
     const state = quickEntryState;
     if (!canStartQuickEntryAction(state)) return false;
-    if (state.unconfirmed && !(await confirmQuickEntryRetry(state, t("quickEntryFullEdit")))) return false;
+    if (state.session.unconfirmed && !(await confirmQuickEntryRetry(state, t("quickEntryFullEdit")))) return false;
     state.transferring = true;
     try {
-      const started = await shell.beginNewEntry(quickEntryEntryDraft);
+      const started = await shell.beginNewEntry(state.session.draft);
       if (!currentQuickEntry(state)) return false;
       if (!started) {
         restoreQuickEntryFocus();
