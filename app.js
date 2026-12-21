@@ -972,13 +972,18 @@ async function ensureSelectedEntryDetailLoaded() {
     error: null,
     requestId,
   };
+  // Every observer shares the selection checks and failure handling.
+  selectedEntryDetailLoadPromise = loadSelectedEntryDetail(dictionary, entryId, requestId, updateToken);
+  return selectedEntryDetailLoadPromise;
+}
+
+async function loadSelectedEntryDetail(dictionary, entryId, requestId, updateToken) {
   try {
-    selectedEntryDetailLoadPromise = entryDetailCache.load({
+    const entry = await entryDetailCache.load({
       key: entryDetailCacheKey(dictionary.id, entryId),
       dictionaryId: dictionary.id,
       load: () => readEntry(dictionary.id, entryId),
     });
-    const entry = await selectedEntryDetailLoadPromise;
     if (
       selectedEntryDetailState.requestId !== requestId
       || state.activeDictionaryId !== dictionary.id

@@ -430,61 +430,54 @@ test.describe("deleting an entry", () => {
   });
 });
 
-// The detail of an entry loads on demand; a failed load shows an error only while that entry
-// is still the selected one. A42: a second caller during the load gets the raw request
-// promise, whose failure no one handles, so these tests let that page error through.
-const failedDetailErrors = {
-  http: /HTTP 500 GET \/api\/dictionaries\/[^/]+\/entries\//,
-  page: /^pageerror: Error: test failure/,
-};
-
-async function failDetail(page, entryId) {
-  let release;
-  const gate = new Promise((resolve) => { release = resolve; });
-  await page.route((url) => url.pathname.endsWith(`/entries/${entryId}`), async (route) => {
-    if (route.request().method() !== "GET") return route.continue();
-    await gate;
-    return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "test_failure", message: "test failure" } }) });
-  });
-  const failed = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith(`/entries/${entryId}`));
-  return { release, failed };
-}
+// A failed detail load shows an error only while that entry is selected.
+// Rendering and repeated navigation share the same handled result.
+const detailHttpError = /HTTP 500 GET \/api\/dictionaries\/[^/]+\/entries\//;
 
 test.describe("a failed detail load for the selected entry", () => {
-  test.use({ allowedConsoleErrors: [new RegExp(`${failedDetailErrors.http.source}|test failure`)], allowedPageErrors: [failedDetailErrors.page] });
+  test.use({ allowedConsoleErrors: [new RegExp(`${detailHttpError.source}|Test failure`)] });
 
-  test("shows an error", async ({ page }) => {
+  test("reports one failure and loads again on explicit selection", async ({ page, app }) => {
     const card = entryCards(page).nth(4);
-    const detail = await failDetail(page, await card.getAttribute("data-entry-id"));
+    const target = await getEntry(app, await card.getAttribute("data-entry-id"));
+    const reads = await holdRequests(page, "GET", new RegExp(`/entries/${target.id}$`));
+    const errors = [];
+    page.on("console", (message) => {
+      if (message.type() === "error" && message.text().includes("Test failure")) errors.push(message.text());
+    });
     await card.click();
-    detail.release();
-    await detail.failed;
-    await expect(page.locator("#entryDetailPanel")).toContainText("无法加载词条详情");
+    await reads.reach(1);
+    await card.click();
+    await reads.fail(0);
+    await expect(detailLemma(page)).toHaveText("无法加载词条详情");
+    expect(reads.count()).toBe(1);
+    expect(errors).toHaveLength(1);
+    await card.click();
+    await reads.reach(2);
+    await reads.pass(1);
+    await expect(detailLemma(page)).toHaveText(target.lemma);
+    expect(errors).toHaveLength(1);
   });
 });
 
 // Once another entry is selected the failure is dropped: no error state and no console error.
 test.describe("a failed detail load for an entry no longer selected", () => {
-  test.use({ allowedConsoleErrors: [failedDetailErrors.http], allowedPageErrors: [failedDetailErrors.page] });
+  test.use({ allowedConsoleErrors: [detailHttpError] });
 
   test("is dropped", async ({ page, app }) => {
     const card = entryCards(page).nth(4);
-    const detail = await failDetail(page, await card.getAttribute("data-entry-id"));
+    const first = await holdRequests(page, "GET", new RegExp(`/entries/${await card.getAttribute("data-entry-id")}$`));
     const otherCard = entryCards(page).nth(5);
     const other = await getEntry(app, await otherCard.getAttribute("data-entry-id"));
-    // The other entry's detail is held too, so the failure lands while it is still loading.
-    let releaseOther;
-    const otherGate = new Promise((resolve) => { releaseOther = resolve; });
-    await page.route((url) => url.pathname.endsWith(`/entries/${other.id}`), async (route) => {
-      await otherGate;
-      return route.continue();
-    });
+    const second = await holdRequests(page, "GET", new RegExp(`/entries/${other.id}$`));
     await card.click();
+    await first.reach(1);
     await otherCard.click();
-
-    detail.release();
-    await detail.failed;
-    releaseOther();
+    await second.reach(1);
+    const failed = page.waitForEvent("requestfinished", (request) => request === first.route(0).request());
+    await first.fail(0);
+    await failed;
+    await second.pass(0);
     await expect(detailLemma(page)).toHaveText(other.lemma);
     await expect(page.locator("#entryDetailPanel")).not.toContainText("无法加载词条详情");
   });
