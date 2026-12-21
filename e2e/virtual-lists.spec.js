@@ -1,7 +1,7 @@
 // The entry and corpus lists render a window of rows, not the whole dictionary (AGENTS.md,
 // "性能"): the number of rows in the DOM stays bounded, at the top and after scrolling to the end.
 const { test, expect } = require("./support/fixtures");
-const { api, openView } = require("./support/app");
+const { api, loadedCorpusCards, openView } = require("./support/app");
 
 const ENTRY_COUNT = 3000;
 const MAX_RENDERED_ROWS = 200;
@@ -36,12 +36,14 @@ test("the corpus list renders a bounded window", async ({ page, app }) => {
   expect(total).toBeGreaterThan(MAX_RENDERED_ROWS);
 
   await openView(page, "corpus");
+  // Count every mounted row for the budget, but scroll a real item out.
   const cards = page.locator("#corpusItemList .corpus-item-card");
-  await expect(cards.first()).toBeVisible();
+  const first = loadedCorpusCards(page).first();
+  await expect(first).toBeVisible();
   expect(await cards.count()).toBeLessThanOrEqual(MAX_RENDERED_ROWS);
 
   const list = page.locator("#corpusItemList");
-  const firstId = await cards.first().getAttribute("data-corpus-item-id");
+  const firstId = await first.getAttribute("data-corpus-item-id");
   await expect(async () => {
     await scrollToEnd(list);
     expect(await list.evaluate((node) => node.scrollTop + node.clientHeight >= node.scrollHeight - 2)).toBe(true);

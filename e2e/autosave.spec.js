@@ -1,7 +1,7 @@
 // An automatic save must not leave editing, clear the draft, reset the selection or move the
 // scroll position (AGENTS.md, "编辑与导航").
 const { test, expect } = require("./support/fixtures");
-const { api, openView, putSettings, reloadApp } = require("./support/app");
+const { api, loadedCorpusCards, openView, putSettings, reloadApp } = require("./support/app");
 
 const savedResponse = (page, method, pattern) => page.waitForResponse((response) => (
   response.request().method() === method && pattern.test(new URL(response.url()).pathname) && response.ok()
@@ -59,7 +59,7 @@ test("the corpus autosave keeps the item selected and the caret in place", async
   await putSettings(app, { corpusAutoSave: true });
   await reloadApp(page);
   await openView(page, "corpus");
-  const card = page.locator("#corpusItemList .corpus-item-card").first();
+  const card = loadedCorpusCards(page).first();
   const itemId = await card.getAttribute("data-corpus-item-id");
   await card.click();
   const content = page.locator("#corpusContentInput");

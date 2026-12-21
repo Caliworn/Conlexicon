@@ -2,7 +2,7 @@
 // (README, "语料库"). Order, groups and links are read back through the API. The corpus
 // auto-save is covered in autosave.spec.js.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, openView, reloadApp } = require("./support/app");
+const { api, getEntry, loadedCorpusCards, openView, reloadApp } = require("./support/app");
 
 const list = (page) => page.locator("#corpusItemList");
 const card = (page, id) => page.locator(`#corpusItemList .corpus-item-card[data-corpus-item-id="${id}"]`);
@@ -43,7 +43,7 @@ async function addGroups(app) {
 
 async function openCorpus(page) {
   await openView(page, "corpus");
-  await expect(list(page).locator(".corpus-item-card").first()).toBeVisible();
+  await expect(loadedCorpusCards(page).first()).toBeVisible();
 }
 
 test("a new item is a draft until its first save", async ({ page, app }) => {
@@ -98,7 +98,7 @@ test("Alt+arrows move an item within its group", async ({ page, app }) => {
   await moved;
   expect((await groupItems(app, "alpha")).map((item) => item.id)).toEqual([ids.a2, ids.a1, ids.a3]);
   await expect(card(page, ids.a1)).toBeFocused();
-  const shown = await list(page).locator('.corpus-item-card[data-corpus-item-id]').evaluateAll((cards) => cards.map((item) => item.dataset.corpusItemId));
+  const shown = await loadedCorpusCards(page).evaluateAll((cards) => cards.map((item) => item.dataset.corpusItemId));
   expect(shown.indexOf(ids.a1)).toBe(shown.indexOf(ids.a2) + 1);
 
   moved = waitForCorpus(page, "POST", /\/move$/);
@@ -171,7 +171,7 @@ test("an unlinked item is deleted after confirming", async ({ page, app }) => {
 
 test("a linked item lists its definitions, opens their entry and is deleted with its links", async ({ page, app }) => {
   await openCorpus(page);
-  const first = list(page).locator(".corpus-item-card").first();
+  const first = loadedCorpusCards(page).first();
   const itemId = await first.getAttribute("data-corpus-item-id");
   const { links } = await api(app, "GET", corpusPath(app, `/items/${itemId}/links`));
   expect(links.length).toBeGreaterThan(0);

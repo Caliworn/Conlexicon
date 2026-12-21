@@ -1,7 +1,7 @@
 // A write can finish after the page, selection or dictionary has changed.
 // Delay the real SQLite receipt independently of the write.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, holdRequests, openView, reloadApp } = require("./support/app");
+const { api, getEntry, holdRequests, loadedCorpusCards, openView, reloadApp } = require("./support/app");
 
 const currentCard = (page) => page.locator("#entryList .entry-card.active");
 const exported = (app) => api(app, "GET", "/api/export?dictionaryId=" + app.dictionaryId);
@@ -115,7 +115,7 @@ test("a late deletion updates the dictionary card without filling the profile", 
 
 test("a late deletion removes its corpus link while leaving text editable", async ({ page }) => {
   await openView(page, "corpus");
-  await page.locator("#corpusItemList .corpus-item-card").first().click();
+  await loadedCorpusCards(page).first().click();
   const link = page.locator("#corpusEditor [data-corpus-open-entry]").first();
   const id = await link.getAttribute("data-corpus-open-entry");
   await link.click();
@@ -226,7 +226,7 @@ test("a late deletion updates morphology counts without rebuilding the trial", a
 
 test("links read before deletion cannot restore the old corpus link", async ({ page, app }) => {
   await openView(page, "corpus");
-  const cards = page.locator("#corpusItemList .corpus-item-card");
+  const cards = loadedCorpusCards(page);
   const itemId = await cards.first().getAttribute("data-corpus-item-id");
   await cards.first().click();
   const link = page.locator("#corpusEditor [data-corpus-open-entry]").first();
@@ -415,7 +415,7 @@ test("overwriting a dictionary drops queued corpus moves from the previous order
   const dictionary = await exported(app);
   const moves = await holdRequests(page, "POST", /\/corpus\/items\/[^/]+\/move$/);
   await openView(page, "corpus");
-  const cards = page.locator("#corpusItemList .corpus-item-card");
+  const cards = loadedCorpusCards(page);
   const first = await cards.first().getAttribute("data-corpus-item-id");
   await cards.first().focus();
   await page.keyboard.press("Alt+ArrowDown");
@@ -433,7 +433,7 @@ test("overwriting a dictionary drops queued corpus moves from the previous order
 
 test("a link lookup for deletion cannot bring a confirmation onto the next page", async ({ page }) => {
   await openView(page, "corpus");
-  const first = page.locator("#corpusItemList .corpus-item-card").first();
+  const first = loadedCorpusCards(page).first();
   await first.click();
   await expect(page.locator("#corpusEditor [data-corpus-links] button").first()).toBeVisible();
   const links = await holdRequests(page, "GET", /\/corpus\/items\/[^/]+\/links$/);
@@ -451,7 +451,7 @@ test("a late corpus delete cannot remove a matching draft from an overwrite", as
   const dictionary = await exported(app);
   const requests = await holdRequests(page, "DELETE", /\/corpus\/items\/[^/]+$/);
   await openView(page, "corpus");
-  const first = page.locator("#corpusItemList .corpus-item-card").first();
+  const first = loadedCorpusCards(page).first();
   const id = await first.getAttribute("data-corpus-item-id");
   await first.click();
   await page.getByRole("button", { name: "删除语料" }).click();

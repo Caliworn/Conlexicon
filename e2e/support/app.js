@@ -53,6 +53,12 @@ async function openView(page, view) {
   await page.locator(`.tool-button[data-view="${view}"]`).click();
 }
 
+// The virtual list reserves space with visible placeholders. Only a
+// loaded card has an identity to read, focus or move.
+function loadedCorpusCards(page) {
+  return page.locator("#corpusItemList .corpus-item-card[data-corpus-item-id]");
+}
+
 // Hold matching requests before the write. Use route.fetch() to perform the real write
 // while keeping its response from the page until the test fulfills or aborts the route.
 async function holdRequests(page, method, pattern) {
@@ -75,4 +81,4 @@ async function holdRequests(page, method, pattern) {
   };
 }
 
-module.exports = { api, expectAppearance, getEntry, holdRequests, openView, putPreferences, putSettings, reloadApp };
+module.exports = { api, expectAppearance, getEntry, holdRequests, loadedCorpusCards, openView, putPreferences, putSettings, reloadApp };

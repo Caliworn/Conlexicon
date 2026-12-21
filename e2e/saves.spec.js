@@ -4,7 +4,7 @@
 // run every time. Merging both drafts and reserving the shared keepalive
 // allowance are also checked in scripts/check-exit-autosave.js.
 const { test, expect } = require("./support/fixtures");
-const { api, holdRequests, openView, putSettings, reloadApp } = require("./support/app");
+const { api, holdRequests, loadedCorpusCards, openView, putSettings, reloadApp } = require("./support/app");
 
 const docsInput = (page) => page.locator("#docsMarkdownInput");
 const content = (page) => page.locator("#corpusContentInput");
@@ -64,7 +64,7 @@ async function groupItems(app, group) {
 
 async function openCorpus(page) {
   await openView(page, "corpus");
-  await expect(corpusList(page).locator(".corpus-item-card").first()).toBeVisible();
+  await expect(loadedCorpusCards(page).first()).toBeVisible();
 }
 
 const card = (page, id) => page.locator(`#corpusItemList .corpus-item-card[data-corpus-item-id="${id}"]`);
