@@ -68,13 +68,13 @@ function workspace() {
     },
   };
   const writes = createEntryWrites({
-    instance: (id) => data.loaded?.id === id ? data.loaded : undefined,
+    loaded: (instance) => data.loaded === instance,
     snapshot: () => data.snapshot,
     readMetadata: (id, signal) => {
       data.readStarted?.resolve(signal);
       return data.refresh.promise;
     },
-    merge(id, meta) {
+    merge({ id }, meta) {
       data.events.push(["merge", id]);
       data.snapshot = meta;
       data.details.clear();

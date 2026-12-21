@@ -216,7 +216,7 @@ export default (() => {
 
   async function applyDictionarySave(saved, signal) {
     if (dom.id.value) {
-      shell.updateDictionaryMetadataInState(saved);
+      shell.profileSaved(saved);
     } else {
       shell.adoptCreatedDictionary(saved);
     }

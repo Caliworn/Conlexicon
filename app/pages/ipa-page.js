@@ -265,6 +265,7 @@ export default (() => {
       }
 
       const dictionary = shell.activeDictionary();
+      const instance = shell.activeDictionaryInstance();
       const body = { operation: "generateIpa", mode };
       const overwrite = mode === "all";
       const { targetCount } = await shell.prepareIpaBatch(dictionary.id, { ...body, dryRun: true }).send();
@@ -278,8 +279,8 @@ export default (() => {
       const confirmed = await appConfirm(overwrite ? t("batchIpaAllConfirm") : t("batchIpaMissingConfirm"), {
         danger: overwrite,
       });
-      if (!confirmed) return;
-      await config.runBatch(() => applyIpaBatch(dictionary, body));
+      if (!confirmed || shell.activeDictionaryInstance() !== instance) return;
+      await config.runBatch(() => applyIpaBatch(instance, body));
     } catch (error) {
       showApiErrorToast(error, "saveFailed");
     } finally {
@@ -291,11 +292,10 @@ export default (() => {
   // the same refusal and stays on this page.
   async function applyIpaBatch(dictionary, body) {
     try {
+      const record = shell.beginIpaBatch(dictionary);
       const saved = await shell.prepareIpaBatch(dictionary.id, body).send();
-      if (saved.targetCount) {
-        shell.applyEntryWriteToDictionary(dictionary.id, saved);
-        shell.resetEntryReadStateAfterSave(dictionary.id);
-      }
+      await record(saved);
+      if (shell.activeDictionaryInstance() !== dictionary) return false;
       showToast(`${t("batchIpaUpdated")} ${saved.targetCount}`);
       return true;
     } catch (error) {

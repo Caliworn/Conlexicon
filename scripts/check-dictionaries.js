@@ -1,0 +1,232 @@
+// Use the production page and detail caches. Simulate the read owners in
+// the shell, so no browser or timers are needed to delay an old response.
+const assert = require("node:assert/strict");
+const { QueryPageCache } = require("../lib/query-page-cache.mts");
+const { createDictionaries } = require("../app/workspace/dictionaries.ts");
+
+const A = "dict-a";
+const B = "dict-ab";
+const counts = { entryCount: 2, rootCount: 1 };
+const version = { id: A, updatedAt: "saved" };
+const tag = { tag: "green", partOfSpeech: false, displayLabel: "", color: "", displayAmbiguous: false };
+const usage = [{ ...tag, entryCount: 2 }];
+
+function row(id) {
+  return { id, name: id, description: "", language: "", createdAt: "start", updatedAt: "open", summary: counts };
+}
+
+function workspace(id) {
+  return { ...row(id), docs: { markdown: "old" }, settings: { searchHighlight: true }, morphology: {}, tagRegistry: [] };
+}
+
+async function setup() {
+  const state = { active: A, detail: A, reads: [], resets: new Set(), usage: null, read: workspace };
+  const pages = new QueryPageCache();
+  const details = new QueryPageCache();
+  const facts = new Map();
+  const pendingFacts = new Map();
+  const relations = new Map();
+  const data = createDictionaries({
+    activeId: () => state.active,
+    pages, details, facts, pendingFacts, relations,
+    detailDictionaryId: () => state.detail,
+    resetDetail() { state.detail = ""; },
+    cacheDetail(id, entry) { details.set(id + "/" + entry.id, entry, { dictionaryId: id }); },
+    resetEntries() { state.resets.add("entries"); },
+    resetTags() { state.resets.add("tags"); },
+    resetRoots() { state.resets.add("roots"); },
+    refreshActiveFilterFacts() { state.resets.add("filters"); },
+    setTagUsageRows(dictionary, rows) { state.usage = { dictionary, rows }; },
+  }, async (id, signal) => {
+    state.reads.push(id);
+    return state.read(id, signal);
+  });
+
+  async function activate(id, rows = [row(A), row(B)]) {
+    await data.refresh({ activeDictionaryId: id, dictionaries: rows });
+    state.active = state.detail = id;
+  }
+
+  function seed() {
+    for (const id of [A, B]) {
+      pages.set(id, "page", { dictionaryId: id });
+      details.set(id, "detail", { dictionaryId: id });
+      facts.set(id + "\0open", "available");
+      pendingFacts.set(id + "\0open|tag", "request");
+      relations.set(id + "|entry|open", "links");
+    }
+  }
+
+  function checkReads(id, scope) {
+    const unchanged = scope === "unchanged";
+    assert.equal(pages.get(id), unchanged ? "page" : undefined);
+    assert.equal(details.get(id), unchanged ? "detail" : undefined);
+    assert.equal(facts.has(id + "\0open"), unchanged);
+    assert.equal(pendingFacts.has(id + "\0open|tag"), unchanged);
+    assert.equal(relations.has(id + "|entry|open"), scope !== "entries");
+    if (id === state.active) {
+      assert.equal(state.detail, unchanged ? id : "");
+      assert.deepEqual(state.resets, new Set(scope === "entries" ? ["entries", "tags", "roots", "filters"] : []));
+    }
+  }
+
+  await activate(A);
+  return { data, token: data.instance(A), state, activate, seed, checkReads, pages, details };
+}
+
+async function checkIndex() {
+  const { data, state, token, activate, seed, checkReads } = await setup();
+  assert.deepEqual(state.reads, [A]);
+  assert.equal(data.instance(B), undefined);
+  const updated = { ...row(B), name: "renamed", updatedAt: "renamed" };
+  data.profileSaved(updated);
+  assert.deepEqual(data.get(B), updated);
+  seed();
+  state.read = async () => { throw new Error("offline"); };
+  await assert.rejects(activate(B, [updated, row(A)]), /offline/);
+  assert.deepEqual(data.list().map((d) => d.id), [A, B]);
+  assert.ok(data.loaded(token));
+  checkReads(A, "unchanged");
+  checkReads(B, "unchanged");
+
+  state.read = (id) => ({ ...workspace(id), ...updated });
+  await activate(B, [updated, row(A)]);
+  assert.deepEqual(data.list().map((d) => d.id), [B, A]);
+  await activate(A, [updated, row(A)]);
+  assert.equal(data.instance(A), token);
+  assert.deepEqual(state.reads, [A, B, B]);
+  assert.equal(data.get(B).name, "renamed");
+  const docs = data.get(B).docs;
+  data.profileSaved({ ...updated, description: "changed" });
+  assert.equal(data.get(B).docs, docs);
+  assert.equal(data.get(B).description, "changed");
+
+  const { summary, ...created } = workspace("created");
+  data.adopt(created);
+  const instance = data.instance(created.id);
+  assert.ok(instance);
+  assert.deepEqual(data.get(created.id).summary, { entryCount: 0, rootCount: 0 });
+  await activate(created.id, [data.get(created.id)]);
+  assert.equal(data.instance(created.id), instance);
+  assert.equal(data.loaded(token), false);
+  assert.deepEqual(state.reads, [A, B, B]);
+}
+
+async function checkWriteScopes() {
+  for (const [scope, save] of [
+    ["version", (d) => d.profileSaved({ ...row(A), ...version, name: "renamed" })],
+    ["version", (d, t) => d.moduleSaved(t, { ...version, docs: { markdown: "updated" } })],
+    ["version", (d, t) => d.corpusChanged(t, { ...version, location: { group: "g", index: 1 } })],
+    ["version", (d, t) => d.corpusChanged(t, { ...version, group: { name: "g", count: 1 }, movedCount: 1 })],
+    ["version", (d, t) => d.corpusChanged(t, { ...version, item: { linkCount: 0 } })],
+    ["version", (d, t) => d.corpusChanged(t, { ...version, entryIds: [] })],
+    ["entries", (d, t) => d.moduleSaved(t, { ...version, settings: { searchHighlight: false } })],
+    ["entries", (d, t) => d.moduleSaved(t, { ...version, morphology: {} })],
+    ["entries", (d, t) => d.corpusChanged(t, { ...version, item: { linkCount: 1 } })],
+    ["entries", (d, t) => d.corpusChanged(t, { ...version, entryIds: ["linked"] })],
+    ["entries", (d, t) => d.corpusChanged(t, { ...version, entryId: "linked", links: [] })],
+    ["entries", (d, t) => d.entries.beginChange(t)({ updatedAt: "saved", summary: counts })],
+    ["entries", (d, t) => d.beginIpaBatch(t)({ ...version, dryRun: false, targetCount: 1, summary: counts })],
+  ]) {
+    const { data, state, token, seed, checkReads } = await setup();
+    seed();
+    await save(data, token);
+    assert.equal(data.get(A).updatedAt, "saved");
+    assert.equal(data.instance(A), token);
+    assert.deepEqual(state.reads, [A]);
+    checkReads(A, scope);
+    checkReads(B, "unchanged");
+  }
+}
+
+async function checkRetiredAndInactive() {
+  const { data, token, state, activate, seed, checkReads } = await setup();
+  const finish = data.entries.begin(token);
+  const batch = data.beginIpaBatch(token);
+  data.retire(A);
+  assert.equal(data.loaded(token), false);
+  await activate(A);
+  assert.notEqual(data.instance(A), token);
+  const current = data.get(A);
+  seed();
+  await finish({ entry: { id: "late", updatedAt: "saved" }, summary: counts });
+  await batch({ ...version, dryRun: false, targetCount: 1, summary: counts });
+  assert.equal(data.moduleSaved(token, { ...version, docs: { markdown: "late" } }), null);
+  assert.equal(data.corpusChanged(token, { ...version, entryId: "linked", links: [] }), null);
+  assert.equal(data.tagsChanged(token, { ...version, tagRegistry: usage }), null);
+  assert.equal(data.get(A), current);
+  checkReads(A, "unchanged");
+
+  const inactive = data.instance(A);
+  await activate(B);
+  seed();
+  assert.equal(data.moduleSaved(inactive, { ...version, id: B, settings: {} }), null);
+  checkReads(A, "unchanged");
+  checkReads(B, "unchanged");
+  data.tagsChanged(inactive, { ...version, tagRegistry: usage });
+  assert.deepEqual(data.get(A).tagRegistry, [tag]);
+  assert.equal(state.usage, null);
+  checkReads(A, "entries");
+  checkReads(B, "unchanged");
+}
+
+async function checkTagsAndIpa() {
+  const { data, state, token, seed, checkReads } = await setup();
+  seed();
+  await data.beginIpaBatch(token)({ dryRun: true, targetCount: 1 });
+  await data.beginIpaBatch(token)({ dryRun: false, targetCount: 0 });
+  checkReads(A, "unchanged");
+  data.tagsChanged(token, { ...version, tagRegistry: usage });
+  assert.deepEqual(data.get(A).tagRegistry, [tag]);
+  assert.deepEqual(state.usage, { dictionary: data.get(A), rows: usage });
+  checkReads(A, "entries");
+  data.tagPreferencesSaved(token, { id: A, updatedAt: "settings", settings: { searchHighlight: false } }, usage);
+  assert.equal(data.get(A).settings.searchHighlight, false);
+  assert.deepEqual(data.get(A).tagRegistry, [tag]);
+  assert.deepEqual(state.usage, { dictionary: data.get(A), rows: usage });
+}
+
+async function checkOverlaps() {
+  const { data, state, token, pages, details } = await setup();
+  const late = Promise.withResolvers();
+  const page = pages.load({ dictionaryId: A, key: A, load: () => late.promise });
+  const detail = details.load({ dictionaryId: A, key: A + "/one", load: () => late.promise });
+  const entry = { id: "one", updatedAt: "saved", notes: "saved" };
+  await data.entries.begin(token)({ entry, summary: counts });
+  late.resolve("old");
+  await Promise.all([page, detail]);
+  assert.equal(pages.get(A), undefined);
+  assert.equal(details.get(A + "/one"), entry);
+
+  const finish = data.entries.begin(token);
+  data.moduleSaved(token, { ...version, docs: { markdown: "newer" } });
+  const summary = { entryCount: 3, rootCount: 1 };
+  state.read = (id) => ({ ...workspace(id), updatedAt: "latest", summary, tagRegistry: [tag] });
+  await finish({ entry, summary: counts });
+  assert.deepEqual(state.reads, [A, A]);
+  assert.equal(data.get(A).updatedAt, "latest");
+  assert.deepEqual(data.get(A).summary, summary);
+  assert.deepEqual(data.get(A).tagRegistry, [tag]);
+  assert.equal(data.get(A).docs.markdown, "newer");
+  assert.equal(details.get(A + "/one"), undefined, "a concurrent write can change the links in the saved detail");
+
+  state.detail = A;
+  data.entries.invalidate(token, true);
+  assert.equal(state.detail, A, "an unconfirmed save must preserve the selection during recovery");
+  data.entries.invalidate(token, false);
+  assert.equal(state.detail, "");
+}
+
+async function main() {
+  await checkIndex();
+  await checkWriteScopes();
+  await checkRetiredAndInactive();
+  await checkTagsAndIpa();
+  await checkOverlaps();
+  console.log("Dictionary instances, write scopes and cache invalidation checks passed.");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

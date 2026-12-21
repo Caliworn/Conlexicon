@@ -1585,10 +1585,8 @@ export default (() => {
             method: "PUT",
             body: JSON.stringify({ ...snapshot, ...confirmation }),
           });
-          if (!shell.isDictionaryLoaded(instance)) return false;
-          const savedDictionary = shell.applyDictionaryModulePayload(saved);
-          shell.resetEntryReadStateAfterSave(instance.id);
-          if (shell.activeDictionaryInstance() !== instance) return false;
+          const savedDictionary = shell.moduleSaved(instance, saved);
+          if (!savedDictionary || shell.activeDictionaryInstance() !== instance) return false;
           const keep = { view: page.view, selectedTableId: page.selectedTableId, trial: page.trial, formTrial: page.formTrial };
           Object.assign(page, morphologyPageBase(savedDictionary), keep);
           cancelMorphologyImpact(page);

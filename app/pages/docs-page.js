@@ -647,7 +647,7 @@ export default (() => {
       saved: () => draft.saved,
       apply(result) {
         draft.saved = result.docs.markdown;
-        if (shell.isDictionaryLoaded(instance)) shell.applyDictionaryModulePayload(result);
+        shell.moduleSaved(instance, result);
         detachedDocs.delete(instance);
       },
       failureChanged(problem) {
@@ -707,14 +707,12 @@ export default (() => {
       // Reopening, importing or deleting the dictionary retires this read.
       if (detachedDocs.get(draft.instance) !== detached) return false;
       detachedDocs.delete(draft.instance);
-      if (!shell.isDictionaryLoaded(draft.instance)) return false;
     } else {
       if (docsDraftState !== draft || draft.instance !== shell.activeDictionaryInstance()
         || draft.queue.pending || !draft.queue.failure || dom.input.value !== local) return false;
       discardDocsDraft();
     }
-    shell.applyDictionaryModulePayload(result);
-    return true;
+    return Boolean(shell.moduleSaved(draft.instance, result));
   }
 
   // ---- Markdown ----

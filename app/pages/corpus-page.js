@@ -670,7 +670,7 @@ export default (() => {
         return draftState.draft;
       },
       saved: () => draftState.saved,
-      apply: (result) => applyCorpusItemSaved(dictionary, draftState, result),
+      apply: (result) => applyCorpusItemSaved(draftState, result),
       failureChanged(problem) {
         dom.editor.querySelector("[data-corpus-save-actions]").hidden = !problem && shell.dictionarySettings().corpusAutoSave;
         if (!problem) return;
@@ -923,8 +923,7 @@ export default (() => {
         reloadCorpusGroupSource(listState, dictionary, sourceKey);
         return;
       }
-      if (!shell.isDictionaryLoaded(listState.instance)) return;
-      shell.updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
+      if (!shell.corpusChanged(listState.instance, result)) return;
       if (corpusListState !== listState) {
         return;
       }
@@ -1212,6 +1211,7 @@ export default (() => {
   // auto-save timer and the page-hide flush leave the corpus item alone. The
   // dialog stays busy until the result is in the draft and its saved baseline.
   async function confirmCorpusGroupRename(dictionary, from, counts, value) {
+    const instance = shell.activeDictionaryInstance();
     const to = value.trim();
     const queue = corpusDraftState?.queue;
     if (queue?.failure?.kind === "unconfirmed") {
@@ -1221,6 +1221,7 @@ export default (() => {
     if (queue?.pending || (shell.dictionarySettings(dictionary).corpusAutoSave && queue?.dirty())) {
       if (!(await queue.save())) return false;
     }
+    if (!instance || shell.activeDictionaryInstance() !== instance) return false;
     corpusGroupRenameInFlight = true;
     queue?.cancelTimer();
     try {
@@ -1241,7 +1242,11 @@ export default (() => {
         }
         return false;
       }
-      await resetCorpusListData(applyCorpusGroupRenamed(dictionary, from, to, Boolean(counts.get(to)), result));
+      const saved = shell.corpusChanged(instance, result);
+      if (!saved || shell.activeDictionaryInstance() !== instance) return false;
+      applyCorpusGroupRenamed(instance, from, to, Boolean(counts.get(to)));
+      await resetCorpusListData(saved);
+      if (shell.activeDictionaryInstance() !== instance) return false;
       renderCorpusEditor();
       shell.scrollVirtualListItemIntoView(corpusVirtualList, `group:${to}`, "auto");
       return true;
@@ -1251,9 +1256,9 @@ export default (() => {
     }
   }
 
-  function applyCorpusGroupRenamed(dictionary, from, to, merged, result) {
+  function applyCorpusGroupRenamed(instance, from, to, merged) {
     const draftState = corpusDraftState;
-    if (draftState?.dictionaryId === dictionary.id && draftState.saved.group === from) {
+    if (draftState?.instance === instance && draftState.saved.group === from) {
       draftState.saved.group = to;
       draftState.item = { ...draftState.item, group: to };
       const groupInput = dom.editor.querySelector('.corpus-form [data-field="group"]');
@@ -1276,7 +1281,6 @@ export default (() => {
         collapsedGroups.delete(to);
       }
     }
-    return shell.updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
   }
 
   async function renameCorpusGroup(from) {
@@ -1478,9 +1482,7 @@ export default (() => {
       }
       return;
     }
-    if (!shell.isDictionaryLoaded(draftState.instance)) return;
-    shell.updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
-    shell.resetEntryReadStateAfterSave(dictionary.id);
+    if (!shell.corpusChanged(draftState.instance, result)) return;
     if (draftState.instance !== shell.activeDictionaryInstance()) return;
     draftState.links = result.links;
     draftState.item = { ...draftState.item, linkCount: result.links.length };
@@ -1552,7 +1554,7 @@ export default (() => {
 
   // Saved text goes back into every cached window; a new group changes the item
   // position, so the list is read again.
-  function applyCorpusItemSaved(dictionary, draftState, result) {
+  function applyCorpusItemSaved(draftState, result) {
     const created = !draftState.itemId;
     const groupChanged = draftState.saved.group !== result.item.group;
     draftState.itemId = result.item.id;
@@ -1566,8 +1568,8 @@ export default (() => {
       form.querySelector("[data-corpus-saved-actions]").hidden = false;
     }
     form.querySelector("[data-corpus-meta]").textContent = shell.corpusGroupLabel(draftState.saved.group);
-    const savedDictionary = shell.updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
-    if (savedDictionary && corpusListState?.dictionaryId === dictionary.id) {
+    const savedDictionary = shell.corpusChanged(draftState.instance, result);
+    if (savedDictionary && corpusListState?.instance === draftState.instance) {
       if (created || groupChanged) {
         void resetCorpusListData(savedDictionary);
       } else {
@@ -1575,9 +1577,6 @@ export default (() => {
         updateCachedCorpusItem(result.item.id, () => result.item);
         renderCorpusList();
       }
-    }
-    if (result.item.linkCount) {
-      shell.resetEntryReadStateAfterSave();
     }
   }
 
@@ -1664,9 +1663,8 @@ export default (() => {
         return;
       }
       const result = await shell.deleteCorpusItem(dictionary.id, item.id, links.length > 0);
-      if (!shell.isDictionaryLoaded(instance)) return;
-      const saved = shell.updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
-      if (result.entryIds.length) shell.resetEntryReadStateAfterSave(dictionary.id);
+      const saved = shell.corpusChanged(instance, result);
+      if (!saved) return;
       const view = corpusViewStates.get(dictionary.id);
       if (view?.selectedItemId === item.id) view.selectedItemId = "";
       if (corpusDraftState?.instance === instance && corpusDraftState.itemId === item.id) {

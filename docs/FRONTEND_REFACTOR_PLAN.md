@@ -1,6 +1,6 @@
 # 前端重构计划
 
-状态：开发者于 2026-12-16 确定按编辑、保存与离开流程推进重构。F0–F4c 已实施。F5a 已处理迟到回执，并接入写回所需的请求与响应类型。待迁出词典写回和缓存失效。F7 的进度见 [TypeScript 迁移计划](TYPESCRIPT_PLAN.md)。分工见[交接路线图](../NEXT_IMPLEMENTATION_HANDOFF.md#6-路线图)。
+状态：开发者于 2026-12-16 确定按编辑、保存与离开流程推进重构。F0–F5a 已实施。下一步为 F5b 详情和关系。F7 的进度见 [TypeScript 迁移计划](TYPESCRIPT_PLAN.md)。分工见[交接路线图](../NEXT_IMPLEMENTATION_HANDOFF.md#6-路线图)。
 
 ## 1. 问题
 
@@ -104,7 +104,7 @@ Conlexicon 要同时支持词条录入、长文档、语料和规则编辑。用
 
 | 步骤 | 迁出的职责与原入口 | 本步要通过的行为检查 |
 | --- | --- | --- |
-| F5a 写回和失效 | 沿用 `entry-writes.ts` 的实例识别和回执归并。迁出 `app.js` 的 `applyEntryWriteToDictionary`、`resetEntryReadStateAfterSave` 和相关缓存操作，接入删除、批量与模块写入等调用点，保留现有失效范围 | 完整编辑和快速录入共用写回，各自决定下一步。跨词典或重导后的旧响应不修改当前状态。无关表单不回填 |
+| F5a 写回和失效 | `app/workspace/dictionaries.ts` 管理索引、已加载实例、数据快照和失效范围，`entry-writes.ts` 归并交错的词条写入。各页传入本次操作的回执，查询保留各自的缓存和窗口 | 完整编辑和快速录入共用写回，各自决定下一步。跨词典或重导后的旧响应不修改当前状态。无关表单不回填 |
 | F5b 详情和关系 | `ensureSelectedEntryDetailLoaded` 与关系缓存。抽出读取、复用、错误和过期判定 | 连续选 A、B，晚到的 A 不替换 B。保存后旧读不能盖过新详情。目标不存在时仍能恢复原选择 |
 | F5c 普通列表与筛选 | `renderEntryListContent`、`startEntryQueryApiCheck`、`loadEntryQueryWindowPage` 和定位。先分开启动查询与绘制结果，再迁窗口状态 | 搜索、清空、排序、筛选、深处定位与过期游标重建正常。重复绘制不额外发请求或选词，保留虚拟滚动和旧内容过渡 |
 | F5d 词根模式 | `renderRootModeEntries`、`loadRootGroupsWindowPage`、`startRootGroupDerivedLoad` 和组内定位。保留独立的窗口算法 | 展开后切查询、收起后旧请求到达、从衍生词定位到组、切回普通模式，选择和滚动正确。大组仍虚拟化 |

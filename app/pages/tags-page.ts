@@ -8,6 +8,7 @@ import { appConfirm, hideSideDrawer, showSideDrawer } from "../core/dialogs.js";
 import { request, showApiErrorToast } from "../core/api.ts";
 import { showContextMenu } from "../core/context-menu.js";
 import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
+import type { Dictionaries } from "../workspace/dictionaries.ts";
 import type { DictionaryInstance } from "../workspace/entry-writes.ts";
 import * as tagModel from "../../lib/tag-model.mts";
 import type {
@@ -62,11 +63,9 @@ interface TagsShell {
   stableJson: (value: unknown) => string;
   tagUsage: () => TagUsage;
   startTagUsageCheck: (dictionary: Dictionary | null) => void;
-  setTagUsageRows: (dictionary: Dictionary | null, rows: TagUsageRow[]) => void;
-  resetTagUsageState: () => void;
-  updateLoadedDictionary: (dictionaryId: string, changes: { updatedAt: string; tagRegistry: TagRegistryRow[] }) => Dictionary | null;
-  applyDictionaryModulePayload: (payload: unknown) => void;
-  resetEntryReadStateAfterSave: (id: string) => void;
+  retryTagUsage: () => void;
+  tagsChanged: Dictionaries["tagsChanged"];
+  tagPreferencesSaved: Dictionaries["tagPreferencesSaved"];
   showView: (view: string) => Promise<unknown>;
   openTagEntries: (tag: string) => void;
   firstSlotPast: (slots: DropSlot[], isPastPointer: (slot: DropSlot) => boolean) => number;
@@ -195,8 +194,8 @@ export default (() => {
     dom.zones.addEventListener("click", (event) => {
       const target = eventElement(event);
       if (target.closest("[data-tag-retry]")) {
-        shell.resetTagUsageState();
-        renderTagManager(shell.activeDictionary());
+        shell.retryTagUsage();
+        renderTagManagerZones();
         return;
       }
       const control = target.closest<HTMLElement>("[data-tag-control]");
@@ -539,10 +538,6 @@ export default (() => {
     renderTagManagerZones();
   }
 
-  function tagRegistryWithoutCounts(rows: TagUsageRow[]): TagRegistryRow[] {
-    return rows.map(({ entryCount: _entryCount, ...row }) => row);
-  }
-
   function queueTagSave(save: (instance: DictionaryInstance) => Promise<boolean>) {
     const instance = shell.activeDictionaryInstance();
     const result = tagSaveQueue.then(() => instance && shell.isDictionaryLoaded(instance) ? save(instance) : false);
@@ -581,14 +576,8 @@ export default (() => {
           params: { id: dictionary.id },
           body: change,
         });
-        if (!shell.isDictionaryLoaded(dictionary)) return false;
-        const updated = shell.updateLoadedDictionary(dictionary.id, {
-          updatedAt: saved.updatedAt,
-          tagRegistry: tagRegistryWithoutCounts(saved.tagRegistry),
-        });
-        shell.resetEntryReadStateAfterSave(dictionary.id);
-        if (shell.activeDictionaryInstance() !== dictionary) return false;
-        shell.setTagUsageRows(updated, saved.tagRegistry);
+        const updated = shell.tagsChanged(dictionary, saved);
+        if (!updated || shell.activeDictionaryInstance() !== dictionary) return false;
         renderTagManager(updated);
         return true;
       } catch (error) {
@@ -760,13 +749,9 @@ export default (() => {
         const saved = await request("PUT /api/dictionaries/:id/settings", {
           params: { id: dictionary.id }, body: { [field]: value },
         });
-        if (!shell.isDictionaryLoaded(dictionary)) return false;
-        const rows = tagManagerRows();
-        shell.applyDictionaryModulePayload(saved);
-        shell.resetEntryReadStateAfterSave(dictionary.id);
-        if (shell.activeDictionaryInstance() !== dictionary) return false;
-        shell.setTagUsageRows(shell.activeDictionary(), rows);
-        renderTagManager(shell.activeDictionary());
+        const updated = shell.tagPreferencesSaved(dictionary, saved, tagManagerRows());
+        if (!updated || shell.activeDictionaryInstance() !== dictionary) return false;
+        renderTagManager(updated);
         return true;
       } catch (error) {
         showApiErrorToast(error, "saveFailed");

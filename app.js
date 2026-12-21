@@ -18,7 +18,7 @@ import { deleteCorpusItem, moveCorpusItem, renameCorpusGroup, unlinkCorpusDefini
 import { readDictionaryIndex, readDictionaryWorkspace } from "./app/workspace/dictionary-api.ts";
 import { deleteEntry, readEntry } from "./app/workspace/entry-api.ts";
 import { openEntryEdit } from "./app/workspace/entry-edit.ts";
-import { createEntryWrites } from "./app/workspace/entry-writes.ts";
+import { createDictionaries } from "./app/workspace/dictionaries.ts";
 import { openQuickEntrySession } from "./app/workspace/quick-entry.ts";
 import { closeContextMenu, showContextMenu } from "./app/core/context-menu.js";
 import { DefinitionForm } from "./app/components/definition-form.js";
@@ -77,7 +77,6 @@ let state = {
   uiTheme: "light",
   uiSkin: "classic",
   uiDensity: "auto",
-  dictionaries: [],
 };
 
 let backendAvailable = true;
@@ -97,8 +96,6 @@ let currentTheme = "light";
 let themeChangePending = false;
 let currentSkin = "classic";
 let currentDensity = "auto";
-// A token survives ordinary writes and metadata refreshes, never a reload.
-let loadedDictionaryInstances = new Map();
 const UI_PREFERENCES_STORAGE_KEY = "conlexicon:ui-preferences";
 const shellState = {
   navCollapsed: false,
@@ -130,14 +127,11 @@ const ENTRY_SEARCH_FIELD_KEYS = entrySearchModel.ENTRY_SEARCH_FIELD_KEYS;
 
 const {
   ensureEntityId,
-  normalizeDefinition,
   normalizeDictionarySettings,
-  normalizeDocs,
   normalizeUiDensity,
   normalizeUiLanguage,
   normalizeUiSkin,
   normalizeUiTheme,
-  uid,
 } = dictionaryDataModel;
 const queryPageCache = new QueryPageCache({
   maxEntries: 4,
@@ -212,6 +206,22 @@ let selectedEntryDetailState = {
 let selectedEntryDetailLoadPromise = null;
 const entryRelationsCache = new Map();
 const ENTRY_RELATIONS_CACHE_MAX = 24;
+const dictionaries = createDictionaries({
+  activeId: () => state.activeDictionaryId,
+  pages: queryPageCache,
+  details: entryDetailCache,
+  facts: entryFilterFactsByDictionaryVersion,
+  pendingFacts: entryFilterFactsInFlight,
+  relations: entryRelationsCache,
+  detailDictionaryId: () => selectedEntryDetailState.dictionaryId,
+  resetDetail: resetSelectedEntryDetailState,
+  cacheDetail: cacheSavedEntryDetail,
+  resetEntries: resetEntryQueryState,
+  resetTags: resetTagUsageState,
+  resetRoots: resetRootGroupsQueryState,
+  refreshActiveFilterFacts,
+  setTagUsageRows,
+});
 const QUALITY_SOURCE = Object.freeze({ type: "dictionaryQuality", version: 1, options: {} });
 const QUALITY_SEVERITY_SUBPAGES = Object.freeze(["high", "medium", "low"]);
 const QUALITY_MODULE_SUBPAGES = Object.freeze(["lemma", "tags", "ipa", "network", "other"]);
@@ -678,104 +688,17 @@ async function loadState() {
   finishAppBoot();
 }
 
-function normalizeDictionarySummary(summary) {
-  return summary ? { entryCount: summary.entryCount, rootCount: summary.rootCount } : null;
-}
-
-function mergeDictionaryMetadataSnapshot(previous, metadata) {
-  return {
-    ...previous,
-    id: metadata.id,
-    name: metadata.name,
-    language: metadata.language,
-    description: metadata.description,
-    createdAt: metadata.createdAt,
-    updatedAt: metadata.updatedAt,
-    summary: metadata.summary || previous.summary || null,
-  };
-}
-
 async function applyServerState(source, signal) {
-  // Keep the previous form and write target together until the next
-  // workspace can be published. Either GET may fail during a switch.
-  const next = source.dictionaries.find((item) => item.id === source.activeDictionaryId);
-  const loaded = next && loadedDictionaryInstances.has(next.id)
-    && state.dictionaries.some((item) => item.id === next.id && item.updatedAt === next.updatedAt);
-  const workspace = next && !loaded ? await readDictionaryWorkspace(next.id, signal) : null;
-  const previousDictionaryIds = new Set(state.dictionaries.map((dictionary) => dictionary.id));
-  const previousLoadedById = new Map(
-    state.dictionaries
-      .filter((dictionary) => loadedDictionaryInstances.has(dictionary.id))
-      .map((dictionary) => [dictionary.id, dictionary]),
-  );
-  const normalizedState = normalizeState({ ...source, activeView: state.activeView });
-  const nextLoadedDictionaryInstances = new Map();
-  const nextDictionaryIds = new Set(normalizedState.dictionaries.map((dictionary) => dictionary.id));
-
-  previousDictionaryIds.forEach((dictionaryId) => {
-    if (!nextDictionaryIds.has(dictionaryId)) {
-      invalidateDictionaryQueryCache(dictionaryId);
-    }
-  });
-
-  normalizedState.dictionaries = normalizedState.dictionaries.map((dictionary) => {
-    const previous = previousLoadedById.get(dictionary.id);
-    if (previous && previous.updatedAt === dictionary.updatedAt) {
-      nextLoadedDictionaryInstances.set(dictionary.id, loadedDictionaryInstances.get(dictionary.id));
-      return mergeDictionaryMetadataSnapshot(previous, dictionary);
-    }
-    if (previous) {
-      invalidateDictionaryQueryCache(dictionary.id);
-    }
-
-    return dictionary;
-  });
-
-  state = normalizedState;
-  loadedDictionaryInstances = nextLoadedDictionaryInstances;
-  if (workspace) replaceDictionaryInState(workspace);
-}
-
-function normalizeState(source) {
-  return {
+  await dictionaries.refresh(source, signal);
+  state = {
     activeDictionaryId: source.activeDictionaryId || "",
     selectedEntryId: source.selectedEntryId || "",
     selectedDictionaryConfigId: source.selectedDictionaryConfigId || source.activeDictionaryId || "",
-    activeView: source.activeView || "editor",
+    activeView: state.activeView,
     uiLanguage: source.uiLanguage,
     uiTheme: source.uiTheme,
     uiSkin: source.uiSkin,
     uiDensity: source.uiDensity,
-    dictionaries: source.dictionaries.map(normalizeDictionaryMetadata),
-  };
-}
-
-// An empty name is valid data; only its display falls back to the localized default.
-function normalizeDictionaryMetadata(dictionary) {
-  return {
-    id: dictionary.id,
-    name: dictionary.name || t("unnamedDictionary"),
-    language: dictionary.language,
-    description: dictionary.description,
-    createdAt: dictionary.createdAt,
-    updatedAt: dictionary.updatedAt,
-    summary: normalizeDictionarySummary(dictionary.summary),
-  };
-}
-
-function normalizeDictionary(dictionary) {
-  return {
-    id: dictionary.id || uid("dict"),
-    name: dictionary.name || t("unnamedDictionary"),
-    language: dictionary.language || "",
-    description: dictionary.description || "",
-    settings: normalizeDictionarySettings(dictionary.settings),
-    tagRegistry: dictionary.tagRegistry,
-    docs: normalizeDocs(dictionary.docs),
-    morphology: normalizeMorphology(dictionary.morphology),
-    createdAt: dictionary.createdAt || new Date().toISOString(),
-    updatedAt: dictionary.updatedAt || new Date().toISOString(),
-    summary: normalizeDictionarySummary(dictionary.summary),
   };
 }
 
@@ -934,7 +857,7 @@ function normalizeIpaSettings(ipa = {}) {
 }
 
 function activeDictionary() {
-  return state.dictionaries.find((dictionary) => dictionary.id === state.activeDictionaryId) || null;
+  return dictionaries.get(state.activeDictionaryId) ?? null;
 }
 
 let defaultDictionarySettingsSnapshot = null;
@@ -1316,20 +1239,17 @@ function restoreProcessScroll() {
 }
 
 function ensureValidAppState() {
-  if (!state.dictionaries.length) {
-    state.activeDictionaryId = "";
+  if (!activeDictionary()) {
+    state.activeDictionaryId = dictionaries.list()[0]?.id || "";
     state.selectedEntryId = "";
-    state.selectedDictionaryConfigId = "";
-    editorCommands().closeEditor();
-    return;
+    if (!state.activeDictionaryId) {
+      state.selectedDictionaryConfigId = "";
+      editorCommands().closeEditor();
+      return;
+    }
   }
 
-  if (!state.dictionaries.some((dictionary) => dictionary.id === state.activeDictionaryId)) {
-    state.activeDictionaryId = state.dictionaries[0].id;
-    state.selectedEntryId = "";
-  }
-
-  if (!state.dictionaries.some((item) => item.id === state.selectedDictionaryConfigId)) {
+  if (!dictionaries.get(state.selectedDictionaryConfigId)) {
     state.selectedDictionaryConfigId = state.activeDictionaryId;
   }
 
@@ -6023,20 +5943,6 @@ function setEntryFilterFact(dictionary, filter, fact = {}) {
   return normalized;
 }
 
-function invalidateEntryFilterFacts(dictionaryId) {
-  const prefix = `${String(dictionaryId || "")}\u0000`;
-  [...entryFilterFactsByDictionaryVersion.keys()].forEach((key) => {
-    if (key.startsWith(prefix)) {
-      entryFilterFactsByDictionaryVersion.delete(key);
-    }
-  });
-  [...entryFilterFactsInFlight.keys()].forEach((key) => {
-    if (key.startsWith(prefix)) {
-      entryFilterFactsInFlight.delete(key);
-    }
-  });
-}
-
 function seedActiveFilterFacts(dictionary, variants = []) {
   variants.forEach((variant) => {
     if (activeFilterVariantUsesEntryQuery(variant) && variant.initialFilterFact) {
@@ -6053,7 +5959,7 @@ function activeFilterVariantFactStatus(variant, dictionary = activeDictionary())
 }
 
 function storeEntryFilterFactsResponse(dictionary, targets, result) {
-  const currentDictionary = state.dictionaries.find((item) => item.id === dictionary.id);
+  const currentDictionary = dictionaries.get(dictionary.id);
   if (!currentDictionary || currentDictionary.updatedAt !== dictionary.updatedAt) {
     return false;
   }
@@ -6135,7 +6041,7 @@ function recordEntryQueryFilterFact(context, result) {
   if (!context || !Number.isSafeInteger(result?.pageInfo?.total)) {
     return;
   }
-  const dictionary = state.dictionaries.find((item) => item.id === context.dictionaryId);
+  const dictionary = dictionaries.get(context.dictionaryId);
   if (!dictionary || dictionary.updatedAt !== context.dictionaryUpdatedAt) {
     return;
   }
@@ -7163,9 +7069,7 @@ function bindConfigForm(form, {
 
 function bindModuleForm(form, { module, dirty, fill, ...options }) {
   function apply(saved) {
-    const dictionary = applyDictionaryModulePayload(saved);
-    resetEntryReadStateAfterSave(saved.id);
-    fill(dictionary);
+    fill(dictionaries.moduleSaved(activeDictionaryInstance(), saved));
   }
 
   return bindConfigForm(form, {
@@ -7362,22 +7266,8 @@ function requirementMessage(missing) {
 }
 
 function activeDictionaryInstance() {
-  return loadedDictionaryInstances.get(state.activeDictionaryId);
+  return dictionaries.instance(state.activeDictionaryId);
 }
-
-function isDictionaryLoaded(instance) {
-  return instance !== undefined && loadedDictionaryInstances.get(instance.id) === instance;
-}
-
-const entryWrites = createEntryWrites({
-  instance: (id) => loadedDictionaryInstances.get(id),
-  snapshot: (id) => state.dictionaries.find((item) => item.id === id),
-  readMetadata: readDictionaryWorkspace,
-  merge: applyEntryWriteToDictionary,
-  cacheDetail: cacheSavedEntryDetail,
-  invalidate: invalidateDictionaryQueryCache,
-  resetReads: resetEntryReadStateAfterSave,
-});
 
 function loadedEntryNavigationIds() {
   const ids = [];
@@ -7402,108 +7292,9 @@ function adjacentLoadedEntryId(entryId) {
   return ids[index + 1] || ids[index - 1] || "";
 }
 
-function invalidateDictionaryQueryCache(dictionaryId, { preserveSelection = false } = {}) {
-  queryPageCache.invalidateDictionary(dictionaryId);
-  entryDetailCache.invalidateDictionary(dictionaryId);
-  invalidateEntryFilterFacts(dictionaryId);
-  if (!preserveSelection && selectedEntryDetailState.dictionaryId === dictionaryId) {
-    resetSelectedEntryDetailState();
-  }
-}
-
-function replaceDictionaryInState(saved) {
-  const normalized = normalizeDictionary(saved);
-  invalidateDictionaryQueryCache(normalized.id);
-  const dictionaryIndex = state.dictionaries.findIndex((dictionary) => dictionary.id === normalized.id);
-  if (dictionaryIndex >= 0) {
-    state.dictionaries[dictionaryIndex] = normalized;
-  } else {
-    state.dictionaries.push(normalized);
-  }
-  loadedDictionaryInstances.set(normalized.id, { id: normalized.id });
-  return normalized;
-}
-
-// Applies a save response to a loaded dictionary. Only the parts the response
-// carries are normalized; the rest of the loaded dictionary is kept as is.
-function updateLoadedDictionary(dictionaryId, changes) {
-  const dictionaryIndex = state.dictionaries.findIndex((dictionary) => dictionary.id === dictionaryId);
-  if (dictionaryIndex < 0) {
-    return null;
-  }
-  invalidateDictionaryQueryCache(dictionaryId);
-  const next = { ...state.dictionaries[dictionaryIndex], ...changes };
-  state.dictionaries[dictionaryIndex] = next;
-  return next;
-}
-
-function updateDictionaryMetadataInState(payload) {
-  if (!payload?.id) {
-    return null;
-  }
-  const dictionaryIndex = state.dictionaries.findIndex((dictionary) => dictionary.id === payload.id);
-  if (dictionaryIndex < 0) {
-    return null;
-  }
-  invalidateDictionaryQueryCache(payload.id);
-  const current = state.dictionaries[dictionaryIndex];
-  const next = {
-    ...current,
-    ...(Object.hasOwn(payload, "name") ? { name: payload.name } : {}),
-    ...(Object.hasOwn(payload, "language") ? { language: payload.language } : {}),
-    ...(Object.hasOwn(payload, "description") ? { description: payload.description } : {}),
-    ...(Object.hasOwn(payload, "createdAt") ? { createdAt: payload.createdAt } : {}),
-    ...(Object.hasOwn(payload, "updatedAt") ? { updatedAt: payload.updatedAt } : {}),
-    ...(Object.hasOwn(payload, "summary") ? { summary: normalizeDictionarySummary(payload.summary) } : {}),
-  };
-  state.dictionaries[dictionaryIndex] = next;
-  return next;
-}
-
-function applyDictionaryModulePayload(payload) {
-  return updateLoadedDictionary(payload.id, {
-    updatedAt: payload.updatedAt,
-    ...(Object.hasOwn(payload, "settings") ? { settings: normalizeDictionarySettings(payload.settings) } : {}),
-    ...(Object.hasOwn(payload, "docs") ? { docs: normalizeDocs(payload.docs) } : {}),
-    ...(Object.hasOwn(payload, "morphology") ? { morphology: normalizeMorphology(payload.morphology) } : {}),
-  });
-}
-
-// Entry writes change the dictionary's time and counts; the entries themselves
-// live in the query and detail caches, which the update invalidates.
-function applyEntryWriteToDictionary(dictionaryId, { updatedAt, summary, tagRegistry: registry }) {
-  return updateLoadedDictionary(dictionaryId, {
-    updatedAt,
-    summary: normalizeDictionarySummary(summary),
-    ...(registry ? { tagRegistry: registry } : {}),
-  });
-}
-
-function forgetEntryRelations(dictionaryId) {
-  for (const key of entryRelationsCache.keys()) {
-    if (key.startsWith(`${dictionaryId}|`)) entryRelationsCache.delete(key);
-  }
-}
-
-function resetEntryReadStateAfterSave(dictionaryId = state.activeDictionaryId) {
-  forgetEntryRelations(dictionaryId);
-  if (dictionaryId !== state.activeDictionaryId) return;
-  resetEntryQueryState();
-  resetTagUsageState();
-  resetRootGroupsQueryState();
-  rootGroupDerivedStates.clear();
-  if (activeFilterUsesEntryQuery()) {
-    refreshActiveFilterFacts(activeDictionary());
-  }
-}
-
 // Drops what the pages keep for a dictionary that was deleted or overwritten by an import.
 function forgetDictionaryViewStates(dictionaryId) {
-  // An imported snapshot can keep both its ID and updatedAt. Do not let
-  // applyServerState reuse the workspace or any of its cached entry data.
-  loadedDictionaryInstances.delete(dictionaryId);
-  invalidateDictionaryQueryCache(dictionaryId);
-  forgetEntryRelations(dictionaryId);
+  dictionaries.retire(dictionaryId);
   appPages.get("analysis").commands.forgetViewState(dictionaryId);
   appPages.get("quality").commands.forgetViewState(dictionaryId);
   appPages.get("corpus").commands.forgetViewState(dictionaryId);
@@ -7516,7 +7307,7 @@ function forgetDictionaryViewStates(dictionaryId) {
 // index so a failed refresh cannot turn a confirmed creation into a retry.
 function adoptCreatedDictionary(created) {
   const dictionaryId = created.id;
-  replaceDictionaryInState({ ...created, summary: { entryCount: 0, rootCount: 0 } });
+  dictionaries.adopt(created);
   state.selectedDictionaryConfigId = dictionaryId;
   state.activeDictionaryId = dictionaryId;
   resetRootExpansionState();
@@ -7543,7 +7334,7 @@ function resetAfterImport(dictionaryId, overwrite) {
 }
 
 async function activateDictionary(dictionaryId) {
-  const dictionary = state.dictionaries.find((item) => item.id === dictionaryId);
+  const dictionary = dictionaries.get(dictionaryId);
   if (!dictionary) {
     return;
   }
@@ -7892,7 +7683,7 @@ appPages.get("editor").init({
   applyEntrySummaryTooltip,
   applyTagFilter,
   arrangedTags,
-  beginEntryChange: entryWrites.beginChange,
+  beginEntryChange: dictionaries.entries.beginChange,
   deleteEntry,
   closeMobileDrawers,
   activeDictionaryInstance,
@@ -7901,7 +7692,7 @@ appPages.get("editor").init({
     activeDictionary: activeDictionaryInstance,
     selectedEntryId: () => state.selectedEntryId,
     settings: dictionarySettings,
-    writes: entryWrites,
+    writes: dictionaries.entries,
   }, opening, form),
   dictionarySettings,
   emptyState,
@@ -8084,7 +7875,7 @@ QuickEntry.init({
     dictionary: activeDictionaryInstance(),
     activeDictionary: activeDictionaryInstance,
     settings: dictionarySettings,
-    writes: entryWrites,
+    writes: dictionaries.entries,
   }, read),
   // A full or partial edit stays open while an entry is created through the overlay.
   renderAfterEntryCreated: () => render({ preserveEditorSurface: editorSurfaceIsOpen() }),
@@ -8119,13 +7910,13 @@ appPages.get("docs").init({
   openDocsQueue: draftSaves.docs,
   reportDraftFailure,
   activeDictionaryInstance,
-  isDictionaryLoaded,
+  isDictionaryLoaded: dictionaries.loaded,
   readSavedDocs: async (id) => {
     const { docs, updatedAt } = await readDictionaryWorkspace(id);
     return { id, docs, updatedAt };
   },
   dictionarySettings,
-  applyDictionaryModulePayload,
+  moduleSaved: dictionaries.moduleSaved,
   confirmUnsavedChanges,
   showView,
 });
@@ -8143,8 +7934,8 @@ appPages.get("ipa").init({
   activeDictionary,
   dictionarySettings,
   showView,
-  applyEntryWriteToDictionary,
-  resetEntryReadStateAfterSave,
+  activeDictionaryInstance,
+  beginIpaBatch: dictionaries.beginIpaBatch,
   stableJson,
   setupListDragSort,
   stickyViewHeaderObserver,
@@ -8169,7 +7960,7 @@ appPages.get("manager").init({
   renderAvailability,
   prepareSave: prepareDictionarySave,
   readDictionaryIndex,
-  dictionaries: () => state.dictionaries,
+  dictionaries: dictionaries.list,
   activeDictionaryId: () => state.activeDictionaryId,
   selectedDictionaryConfigId: () => state.selectedDictionaryConfigId,
   selectDictionaryConfig: (dictionaryId) => {
@@ -8180,7 +7971,7 @@ appPages.get("manager").init({
   emptyState,
   stableJson,
   refreshState,
-  updateDictionaryMetadataInState,
+  profileSaved: dictionaries.profileSaved,
   activateDictionary,
   adoptCreatedDictionary,
   forgetDeletedDictionary,
@@ -8189,17 +7980,18 @@ appPages.get("manager").init({
 appPages.get("tags").init({
   activeDictionary,
   activeDictionaryInstance,
-  isDictionaryLoaded,
+  isDictionaryLoaded: dictionaries.loaded,
   dictionarySettings,
   normalize,
   stableJson,
   tagUsage: () => tagUsageState,
   startTagUsageCheck,
-  setTagUsageRows,
-  resetTagUsageState,
-  updateLoadedDictionary,
-  applyDictionaryModulePayload,
-  resetEntryReadStateAfterSave,
+  retryTagUsage() {
+    resetTagUsageState();
+    startTagUsageCheck(activeDictionary());
+  },
+  tagsChanged: dictionaries.tagsChanged,
+  tagPreferencesSaved: dictionaries.tagPreferencesSaved,
   showView,
   openTagEntries,
   firstSlotPast,
@@ -8259,15 +8051,14 @@ appPages.get("corpus").init({
   unlinkCorpusDefinition,
   reportDraftFailure,
   activeDictionaryInstance,
-  isDictionaryLoaded,
+  isDictionaryLoaded: dictionaries.loaded,
   activeDictionary,
   activeDictionaryId: () => state.activeDictionaryId,
   activeView: () => state.activeView,
   dictionarySettings,
   confirmUnsavedChanges,
   showView,
-  updateLoadedDictionary,
-  resetEntryReadStateAfterSave,
+  corpusChanged: dictionaries.corpusChanged,
   createVirtualListState,
   renderVirtualList,
   renderVirtualListEmpty,
@@ -8286,7 +8077,6 @@ appPages.get("corpus").init({
 appPages.get("morphology-tables").init({
   activeDictionary,
   activeDictionaryInstance,
-  isDictionaryLoaded,
   readEntry,
   activeView: () => state.activeView,
   showView,
@@ -8296,8 +8086,7 @@ appPages.get("morphology-tables").init({
   featureResultActiveFilterAction,
   morphologyFeatureVariant,
   navigateToEntryFromReport,
-  applyDictionaryModulePayload,
-  resetEntryReadStateAfterSave,
+  moduleSaved: dictionaries.moduleSaved,
   analysisQueryStateFor,
   loadAnalysisQuery,
   startTagUsageCheck,

@@ -4,16 +4,18 @@ import type { CreateSourceResponse, EntryDetail, EntryWriteResponse } from "../.
 
 export interface DictionaryInstance {
   readonly id: string;
+  // A data snapshot also has an ID, but a write replaces its updatedAt.
+  readonly updatedAt?: never;
 }
 
 type EntryMetadata = Pick<EntryWriteResponse, "summary" | "tagRegistry"> & { updatedAt: string };
 type Receipt = EntryWriteResponse | CreateSourceResponse;
 
 interface EntryData {
-  instance(id: string): DictionaryInstance | undefined;
-  snapshot(id: string): EntryMetadata;
+  loaded(dictionary: DictionaryInstance): boolean;
+  snapshot(id: string): EntryMetadata | undefined;
   readMetadata(id: string, signal: AbortSignal): Promise<EntryMetadata>;
-  merge(id: string, metadata: EntryMetadata): void;
+  merge(dictionary: DictionaryInstance, metadata: EntryMetadata): void;
   cacheDetail(id: string, entry: EntryDetail): void;
   invalidate(id: string, options: { preserveSelection: boolean }): void;
   resetReads(id: string): void;
@@ -24,12 +26,8 @@ export function createEntryWrites(data: EntryData) {
   // the read started last is known to include all of those commits.
   const latestRefresh = new WeakMap<DictionaryInstance, symbol>();
 
-  function loaded(dictionary: DictionaryInstance) {
-    return data.instance(dictionary.id) === dictionary;
-  }
-
   function invalidate(dictionary: DictionaryInstance, preserveSelection: boolean) {
-    if (!loaded(dictionary)) return;
+    if (!data.loaded(dictionary)) return;
     latestRefresh.delete(dictionary);
     data.invalidate(dictionary.id, { preserveSelection });
     data.resetReads(dictionary.id);
@@ -41,7 +39,7 @@ export function createEntryWrites(data: EntryData) {
     const { id } = dictionary;
     const before = data.snapshot(id);
     return async (change: EntryMetadata, details: readonly EntryDetail[] = []) => {
-      if (!loaded(dictionary)) return;
+      if (!data.loaded(dictionary)) return;
       const current = data.snapshot(id);
       if (current !== before) {
         // Another write landed. Response order alone cannot determine which
@@ -59,10 +57,10 @@ export function createEntryWrites(data: EntryData) {
           console.error("Could not refresh dictionary after overlapping writes", error);
           return;
         }
-        if (latestRefresh.get(dictionary) !== refresh || !loaded(dictionary) || current !== data.snapshot(id)) return;
-        data.merge(id, metadata);
+        if (latestRefresh.get(dictionary) !== refresh || !data.loaded(dictionary) || current !== data.snapshot(id)) return;
+        data.merge(dictionary, metadata);
       } else {
-        data.merge(id, change);
+        data.merge(dictionary, change);
         for (const entry of details) data.cacheDetail(id, entry);
       }
       data.resetReads(id);
