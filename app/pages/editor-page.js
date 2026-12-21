@@ -3,6 +3,7 @@
 import { aText, formatText, t } from "../core/i18n.js";
 import { escapeHtml } from "../core/dom.js";
 import { appConfirm, appEditSwitchPrompt, showToast } from "../core/dialogs.js";
+import { appOverlays } from "../core/overlays.ts";
 import { closeContextMenu } from "../core/context-menu.js";
 import { api, showApiErrorToast } from "../core/api.ts";
 import { DefinitionForm } from "../components/definition-form.js";
@@ -1022,7 +1023,8 @@ export default (() => {
   function restoreEntryFocus(edit) {
     shell.closeMobileDrawers();
     const { focus, selection } = edit;
-    if (edit.form.contains(focus)) {
+    // A modal opened during the write owns the next keystroke.
+    if (!appOverlays.top()?.trapFocus && edit.form.contains(focus)) {
       focus.focus({ preventScroll: true });
       if (selection) focus.setSelectionRange(...selection);
     }

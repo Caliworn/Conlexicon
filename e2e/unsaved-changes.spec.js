@@ -375,6 +375,45 @@ test.describe("a refused save", () => {
   }
 
   for (const full of [true, false]) {
+    test((full ? "full" : "local") + " edit failure leaves focus in the top quick entry layer", async ({ page }) => {
+      const writes = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
+      if (full) {
+        await page.getByRole("button", { name: "编辑词条" }).click();
+        await page.locator("#notesInput").fill("background");
+      } else {
+        await editLemmaInPlace(page, "background");
+      }
+      const underlying = full ? page.locator("#notesInput") : partialLemma(page);
+      await page.keyboard.press("Control+s");
+      await writes.reach(1);
+      await page.getByRole("button", { name: "快速录入" }).click();
+      const lemma = page.getByRole("dialog", { name: "快速录入" }).getByRole("textbox", { name: "词形", exact: true });
+      await lemma.fill("foreground");
+      await lemma.evaluate((el) => el.setSelectionRange(0, 4, "backward"));
+      // Both the quick-entry field and a confirmation above it own focus
+      // until the user leaves that layer.
+      if (!full) {
+        await page.keyboard.press("Escape");
+        await expect(confirmDialog(page)).toBeVisible();
+      }
+      await writes.route(0).fulfill({ status: 500, json: { error: { message: "test refusal" } } });
+      await expect(page.locator("#toast")).toContainText("保存失败");
+      if (!full) {
+        await expect(confirmDialog(page).getByRole("button", { name: "保存", exact: true })).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(lemma).toBeFocused();
+        await lemma.press("Control+a");
+      } else {
+        await expect(lemma).toBeFocused();
+        expect(await lemma.evaluate((el) => [el.selectionStart, el.selectionEnd, el.selectionDirection]))
+          .toEqual([0, 4, "backward"]);
+      }
+      await page.keyboard.insertText("front");
+      await expect(lemma).toHaveValue(full ? "frontground" : "front");
+      await expect(underlying).toHaveValue("background");
+      expect(writes.count()).toBe(1);
+    });
+
     test(`${full ? "full" : "local"} edit restores selection, scroll and undo before retry`, async ({ page, app }) => {
       const entryId = await entryCards(page).first().getAttribute("data-entry-id");
       const writes = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
