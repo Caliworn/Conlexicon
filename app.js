@@ -7319,12 +7319,20 @@ const entryWrites = createEntryWrites({
   resetReads: resetEntryReadStateAfterSave,
 });
 
-async function createQuickEntry(id, draft) {
-  const dictionary = loadedDictionaryInstances.get(id);
-  const record = entryWrites.begin(dictionary);
-  const saved = await createEntryFromDraft(id, draft);
+async function createQuickEntry(dictionary, draft) {
+  const signal = AbortSignal.timeout(30_000);
+  const record = entryWrites.begin(dictionary, signal);
+  let saved;
+  try {
+    saved = await createEntryFromDraft(dictionary.id, draft, signal);
+    if (!saved?.entry?.id) throw new Error("Missing entry in quick entry response");
+  } catch (error) {
+    if (error.status >= 400 && error.status < 500) return { kind: "rejected", error };
+    entryWrites.invalidate(dictionary, true);
+    return { kind: "unconfirmed", error };
+  }
   await record(saved);
-  return activeDictionaryInstance() === dictionary ? saved.entry : null;
+  return { kind: "saved", entry: saved.entry };
 }
 
 function loadedEntryNavigationIds() {
@@ -8028,7 +8036,7 @@ QuickEntry.init({
   createQuickEntry,
   // A full or partial edit stays open while an entry is created through the overlay.
   renderAfterEntryCreated: () => render({ preserveEditorSurface: editorSurfaceIsOpen() }),
-  beginNewEntry: (...args) => editorCommands().beginNewEntry(...args),
+  beginNewEntry: (readDraft) => editorCommands().beginNewEntry(readDraft),
   focusLemmaInput: () => editorCommands().focusLemmaInput(),
   switchToEntry,
   definitionSummaryItemHtml,

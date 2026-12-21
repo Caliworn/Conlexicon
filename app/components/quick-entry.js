@@ -6,7 +6,7 @@
 import { formatText, t } from "../core/i18n.js";
 import { escapeHtml } from "../core/dom.js";
 import { appOverlays } from "../core/overlays.ts";
-import { showToast } from "../core/dialogs.js";
+import { appConfirm, showToast } from "../core/dialogs.js";
 import { api, apiErrorToastMessage } from "../core/api.ts";
 
 export const QuickEntry = (() => {
@@ -31,13 +31,9 @@ export const QuickEntry = (() => {
     dom.fullEditButton = document.querySelector("#quickEntryFullEditButton");
     dom.submitButton = document.querySelector("#quickEntrySubmitButton");
     dom.panel.addEventListener("keydown", handleQuickEntryKeydown);
-    dom.fields.addEventListener("input", (event) => {
-      const input = event.target.closest("[data-quick-entry-index]");
-      const field = quickEntryFields()[quickEntryFieldIndex(input)];
-      setQuickEntryFieldValue(field, input.value);
-      setQuickEntryMessage();
-      updateQuickEntryRowState();
-      updateQuickEntryDefinitionTagsSwitch();
+    dom.fields.addEventListener("input", (event) => quickEntryEdited(event.target));
+    dom.fields.addEventListener("compositionstart", (event) => {
+      quickEntryState.submitting?.delete(event.target);
     });
     // aria-disabled keeps the tooltip reachable; the click (also sent by Space)
     // is cancelled here.
@@ -50,7 +46,11 @@ export const QuickEntry = (() => {
     dom.fields.addEventListener("focusin", (event) => {
       const index = quickEntryFieldIndex(event.target);
       if (index !== quickEntryState.current) {
-        moveQuickEntryFocus(index);
+        // Native focus already carries a caret or selection. Only update the rows.
+        const { removed, keepIndex } = pruneEmptyQuickEntryDefinitions(index);
+        quickEntryState.current = keepIndex;
+        if (removed) renderQuickEntryFields();
+        else updateQuickEntryRowState();
       }
     });
     dom.recentList.addEventListener("click", (event) => {
@@ -61,7 +61,7 @@ export const QuickEntry = (() => {
     });
     dom.recentStatus.addEventListener("click", (event) => {
       if (event.target.closest("[data-quick-entry-recent-retry]")) {
-        void loadQuickEntryRecentPage(!quickEntryState.recent.earlier.length);
+        void loadQuickEntryRecentPage(!quickEntryState.recent.earlierCount);
       }
     });
     dom.recentToggle.addEventListener("click", toggleQuickEntryRecent);
@@ -91,12 +91,38 @@ export const QuickEntry = (() => {
   // Whether definition tag rows are shown; kept for the page session only.
   let quickEntryDefinitionTagsShown = false;
 
+  // A field keeps its own control. Definition numbers can change while a
+  // request is in flight, so neither the row index nor the text identifies it.
+  function createQuickInput(maxLength) {
+    const row = document.createElement("label");
+    row.className = "quick-entry-row";
+    const label = document.createElement("span");
+    label.className = "quick-entry-label";
+    // A single-line textarea leaves room for stacked IPA diacritics.
+    const input = document.createElement("textarea");
+    input.className = "ipa-single-line quick-entry-input";
+    input.rows = 1;
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    if (maxLength) input.maxLength = maxLength;
+    const hint = document.createElement("span");
+    hint.className = "quick-entry-hint";
+    hint.setAttribute("aria-hidden", "true");
+    row.append(label, input, hint);
+    return input;
+  }
+
   function createQuickEntryDefinition() {
-    return { meaning: "", tags: "" };
+    return { meaning: createQuickInput(), tags: createQuickInput(180) };
   }
 
   function createQuickEntryDraft() {
-    return { lemma: "", pronunciation: "", tags: "", definitions: [createQuickEntryDefinition()] };
+    return {
+      lemma: createQuickInput(80),
+      pronunciation: createQuickInput(120),
+      tags: createQuickInput(180),
+      definitions: [createQuickEntryDefinition()],
+    };
   }
 
   function quickEntryIsOpen() {
@@ -104,66 +130,47 @@ export const QuickEntry = (() => {
   }
 
   function quickEntryDefinitionHasContent(definition) {
-    return Boolean(definition.meaning.trim() || definition.tags.trim());
+    return Boolean(definition.meaning.value.trim() || definition.tags.value.trim());
   }
 
   function quickEntryHasDefinitionTags() {
-    return quickEntryState.draft.definitions.some((definition) => definition.tags.trim());
+    return quickEntryState.draft.definitions.some((definition) => definition.tags.value.trim());
   }
 
   function quickEntryHasDraft() {
-    const draft = quickEntryState?.draft;
-    return Boolean(draft && (
-      draft.lemma.trim()
-      || draft.pronunciation.trim()
-      || draft.tags.trim()
-      || draft.definitions.some(quickEntryDefinitionHasContent)
-    ));
+    const state = quickEntryState;
+    if (!state) return false;
+    const { draft } = state;
+    return Boolean(state.submitting || state.unconfirmed || draft.lemma.value.trim()
+      || draft.pronunciation.value.trim() || draft.tags.value.trim()
+      || draft.definitions.some(quickEntryDefinitionHasContent));
   }
 
-  // With definition tags shown, each definition's tag row precedes its meaning.
-  function quickEntryFields() {
+  function quickEntryFields(showTags = quickEntryDefinitionTagsShown) {
     const draft = quickEntryState.draft;
     return [
-      { key: "lemma", label: t("lemma"), maxLength: 80 },
-      { key: "pronunciation", label: t("pronunciation"), maxLength: 120 },
-      { key: "tags", label: t("tagsLabel"), maxLength: 180 },
-      ...draft.definitions.flatMap((_, definitionIndex) => [
-        ...(quickEntryDefinitionTagsShown ? [{
-          key: "definitionTags",
-          definitionIndex,
+      { key: "lemma", label: t("lemma"), input: draft.lemma },
+      { key: "pronunciation", label: t("pronunciation"), input: draft.pronunciation },
+      { key: "tags", label: t("tagsLabel"), input: draft.tags },
+      ...draft.definitions.flatMap((definition, definitionIndex) => [
+        ...(showTags ? [{
+          key: "definitionTags", definitionIndex, input: definition.tags,
           label: formatText("quickEntryDefinitionTagsLabel", { n: definitionIndex + 1 }),
-          maxLength: 180,
         }] : []),
         {
-          key: "definition",
-          definitionIndex,
+          key: "definition", definitionIndex, input: definition.meaning,
           label: formatText("quickEntryDefinitionLabel", { n: definitionIndex + 1 }),
         },
       ]),
     ];
   }
 
-  function quickEntryFieldValue(field) {
-    const draft = quickEntryState.draft;
-    if (field.key === "definition") {
-      return draft.definitions[field.definitionIndex].meaning;
-    }
-    if (field.key === "definitionTags") {
-      return draft.definitions[field.definitionIndex].tags;
-    }
-    return draft[field.key];
-  }
-
-  function setQuickEntryFieldValue(field, value) {
-    const draft = quickEntryState.draft;
-    if (field.key === "definition") {
-      draft.definitions[field.definitionIndex].meaning = value;
-    } else if (field.key === "definitionTags") {
-      draft.definitions[field.definitionIndex].tags = value;
-    } else {
-      draft[field.key] = value;
-    }
+  function quickEntryEdited(input) {
+    // Deleting the mark also protects a value retyped exactly as submitted.
+    quickEntryState.submitting?.delete(input);
+    setQuickEntryMessage();
+    updateQuickEntryRowState();
+    updateQuickEntryDefinitionTagsSwitch();
   }
 
   // The nearest non-empty tag row above; the first definition has no suggestion.
@@ -171,7 +178,7 @@ export const QuickEntry = (() => {
     return quickEntryState.draft.definitions
       .slice(0, definitionIndex)
       .reverse()
-      .find((definition) => shell.parseTagListText(definition.tags).length)?.tags || "";
+      .find((definition) => shell.parseTagListText(definition.tags.value).length)?.tags.value || "";
   }
 
   function quickEntryFieldInputs() {
@@ -187,19 +194,19 @@ export const QuickEntry = (() => {
   }
 
   function quickEntryHint(field) {
-    if (field.key === "pronunciation" && !quickEntryState.draft.pronunciation) {
+    if (field.key === "pronunciation" && !field.input.value) {
       return t("quickEntryHintIpa");
     }
     const lastTags = quickEntryLastTagsForActiveDictionary();
-    if (field.key === "tags" && !quickEntryState.draft.tags && lastTags.length) {
+    if (field.key === "tags" && !field.input.value && lastTags.length) {
       return formatText("quickEntryHintTags", { tags: shell.serializeTagList(lastTags) });
     }
-    if (field.key === "definitionTags" && !quickEntryFieldValue(field)) {
+    if (field.key === "definitionTags" && !field.input.value) {
       const suggestion = quickEntryDefinitionTagsSuggestion(field.definitionIndex);
       return suggestion ? formatText("quickEntryHintTags", { tags: shell.serializeTagList(shell.parseTagListText(suggestion)) }) : "";
     }
-    if (field.key === "definition" && !quickEntryFieldValue(field)) {
-      const tagsEmpty = !quickEntryState.draft.definitions[field.definitionIndex].tags.trim();
+    if (field.key === "definition" && !field.input.value) {
+      const tagsEmpty = !quickEntryState.draft.definitions[field.definitionIndex].tags.value.trim();
       return field.definitionIndex > 0 && tagsEmpty ? t("quickEntryHintRemoveDefinition") : "";
     }
     if (field.key === "definition" && field.definitionIndex === quickEntryState.draft.definitions.length - 1) {
@@ -220,36 +227,26 @@ export const QuickEntry = (() => {
   function renderQuickEntryFields() {
     const settings = shell.dictionarySettings();
     const rows = quickEntryFields().map((field, index) => {
-      const row = document.createElement("label");
-      row.className = "quick-entry-row";
-      const label = document.createElement("span");
-      label.className = "quick-entry-label";
-      label.textContent = field.label;
-      // Native single-line inputs clip stacked diacritics (d͡ʒ, ɣ̟̃); reuse the
-      // single-line textarea that the IPA fields use.
-      const input = document.createElement("textarea");
-      input.className = "ipa-single-line quick-entry-input";
-      input.rows = 1;
+      const { input } = field;
       input.dataset.quickEntryIndex = String(index);
-      input.value = quickEntryFieldValue(field);
-      input.autocomplete = "off";
-      input.spellcheck = false;
-      if (field.maxLength) {
-        input.maxLength = field.maxLength;
-      }
-      // Required fields are only marked here; Enter still moves on and the
-      // submit check enforces them.
-      if (quickEntryFieldIsRequired(field, settings)) {
-        input.setAttribute("aria-required", "true");
-        input.placeholder = t("quickEntryRequiredPlaceholder");
-      }
-      const hint = document.createElement("span");
-      hint.className = "quick-entry-hint";
-      hint.setAttribute("aria-hidden", "true");
-      row.append(label, input, hint);
+      const required = quickEntryFieldIsRequired(field, settings);
+      if (required) input.setAttribute("aria-required", "true");
+      else input.removeAttribute("aria-required");
+      input.placeholder = required ? t("quickEntryRequiredPlaceholder") : "";
+      const row = input.parentElement;
+      row.querySelector(".quick-entry-label").textContent = field.label;
       return row;
     });
-    dom.fields.replaceChildren(...rows);
+    // Rows only appear or disappear. Leave the other controls attached
+    // so the active one keeps its native selection and undo history.
+    const keep = new Set(rows);
+    for (const row of [...dom.fields.children]) {
+      if (!keep.has(row)) row.remove();
+    }
+    rows.forEach((row, index) => {
+      const next = dom.fields.children[index];
+      if (row !== next) dom.fields.insertBefore(row, next || null);
+    });
     updateQuickEntryRowState();
   }
 
@@ -308,14 +305,14 @@ export const QuickEntry = (() => {
   function quickEntryEntryDraft() {
     const draft = quickEntryState.draft;
     return shell.createEntryDraft({
-      lemma: draft.lemma.trim(),
-      pronunciation: draft.pronunciation.trim(),
-      tags: shell.parseTagListText(draft.tags),
+      lemma: draft.lemma.value.trim(),
+      pronunciation: draft.pronunciation.value.trim(),
+      tags: shell.parseTagListText(draft.tags.value),
       definitions: draft.definitions
         .map((definition) => ({
-          meaning: definition.meaning.trim(),
+          meaning: definition.meaning.value.trim(),
           note: "",
-          tags: shell.parseTagListText(definition.tags),
+          tags: shell.parseTagListText(definition.tags.value),
         }))
         .filter((definition) => definition.meaning || definition.tags.length),
     });
@@ -328,7 +325,7 @@ export const QuickEntry = (() => {
       return false;
     }
     if (field.key === "pronunciation") {
-      const lemma = quickEntryState.draft.lemma.trim();
+      const lemma = quickEntryState.draft.lemma.value.trim();
       if (!lemma) {
         setQuickEntryMessage(t("ipaNeedsLemma"));
         return true;
@@ -341,10 +338,7 @@ export const QuickEntry = (() => {
     } else {
       return false;
     }
-    setQuickEntryFieldValue(field, input.value);
-    setQuickEntryMessage();
-    updateQuickEntryRowState();
-    updateQuickEntryDefinitionTagsSwitch();
+    quickEntryEdited(input);
     return true;
   }
 
@@ -353,7 +347,7 @@ export const QuickEntry = (() => {
       moveQuickEntryFocus(index + 1);
       return;
     }
-    if (!quickEntryFieldValue(field).trim()) {
+    if (!field.input.value.trim()) {
       return;
     }
     const definitions = quickEntryState.draft.definitions;
@@ -428,7 +422,7 @@ export const QuickEntry = (() => {
   function createQuickEntryRecentState() {
     return {
       session: [],
-      earlier: [],
+      earlierCount: 0,
       nextCursor: "",
       status: "idle",
       error: null,
@@ -535,7 +529,7 @@ export const QuickEntry = (() => {
     }
     const params = new URLSearchParams({ sort: "createdDesc" });
     if (restart) {
-      params.set("limit", String(Math.min(shell.ENTRY_QUERY_WINDOW_PAGE_SIZE, recent.earlier.length + QUICK_ENTRY_RECENT_PAGE_SIZE)));
+      params.set("limit", String(Math.min(shell.ENTRY_QUERY_WINDOW_PAGE_SIZE, recent.earlierCount + QUICK_ENTRY_RECENT_PAGE_SIZE)));
     } else {
       params.set("limit", String(QUICK_ENTRY_RECENT_PAGE_SIZE));
       params.set("cursor", recent.nextCursor);
@@ -547,7 +541,7 @@ export const QuickEntry = (() => {
     updateQuickEntryRecentChrome();
     let page;
     try {
-      page = await api(`/api/dictionaries/${encodeURIComponent(shell.activeDictionary().id)}/entries?${params}`);
+      page = await api(`/api/dictionaries/${encodeURIComponent(quickEntryState.dictionary.id)}/entries?${params}`);
     } catch (error) {
       if (quickEntryState?.recent !== recent || recent.requestId !== requestId) {
         return;
@@ -567,10 +561,10 @@ export const QuickEntry = (() => {
     }
     const earlierSection = quickEntryRecentSection("earlier");
     if (restart) {
-      recent.earlier = page.items;
+      recent.earlierCount = page.items.length;
       earlierSection.replaceChildren(earlierSection.firstElementChild);
     } else {
-      recent.earlier = [...recent.earlier, ...page.items];
+      recent.earlierCount += page.items.length;
     }
     appendQuickEntryRecentEarlier(page.items);
     recent.nextCursor = page.pageInfo.nextCursor || "";
@@ -602,16 +596,69 @@ export const QuickEntry = (() => {
   }
 
   function addQuickEntryRecentSessionEntry(entry) {
+    // A first expansion or page read can see a committed item before the
+    // POST reply. Promote that ID once, leaving homonyms untouched.
+    quickEntryRecentSection("earlier").querySelector(`[data-quick-entry-open="${CSS.escape(entry.id)}"]`)?.remove();
     quickEntryState.recent.session.unshift(entry);
     quickEntryRecentSection("session").firstElementChild.after(quickEntryRecentItemButton(entry));
     dom.announcement.textContent = formatText("quickEntryRecentAnnouncement", { lemma: entry.lemma });
     updateQuickEntryRecentChrome();
   }
 
-  async function submitQuickEntry() {
-    if (!quickEntryState || quickEntryState.submitting) {
-      return false;
+  function currentQuickEntry(state) {
+    return state === quickEntryState && state.dictionary === shell.activeDictionaryInstance();
+  }
+
+  function canStartQuickEntryAction(state) {
+    return state && !state.submitting && !state.transferring && currentQuickEntry(state);
+  }
+
+  // Return whether a pending close or jump can continue. Retyping a value,
+  // filling a suggestion and starting IME composition all remove its mark.
+  function clearSubmittedFields(state, submitted) {
+    const { draft } = state;
+    const fields = quickEntryFields();
+    const kept = new Set();
+    for (const { input } of fields) {
+      if (submitted.get(input) !== input.value) kept.add(input);
     }
+    if (kept.size) {
+      for (const { input } of fields) {
+        if (!kept.has(input) && input.value) input.value = "";
+      }
+      const current = fields[state.current].input;
+      draft.definitions = draft.definitions.filter(({ meaning, tags }) => (
+        kept.has(meaning) || kept.has(tags) || meaning === current || tags === current
+      ));
+      if (!draft.definitions.length) draft.definitions.push(createQuickEntryDefinition());
+      state.current = quickEntryFields().findIndex((field) => field.input === current);
+    } else {
+      state.draft = createQuickEntryDraft();
+      state.current = 0;
+    }
+    setQuickEntryMessage();
+    renderQuickEntryFields();
+    updateQuickEntryDefinitionTagsSwitch();
+    if (!kept.size) focusQuickEntryField(0);
+    return !kept.size;
+  }
+
+  function restoreQuickEntryFocus() {
+    if (appOverlays.top() === quickEntryLayer && !dom.fields.contains(document.activeElement)) {
+      quickEntryFieldInputs()[quickEntryState.current].focus({ preventScroll: true });
+    }
+  }
+
+  async function confirmQuickEntryRetry(state, confirmText) {
+    const confirmed = await appConfirm(t("entryCreationUnconfirmed"), { confirmText });
+    if (!currentQuickEntry(state)) return false;
+    restoreQuickEntryFocus();
+    return confirmed;
+  }
+
+  async function submitQuickEntry(confirmed = false) {
+    const state = quickEntryState;
+    if (!canStartQuickEntryAction(state)) return false;
     const dictionary = shell.activeDictionary();
     const settings = shell.dictionarySettings(dictionary);
     const fields = quickEntryFields();
@@ -621,35 +668,53 @@ export const QuickEntry = (() => {
       setQuickEntryMessage(requirementMessage);
       // Tags text can parse to no tags (e.g. only separators); stay put then.
       const missingIndex = fields.findIndex((field) => (
-        quickEntryFieldIsRequired(field, settings) && !quickEntryFieldValue(field).trim()
+        quickEntryFieldIsRequired(field, settings) && !field.input.value.trim()
       ));
-      moveQuickEntryFocus(missingIndex >= 0 ? missingIndex : quickEntryState.current);
+      moveQuickEntryFocus(missingIndex >= 0 ? missingIndex : state.current);
       return false;
     }
 
+    if (state.unconfirmed && !confirmed) {
+      if (!(await confirmQuickEntryRetry(state, t("createEntryAgain")))) return false;
+      return submitQuickEntry(true);
+    }
+
+    // Include hidden tag rows. Showing them alone does not start another entry.
+    const submitted = new Map(quickEntryFields(true).map(({ input }) => [input, input.value]));
     const now = new Date().toISOString();
-    quickEntryState.submitting = true;
+    state.submitting = submitted;
     dom.submitButton.setAttribute("aria-busy", "true");
     try {
-      const savedEntry = await shell.createQuickEntry(dictionary.id, { ...candidate, createdAt: now, updatedAt: now });
-      if (!savedEntry) return false;
-      shell.renderAfterEntryCreated();
-      quickEntryLastTags = { dictionary: shell.activeDictionaryInstance(), tags: shell.arrangedTags(savedEntry.tags) };
-      addQuickEntryRecentSessionEntry(savedEntry);
-      quickEntryState.draft = createQuickEntryDraft();
-      setQuickEntryMessage();
-      renderQuickEntryFields();
-      updateQuickEntryDefinitionTagsSwitch();
-      focusQuickEntryField(0);
-      return true;
-    } catch (error) {
-      setQuickEntryMessage(apiErrorToastMessage(error, "saveFailed"));
-      return false;
-    } finally {
-      if (quickEntryState) {
-        quickEntryState.submitting = false;
+      const result = await shell.createQuickEntry(state.dictionary, { ...candidate, createdAt: now, updatedAt: now });
+      if (!currentQuickEntry(state)) return false;
+      if (result.kind !== "saved") {
+        if (result.kind === "unconfirmed") {
+          state.unconfirmed = true;
+          // The POST may have committed. Refresh the list for inspection,
+          // without inferring an ID or a session entry from the lemma.
+          state.recent.status = "idle";
+          state.recent.requestId = ++quickEntryRecentRequestSerial;
+          ensureQuickEntryRecentLoaded();
+          shell.renderAfterEntryCreated();
+        }
+        setQuickEntryMessage(state.unconfirmed
+          ? apiErrorToastMessage(result.error, "entryCreationUnconfirmed", " ")
+          : apiErrorToastMessage(result.error, "saveFailed"));
+        return false;
       }
-      dom.submitButton.removeAttribute("aria-busy");
+
+      state.unconfirmed = false;
+      const { entry } = result;
+      quickEntryLastTags = { dictionary: state.dictionary, tags: shell.arrangedTags(entry.tags) };
+      addQuickEntryRecentSessionEntry(entry);
+      const canClose = clearSubmittedFields(state, submitted);
+      shell.renderAfterEntryCreated();
+      return canClose;
+    } finally {
+      if (quickEntryState === state) {
+        state.submitting = null;
+        dom.submitButton.removeAttribute("aria-busy");
+      }
     }
   }
 
@@ -679,9 +744,12 @@ export const QuickEntry = (() => {
     if (!shell.activeDictionaryInstance()) return false;
     shell.closeMobileDrawers();
     quickEntryState = {
+      dictionary: shell.activeDictionaryInstance(),
       draft: createQuickEntryDraft(),
       current: 0,
-      submitting: false,
+      submitting: null,
+      transferring: false,
+      unconfirmed: false,
       returnFocus: document.activeElement,
       recent: createQuickEntryRecentState(),
     };
@@ -719,13 +787,20 @@ export const QuickEntry = (() => {
   }
 
   async function requestCloseQuickEntry() {
-    if (!quickEntryState || quickEntryState.submitting) {
-      return false;
-    }
+    const state = quickEntryState;
+    if (!canStartQuickEntryAction(state)) return false;
     if (quickEntryHasDraft()) {
-      const confirmed = await shell.confirmUnsavedChanges(t("quickEntryUnsaved"), { save: submitQuickEntry });
+      const message = t(state.unconfirmed ? "entryCreationUnconfirmed" : "quickEntryUnsaved");
+      const confirmed = await shell.confirmUnsavedChanges(message, {
+        save: () => {
+          if (!currentQuickEntry(state)) return false;
+          restoreQuickEntryFocus();
+          return submitQuickEntry(true);
+        },
+      });
+      if (!currentQuickEntry(state)) return false;
       if (!confirmed) {
-        focusQuickEntryField(quickEntryState.current);
+        restoreQuickEntryFocus();
         return false;
       }
     }
@@ -734,17 +809,23 @@ export const QuickEntry = (() => {
   }
 
   async function transferQuickEntryToFullEditor() {
-    if (!quickEntryState || quickEntryState.submitting) {
-      return false;
+    const state = quickEntryState;
+    if (!canStartQuickEntryAction(state)) return false;
+    if (state.unconfirmed && !(await confirmQuickEntryRetry(state, t("quickEntryFullEdit")))) return false;
+    state.transferring = true;
+    try {
+      const started = await shell.beginNewEntry(quickEntryEntryDraft);
+      if (!currentQuickEntry(state)) return false;
+      if (!started) {
+        restoreQuickEntryFocus();
+        return false;
+      }
+      hideQuickEntry({ restoreFocus: false });
+      shell.focusLemmaInput();
+      return true;
+    } finally {
+      state.transferring = false;
     }
-    const started = await shell.beginNewEntry(quickEntryEntryDraft());
-    if (!started) {
-      focusQuickEntryField(quickEntryState.current);
-      return false;
-    }
-    hideQuickEntry({ restoreFocus: false });
-    shell.focusLemmaInput();
-    return true;
   }
 
   async function openQuickEntryCreatedEntry(entryId) {
@@ -762,12 +843,12 @@ export const QuickEntry = (() => {
     const modifier = (event.ctrlKey || event.metaKey) && !event.altKey;
     if (modifier && event.key === "Enter") {
       event.preventDefault();
-      void (event.shiftKey ? transferQuickEntryToFullEditor() : submitQuickEntry());
+      if (!event.repeat) void (event.shiftKey ? transferQuickEntryToFullEditor() : submitQuickEntry());
       return;
     }
     if (modifier && !event.shiftKey && event.key.toLocaleLowerCase() === "s") {
       event.preventDefault();
-      void submitQuickEntry();
+      if (!event.repeat) void submitQuickEntry();
       return;
     }
     // Matches the "/" character, so layouts that type it with Shift work too.
@@ -811,7 +892,7 @@ export const QuickEntry = (() => {
         && field.key === "definition"
         && field.definitionIndex > 0
         && !input.value
-        && !quickEntryState.draft.definitions[field.definitionIndex].tags.trim()
+        && !quickEntryState.draft.definitions[field.definitionIndex].tags.value.trim()
       ) {
         event.preventDefault();
         // Holding Backspace to clear a definition must not keep deleting rows.

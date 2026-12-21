@@ -22,7 +22,7 @@
 
 **需要在真实环境确认的风险**
 
-- **中文输入法**：快速录入（含释义标签行）组字时 `Enter`／`Tab`／`Backspace` 不被浮层处理（代码检查了 `isComposing` 与 keyCode 229）；来源补全在组字、`Esc`、失焦和退出编辑时取消请求；Windows 上 `Ctrl` + `Shift` + `Enter` 是否误切换输入法。
+- **中文输入法**：快速录入（含释义标签行）组字时 `Enter`／`Tab`／`Backspace` 不被浮层处理（代码检查了 `isComposing` 与 keyCode 229），组字期间收到上一条回执仍可继续输入。来源补全在组字、`Esc`、失焦和退出编辑时取消请求；Windows 上 `Ctrl` + `Shift` + `Enter` 是否误切换输入法。
 - **浏览器默认行为**：`Ctrl`/`Cmd` + `K`、`Ctrl`/`Cmd` + `E` 能否挡住浏览器默认行为；标签管理压缩视图的 `Alt` + `←`／`→` 不触发后退；语料内容框和新例句框里的 `Ctrl` + `B`／`I` 能否挡住 Firefox 的书签侧栏等默认行为；“复制 ExPex”和分组菜单的“复制本组 ExPex”实际写入剪贴板（代理环境里页面没有焦点，只核对了生成的文本；整组复制在 Safari 依赖以 Promise 构造的 `ClipboardItem` 留住点击）；Firefox 和 Safari 里 `Ctrl`/`Cmd` + 点击语料预览后内容框是否滚到光标处、成对花括号的 `beforeinput` 与撤销是否正常；关闭浏览器时的 `beforeunload` 提示。
 - **拖动**：长列表、高表格组和标签管理长距离拖动时页面能否自动滚动（不够再补边缘滚动）；语料列表拖动时靠近上下边缘的自动滚动速度是否合适（代理环境里 `requestAnimationFrame` 被节流，只用定时器代替核对了滚动方向和停止）；Firefox 下自定义拖动类型和 `<button>` 原生拖放能否起拖。
 - **其他浏览器的回退**：缺少 `text-box` 时词条详情顶部退回居中排列；液态玻璃在不支持 URL 背景滤镜时显示烘焙高光、不支持背景模糊时窄屏导航抽屉改为实色底；缺少 View Transition API 时明暗即时切换；没有 Segoe 的系统上层叠玻璃界面字体与 Noto Sans 的回退。
@@ -92,7 +92,7 @@
 
 ### 前端重构与 TypeScript 迁移（当前功能线）
 
-- **F4b 快速录入**按[持续编辑与退出保护](docs/FRONTEND_REFACTOR_PLAN.md#23-持续编辑与退出保护)和[验收](docs/FRONTEND_REFACTOR_PLAN.md#5-验收)处理 [A60](docs/AUDIT_OPEN_ISSUES.md#a60p1-快速录入成功后清空提交期间的新输入)。从 `submitQuickEntry()` 入手，分开提交快照与当前输入。重复提交只写一次，成功只记一次最近创建，成功和失败都保留提交期间输入的下一条。
+- **F4b 快速录入**将草稿构造、提交与写回结果移入严格 TS 模块。保留部件对输入控件与最近列表的管理，沿用[时序验收](docs/FRONTEND_REFACTOR_PLAN.md#5-验收)。
 - **执行顺序**按[重构计划 F4–F6](docs/FRONTEND_REFACTOR_PLAN.md#25-实施路线)，其余迁移按 [TS 计划 F7](docs/TYPESCRIPT_PLAN.md#f7-剩余批次)收尾。各计划文首维护各自进度。每步核对行为、类型、测试和文档，开发者逐项分派实装，提交另按明确指令执行。
 - **分工**按开发者 2026-12-16 的安排，本线由 Codex 做设计复评和改动审查。受派实装时，在动工前复评，完成后逐项复查。F5 逐步核对状态归属和跨页回归。Opus 5.6 发布前不默认安排 Claude 参与评价。开发者可另请审查，外部意见不作为开工或交付的前置条件。
 

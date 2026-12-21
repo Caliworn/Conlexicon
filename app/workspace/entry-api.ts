@@ -33,7 +33,7 @@ export function prepareEntrySave(id: string, draft: Submission, target: EntryTar
   return prepareRequest("POST /api/dictionaries/:id/entries", { params: { id }, body: entry, signal }).send;
 }
 
-export function createEntryFromDraft(id: string, draft: Submission) {
-  const send = prepareEntrySave(id, draft, {});
+export function createEntryFromDraft(id: string, draft: Submission, signal?: AbortSignal) {
+  const send = prepareEntrySave(id, draft, {}, signal);
   return send();
 }

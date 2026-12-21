@@ -560,7 +560,7 @@ export default (() => {
       expectedUpdatedAt: owner.updatedAt,
       expectedSources: owner.etymology.sources.map((item) => ({ ...item })),
     };
-    return beginNewEntry({ lemma }, { sourceBinding });
+    return beginNewEntry(() => ({ lemma }), { sourceBinding });
   }
 
   function renderDerivedEntries(entry, relationState = shell.entryRelationStateForEntry(shell.activeDictionary(), entry)) {
@@ -932,7 +932,7 @@ export default (() => {
     host.focus({ preventScroll: true });
   }
 
-  async function beginNewEntry(draft = {}, { sourceSummaries = [], sourceBinding } = {}) {
+  async function beginNewEntry(readDraft = () => ({}), { sourceSummaries = [], sourceBinding } = {}) {
     const dictionary = shell.activeDictionaryInstance();
     if (!dictionary) {
       await shell.showView("manager");
@@ -943,6 +943,8 @@ export default (() => {
       return false;
     }
 
+    // Quick entry stays editable while the previous form is saving.
+    const draft = readDraft();
     const returnEntryId = shell.selectedEntryId();
     shell.setSelectedEntryId("");
     startFullEdit({ draft, sourceBinding }, { returnEntryId, sourceSummaries });
@@ -953,12 +955,12 @@ export default (() => {
     if (!sourceEntry) {
       return;
     }
-    const started = await beginNewEntry({
+    const started = await beginNewEntry(() => ({
       etymology: {
         sources: [{ entryId: sourceEntry.id, text: sourceEntry.lemma || sourceEntry.id }],
         description: "",
       },
-    }, { sourceSummaries: [sourceEntry] });
+    }), { sourceSummaries: [sourceEntry] });
     if (!started) {
       return;
     }

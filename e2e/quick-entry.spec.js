@@ -1,7 +1,7 @@
 // Quick entry and the lexical network, beyond the keys covered in overlays.spec.js: creating
 // entries in a row, handing a draft to the full editor, and moving through related entries.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, holdRequests, openView, reloadApp } = require("./support/app");
+const { api, getEntry, holdRequests, openView, putSettings, reloadApp } = require("./support/app");
 
 const quickEntry = (page) => page.getByRole("dialog", { name: "快速录入" });
 const field = (page, name) => quickEntry(page).getByRole("textbox", { name, exact: true });
@@ -20,6 +20,405 @@ async function openQuickEntry(page) {
   await expect(quickEntry(page)).toBeVisible();
   await expect(field(page, "词形")).toBeFocused();
 }
+
+const recentSession = (page) => page.locator('[data-quick-entry-recent-section="session"] [data-quick-entry-open]');
+const recentEarlier = (page) => page.locator('[data-quick-entry-recent-section="earlier"] [data-quick-entry-open]');
+const submit = (page) => page.locator("#quickEntrySubmitButton");
+const exitPrompt = (page) => page.evaluate(() => {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+});
+
+async function replaceText(input, value) {
+  await input.focus();
+  await input.press("Control+a");
+  await input.press("Backspace");
+  if (value) await input.pressSequentially(value);
+}
+
+test.describe("continued typing in quick entry", () => {
+  for (const committed of [false, true]) {
+    test("keeps the next fields and their selection when holding the " + (committed ? "receipt" : "write"), async ({ page, app }) => {
+      const base = "/api/dictionaries/" + app.dictionaryId;
+      const count = async () => (await api(app, "GET", base)).summary.entryCount;
+      const before = await count();
+      const selected = page.locator("#entryList .entry-card.active");
+      const entryId = await selected.getAttribute("data-entry-id");
+      const writes = await holdRequests(page, "POST", /\/entries$/);
+      await openQuickEntry(page);
+      const lemma = field(page, "词形");
+      const tags = field(page, "标签");
+      const meaning = field(page, "释义 1");
+      await lemma.fill("first");
+      await field(page, "发音").fill("first sound");
+      await tags.fill("first tag");
+      await meaning.fill("first meaning");
+      await page.keyboard.press("Control+Enter");
+      await writes.reach(1);
+      const response = committed ? await writes.route(0).fetch() : null;
+      expect(await count()).toBe(before + Number(committed));
+      expect(writes.body(0)).toMatchObject({ lemma: "first", pronunciation: "first sound", definitions: [{ meaning: "first meaning" }] });
+      await page.keyboard.press("Control+s");
+      await submit(page).dblclick();
+      await replaceText(lemma, "second");
+      await page.keyboard.press("Control+Enter");
+      await page.keyboard.press("Control+Shift+Enter");
+      await page.keyboard.press("Escape");
+      await expect(quickEntry(page)).toBeVisible();
+      await expect(confirmDialog(page)).toBeHidden();
+      await replaceText(tags, "first tag");
+      await meaning.focus();
+      await meaning.selectText();
+      await page.keyboard.insertText("second meaning");
+      await meaning.evaluate((el) => el.setSelectionRange(2, 6, "backward"));
+      const live = await meaning.elementHandle();
+      expect(await exitPrompt(page)).toBe(true);
+      expect(writes.count()).toBe(1);
+
+      if (response) await writes.route(0).fulfill({ response });
+      else await writes.pass(0);
+      await expect(submit(page)).not.toHaveAttribute("aria-busy", "true");
+      await expect(lemma).toHaveValue("second");
+      await expect(field(page, "发音")).toHaveValue("");
+      await expect(tags).toHaveValue("first tag");
+      await expect(meaning).toHaveValue("second meaning");
+      await expect(meaning).toBeFocused();
+      expect(await live.evaluate((el) => [el.isConnected, el.selectionStart, el.selectionEnd, el.selectionDirection]))
+        .toEqual([true, 2, 6, "backward"]);
+      await expect(selected).toHaveAttribute("data-entry-id", entryId);
+      await expect(recentSession(page)).toHaveCount(1);
+      const createdId = await recentSession(page).getAttribute("data-quick-entry-open");
+      expect(await getEntry(app, createdId)).toMatchObject({
+        lemma: "first", pronunciation: "first sound", definitions: [{ meaning: "first meaning" }],
+      });
+      expect(await count()).toBe(before + 1);
+      expect(writes.count()).toBe(1);
+      expect(await exitPrompt(page)).toBe(true);
+      await page.keyboard.press("Control+z");
+      await expect(meaning).toHaveValue("first meaning");
+      await page.keyboard.press("Control+y");
+      await expect(meaning).toHaveValue("second meaning");
+      await page.keyboard.press("Control+s");
+      await writes.reach(2);
+      expect(writes.body(1)).toMatchObject({ lemma: "second", pronunciation: "", definitions: [{ meaning: "second meaning" }] });
+      await writes.pass(1);
+      await expect(lemma).toBeFocused();
+      await expect(lemma).toHaveValue("");
+      await expect(recentSession(page)).toHaveCount(2);
+      await expect(recentSession(page).first()).toContainText("second");
+      expect(await count()).toBe(before + 2);
+      expect(await exitPrompt(page)).toBe(false);
+    });
+  }
+
+  for (const jump of [false, true]) {
+    test("saving before " + (jump ? "a recent-item jump" : "close") + " stops if a new draft appears", async ({ page, app }) => {
+      const writes = await holdRequests(page, "POST", /\/entries$/);
+      const selected = page.locator("#entryList .entry-card.active");
+      const entryId = await selected.getAttribute("data-entry-id");
+      await openQuickEntry(page);
+      const lemma = field(page, "词形");
+      await lemma.fill("savedonleave");
+      const recent = quickEntry(page).locator('[data-quick-entry-recent-section="earlier"] [data-quick-entry-open]:not([data-quick-entry-open="' + entryId + '"])').first();
+      let destination;
+      if (jump) {
+        destination = await recent.getAttribute("data-quick-entry-open");
+        await recent.click();
+      } else {
+        await page.keyboard.press("Escape");
+      }
+      await expect(confirmDialog(page)).toBeVisible();
+      await page.keyboard.press("Control+s");
+      await writes.reach(1);
+      await expect(lemma).toBeFocused();
+      await replaceText(lemma, "nextdraft");
+      await lemma.evaluate((el) => el.setSelectionRange(1, 3));
+      await writes.pass(0);
+      await expect(submit(page)).not.toHaveAttribute("aria-busy", "true");
+      await expect(quickEntry(page)).toBeVisible();
+      await expect(lemma).toHaveValue("nextdraft");
+      await expect(lemma).toBeFocused();
+      expect(await lemma.evaluate((el) => [el.selectionStart, el.selectionEnd])).toEqual([1, 3]);
+      await expect(selected).toHaveAttribute("data-entry-id", entryId);
+      await expect(recentSession(page)).toHaveCount(1);
+      expect((await getEntry(app, await recentSession(page).getAttribute("data-quick-entry-open"))).lemma).toBe("savedonleave");
+
+      if (jump) await recent.click();
+      else await page.keyboard.press("Escape");
+      await confirmDialog(page).getByRole("button", { name: "放弃更改" }).click();
+      await expect(quickEntry(page)).toBeHidden();
+      await expect(selected).toHaveAttribute("data-entry-id", jump ? destination : entryId);
+      expect(writes.count()).toBe(1);
+    });
+  }
+
+  test("an unchanged draft saved from the close prompt still closes once", async ({ page, app }) => {
+    await openQuickEntry(page);
+    const writes = await holdRequests(page, "POST", /\/entries$/);
+    await field(page, "词形").fill("readytoclose");
+    await page.keyboard.press("Escape");
+    await confirmDialog(page).getByRole("button", { name: "保存", exact: true }).click();
+    await writes.reach(1);
+    await page.keyboard.press("Control+Enter");
+    await page.keyboard.press("Control+/");
+    await expect(field(page, "释义 1 标签")).toHaveValue("");
+    await writes.pass(0);
+    await expect(quickEntry(page)).toBeHidden();
+    expect(writes.count()).toBe(1);
+    const { items } = await api(app, "GET", "/api/dictionaries/" + app.dictionaryId + "/entries?sort=createdDesc&limit=1");
+    expect(items[0].lemma).toBe("readytoclose");
+  });
+
+  test("the narrow recent list promotes a committed item by ID without hiding a homonym", async ({ page, app }) => {
+    const base = "/api/dictionaries/" + app.dictionaryId + "/entries";
+    const { entry: earlier } = await api(app, "POST", base, { lemma: "homonym" });
+    await openQuickEntry(page);
+    await expect(recentEarlier(page).first()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 820, height: 780 });
+    await page.keyboard.press("Control+Enter");
+    const writes = await holdRequests(page, "POST", /\/entries$/);
+    await field(page, "词形").fill("homonym");
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    const response = await writes.route(0).fetch();
+    const { entry } = await response.json();
+    await page.locator("#quickEntryRecentToggle").click();
+    const item = (id) => quickEntry(page).locator('[data-quick-entry-open="' + id + '"]');
+    await expect(item(entry.id)).toBeVisible();
+    await expect(item(earlier.id)).toBeVisible();
+    await writes.route(0).fulfill({ response });
+    await expect(recentSession(page)).toHaveCount(1);
+    await expect(recentSession(page)).toHaveAttribute("data-quick-entry-open", entry.id);
+    await expect(item(entry.id)).toHaveCount(1);
+    await expect(item(earlier.id)).toBeVisible();
+    await expect(page.locator("#quickEntryRecentSummary")).toContainText("本次 1");
+    expect(writes.count()).toBe(1);
+  });
+
+  test("new definition rows, suggested tags and the focused selection survive a response", async ({ page, app }) => {
+    const writes = await holdRequests(page, "POST", /\/entries$/);
+    await openQuickEntry(page);
+    await page.keyboard.press("Control+/");
+    await field(page, "词形").fill("prior");
+    await field(page, "释义 1 标签").fill("firstlabel");
+    await field(page, "释义 1").fill("first meaning");
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    await page.keyboard.press("Enter");
+    await expect(field(page, "释义 2 标签")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    const next = field(page, "释义 2");
+    await next.fill("next meaning");
+    const element = await next.elementHandle();
+    await next.evaluate((el) => el.setSelectionRange(5, 9));
+    await writes.pass(0);
+    await expect(recentSession(page)).toHaveCount(1);
+    await expect(field(page, "释义 1 标签")).toHaveValue("firstlabel");
+    await expect(field(page, "释义 1")).toHaveValue("next meaning");
+    await expect(field(page, "释义 1")).toBeFocused();
+    expect(await element.evaluate((el) => [el.isConnected, el.selectionStart, el.selectionEnd])).toEqual([true, 5, 9]);
+    await expect(field(page, "释义 2")).toHaveCount(0);
+    await expect(page.locator("#quickEntryDefinitionTagsInput")).toHaveAttribute("aria-disabled", "true");
+    const saved = await getEntry(app, await recentSession(page).getAttribute("data-quick-entry-open"));
+    expect(saved.definitions).toMatchObject([{ meaning: "first meaning", tags: ["firstlabel"] }]);
+    await field(page, "词形").fill("following");
+    await page.keyboard.press("Control+Shift+Enter");
+    await expect(page.locator("#lemmaInput")).toHaveValue("following");
+    await expect(quickEntry(page)).toBeHidden();
+    expect(writes.count()).toBe(1);
+  });
+
+  test("starting composition keeps its field even before the first input event", async ({ page }) => {
+    const writes = await holdRequests(page, "POST", /\/entries$/);
+    await openQuickEntry(page);
+    const lemma = field(page, "词形");
+    await lemma.fill("previous");
+    await page.keyboard.press("Escape");
+    await confirmDialog(page).getByRole("button", { name: "保存", exact: true }).click();
+    await writes.reach(1);
+    const meaning = field(page, "释义 1");
+    await meaning.focus();
+    await meaning.dispatchEvent("compositionstart");
+    await writes.pass(0);
+    await expect(recentSession(page)).toHaveCount(1);
+    await expect(meaning).toBeFocused();
+    await expect(lemma).toHaveValue("");
+    await page.keyboard.insertText("下一条");
+    await meaning.dispatchEvent("compositionend");
+    await lemma.fill("partial");
+    await lemma.dispatchEvent("keydown", { key: "s", ctrlKey: true, repeat: true });
+    await lemma.dispatchEvent("keydown", { key: "Enter", ctrlKey: true, repeat: true });
+    await lemma.fill("next");
+    await page.keyboard.press("Control+s");
+    await writes.reach(2);
+    expect(writes.body(1)).toMatchObject({ lemma: "next", definitions: [{ meaning: "下一条" }] });
+    await writes.pass(1);
+    await expect(recentSession(page)).toHaveCount(2);
+  });
+
+  test("clearing all the fields while a write is pending still asks before unloading", async ({ page }) => {
+    await openQuickEntry(page);
+    const writes = await holdRequests(page, "POST", /\/entries$/);
+    await field(page, "词形").fill("clearme");
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    await field(page, "词形").clear();
+    expect(await exitPrompt(page)).toBe(true);
+    await writes.pass(0);
+    await expect(recentSession(page)).toHaveCount(1);
+    expect(await exitPrompt(page)).toBe(false);
+  });
+
+  test.describe("failed submissions", () => {
+    test.use({ allowedConsoleErrors: [/^HTTP (?:400|500) POST .*\/entries$/] });
+
+    test("an explicit refusal keeps the live draft and retries only the current fields", async ({ page, app }) => {
+      const writes = await holdRequests(page, "POST", /\/entries$/);
+      await openQuickEntry(page);
+      const lemma = field(page, "词形");
+      await lemma.fill("beforefailure");
+      await field(page, "标签").fill("wanted");
+      await page.keyboard.press("Control+s");
+      await writes.reach(1);
+      await replaceText(lemma, "corrected");
+      await writes.route(0).fulfill({ status: 400, json: { error: { code: "invalid_entry_payload" } } });
+      await expect(page.locator("#quickEntryMessage")).toContainText("保存失败");
+      await expect(recentSession(page)).toHaveCount(0);
+      await expect(lemma).toHaveValue("corrected");
+      await expect(lemma).toBeFocused();
+      await expect(field(page, "标签")).toHaveValue("wanted");
+      expect(await exitPrompt(page)).toBe(true);
+      await page.keyboard.press("Control+s");
+      await writes.reach(2);
+      expect(writes.body(1).lemma).toBe("corrected");
+      await writes.pass(1);
+      await expect(recentSession(page)).toHaveCount(1);
+      await expect(lemma).toHaveValue("");
+      const saved = await getEntry(app, await recentSession(page).getAttribute("data-quick-entry-open"));
+      expect(saved).toMatchObject({ lemma: "corrected", tags: ["wanted"] });
+    });
+
+    test("a refused retry after a missing receipt still protects the draft before full edit", async ({ page }) => {
+      const writes = await holdRequests(page, "POST", /\/entries$/);
+      await openQuickEntry(page);
+      const lemma = field(page, "词形");
+      await lemma.fill("first");
+      await page.keyboard.press("Control+s");
+      await writes.reach(1);
+      await writes.route(0).fulfill({ status: 201, json: { entry: {} } });
+      await expect(page.locator("#quickEntryMessage")).toContainText("保存结果未确认");
+      await lemma.clear();
+      expect(await exitPrompt(page)).toBe(true);
+      await lemma.fill("next");
+      await page.keyboard.press("Control+s");
+      await confirmDialog(page).getByRole("button", { name: "仍要新建" }).click();
+      await writes.reach(2);
+      await writes.route(1).fulfill({ status: 400, json: { error: { code: "invalid_entry_payload" } } });
+      await expect(submit(page)).not.toHaveAttribute("aria-busy", "true");
+      await expect(page.locator("#quickEntryMessage")).toContainText("保存结果未确认");
+      await expect(recentSession(page)).toHaveCount(0);
+      await page.keyboard.press("Control+Shift+Enter");
+      await expect(confirmDialog(page)).toContainText("重复创建词条");
+      await page.keyboard.press("Escape");
+      await expect(lemma).toBeFocused();
+      await page.keyboard.press("Control+Shift+Enter");
+      await confirmDialog(page).getByRole("button", { name: "完整编辑" }).click();
+      await expect(quickEntry(page)).toBeHidden();
+      await expect(page.locator("#lemmaInput")).toHaveValue("next");
+      expect(writes.count()).toBe(2);
+    });
+
+    for (const lost of [false, true]) {
+      test((lost ? "a lost reply" : "a 500 after commit") + " requires a decision before another creation", async ({ page, app }) => {
+        await openQuickEntry(page);
+        await expect(recentEarlier(page).first()).toBeVisible();
+        const writes = await holdRequests(page, "POST", /\/entries$/);
+        const lemma = field(page, "词形");
+        await lemma.fill("uncertain");
+        await page.keyboard.press("Control+s");
+        await writes.reach(1);
+        const result = await writes.route(0).fetch();
+        expect(result.status()).toBe(201);
+        const { entry } = await result.json();
+        await replaceText(lemma, "following");
+        if (lost) await writes.route(0).abort("failed");
+        else await writes.fail(0);
+        await expect(page.locator("#quickEntryMessage")).toContainText("保存结果未确认");
+        await expect(lemma).toHaveValue("following");
+        await expect(recentSession(page)).toHaveCount(0);
+        await expect(quickEntry(page).locator('[data-quick-entry-open="' + entry.id + '"]')).toBeVisible();
+        await page.keyboard.press("Control+s");
+        await expect(confirmDialog(page)).toContainText("重复创建词条");
+        await page.keyboard.press("Escape");
+        await expect(lemma).toBeFocused();
+        await expect(lemma).toHaveValue("following");
+        expect(writes.count()).toBe(1);
+        await page.keyboard.press("Escape");
+        await expect(confirmDialog(page)).toContainText("重复创建词条");
+        await page.keyboard.press("Escape");
+        await page.keyboard.press("Control+Enter");
+        await confirmDialog(page).getByRole("button", { name: "仍要新建" }).click();
+        await writes.reach(2);
+        expect(writes.body(1).lemma).toBe("following");
+        await writes.pass(1);
+        await expect(recentSession(page)).toHaveCount(1);
+        await expect(recentSession(page)).toContainText("following");
+        expect((await getEntry(app, entry.id)).lemma).toBe("uncertain");
+        expect(writes.count()).toBe(2);
+        expect(await exitPrompt(page)).toBe(false);
+      });
+    }
+  });
+});
+
+test.describe("transferring quick entry while the underlying editor saves", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 500 PUT .*\/entries\/|Test failure/] });
+
+  for (const failed of [false, true]) {
+    test(failed ? "a failed save returns to the live quick entry field" : "full edit receives the latest draft after the save", async ({ page, app }) => {
+      await putSettings(app, { fullEditPageSwitchAction: "save" });
+      await reloadApp(page);
+      const updates = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
+      const creations = countEntryCreations(page);
+      await page.getByRole("button", { name: "编辑词条" }).click();
+      await page.locator("#notesInput").fill("earlier");
+      await openQuickEntry(page);
+      const lemma = field(page, "词形");
+      await lemma.fill("initial");
+      await page.keyboard.press("Control+Shift+Enter");
+      await updates.reach(1);
+
+      await lemma.fill("later");
+      const tags = field(page, "标签");
+      await tags.fill("current");
+      await tags.evaluate((el) => el.setSelectionRange(1, 4));
+      if (failed) {
+        await page.keyboard.press("Control+Shift+Enter");
+        await page.keyboard.press("Control+s");
+        await page.keyboard.press("Escape");
+        await expect(confirmDialog(page)).toBeHidden();
+        await updates.fail(0);
+        await expect(page.locator("#toast")).toContainText("保存失败");
+        await expect(page.locator("#notesInput")).toHaveValue("earlier");
+        await expect(lemma).toHaveValue("later");
+        await expect(tags).toHaveValue("current");
+        await expect(tags).toBeFocused();
+        expect(await tags.evaluate((el) => [el.selectionStart, el.selectionEnd])).toEqual([1, 4]);
+      } else {
+        await updates.pass(0);
+        await expect(quickEntry(page)).toBeHidden();
+        await expect(page.locator("#lemmaInput")).toHaveValue("later");
+        await expect(page.locator("#lemmaInput")).toBeFocused();
+        await expect(page.locator("#tagsInput")).toHaveValue("current");
+      }
+      expect(updates.count()).toBe(1);
+      expect(creations).toEqual([]);
+    });
+  }
+});
 
 test.describe("quick entry dictionary ownership", () => {
   test("a shortcut or click during activation cannot send the previous draft to the new dictionary", async ({ page, app }) => {
