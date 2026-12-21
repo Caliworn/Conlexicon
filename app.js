@@ -8010,7 +8010,8 @@ window.addEventListener("scroll", () => {
 elements.workspace.addEventListener("scroll", scheduleListSidebarHeightUpdate, { passive: true });
 QuickEntry.init({
   activeDictionary,
-  activeDictionaryId: () => state.activeDictionaryId,
+  activeDictionaryInstance,
+  isChangingDictionary: appPages.get("manager").commands.isChangingDictionary,
   activeView: () => state.activeView,
   backendAvailable: () => backendAvailable,
   dictionarySettings,

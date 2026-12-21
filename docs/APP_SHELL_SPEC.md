@@ -129,6 +129,7 @@ data-browser-state="expanded|drawer"
 - **结果未确认**包括发送后失联、等待超过 30 秒或未收到有效的词条回执。按保存失败保留现场，刷新列表供核对，不根据同名词条判断写入结果。以后再离开时必须询问，直接重试创建也要确认重复新建的风险。放弃本地草稿后使相关缓存失效，按需重读。
 - 词典管理、其他设置、自动 IPA、形态函数等配置页有未保存表单时，离开前复用同一确认流程。再次打开当前的配置页，或在词典管理里再点正在配置的词典的“配置”，不算离开：有未保存改动时表单保持原样。形态表格的结构视图和表格视图共用一份草稿，两者之间切换不检查；离开页面、点词条数跳到词条列表、点删除确认里的示例词条时检查整份草稿，有未保存的草稿时关闭浏览器也会提示。
 - 标签页没有未保存状态，离开时等页面上的保存返回再切换（[标签管理规范](TAG_MANAGER_SPEC.md)第 1 节）。
+- **快速录入**只能在当前词典的工作区加载完毕后打开。词典管理的切换、新建、配置保存、删除和导入操作从开始到刷新完成，暂不接受快速录入按钮和快捷键。取消或失败后解除。上一条词条的标签建议只在原词典实例内可用，覆盖导入同 ID 词典会使旧建议失效。
 - 语言文档和语料库受各自的自动保存开关控制。开启后，离开前保存并等到最新输入得到确认。关闭时有修改就询问如何处理。语料已有写入时先等待结果。保存失败中断本次离开。失败未解决时再离开，提供“保存 / 放弃更改 / 取消”，未确认的首次创建还须提示重复创建风险。放弃操作也可返回 `false` 中断离开。自动保存不得退出编辑状态、清空草稿、重置选择、改变滚动位置或破坏撤销历史。见[文档和语料的退出保护](#文档和语料的退出保护)。
 - 接入同一检查的入口包括：模块切换、词条切换、抽屉内操作、词汇网络跳转、高级筛选跳转、右键菜单操作和快捷键触发的新建词条。新增入口一律接入。打开或关闭抽屉本身不是页面切换，不触发检查。
 - 删除、批量重写、标签自动排序等风险操作使用独立的确认弹窗，不归入“保存 / 放弃更改 / 取消”流程。所有确认都用应用内弹窗，不用浏览器原生 `confirm` / `alert`。确认弹窗是模态的：打开时焦点落在确认按钮，`Tab` 只在弹窗内循环，`Esc` 和点击遮罩等同取消。带输入框的确认弹窗（`appTextPrompt()`，如分组重命名）焦点落在输入框并全选，确认后的处理期间不响应 `Esc`、取消和点击遮罩。
@@ -200,7 +201,7 @@ app.js            壳层：启动、导航、词典切换、词条选择、列�
 | 文件 | `id` | 职责 | `commands` | 留在壳层的 |
 | --- | --- | --- | --- | --- |
 | `editor-page.js` | `editor` | 词条详情、局部和完整编辑（含 IPA 键盘与自动 IPA、形态预览）、新建、新建衍生词和从待建来源新建。页面采集输入，控制表单锁定、提示、焦点、选区和滚动 | `refreshDetail`、`relationLoaded`、`closePendingEdits`、`closeEditor`、`mode`、`isSaving`、`editorSurfaceIsOpen`、`beginNewEntry`、`beginEditEntry`、`beginDerivedEntry`、`deleteEntry`、`focusLemmaInput`、`fullEditEntryId`、`draftSourceSummaries`、`editFormAt`、`handleEscape`、`refreshFormLocale` | 词条选择、列表与筛选、详情与关系缓存、旧内容占位、悬停卡片、词典实例与缓存失效、根模式跳转、`ipa-single-line` 文本框的换行处理（IPA 页和快速录入也用） |
-| `manager-page.js` | `manager` | 词典列表、资料表单、新建、删除、导出和导入 | — | 切换当前词典和新建、删除、导入之后对工作区的改动（`adoptCreatedDictionary`、`forgetDeletedDictionary`、`resetAfterImport`、`forgetDictionaryViewStates`）；正在配置的词典 `state.selectedDictionaryConfigId` |
+| `manager-page.js` | `manager` | 词典列表、资料表单、新建、删除、导出和导入 | `isChangingDictionary()` | 切换当前词典和新建、删除、导入之后对工作区的改动（`adoptCreatedDictionary`、`forgetDeletedDictionary`、`resetAfterImport`、`forgetDictionaryViewStates`）；正在配置的词典 `state.selectedDictionaryConfigId` |
 | `settings-page.js` | `settings` | 显示、搜索、编辑和导航设置 | — | — |
 | `docs-page.js` | `docs` | Markdown 编辑与预览、视口内布局与两栏同步滚动（见[语言文档页](#语言文档页)）、手动和自动保存 | `restorePaneScroll`、`cancelScheduledSave`、`forgetDraft` | — |
 | `corpus-page.js` | `corpus` | 语料列表（分组、搜索、虚拟滚动、排序）、编辑器、保存队列与自动保存 | `openItem`、`refreshEditorLocale`、`cancelScheduledSave`、`forgetViewState` | 语料的接口路径和标签（例句搜索和质量检查也用） |

@@ -86,7 +86,7 @@ export const QuickEntry = (() => {
   let quickEntryLayer = null;
   let quickEntryRecentRequestSerial = 0;
   // Tags of the last entry created through the overlay, scoped to its dictionary.
-  let quickEntryLastTags = { dictionaryId: "", tags: [] };
+  let quickEntryLastTags = { dictionary: null, tags: [] };
 
   // Whether definition tag rows are shown; kept for the page session only.
   let quickEntryDefinitionTagsShown = false;
@@ -183,7 +183,7 @@ export const QuickEntry = (() => {
   }
 
   function quickEntryLastTagsForActiveDictionary() {
-    return quickEntryLastTags.dictionaryId === shell.activeDictionaryId() ? quickEntryLastTags.tags : [];
+    return quickEntryLastTags.dictionary === shell.activeDictionaryInstance() ? quickEntryLastTags.tags : [];
   }
 
   function quickEntryHint(field) {
@@ -634,7 +634,7 @@ export const QuickEntry = (() => {
       const savedEntry = await shell.createQuickEntry(dictionary.id, { ...candidate, createdAt: now, updatedAt: now });
       if (!savedEntry) return false;
       shell.renderAfterEntryCreated();
-      quickEntryLastTags = { dictionaryId: dictionary.id, tags: shell.arrangedTags(savedEntry.tags) };
+      quickEntryLastTags = { dictionary: shell.activeDictionaryInstance(), tags: shell.arrangedTags(savedEntry.tags) };
       addQuickEntryRecentSessionEntry(savedEntry);
       quickEntryState.draft = createQuickEntryDraft();
       setQuickEntryMessage();
@@ -657,6 +657,10 @@ export const QuickEntry = (() => {
     if (!shell.backendAvailable()) {
       return false;
     }
+    if (shell.isChangingDictionary()) {
+      showToast(t("quickEntryDictionaryChanging"));
+      return false;
+    }
     if (!shell.activeDictionary()) {
       await shell.showView("manager");
       showToast(t("createDictionaryFirstToast"));
@@ -668,10 +672,11 @@ export const QuickEntry = (() => {
     }
     if (shell.activeView() !== "editor") {
       await shell.showView("editor");
-      if (shell.activeView() !== "editor") {
+      if (shell.activeView() !== "editor" || quickEntryIsOpen() || shell.isChangingDictionary()) {
         return false;
       }
     }
+    if (!shell.activeDictionaryInstance()) return false;
     shell.closeMobileDrawers();
     quickEntryState = {
       draft: createQuickEntryDraft(),
@@ -687,9 +692,8 @@ export const QuickEntry = (() => {
     renderQuickEntryFields();
     updateQuickEntryDefinitionTagsSwitch();
     dom.dialog.hidden = false;
-    // The panel handles its own Escape, Enter and save keys while focus is inside it. A second
-    // call that got past the await above reuses the layer instead of stacking another.
-    quickEntryLayer ||= appOverlays.open({
+    // The panel handles Escape, Enter and save keys while focus is inside it.
+    quickEntryLayer = appOverlays.open({
       element: dom.panel,
       trapFocus: true,
       shortcuts: { newEntry: "pass", app: "pass", pageSave: "swallow" },

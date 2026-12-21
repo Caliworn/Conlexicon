@@ -10,6 +10,18 @@ import { api, showApiErrorToast } from "../core/api.ts";
 export default (() => {
   let shell;
   const dom = {};
+  let pendingChanges = 0;
+
+  // A shortcut can open quick entry after a change starts but before its
+  // response replaces the dictionary. Include the workspace refresh, too.
+  async function withDictionaryChange(change) {
+    pendingChanges++;
+    try {
+      return await change();
+    } finally {
+      pendingChanges--;
+    }
+  }
 
   function init(shellApi) {
     shell = shellApi;
@@ -28,7 +40,7 @@ export default (() => {
     });
     dom.addButton.addEventListener("click", prepareNewDictionary);
     dom.form.addEventListener("submit", saveDictionary);
-    dom.deleteButton.addEventListener("click", deleteSelectedDictionary);
+    dom.deleteButton.addEventListener("click", () => withDictionaryChange(deleteSelectedDictionary));
     dom.importInput.addEventListener("change", importData);
   }
 
@@ -80,7 +92,7 @@ export default (() => {
         if (!(await confirmLeaveUnsavedDictionaryForm())) {
           return;
         }
-        await shell.activateDictionary(dictionary.id);
+        await withDictionaryChange(() => shell.activateDictionary(dictionary.id));
       });
       card.querySelector('[data-action="export"]').addEventListener("click", () => exportDictionary(dictionary.id));
       dom.managerList.append(card);
@@ -140,9 +152,12 @@ export default (() => {
     dom.nameInput.focus();
   }
 
-  async function saveDictionary(event) {
+  function saveDictionary(event) {
     event.preventDefault();
+    return withDictionaryChange(saveDictionaryForm);
+  }
 
+  async function saveDictionaryForm() {
     const dictionaryId = dom.id.value;
     const payload = {
       name: dom.nameInput.value.trim(),
@@ -245,10 +260,9 @@ export default (() => {
       return;
     }
 
-    const reader = new FileReader();
-    reader.addEventListener("load", async () => {
+    return withDictionaryChange(async () => {
       try {
-        const imported = JSON.parse(reader.result);
+        const imported = JSON.parse(await file.text());
         if (!isDictionaryImportPayload(imported)) {
           throw new Error("Invalid file");
         }
@@ -304,12 +318,12 @@ export default (() => {
         dom.importInput.value = "";
       }
     });
-    reader.readAsText(file);
   }
 
   return {
     id: "manager",
     init,
+    commands: { isChangingDictionary: () => pendingChanges > 0 },
     render() {
       renderDictionaryManager();
       fillDictionaryForm(selectedDictionaryConfig());
