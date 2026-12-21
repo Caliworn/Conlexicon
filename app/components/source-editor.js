@@ -30,10 +30,6 @@ export const SourceEditor = (() => {
       .filter(Boolean);
   }
 
-  function sourceEditorEntryId(input) {
-    return input === dom.fullInput ? shell.fullEditEntryId() : shell.selectedEntry()?.id || "";
-  }
-
   function sourceAutocompleteBoxForInput(input = dom.fullInput) {
     if (input === dom.fullInput) {
       return dom.fullSuggestionBox;
@@ -95,10 +91,9 @@ export const SourceEditor = (() => {
       return { dictionaryId, body, key: JSON.stringify([dictionaryId, "picker", body.q]) };
     }
     const segment = sourceSegmentAtCursor(input.value, input.selectionStart ?? input.value.length);
-    const excludeEntryIds = (sourceInputReferences.get(input)?.sources || [])
-      .map((source) => source.entryId)
-      .filter(Boolean);
-    const body = { q: segment.prefix, ownerEntryId: sourceEditorEntryId(input), excludeEntryIds };
+    const { ownerEntryId, sources } = sourceInputReferences.get(input);
+    const excludeEntryIds = sources.map((source) => source.entryId);
+    const body = { q: segment.prefix, ownerEntryId, excludeEntryIds };
     // Reordering cards does not change the exclusion set, so it must not requery.
     const key = JSON.stringify([dictionaryId, segment.start, body.q, body.ownerEntryId, [...excludeEntryIds].sort()]);
     return { dictionaryId, body, key };
@@ -349,37 +344,23 @@ export const SourceEditor = (() => {
     return summaryHomographDetail(state.summaries.get(source.entryId), peers);
   }
 
-  // Saved entries reuse the relation DTO already loaded for the detail view.
-  function hydrateSourceSummaries(input) {
+  // A relation response can arrive while the user is already editing.
+  // Keep the text, card order and summaries chosen from completion.
+  function addSummaries(input, summaries) {
     const state = sourceInputReferences.get(input);
-    const ownerEntryId = sourceEditorEntryId(input);
-    if (!state) {
-      return;
+    const before = state.summaries.size;
+    for (const summary of summaries) {
+      if (!state.summaries.has(summary.id)) state.summaries.set(summary.id, summary);
     }
-    if (!ownerEntryId) {
-      const seeded = input === dom.fullInput ? shell.draftSourceSummaries() : null;
-      if (seeded) {
-        seeded.forEach((summary, id) => state.summaries.set(id, summary));
-        renderSourceReferenceTokens(input);
-      }
-      return;
-    }
-    const relationState = shell.entryRelationStateForEntry(shell.activeDictionary(), { id: ownerEntryId });
-    if (relationState.status !== "success") {
-      return;
-    }
-    relationState.relation.sources.forEach((relationSource) => {
-      if (relationSource.matchedEntry && !state.summaries.has(relationSource.matchedEntryId)) {
-        state.summaries.set(relationSource.matchedEntryId, relationSource.matchedEntry);
-      }
-    });
-    renderSourceReferenceTokens(input);
+    if (state.summaries.size !== before) renderSourceReferenceTokens(input);
   }
 
-  function setSourceInputReferences(input, sources) {
+  function setSourceInputReferences(input, { id, etymology }, summaries) {
+    const { sources } = etymology;
     sourceInputReferences.set(input, {
+      ownerEntryId: id,
       sources: sources.filter((source) => source.entryId).map((source) => ({ ...source })),
-      summaries: new Map(),
+      summaries: new Map(summaries.map((summary) => [summary.id, summary])),
     });
     input.value = sources.filter((source) => !source.entryId).map((source) => source.text).join("，");
     input.removeAttribute("maxlength");
@@ -391,7 +372,6 @@ export const SourceEditor = (() => {
     input.placeholder = t("addSource");
     renderSourceReferenceTokens(input);
     resetSourceCompletion(input);
-    hydrateSourceSummaries(input);
   }
 
   function collectSourceInputReferences(input) {
@@ -538,7 +518,7 @@ export const SourceEditor = (() => {
 
   function fillSourceSegment(entry, input = dom.fullInput) {
     const state = sourceInputReferences.get(input);
-    if (entry.id === sourceEditorEntryId(input)) {
+    if (entry.id === state.ownerEntryId) {
       showToast(t("selfSourceReference"));
       return;
     }
@@ -692,16 +672,6 @@ export const SourceEditor = (() => {
     stopSourceCompletionRequest(sourceCompletionController(input));
   }
 
-  // Saved entries take their source summaries from the relation DTO; when it arrives after an
-  // editor opened, that editor's cards are filled in.
-  function relationLoaded(entryId) {
-    [dom.fullInput, document.querySelector("#partialSourceEntryInput")].forEach((input) => {
-      if (input && sourceInputReferences.has(input) && sourceEditorEntryId(input) === entryId) {
-        hydrateSourceSummaries(input);
-      }
-    });
-  }
-
   return {
     init,
     bind: bindSourceAutocompleteInput,
@@ -709,7 +679,7 @@ export const SourceEditor = (() => {
     collectReferences: collectSourceInputReferences,
     resetCompletion: resetSourceCompletion,
     stopCompletion,
-    relationLoaded,
+    addSummaries,
     // The detail's source links tell homographs apart the same way as the cards.
     homographDetail: summaryHomographDetail,
   };

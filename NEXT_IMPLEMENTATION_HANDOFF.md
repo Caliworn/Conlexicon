@@ -92,7 +92,7 @@
 
 ### 前端重构与 TypeScript 迁移（当前功能线）
 
-- **F5b 详情和关系**从 `app.js` 的 `ensureSelectedEntryDetailLoaded` 和词条关系缓存迁出读取、复用、错误和过期判定。接好 `app/workspace/dictionaries.ts` 的失效与详情回填。核对连续选词、保存与旧读交错、跳转目标不存在时恢复选择。见[壳层拆分与验收](docs/FRONTEND_REFACTOR_PLAN.md#f5-壳层的五次交付)。
+- **F5c 普通列表与筛选**从 `app.js` 的 `renderEntryListContent`、`startEntryQueryApiCheck`、`loadEntryQueryWindowPage` 和普通列表定位入手。先分开启动查询与绘制结果，再迁窗口状态。核对搜索、清空、排序、筛选、深处定位与过期游标重建，确保重绘不发起查询或选词，保留虚拟滚动和旧内容过渡。词根模式留给 F5d。见[壳层拆分与验收](docs/FRONTEND_REFACTOR_PLAN.md#f5-壳层的五次交付)。
 - **执行顺序**按[重构计划 F4–F6](docs/FRONTEND_REFACTOR_PLAN.md#25-实施路线)，其余迁移按 [TS 计划 F7](docs/TYPESCRIPT_PLAN.md#f7-剩余批次)收尾。各计划文首维护各自进度。每步核对行为、类型、测试和文档，开发者逐项分派实装，提交另按明确指令执行。
 - **分工**按开发者 2026-12-16 的安排，本线由 Codex 做设计复评和改动审查。受派实装时，在动工前复评，完成后逐项复查。F5 逐步核对状态归属和跨页回归。Opus 5.6 发布前不默认安排 Claude 参与评价。开发者可另请审查，外部意见不作为开工或交付的前置条件。
 

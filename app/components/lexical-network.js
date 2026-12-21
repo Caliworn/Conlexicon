@@ -70,6 +70,7 @@ export const LexicalNetwork = (() => {
       onEscape: closeLexicalNetwork,
     });
     shell.setDisplayMode();
+    shell.loadRelations(networkEntryId);
     renderLexicalNetwork();
     window.requestAnimationFrame(() => dom.panel.focus());
   }
@@ -80,7 +81,7 @@ export const LexicalNetwork = (() => {
     shell.selectEntryForDisplay(target);
     closeLexicalNetworkLayer();
     resetLexicalNetworkScene();
-    const detail = shell.ensureSelectedEntryDetailLoaded();
+    const detail = shell.loadSelectedDetail();
     shell.renderEditorEntrySelection();
     shell.scheduleEntryCardScroll(target, options);
 
@@ -89,8 +90,9 @@ export const LexicalNetwork = (() => {
     // of focus, another overlay or a changed selection takes precedence.
     if (!shell.selectedEntry()) {
       dom.detailPanel.focus({ preventScroll: true });
-      const entry = await detail;
-      if (!entry || entry !== shell.selectedEntry() || document.activeElement !== dom.detailPanel || appOverlays.top()) return;
+      const result = await detail;
+      if (result?.status !== "success" || result.entry !== shell.selectedEntry()
+        || document.activeElement !== dom.detailPanel || appOverlays.top()) return;
     }
     dom.openButton.focus();
   }
@@ -106,6 +108,7 @@ export const LexicalNetwork = (() => {
     }
     networkPreviousFocusId = networkEntryId;
     networkEntryId = entryId;
+    shell.loadRelations(entryId);
     renderLexicalNetwork();
   }
 
@@ -127,7 +130,7 @@ export const LexicalNetwork = (() => {
 
     networkEntryId = entry.id;
     dom.title.textContent = entry.lemma;
-    const relation = lexicalNetworkRelationForEntry(dictionary, entry);
+    const relation = lexicalNetworkRelationForEntry(entry.id);
     renderLexicalNetworkScene(entry, relation);
   }
 
@@ -534,8 +537,8 @@ export const LexicalNetwork = (() => {
     });
   }
 
-  function lexicalNetworkRelationForEntry(dictionary, entry) {
-    const relationState = shell.entryRelationStateForEntry(dictionary, entry);
+  function lexicalNetworkRelationForEntry(entryId) {
+    const relationState = shell.relationState(entryId);
     if (relationState.status !== "success") {
       return { status: relationState.status, sources: [], derivedEntries: [] };
     }

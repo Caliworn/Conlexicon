@@ -184,10 +184,10 @@ A13（局部保存后整本重新规范化）与 A14（前端完整词典快照�
 
 ### A19（P2）：词条关系读取逐个重建完整衍生词，随后仅返回摘要
 
-- **定位**：`lib/sqlite-dictionary-repository.js` 的 `directDerivedEntries()`（约 2225 行）和 `getEntryRelations()`（约 2451–2461 行）。
-- **现状**：一次查出全部直属衍生词后，对每行调用 `entryFromRow()`，每个词条分别读取 definitions（含例句、备注）、tags、sources、形态表和覆写，共五条 SQL。`getEntryRelations()` 随后只用 `entrySummary()`，丢弃上述大部分字段。已绑定来源也逐个完整重建后再取摘要。同文件已有批量 `entrySummariesFromRows()`，实际只需 tags 和 definition previews。
-- **证据**：临时 SQLite 中，单独调用 `directDerivedEntries()`，100／1000 个直属衍生词分别执行 501／5001 条 prepare／查询，耗时约 24.69／237.89 ms；不含拓扑构建与整个关系请求的其他工作。
-- **处理方向**：关系读取批量构造摘要，复用现有摘要路径并保留排序、来源顺序与消歧字段；不要把完整详情读出来再裁剪。这与 R03 的极大家族响应体积不同：不改变“返回全部”的语义也能消除逐词条的五次详情查询。验收比较 DTO 和排序，并统计批量查询次数。
+- 相关代码在 `lib/sqlite-dictionary-repository.js` 的 `directDerivedEntries()`、`entryFromRow()` 和 `getEntryRelations()`。响应由 `lib/entry-details.mts` 组装。
+- 每个直接衍生词都通过 `entryFromRow()` 读取一次完整详情，分别查询释义、释义标签、例句、词条标签、来源、形态表和覆写。`entryRelations()` 只保留摘要。已绑定来源也逐个读取详情再由 `entryRelationSource()` 取摘要。列表的 `entrySummariesFromRows()` 已能批量读取摘要所需的字段。
+- 在临时 SQLite 词典中，100 和 1,000 个直接衍生词分别使 `directDerivedEntries()` 调用 701 和 7,001 次 `prepare()`，包括一次列表查询和每个词条的七次子查询。两组关系接口返回的衍生词摘要和顺序均与按同序 ID 批量读取的结果一致。
+- 建议复用列表的批量摘要读取路径，保持衍生词排序、来源顺序与消歧字段。R03 另行处理极大家族的响应体积。验收时对照摘要和顺序，统计批量查询次数。
 
 ### A20（P2）：词条局部提交仍整条重建子记录与搜索投影
 

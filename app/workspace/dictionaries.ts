@@ -2,12 +2,13 @@
 // replacement gets a new identity even when its ID and timestamp match.
 import type {
   ApiResponse, CorpusSaveResponse, DictionaryIndexRow, DictionaryWorkspace, DocsSaveResponse,
-  EntryDetail, MorphologySaveResponse, SettingsSaveResponse, TagRegistryChangeResponse, TagUsageRow,
+  MorphologySaveResponse, SettingsSaveResponse, TagRegistryChangeResponse, TagUsageRow,
 } from "../../lib/api-contract.mts";
 import { ensureEntityId, normalizeDictionarySettings, normalizeDocs } from "../../lib/dictionary-data-model.mts";
 import { normalizeMorphology } from "../../lib/morphology-model.mts";
 import { t } from "../core/i18n.js";
 import { readDictionaryWorkspace } from "./dictionary-api.ts";
+import type { EntryReads } from "./entry-reads.ts";
 import { createEntryWrites, type DictionaryInstance } from "./entry-writes.ts";
 
 type Slot =
@@ -30,13 +31,9 @@ type KeyedCache = Pick<Map<string, unknown>, "keys" | "delete">;
 interface Reads {
   activeId(): string;
   pages: DictionaryCache;
-  details: DictionaryCache;
+  entryReads: Pick<EntryReads, "invalidateDetails" | "invalidateRelations" | "cacheDetail">;
   facts: KeyedCache;
   pendingFacts: KeyedCache;
-  relations: KeyedCache;
-  detailDictionaryId(): string;
-  resetDetail(): void;
-  cacheDetail(id: string, entry: EntryDetail): void;
   resetEntries(): void;
   resetTags(): void;
   resetRoots(): void;
@@ -75,14 +72,18 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace)
 
   function invalidate(id: string, { preserveSelection = false } = {}) {
     reads.pages.invalidateDictionary(id);
-    reads.details.invalidateDictionary(id);
+    reads.entryReads.invalidateDetails(id, preserveSelection);
     forgetKeys(reads.facts, id + "\u0000");
     forgetKeys(reads.pendingFacts, id + "\u0000");
-    if (!preserveSelection && reads.detailDictionaryId() === id) reads.resetDetail();
+  }
+
+  function forgetInstance(id: string) {
+    invalidate(id);
+    reads.entryReads.invalidateRelations(id);
   }
 
   function resetEntries(id: string) {
-    forgetKeys(reads.relations, id + "|");
+    reads.entryReads.invalidateRelations(id);
     if (id !== reads.activeId()) return;
     reads.resetEntries();
     reads.resetTags();
@@ -109,13 +110,13 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace)
       }
     }
     for (const [id, current] of records) {
-      if (!next.has(id) || current.instance !== next.get(id)?.instance) invalidate(id);
+      if (!next.has(id) || current.instance !== next.get(id)?.instance) forgetInstance(id);
     }
     records = next;
   }
 
   function adopt(created: ApiResponse<"POST /api/dictionaries">) {
-    invalidate(created.id);
+    forgetInstance(created.id);
     records.set(created.id, load({ ...created, summary: { entryCount: 0, rootCount: 0 } }));
   }
 
@@ -123,8 +124,7 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace)
     // The old profile may remain visible until the index refresh succeeds.
     const current = records.get(id);
     if (current) records.set(id, { snapshot: current.snapshot });
-    invalidate(id);
-    forgetKeys(reads.relations, id + "|");
+    forgetInstance(id);
   }
 
   function profileSaved(saved: Profile) {
@@ -190,7 +190,7 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace)
       // write's shared fields, leaving all other snapshots untouched.
       update(token, { id: token.id, updatedAt }, { summary, ...(tagRegistry && { tagRegistry }) });
     },
-    cacheDetail: reads.cacheDetail,
+    cacheDetail: reads.entryReads.cacheDetail,
     invalidate,
     resetReads: resetEntries,
   });

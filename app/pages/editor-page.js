@@ -51,7 +51,6 @@ export default (() => {
       entryMode: document.querySelector("#entryMode"),
       entryFormTitle: document.querySelector("#entryFormTitle"),
       deleteEntryButton: document.querySelector("#deleteEntryButton"),
-      entryId: document.querySelector("#entryId"),
       lemmaInput: document.querySelector("#lemmaInput"),
       pronunciationInput: document.querySelector("#pronunciationInput"),
       tagsInput: document.querySelector("#tagsInput"),
@@ -195,12 +194,11 @@ export default (() => {
     });
   }
 
-  function startEdit(form, opening, { returnEntryId = "", sourceSummaries = [] } = {}) {
+  function startEdit(form, opening, { returnEntryId = "" } = {}) {
     const edit = {
       form,
       focus: null,
       returnEntryId,
-      sourceSummaries: sourceSummaries.length ? new Map(sourceSummaries.map((summary) => [summary.id, summary])) : undefined,
     };
     edit.session = shell.openEntryEdit(opening, {
       invalid: (missing) => {
@@ -266,24 +264,9 @@ export default (() => {
       return;
     }
 
-    const detailStateMatchesSelection = shell.selectedEntryDetailState().dictionaryId === dictionary.id
-      && shell.selectedEntryDetailState().entryId === shell.selectedEntryId();
-    if (
-      shell.selectedEntryId()
-      && !shell.selectedEntry()
-      && !(detailStateMatchesSelection && shell.selectedEntryDetailState().status === "error")
-    ) {
-      shell.ensureSelectedEntryDetailLoaded();
-    }
+    const status = shell.detailStatus();
     const entry = shell.selectedEntry();
-    const retainingStaleDetail = Boolean(
-      !entry
-      && shell.selectedEntryDetailState().dictionaryId === dictionary.id
-      && shell.selectedEntryDetailState().entryId === shell.selectedEntryId()
-      && shell.selectedEntryDetailState().status === "loading"
-      && shell.selectedEntryDetailState().staleEntry
-      && shell.staleContentUpdateRetainsContent("detail")
-    );
+    const retainingStaleDetail = status === "loading" && shell.staleContentUpdateRetainsContent("detail");
 
     dom.entryForm.hidden = true;
     // Re-entering the editor refills the form, which resets the controller.
@@ -299,7 +282,7 @@ export default (() => {
     if (!entry) {
       shell.setEntryDetailHasSettledContent(false);
       if (shell.selectedEntryId()) {
-        renderDetailStatus(shell.selectedEntryDetailState().status === "error"
+        renderDetailStatus(status === "error"
           ? aText("无法加载词条详情", "Could not load entry details")
           : aText("加载中", "Loading"));
       }
@@ -449,7 +432,7 @@ export default (() => {
       dom.displayDefinitions.append(item);
     });
 
-    renderEntryRelationSections(entry, showEmptySections);
+    renderEntryRelationSections(entry, showEmptySections, shell.relationState(entry.id));
     renderMorphologyDisplay(entry, showEmptySections);
     dom.displayEntryNotesSection.hidden = !entry.notes && !showEmptySections;
     dom.displayEntryNotes.textContent = entry.notes || "";
@@ -475,13 +458,17 @@ export default (() => {
       .forEach((section) => dom.entryDisplay.append(sections[section]));
   }
 
-  function renderEntryRelationSections(entry, showEmptySections = false) {
-    const relationState = shell.entryRelationStateForEntry(shell.activeDictionary(), entry);
-    renderEtymology(entry, showEmptySections, relationState);
-    renderDerivedEntries(entry, relationState);
+  function sourceSummaries(relationState) {
+    return relationState.status === "success"
+      ? relationState.relation.sources.map((source) => source.matchedEntry).filter(Boolean) : [];
   }
 
-  function renderEtymology(entry, showEmptySections = false, relationState = { status: "loading", relation: null }) {
+  function renderEntryRelationSections(entry, showEmptySections, relationState) {
+    renderEtymology(entry, showEmptySections, relationState);
+    renderDerivedEntries(relationState);
+  }
+
+  function renderEtymology(entry, showEmptySections, relationState) {
     const sources = entry.etymology?.sources || [];
     const description = entry.etymology?.description || "";
     dom.displayEtymologySection.hidden = !sources.length && !description && !showEmptySections;
@@ -491,7 +478,7 @@ export default (() => {
       const sourceRow = document.createElement("div");
       sourceRow.className = "source-row";
       const resolvedSources = relationState.status === "success"
-        ? relationState.relation.sources || []
+        ? relationState.relation.sources
         : sources.map((source) => ({ sourceText: source.text, matchedEntryId: "", matchedLemma: "" }));
       const boundSources = resolvedSources.filter((sourceRelation) => sourceRelation.matchedEntry);
       resolvedSources.forEach((sourceRelation, sourcePosition) => {
@@ -563,19 +550,16 @@ export default (() => {
     return beginNewEntry(() => ({ lemma }), { sourceBinding });
   }
 
-  function renderDerivedEntries(entry, relationState = shell.entryRelationStateForEntry(shell.activeDictionary(), entry)) {
-    const derived = relationState.status === "success" ? relationState.relation.derivedEntries || [] : [];
+  function renderDerivedEntries(relationState) {
+    const derived = relationState.status === "success" ? relationState.relation.derivedEntries : [];
     dom.displayDerivedSection.hidden = !derived.length;
     renderDerivedEntryList(dom.displayDerived, derived, shell.activeDictionary(), { interactive: true });
     // Relations can arrive after the main view render; reconcile replaced cards too.
     shell.syncGlassSurfaces();
   }
 
-  function renderFullEditDerivedEntries(entry) {
-    const relationState = entry?.id
-      ? shell.entryRelationStateForEntry(shell.activeDictionary(), entry)
-      : { status: "idle", relation: null };
-    const derived = relationState.status === "success" ? relationState.relation.derivedEntries || [] : [];
+  function renderFullEditDerivedEntries(relationState) {
+    const derived = relationState.status === "success" ? relationState.relation.derivedEntries : [];
     dom.fullEditDerivedSection.hidden = !derived.length;
     renderDerivedEntryList(dom.fullEditDerived, derived, shell.activeDictionary(), { interactive: false });
     shell.syncGlassSurfaces();
@@ -617,19 +601,19 @@ export default (() => {
     dom.entryMode.textContent = isEditing ? t("edit") : t("new");
     dom.entryFormTitle.textContent = isEditing ? formEntry.lemma : t("entry");
     dom.deleteEntryButton.hidden = !isEditing;
-    dom.entryId.value = formEntry.id || "";
     dom.lemmaInput.value = formEntry.lemma || "";
     dom.pronunciationInput.value = formEntry.pronunciation || "";
     dom.tagsInput.value = shell.serializeTagList(shell.arrangedTags(formEntry.tags));
     dom.notesInput.value = formEntry.notes || "";
-    SourceEditor.setReferences(dom.sourceEntryInput, formEntry.etymology?.sources || []);
+    const relations = shell.relationState(formEntry.id);
+    SourceEditor.setReferences(dom.sourceEntryInput, formEntry, options?.sourceSummaries ?? sourceSummaries(relations));
     dom.etymologyDescriptionInput.value = formEntry.etymology?.description || "";
     DefinitionForm.render(dom.definitionFormList, formEntry.definitions);
     MorphologyView.createEditor(dom.entryMorphologyControls, formEntry, fullEntryFormMorphologyPreview);
-    renderFullEditDerivedEntries(formEntry);
+    renderFullEditDerivedEntries(relations);
     applyFullEntrySectionOrder();
     renderIpaKeyboard(shell.activeDictionary());
-    shell.render();
+    shell.refreshAfterEntryChange();
     dom.lemmaInput.focus();
   }
 
@@ -753,9 +737,9 @@ export default (() => {
     const id = shell.selectedEntryId();
     if (!dictionary || !id || !(await closePendingEditsForPageSwitch())) return null;
     // Discarding an unconfirmed update invalidates the selected detail.
-    if (!shell.selectedEntry()) await shell.ensureSelectedEntryDetailLoaded();
+    const result = await shell.loadSelectedDetail();
     if (dictionary !== shell.activeDictionaryInstance() || id !== shell.selectedEntryId()) return null;
-    return shell.selectedEntry();
+    return result?.status === "success" && result.entry === shell.selectedEntry() ? result.entry : null;
   }
 
   async function openPartialEdit(section) {
@@ -848,8 +832,9 @@ export default (() => {
           <textarea data-field="description" rows="4">${escapeHtml(entry.etymology?.description || "")}</textarea>
         </label>
       `;
-      SourceEditor.setReferences(body.querySelector('[data-field="sources"]'), entry.etymology?.sources || []);
-      SourceEditor.bind(body.querySelector('[data-field="sources"]'));
+      const input = body.querySelector('[data-field="sources"]');
+      SourceEditor.setReferences(input, entry, sourceSummaries(shell.relationState(entry.id)));
+      SourceEditor.bind(input);
     } else if (section === "morphology") {
       body.innerHTML = `<div class="entry-morphology-controls partial-morphology-controls"></div>`;
       MorphologyView.createEditor(body.firstElementChild, entry, () => entry);
@@ -982,7 +967,7 @@ export default (() => {
     closeEditor();
     if (edit.returnEntryId) shell.setSelectedEntryId(edit.returnEntryId);
     if (!navigating) {
-      if (refresh) shell.render();
+      if (refresh) shell.refreshAfterEntryChange();
       focusClosedPartialEditHost(host);
     }
   }
@@ -1056,7 +1041,7 @@ export default (() => {
     const restoreFocus = !navigating && (document.activeElement === document.body || edit.form.contains(document.activeElement));
     closeEditor();
     if (savedEntry && !navigating) shell.setSelectedEntryId(savedEntry.id);
-    shell.render();
+    shell.refreshAfterEntryChange();
     // Rendering reorders the sections, which would drop focus set before it.
     if (restoreFocus) focusClosedPartialEditHost(host);
     const { initial } = edit.session;
@@ -1102,7 +1087,7 @@ export default (() => {
       // A new entry started from the deleted one no longer goes back to it.
       if (currentEdit?.returnEntryId === entry.id) currentEdit.returnEntryId = "";
       if (visible) {
-        shell.render({ preserveEditorSurface: editorSurfaceIsOpen() });
+        shell.refreshAfterEntryChange();
         if (sameContext && replacement) shell.scheduleEntryCardScroll(replacement);
       } else {
         shell.notifyEntryDeleted(entry.id);
@@ -1126,14 +1111,18 @@ export default (() => {
     currentEdit = null;
   }
 
-  // The selected entry's relations arrived: the open full editor refreshes its derived entries,
-  // the detail its source and derived sections.
+  // Only the open editor receives summaries. It owns the input and can
+  // fill in cards without resetting the rest of the draft.
   function relationLoaded(entry) {
+    const relations = shell.relationState(entry.id);
     if (editingFullEntry()) {
-      renderFullEditDerivedEntries(entry);
+      renderFullEditDerivedEntries(relations);
+      SourceEditor.addSummaries(dom.sourceEntryInput, sourceSummaries(relations));
       return;
     }
-    renderEntryRelationSections(entry, shell.dictionarySettings().showEmptyEntrySections);
+    renderEntryRelationSections(entry, shell.dictionarySettings().showEmptyEntrySections, relations);
+    const input = partialEditHost?.querySelector("#partialSourceEntryInput");
+    if (input) SourceEditor.addSummaries(input, sourceSummaries(relations));
   }
 
   // Escape in a partial form asks to cancel it. In the full editor it does too, also when focus
@@ -1157,7 +1146,8 @@ export default (() => {
   }
 
   function refreshFormLocale() {
-    const entryIsExisting = Boolean(dom.entryId.value);
+    if (!editingFullEntry()) return;
+    const entryIsExisting = Boolean(currentEdit.session.initial.id);
     dom.entryMode.textContent = entryIsExisting ? t("edit") : t("new");
     if (!entryIsExisting) {
       dom.entryFormTitle.textContent = t("entry");
@@ -1196,8 +1186,6 @@ export default (() => {
       beginDerivedEntry,
       deleteEntry: deleteEntryById,
       focusLemmaInput: () => dom.lemmaInput.focus(),
-      fullEditEntryId: () => dom.entryId.value,
-      draftSourceSummaries: () => currentEdit?.sourceSummaries,
       editFormAt: entryEditFormAt,
       handleEscape,
       refreshFormLocale,

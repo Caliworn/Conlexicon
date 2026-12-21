@@ -16,7 +16,8 @@ import { createDraftSaves } from "./app/workspace/draft-saves.ts";
 import { createConfigSave } from "./app/workspace/config-save.ts";
 import { deleteCorpusItem, moveCorpusItem, renameCorpusGroup, unlinkCorpusDefinition } from "./app/workspace/corpus-api.ts";
 import { readDictionaryIndex, readDictionaryWorkspace } from "./app/workspace/dictionary-api.ts";
-import { deleteEntry, readEntry, readEntryRelations } from "./app/workspace/entry-api.ts";
+import { deleteEntry, readEntry } from "./app/workspace/entry-api.ts";
+import { createEntryReads } from "./app/workspace/entry-reads.ts";
 import { openEntryEdit } from "./app/workspace/entry-edit.ts";
 import { createDictionaries } from "./app/workspace/dictionaries.ts";
 import { openQuickEntrySession } from "./app/workspace/quick-entry.ts";
@@ -137,10 +138,6 @@ const queryPageCache = new QueryPageCache({
   maxEntries: 4,
   maxBytes: 16 * 1024 * 1024,
 });
-const entryDetailCache = new QueryPageCache({
-  maxEntries: 12,
-  maxBytes: 12 * 1024 * 1024,
-});
 const liquidGlassOpticalEngine = createLiquidGlassEngine({
   workerUrl: "lib/liquid-glass-map-worker.mts",
   maxBytes: 32 * 1024 * 1024,
@@ -194,28 +191,21 @@ let rootGroupsQueryState = {
   updateToken: 0,
 };
 const rootGroupDerivedStates = new Map();
-let selectedEntryDetailState = {
-  dictionaryId: "",
-  entryId: "",
-  status: "idle",
-  entry: null,
-  staleEntry: null,
-  error: null,
-  requestId: 0,
-};
-let selectedEntryDetailLoadPromise = null;
-const entryRelationsCache = new Map();
-const ENTRY_RELATIONS_CACHE_MAX = 24;
+const entryReads = createEntryReads({
+  dictionary: activeDictionary,
+  selectedId: () => state.selectedEntryId,
+  beginDetail: (retain) => beginStaleContentUpdate("detail", retain && entryDetailHasSettledContent),
+  endDetail: () => finishStaleContentUpdate("detail"),
+  refreshDetail: () => editorCommands().refreshDetail(),
+  refreshRelations: refreshEntryRelationConsumers,
+});
+const { selectedEntry, relationState } = entryReads;
 const dictionaries = createDictionaries({
   activeId: () => state.activeDictionaryId,
   pages: queryPageCache,
-  details: entryDetailCache,
+  entryReads,
   facts: entryFilterFactsByDictionaryVersion,
   pendingFacts: entryFilterFactsInFlight,
-  relations: entryRelationsCache,
-  detailDictionaryId: () => selectedEntryDetailState.dictionaryId,
-  resetDetail: resetSelectedEntryDetailState,
-  cacheDetail: cacheSavedEntryDetail,
   resetEntries: resetEntryQueryState,
   resetTags: resetTagUsageState,
   resetRoots: resetRootGroupsQueryState,
@@ -489,11 +479,6 @@ initAutoHeightTextareas();
 MorphologyView.init({ activeDictionary });
 SourceEditor.init({
   activeDictionary,
-  selectedEntry,
-  fullEditEntryId: () => editorCommands().fullEditEntryId(),
-  // Summaries of the sources a new entry starts with, e.g. a derived entry made from the detail.
-  draftSourceSummaries: () => editorCommands().draftSourceSummaries(),
-  entryRelationStateForEntry,
   applyEntrySummaryTooltip,
   lastPointerPosition: () => lastPointerPosition,
   serializeTagList,
@@ -880,159 +865,6 @@ function dictionarySettings(dictionary = activeDictionary()) {
   }
   defaultDictionarySettingsSnapshot ||= deepFreeze(normalizeDictionarySettings());
   return defaultDictionarySettingsSnapshot;
-}
-
-function selectedEntry() {
-  const dictionary = activeDictionary();
-  if (
-    !dictionary
-    || !state.selectedEntryId
-    || selectedEntryDetailState.dictionaryId !== dictionary.id
-    || selectedEntryDetailState.entryId !== state.selectedEntryId
-    || selectedEntryDetailState.status !== "success"
-  ) {
-    return null;
-  }
-  return selectedEntryDetailState.entry;
-}
-
-function entryDetailCacheKey(dictionaryId, entryId) {
-  return `entry-detail\u0000${dictionaryId}\u0000${entryId}`;
-}
-
-function resetSelectedEntryDetailState() {
-  finishStaleContentUpdate("detail");
-  entryDetailHasSettledContent = false;
-  selectedEntryDetailLoadPromise = null;
-  selectedEntryDetailState = {
-    dictionaryId: "",
-    entryId: "",
-    status: "idle",
-    entry: null,
-    staleEntry: null,
-    error: null,
-    requestId: selectedEntryDetailState.requestId + 1,
-  };
-}
-
-function cacheSavedEntryDetail(dictionaryId, entry) {
-  if (!dictionaryId || !entry?.id) {
-    return;
-  }
-  entryDetailCache.set(entryDetailCacheKey(dictionaryId, entry.id), entry, { dictionaryId });
-  if (state.activeDictionaryId === dictionaryId && state.selectedEntryId === entry.id) {
-    selectedEntryDetailState = {
-      dictionaryId,
-      entryId: entry.id,
-      status: "success",
-      entry,
-      staleEntry: null,
-      error: null,
-      requestId: selectedEntryDetailState.requestId + 1,
-    };
-    finishStaleContentUpdate("detail");
-  }
-}
-
-async function ensureSelectedEntryDetailLoaded() {
-  const dictionary = activeDictionary();
-  const entryId = state.selectedEntryId;
-  if (!dictionary || !entryId) {
-    resetSelectedEntryDetailState();
-    return null;
-  }
-  if (
-    selectedEntryDetailState.dictionaryId === dictionary.id
-    && selectedEntryDetailState.entryId === entryId
-    && selectedEntryDetailState.status === "success"
-  ) {
-    return selectedEntryDetailState.entry;
-  }
-  if (
-    selectedEntryDetailState.dictionaryId === dictionary.id
-    && selectedEntryDetailState.entryId === entryId
-    && selectedEntryDetailState.status === "loading"
-  ) {
-    return selectedEntryDetailLoadPromise;
-  }
-  const requestId = selectedEntryDetailState.requestId + 1;
-  const staleEntry = selectedEntryDetailState.status === "success"
-    ? selectedEntryDetailState.entry
-    : selectedEntryDetailState.staleEntry;
-  const updateToken = beginStaleContentUpdate(
-    "detail",
-    Boolean(staleEntry && entryDetailHasSettledContent),
-  );
-  selectedEntryDetailState = {
-    dictionaryId: dictionary.id,
-    entryId,
-    status: "loading",
-    entry: null,
-    staleEntry,
-    error: null,
-    requestId,
-  };
-  // Every observer shares the selection checks and failure handling.
-  selectedEntryDetailLoadPromise = loadSelectedEntryDetail(dictionary, entryId, requestId, updateToken);
-  return selectedEntryDetailLoadPromise;
-}
-
-async function loadSelectedEntryDetail(dictionary, entryId, requestId, updateToken) {
-  try {
-    const entry = await entryDetailCache.load({
-      key: entryDetailCacheKey(dictionary.id, entryId),
-      dictionaryId: dictionary.id,
-      load: () => readEntry(dictionary.id, entryId),
-    });
-    if (
-      selectedEntryDetailState.requestId !== requestId
-      || state.activeDictionaryId !== dictionary.id
-      || state.selectedEntryId !== entryId
-    ) {
-      return entry;
-    }
-    selectedEntryDetailState = {
-      dictionaryId: dictionary.id,
-      entryId,
-      status: "success",
-      entry,
-      staleEntry: null,
-      error: null,
-      requestId,
-    };
-    finishStaleContentUpdate("detail", updateToken);
-    editorCommands().refreshDetail();
-    return entry;
-  } catch (error) {
-    // Like a success, a failure only lands while this request still belongs to the selection.
-    if (
-      selectedEntryDetailState.requestId === requestId
-      && state.activeDictionaryId === dictionary.id
-      && state.selectedEntryId === entryId
-    ) {
-      selectedEntryDetailState = {
-        dictionaryId: dictionary.id,
-        entryId,
-        status: "error",
-        entry: null,
-        staleEntry: null,
-        error,
-        requestId,
-      };
-      finishStaleContentUpdate("detail", updateToken);
-      console.error(error);
-      editorCommands().refreshDetail();
-    }
-    return null;
-  } finally {
-    if (selectedEntryDetailState.requestId === requestId) {
-      selectedEntryDetailLoadPromise = null;
-      // A new draft can clear the selection without starting a new read.
-      // When it is cancelled, use the cached success or retry the failed
-      // read instead of waiting for a request that has already finished.
-      if (selectedEntryDetailState.status === "loading") resetSelectedEntryDetailState();
-    }
-  }
 }
 
 function tagRegistry(dictionary = activeDictionary()) {
@@ -4763,7 +4595,7 @@ function maybeSelectInitialEditorEntry(entries = []) {
   }
   state.selectedEntryId = firstEntry.id;
   editorCommands().closeEditor();
-  void ensureSelectedEntryDetailLoaded();
+  void entryReads.loadSelected();
   renderEditorEntrySelection();
   return true;
 }
@@ -4782,7 +4614,7 @@ function selectFirstFilterResult(items) {
   }
   state.selectedEntryId = firstEntry.id;
   editorCommands().closeEditor();
-  ensureSelectedEntryDetailLoaded();
+  void entryReads.loadSelected();
   renderEditorEntrySelection();
   scheduleEntryCardScroll(firstEntry.id);
 }
@@ -5328,6 +5160,17 @@ function renderEntryListSelection() {
   });
 }
 
+// Only navigation and edits can request fresh detail. A layout or locale
+// change just draws the current state, including an outstanding failure.
+function resumeEditorSelection() {
+  if (state.activeView === "editor" && !editorSurfaceIsOpen()) entryReads.resumeSelection();
+}
+
+function refreshAfterEntryChange() {
+  resumeEditorSelection();
+  render({ preserveEditorSurface: editorSurfaceIsOpen() });
+}
+
 function renderEditorEntrySelection() {
   closeContextMenu();
   renderEntryListSelection();
@@ -5495,14 +5338,7 @@ function definitionSummaryItemHtml({ meaning, number, parts }, { meaningHtml = e
 // Resolves to whether the entry ended up selected; false when the switch was cancelled, the
 // entry no longer exists or another selection came first.
 async function switchToEntry(entryId, options = {}) {
-  if (!entryId) {
-    return false;
-  }
-
-  const dictionary = activeDictionary();
-  if (!dictionary) {
-    return false;
-  }
+  if (!entryId || !activeDictionary()) return false;
 
   const ready = await closePendingEditsForPageSwitch();
   if (!ready) {
@@ -5510,27 +5346,18 @@ async function switchToEntry(entryId, options = {}) {
   }
 
   const previousEntryId = state.selectedEntryId;
-  const previousEntry = selectedEntry();
   const previousRootNavigationContextId = rootNavigationContextId;
   state.selectedEntryId = entryId;
   editorCommands().closeEditor();
   const navigationOptions = prepareRootModeEntryNavigation(entryId, options);
-  const detailLoadPromise = ensureSelectedEntryDetailLoaded();
+  const pending = entryReads.loadSelected();
   renderEditorEntrySelection();
-  const entry = await detailLoadPromise;
-  if (state.selectedEntryId !== entryId) {
-    return false;
-  }
-  if (!entry && selectedEntryDetailState.error?.code === "entry_not_found") {
-    const restoreEntryId = previousEntryId !== entryId ? previousEntryId : "";
-    state.selectedEntryId = restoreEntryId;
+  const result = await pending;
+  if (!result || entryReads.selectedDetail() !== result) return false;
+  if (result.status === "error" && result.missing) {
+    state.selectedEntryId = previousEntryId !== entryId ? previousEntryId : "";
     rootNavigationContextId = previousRootNavigationContextId;
-    resetSelectedEntryDetailState();
-    if (restoreEntryId && previousEntry?.id === restoreEntryId) {
-      cacheSavedEntryDetail(dictionary.id, previousEntry);
-    } else if (restoreEntryId) {
-      void ensureSelectedEntryDetailLoaded();
-    }
+    void entryReads.loadSelected();
     renderEditorEntrySelection();
     showToast(t("apiErrorEntryNotFound"));
     return false;
@@ -6121,6 +5948,7 @@ async function activateFilter(action) {
     state.selectedEntryId = action.preferredEntryId;
   }
   resetEntryQueryState();
+  resumeEditorSelection();
   render();
   if (activeFilterUsesEntryQuery()) {
     refreshActiveFilterFacts(dictionary);
@@ -6544,81 +6372,12 @@ function entrySummaryTooltipHtml(entry) {
   `;
 }
 
-function entryRelationKey(dictionary, entryId) {
-  return [
-    dictionary?.id || "",
-    entryId || "",
-    dictionary?.updatedAt || "",
-  ].join("|");
-}
-
-function entryRelationStateForEntry(dictionary, entry) {
-  if (!backendAvailable || !dictionary?.id || !entry?.id) {
-    return { status: "error", relation: null };
-  }
-
-  const key = entryRelationKey(dictionary, entry.id);
-  const cached = entryRelationsCache.get(key);
-  if (cached) {
-    entryRelationsCache.delete(key);
-    entryRelationsCache.set(key, cached);
-  }
-  if (cached?.status === "success") {
-    return { status: "success", relation: cached.relation };
-  }
-  if (!cached) {
-    fetchEntryRelation(dictionary, entry, key);
-  }
-  return {
-    status: cached?.status || "loading",
-    relation: null,
-  };
-}
-
-function refreshEntryRelationConsumers(entryId, key) {
-  if (entryRelationKey(activeDictionary(), entryId) !== key) {
-    return;
-  }
+function refreshEntryRelationConsumers(entryId) {
   const entry = selectedEntry();
   if (entry?.id === entryId) {
     editorCommands().relationLoaded(entry);
   }
   LexicalNetwork.relationLoaded(entryId);
-  SourceEditor.relationLoaded(entryId);
-}
-
-function fetchEntryRelation(dictionary, entry, key) {
-  const pending = { status: "loading", relation: null, error: null };
-  entryRelationsCache.set(key, pending);
-  trimEntryRelationsCache(key);
-  readEntryRelations(dictionary.id, entry.id)
-    .then((relation) => {
-      if (entryRelationsCache.get(key) !== pending) return;
-      entryRelationsCache.set(key, { status: "success", relation, error: null });
-      refreshEntryRelationConsumers(entry.id, key);
-    })
-    .catch((error) => {
-      console.error("Entry relations API unavailable.", error);
-      if (entryRelationsCache.get(key) !== pending) return;
-      entryRelationsCache.set(key, { status: "error", relation: null, error });
-      refreshEntryRelationConsumers(entry.id, key);
-    });
-}
-
-function trimEntryRelationsCache(protectedKey = "") {
-  while (entryRelationsCache.size > ENTRY_RELATIONS_CACHE_MAX) {
-    const oldestKey = entryRelationsCache.keys().next().value;
-    if (!oldestKey) {
-      return;
-    }
-    if (oldestKey === protectedKey) {
-      const protectedValue = entryRelationsCache.get(oldestKey);
-      entryRelationsCache.delete(oldestKey);
-      entryRelationsCache.set(oldestKey, protectedValue);
-      continue;
-    }
-    entryRelationsCache.delete(oldestKey);
-  }
 }
 
 function renderNetworkMeaningHtml(entry, { rawParts = false } = {}) {
@@ -7355,7 +7114,7 @@ async function activateDictionary(dictionaryId) {
     activated = true;
     resetRootExpansionState();
     state.selectedEntryId = "";
-    resetSelectedEntryDetailState();
+    entryReads.resetDetail();
     editorCommands().closeEditor();
     activeFilter = null;
     rootMode = false;
@@ -7387,6 +7146,7 @@ async function refreshState(signal, selectedId = state.selectedDictionaryConfigI
   }, signal);
   resetEntryQueryState();
   resetTagUsageState();
+  resumeEditorSelection();
   render();
 }
 
@@ -7402,6 +7162,7 @@ async function showView(view) {
     return;
   }
   state.activeView = view;
+  resumeEditorSelection();
   render();
   closeMobileDrawers();
 }
@@ -7678,7 +7439,7 @@ appPages.get("editor").init({
   setSelectedEntryId: (entryId) => {
     state.selectedEntryId = entryId;
   },
-  selectedEntryDetailState: () => selectedEntryDetailState,
+  detailStatus: () => entryReads.selectedDetail()?.status,
   setEntryDetailHasSettledContent: (value) => {
     entryDetailHasSettledContent = value;
   },
@@ -7707,10 +7468,10 @@ appPages.get("editor").init({
   }, opening, form),
   dictionarySettings,
   emptyState,
-  ensureSelectedEntryDetailLoaded,
+  loadSelectedDetail: entryReads.loadSelected,
   entryEffectiveTags,
   entryPartText,
-  entryRelationStateForEntry,
+  relationState,
   requirementMessage,
   entrySearchQueryOptions,
   finishStaleContentUpdate,
@@ -7719,7 +7480,7 @@ appPages.get("editor").init({
   pageScrollTop,
   parseTagListText,
   prepareRootModeEntryNavigation,
-  render,
+  refreshAfterEntryChange,
   scheduleEntryCardScroll,
   scrollPageTo,
   selectedEntry,
@@ -7889,7 +7650,7 @@ QuickEntry.init({
     writes: dictionaries.entries,
   }, read),
   // A full or partial edit stays open while an entry is created through the overlay.
-  renderAfterEntryCreated: () => render({ preserveEditorSurface: editorSurfaceIsOpen() }),
+  renderAfterEntryCreated: refreshAfterEntryChange,
   beginNewEntry: (readDraft) => editorCommands().beginNewEntry(readDraft),
   focusLemmaInput: () => editorCommands().focusLemmaInput(),
   switchToEntry,
@@ -7908,10 +7669,11 @@ LexicalNetwork.init({
     editorCommands().closeEditor();
   },
   prepareRootModeEntryNavigation,
-  ensureSelectedEntryDetailLoaded,
+  loadSelectedDetail: entryReads.loadSelected,
   renderEditorEntrySelection,
   scheduleEntryCardScroll,
-  entryRelationStateForEntry,
+  loadRelations: entryReads.loadRelations,
+  relationState,
   entryPartText,
   entrySummaryTooltipHtml,
   activeAppTooltipTarget: () => activeAppTooltipTarget,

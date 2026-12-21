@@ -25,13 +25,18 @@ async function setup() {
   const details = new QueryPageCache();
   const facts = new Map();
   const pendingFacts = new Map();
-  const relations = new Map();
+  const relations = new Set();
   const data = createDictionaries({
     activeId: () => state.active,
-    pages, details, facts, pendingFacts, relations,
-    detailDictionaryId: () => state.detail,
-    resetDetail() { state.detail = ""; },
-    cacheDetail(id, entry) { details.set(id + "/" + entry.id, entry, { dictionaryId: id }); },
+    pages, facts, pendingFacts,
+    entryReads: {
+      invalidateDetails(id, preserveSelection) {
+        details.invalidateDictionary(id);
+        if (!preserveSelection && state.detail === id) state.detail = "";
+      },
+      invalidateRelations(id) { relations.delete(id); },
+      cacheDetail(id, entry) { details.set(id + "/" + entry.id, entry, { dictionaryId: id }); },
+    },
     resetEntries() { state.resets.add("entries"); },
     resetTags() { state.resets.add("tags"); state.usage = null; },
     resetRoots() { state.resets.add("roots"); },
@@ -54,7 +59,7 @@ async function setup() {
       details.set(id, "detail", { dictionaryId: id });
       facts.set(id + "\0open", "available");
       pendingFacts.set(id + "\0open|tag", "request");
-      relations.set(id + "|entry|open", "links");
+      relations.add(id);
     }
   }
 
@@ -64,7 +69,7 @@ async function setup() {
     assert.equal(details.get(id), unchanged ? "detail" : undefined);
     assert.equal(facts.has(id + "\0open"), unchanged);
     assert.equal(pendingFacts.has(id + "\0open|tag"), unchanged);
-    assert.equal(relations.has(id + "|entry|open"), scope !== "entries");
+    assert.equal(relations.has(id), scope !== "entries");
     if (id === state.active) {
       assert.equal(state.detail, unchanged ? id : "");
       assert.deepEqual(state.resets, new Set(scope === "entries" ? ["entries", "tags", "roots", "filters"] : []));
