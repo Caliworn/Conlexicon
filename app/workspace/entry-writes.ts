@@ -37,10 +37,10 @@ export function createEntryWrites(data: EntryData) {
 
   // Capture before dispatch. A late response can still update its own
   // dictionary, even if its editor has been closed or replaced.
-  function begin(dictionary: DictionaryInstance, signal?: AbortSignal) {
+  function beginChange(dictionary: DictionaryInstance, signal?: AbortSignal) {
     const { id } = dictionary;
     const before = data.snapshot(id);
-    return async (saved: Receipt) => {
+    return async (change: EntryMetadata, details: readonly EntryDetail[] = []) => {
       if (!loaded(dictionary)) return;
       const current = data.snapshot(id);
       if (current !== before) {
@@ -62,15 +62,22 @@ export function createEntryWrites(data: EntryData) {
         if (latestRefresh.get(dictionary) !== refresh || !loaded(dictionary) || current !== data.snapshot(id)) return;
         data.merge(id, metadata);
       } else {
-        data.merge(id, { updatedAt: saved.entry.updatedAt, summary: saved.summary, tagRegistry: saved.tagRegistry });
-        if ("ownerEntry" in saved) data.cacheDetail(id, saved.ownerEntry);
-        data.cacheDetail(id, saved.entry);
+        data.merge(id, change);
+        for (const entry of details) data.cacheDetail(id, entry);
       }
       data.resetReads(id);
     };
   }
 
-  return { begin, invalidate };
+  function begin(dictionary: DictionaryInstance, signal?: AbortSignal) {
+    const record = beginChange(dictionary, signal);
+    return (saved: Receipt) => record(
+      { updatedAt: saved.entry.updatedAt, summary: saved.summary, tagRegistry: saved.tagRegistry },
+      "ownerEntry" in saved ? [saved.ownerEntry, saved.entry] : [saved.entry],
+    );
+  }
+
+  return { begin, beginChange, invalidate };
 }
 
 export type EntryWrites = ReturnType<typeof createEntryWrites>;

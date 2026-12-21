@@ -7375,6 +7375,10 @@ function activeDictionaryInstance() {
   return loadedDictionaryInstances.get(state.activeDictionaryId);
 }
 
+function isDictionaryLoaded(instance) {
+  return instance !== undefined && loadedDictionaryInstances.get(instance.id) === instance;
+}
+
 const entryWrites = createEntryWrites({
   instance: (id) => loadedDictionaryInstances.get(id),
   snapshot: (id) => state.dictionaries.find((item) => item.id === id),
@@ -7513,6 +7517,7 @@ function forgetDictionaryViewStates(dictionaryId) {
   appPages.get("analysis").commands.forgetViewState(dictionaryId);
   appPages.get("quality").commands.forgetViewState(dictionaryId);
   appPages.get("corpus").commands.forgetViewState(dictionaryId);
+  appPages.get("morphology-tables").commands.forgetViewState(dictionaryId);
   runtimeEntrySearchProfiles.delete(dictionaryId);
   appPages.get("docs").commands.forgetDraft(dictionaryId);
 }
@@ -7877,6 +7882,7 @@ elements.toolButtons.forEach((button) => {
 });
 
 appPages.get("editor").init({
+  activeView: () => state.activeView,
   selectedEntryId: () => state.selectedEntryId,
   setSelectedEntryId: (entryId) => {
     state.selectedEntryId = entryId;
@@ -7894,10 +7900,9 @@ appPages.get("editor").init({
   activeTagDisplayIdentity,
   adjacentLoadedEntryId,
   applyEntrySummaryTooltip,
-  applyEntryWriteToDictionary,
   applyTagFilter,
   arrangedTags,
-  cacheSavedEntryDetail,
+  beginEntryChange: entryWrites.beginChange,
   closeMobileDrawers,
   activeDictionaryInstance,
   openEntryEdit: (opening, form) => openEntryEdit({
@@ -7922,7 +7927,6 @@ appPages.get("editor").init({
   parseTagListText,
   prepareRootModeEntryNavigation,
   render,
-  resetEntryReadStateAfterSave,
   scheduleEntryCardScroll,
   scrollPageTo,
   selectedEntry,
@@ -8124,7 +8128,7 @@ appPages.get("docs").init({
   openDocsQueue: draftSaves.docs,
   reportDraftFailure,
   activeDictionaryInstance,
-  isDictionaryLoaded: (instance) => loadedDictionaryInstances.get(instance.id) === instance,
+  isDictionaryLoaded,
   readSavedDocs: async (id) => {
     const { docs, updatedAt } = await fetchDictionaryWorkspace(id);
     return { id, docs, updatedAt };
@@ -8192,6 +8196,8 @@ appPages.get("manager").init({
 });
 appPages.get("tags").init({
   activeDictionary,
+  activeDictionaryInstance,
+  isDictionaryLoaded,
   dictionarySettings,
   normalize,
   stableJson,
@@ -8202,7 +8208,6 @@ appPages.get("tags").init({
   updateLoadedDictionary,
   applyDictionaryModulePayload,
   resetEntryReadStateAfterSave,
-  render,
   showView,
   openTagEntries,
   firstSlotPast,
@@ -8258,6 +8263,7 @@ appPages.get("corpus").init({
   openCorpusQueue: draftSaves.corpus,
   reportDraftFailure,
   activeDictionaryInstance,
+  isDictionaryLoaded,
   activeDictionary,
   activeDictionaryId: () => state.activeDictionaryId,
   activeView: () => state.activeView,
@@ -8283,6 +8289,8 @@ appPages.get("corpus").init({
 });
 appPages.get("morphology-tables").init({
   activeDictionary,
+  activeDictionaryInstance,
+  isDictionaryLoaded,
   readEntry,
   activeView: () => state.activeView,
   showView,

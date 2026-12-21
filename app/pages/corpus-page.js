@@ -360,6 +360,7 @@ export default (() => {
   function createCorpusListState(dictionary) {
     return {
       dictionaryId: dictionary.id,
+      instance: shell.activeDictionaryInstance(),
       syncedUpdatedAt: dictionary.updatedAt || "",
       groups: null,
       status: "loading",
@@ -910,7 +911,7 @@ export default (() => {
   function queueCorpusMoveRequest(listState, dictionary, sourceKey, itemId, body, expectedIndex) {
     const epoch = listState.moveEpoch;
     corpusMoveRequests = corpusMoveRequests.then(async () => {
-      if (listState.moveEpoch !== epoch) {
+      if (listState.moveEpoch !== epoch || !shell.isDictionaryLoaded(listState.instance)) {
         return;
       }
       let result;
@@ -922,6 +923,7 @@ export default (() => {
         reloadCorpusGroupSource(listState, dictionary, sourceKey);
         return;
       }
+      if (!shell.isDictionaryLoaded(listState.instance)) return;
       shell.updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
       if (corpusListState !== listState) {
         return;
@@ -1479,11 +1481,13 @@ export default (() => {
       }
       return;
     }
+    if (!shell.isDictionaryLoaded(draftState.instance)) return;
+    shell.updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
+    shell.resetEntryReadStateAfterSave(dictionary.id);
+    if (draftState.instance !== shell.activeDictionaryInstance()) return;
     draftState.links = result.links;
     draftState.item = { ...draftState.item, linkCount: result.links.length };
-    shell.updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
-    shell.resetEntryReadStateAfterSave();
-    if (corpusListState?.dictionaryId === dictionary.id) {
+    if (corpusListState?.instance === draftState.instance) {
       corpusListState.syncedUpdatedAt = result.updatedAt;
       updateCachedCorpusItem(draftState.itemId, (item) => ({ ...item, linkCount: result.links.length }));
       renderCorpusList();
@@ -1645,7 +1649,8 @@ export default (() => {
   // item and its unsaved changes stay.
   async function deleteCorpusItem(item) {
     const dictionary = shell.activeDictionary();
-    if (!dictionary || !item?.id) {
+    const instance = shell.activeDictionaryInstance();
+    if (!instance || !item?.id) {
       return;
     }
     const path = corpusItemApiPath(dictionary, item.id);
@@ -1655,24 +1660,26 @@ export default (() => {
       // delete never meets the server's 409 for a linked item; that rejection
       // only guards a link added in between.
       const { links } = await api(corpusItemApiPath(dictionary, item.id, "/links"));
+      if (shell.activeView() !== "corpus" || shell.activeDictionaryInstance() !== instance) return;
       const message = links.length
         ? formatText("deleteLinkedCorpusItemConfirm", { name, links: corpusLinkSummary(links) })
         : formatText("deleteCorpusItemConfirm", { name });
-      if (!(await appConfirm(message, { danger: true }))) {
+      if (!(await appConfirm(message, { danger: true })) || shell.activeDictionaryInstance() !== instance) {
         return;
       }
       const result = await api(links.length ? `${path}?unlink=true` : path, { method: "DELETE" });
-      if (corpusDraftState?.itemId === item.id) {
+      if (!shell.isDictionaryLoaded(instance)) return;
+      const saved = shell.updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
+      if (result.entryIds.length) shell.resetEntryReadStateAfterSave(dictionary.id);
+      const view = corpusViewStates.get(dictionary.id);
+      if (view?.selectedItemId === item.id) view.selectedItemId = "";
+      if (corpusDraftState?.instance === instance && corpusDraftState.itemId === item.id) {
         corpusDraftState.queue.cancelTimer();
         corpusDraftState = null;
-        activeCorpusViewState().selectedItemId = "";
       }
-      shell.updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
-      if (result.entryIds.length) {
-        shell.resetEntryReadStateAfterSave();
-      }
-      await resetCorpusListData(dictionary);
-      corpusListState.syncedUpdatedAt = result.updatedAt;
+      if (shell.activeDictionaryInstance() !== instance || shell.activeView() !== "corpus") return;
+      await resetCorpusListData(saved);
+      if (shell.activeDictionaryInstance() !== instance || shell.activeView() !== "corpus") return;
       renderCorpusEditor();
       showToast(t("corpusItemDeleted"));
     } catch (error) {

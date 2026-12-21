@@ -1,6 +1,6 @@
 # 前端重构计划
 
-状态：开发者于 2026-12-16 确定按编辑、保存与离开流程推进重构。F0–F4c 已实施。下一步是 F5a，迁出词典写回和缓存失效。F7 的进度见 [TypeScript 迁移计划](TYPESCRIPT_PLAN.md)。分工见[交接路线图](../NEXT_IMPLEMENTATION_HANDOFF.md#6-路线图)。
+状态：开发者于 2026-12-16 确定按编辑、保存与离开流程推进重构。F0–F4c 已实施。F5a 已处理迟到回执对新页面的影响，待迁出词典写回和缓存失效。F7 的进度见 [TypeScript 迁移计划](TYPESCRIPT_PLAN.md)。分工见[交接路线图](../NEXT_IMPLEMENTATION_HANDOFF.md#6-路线图)。
 
 ## 1. 问题
 

@@ -1556,6 +1556,8 @@ export default (() => {
   }
 
   async function runMorphologySave(dictionary, page) {
+    const instance = shell.activeDictionaryInstance();
+    if (!instance) return false;
     const panel = dom.panel;
     if (page.parentPickerTableId) closeMorphologyParentPicker();
     const problems = morphologyDraftProblems(page);
@@ -1583,20 +1585,23 @@ export default (() => {
             method: "PUT",
             body: JSON.stringify({ ...snapshot, ...confirmation }),
           });
+          if (!shell.isDictionaryLoaded(instance)) return false;
           const savedDictionary = shell.applyDictionaryModulePayload(saved);
-          shell.resetEntryReadStateAfterSave();
+          shell.resetEntryReadStateAfterSave(instance.id);
+          if (shell.activeDictionaryInstance() !== instance) return false;
           const keep = { view: page.view, selectedTableId: page.selectedTableId, trial: page.trial, formTrial: page.formTrial };
           Object.assign(page, morphologyPageBase(savedDictionary), keep);
           cancelMorphologyImpact(page);
           showToast(t("dictionarySaved"));
           return true;
         } catch (error) {
-          if (error.code !== "morphology_references_in_use") throw error;
+          if (error.code !== "morphology_references_in_use" || shell.activeDictionaryInstance() !== instance) throw error;
           // The modal drawer would cover the dialog. page.drawer is kept, so the render below
           // reopens the drawer, unless the answer leaves the page.
           const drawer = panel.querySelector(".morphology-drawer[open]");
           if (drawer) hideSideDrawer(drawer);
           const answer = await openMorphologyDeleteDialog(page, error.details, clearedTemplateReferences);
+          if (shell.activeDictionaryInstance() !== instance) return false;
           if (answer.entryId) {
             navigateTo = answer.entryId;
             page.drawer = null;
@@ -1615,14 +1620,15 @@ export default (() => {
         }
       }
     } catch (error) {
-      morphologyReportSaveError(page, error);
+      if (shell.activeDictionaryInstance() === instance) morphologyReportSaveError(page, error);
+      else console.error("Template save failed after changing dictionaries", error);
       return false;
     } finally {
       page.saving = false;
-      setMorphologyPageInert(false);
+      if (shell.activeDictionaryInstance() === instance) setMorphologyPageInert(false);
       // A successful save replaced the dictionary object; rendering the one captured before the
       // request would read the old module as "saved" and reset the page to it.
-      if (shell.activeView() === "morphology-tables" && shell.activeDictionary()?.id === dictionary.id) {
+      if (shell.activeView() === "morphology-tables" && shell.activeDictionaryInstance() === instance) {
         const located = Boolean(page.pendingFocus);
         renderMorphologyTemplatePage(shell.activeDictionary());
         // Locking the drawer took the focus from its field; an error that points elsewhere keeps it.
@@ -1634,7 +1640,9 @@ export default (() => {
           morphologyRestoreFocus(panel, { key }, { preventScroll: true });
         }
       }
-      if (navigateTo) setTimeout(() => void shell.navigateToEntryFromReport(navigateTo));
+      if (navigateTo) setTimeout(() => {
+        if (shell.activeDictionaryInstance() === instance) void shell.navigateToEntryFromReport(navigateTo);
+      });
     }
   }
 
@@ -2309,6 +2317,11 @@ export default (() => {
     },
     hasUnsavedChangesOnExit: (dictionary) => morphologyTemplatesAreDirty(dictionary),
     commands: {
+      forgetViewState(dictionaryId) {
+        const page = morphologyPageStates.get(dictionaryId);
+        if (page) cancelMorphologyImpact(page);
+        morphologyPageStates.delete(dictionaryId);
+      },
       // Opened from the analysis page.
       openTable: (tableId) => openMorphologyTemplateTable(tableId),
       // The morphology analysis query answered while this page shows its dictionary.

@@ -1071,37 +1071,41 @@ export default (() => {
   }
 
   async function deleteEntryById(entry) {
-    const dictionary = shell.activeDictionary();
+    const dictionary = shell.activeDictionaryInstance();
     if (currentEdit?.session.saving || !dictionary || !entry?.id) {
       return false;
     }
 
     const confirmed = await appConfirm(`${t("deleteConfirmEntry")} “${entry.lemma}”?`, { danger: true });
-    if (!confirmed || currentEdit?.session.saving) {
+    if (!confirmed || currentEdit?.session.saving || shell.activeDictionaryInstance() !== dictionary) {
       return false;
     }
 
-    const deletingSelectedEntry = shell.selectedEntryId() === entry.id;
-    const replacementEntryId = deletingSelectedEntry ? shell.adjacentLoadedEntryId(entry.id) : shell.selectedEntryId();
-    const preservedSelectedEntry = deletingSelectedEntry ? null : shell.selectedEntry();
-    const preserveEditorSurface = !deletingSelectedEntry && editorSurfaceIsOpen();
+    const edit = currentEdit;
+    const selected = shell.selectedEntryId();
+    const replacement = selected === entry.id ? shell.adjacentLoadedEntryId(entry.id) : selected;
+    const record = shell.beginEntryChange(dictionary);
     try {
       const deleted = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/entries/${encodeURIComponent(entry.id)}`, {
         method: "DELETE",
       });
-      shell.applyEntryWriteToDictionary(dictionary.id, deleted);
-      if (deletingSelectedEntry) {
-        shell.setSelectedEntryId(replacementEntryId);
+      const detail = shell.activeDictionaryInstance() === dictionary && shell.selectedEntry();
+      await record(deleted, detail && detail.id !== entry.id ? [detail] : []);
+      if (shell.activeDictionaryInstance() !== dictionary) return true;
+
+      // Reconcile the list even if another edit opened. Only the original
+      // selection and editor can authorize closing or scrolling.
+      const visible = shell.activeView() === "editor";
+      const sameContext = visible && currentEdit === edit && shell.selectedEntryId() === selected;
+      if (shell.selectedEntryId() === entry.id && (!currentEdit || currentEdit === edit)) {
+        shell.setSelectedEntryId(sameContext ? replacement : "");
         closeEditor();
-      } else if (preservedSelectedEntry?.id === shell.selectedEntryId()) {
-        shell.cacheSavedEntryDetail(dictionary.id, preservedSelectedEntry);
       }
       // A new entry started from the deleted one no longer goes back to it.
       if (currentEdit?.returnEntryId === entry.id) currentEdit.returnEntryId = "";
-      shell.resetEntryReadStateAfterSave();
-      shell.render({ preserveEditorSurface });
-      if (replacementEntryId) {
-        shell.scheduleEntryCardScroll(replacementEntryId);
+      if (visible) {
+        shell.render({ preserveEditorSurface: editorSurfaceIsOpen() });
+        if (sameContext && replacement) shell.scheduleEntryCardScroll(replacement);
       }
       showToast(t("deletedEntry"));
       return true;

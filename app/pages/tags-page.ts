@@ -8,6 +8,7 @@ import { appConfirm, hideSideDrawer, showSideDrawer } from "../core/dialogs.js";
 import { api, request, showApiErrorToast } from "../core/api.ts";
 import { showContextMenu } from "../core/context-menu.js";
 import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
+import type { DictionaryInstance } from "../workspace/entry-writes.ts";
 import * as tagModel from "../../lib/tag-model.mts";
 import type {
   TagMove,
@@ -54,6 +55,8 @@ interface DropTarget {
 // What app.js passes to init().
 interface TagsShell {
   activeDictionary: () => Dictionary | null;
+  activeDictionaryInstance: () => DictionaryInstance | undefined;
+  isDictionaryLoaded: (instance: DictionaryInstance) => boolean;
   dictionarySettings: (dictionary?: Dictionary | null) => TagDisplaySettings;
   normalize: (value: string) => string;
   stableJson: (value: unknown) => string;
@@ -63,8 +66,7 @@ interface TagsShell {
   resetTagUsageState: () => void;
   updateLoadedDictionary: (dictionaryId: string, changes: { updatedAt: string; tagRegistry: TagRegistryRow[] }) => Dictionary | null;
   applyDictionaryModulePayload: (payload: unknown) => void;
-  resetEntryReadStateAfterSave: () => void;
-  render: () => void;
+  resetEntryReadStateAfterSave: (id: string) => void;
   showView: (view: string) => Promise<unknown>;
   openTagEntries: (tag: string) => void;
   firstSlotPast: (slots: DropSlot[], isPastPointer: (slot: DropSlot) => boolean) => number;
@@ -541,42 +543,53 @@ export default (() => {
     return rows.map(({ entryCount: _entryCount, ...row }) => row);
   }
 
-  function queueTagSave<T>(save: () => Promise<T>): Promise<T> {
-    const result = tagSaveQueue.then(save);
+  function queueTagSave(save: (instance: DictionaryInstance) => Promise<boolean>) {
+    const instance = shell.activeDictionaryInstance();
+    const result = tagSaveQueue.then(() => instance && shell.isDictionaryLoaded(instance) ? save(instance) : false);
     tagSaveQueue = result;
     return result;
   }
 
-  // Leaving commits the field being typed in, as clicking elsewhere does, then waits for the
-  // saves. It never keeps the user on the page: a failed save has shown its toast and put the
-  // saved values back.
-  async function confirmLeaveTagManager() {
+  function commitFocusedTagControl() {
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && (dom.zones.contains(focused) || dom.displayPanel.contains(focused))) {
       focused.blur();
     }
-    await tagSaveQueue;
-    return true;
+  }
+
+  // A second field can be edited while the first save is pending. Wait
+  // through the last blur, including any saves it appends to the queue.
+  async function confirmLeaveTagManager() {
+    const instance = shell.activeDictionaryInstance();
+    commitFocusedTagControl();
+    for (;;) {
+      const pending = tagSaveQueue;
+      await pending;
+      if (shell.activeDictionaryInstance() !== instance) return false;
+      if (pending !== tagSaveQueue) continue;
+      commitFocusedTagControl();
+      if (pending === tagSaveQueue) return true;
+    }
   }
 
   // Changes run one at a time, so a quick second drag moves from the first one's
   // result, not from the order it started with.
-  // The page's controls are off without a dictionary, so one is active here.
   function changeTagRegistry(change: TagRegistryChange): Promise<boolean> {
-    const dictionary = shell.activeDictionary()!;
-    return queueTagSave(async () => {
+    return queueTagSave(async (dictionary) => {
       try {
         const saved = await request("POST /api/dictionaries/:id/tag-registry/changes", {
           params: { id: dictionary.id },
           body: change,
         });
+        if (!shell.isDictionaryLoaded(dictionary)) return false;
         const updated = shell.updateLoadedDictionary(dictionary.id, {
           updatedAt: saved.updatedAt,
           tagRegistry: tagRegistryWithoutCounts(saved.tagRegistry),
         });
-        shell.resetEntryReadStateAfterSave();
+        shell.resetEntryReadStateAfterSave(dictionary.id);
+        if (shell.activeDictionaryInstance() !== dictionary) return false;
         shell.setTagUsageRows(updated, saved.tagRegistry);
-        shell.render();
+        renderTagManager(updated);
         return true;
       } catch (error) {
         showApiErrorToast(error, "saveFailed");
@@ -742,21 +755,24 @@ export default (() => {
   // Called with a saved preference: other settings are not sent, and the server
   // keeps them.
   function saveTagPreference(field: TagPreference, value: string | number | boolean) {
-    const dictionary = shell.activeDictionary()!;
-    return queueTagSave(async () => {
+    return queueTagSave(async (dictionary) => {
       try {
         const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/settings`, {
           method: "PUT",
           body: JSON.stringify({ [field]: value }),
         });
+        if (!shell.isDictionaryLoaded(dictionary)) return false;
         const rows = tagManagerRows();
         shell.applyDictionaryModulePayload(saved);
-        shell.resetEntryReadStateAfterSave();
+        shell.resetEntryReadStateAfterSave(dictionary.id);
+        if (shell.activeDictionaryInstance() !== dictionary) return false;
         shell.setTagUsageRows(shell.activeDictionary(), rows);
-        shell.render();
+        renderTagManager(shell.activeDictionary());
+        return true;
       } catch (error) {
         showApiErrorToast(error, "saveFailed");
         fillTagDisplayPanel(shell.activeDictionary());
+        return false;
       }
     });
   }
