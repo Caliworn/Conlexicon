@@ -1027,6 +1027,10 @@ async function loadSelectedEntryDetail(dictionary, entryId, requestId, updateTok
   } finally {
     if (selectedEntryDetailState.requestId === requestId) {
       selectedEntryDetailLoadPromise = null;
+      // A new draft can clear the selection without starting a new read.
+      // When it is cancelled, use the cached success or retry the failed
+      // read instead of waiting for a request that has already finished.
+      if (selectedEntryDetailState.status === "loading") resetSelectedEntryDetailState();
     }
   }
 }

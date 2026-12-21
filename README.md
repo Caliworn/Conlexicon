@@ -12,7 +12,7 @@ See [docs/README.md](docs/README.md) for architecture, API, migration, and featu
 
 - **Dictionaries**: create, switch, import, export, configure, and delete dictionaries. Conlexicon asks before overwriting a matching ID. If import validation fails, the original dictionary stays intact.
 - **Storage**: each dictionary's entries, morphology templates, corpus, documentation, IPA rules, and settings live in its own SQLite file. Legacy JSON is only an explicit import, export, and migration format.
-- **Entries** have a lemma, pronunciation, tags, definitions, examples, notes, etymology, sources, and derived-entry backlinks. Each definition can carry its own tags. Filters and counts use both levels together. Open a saved entry to read it, edit the whole entry or edit one section in place. Use New Entry for a blank draft.
+- **Entries** have a lemma, pronunciation, tags, definitions, examples, notes, etymology, sources, and derived-entry backlinks. Each definition can carry its own tags. Filters and counts use both levels together. Open a saved entry to read it, edit the whole entry or edit one section in place. Use New Entry for a blank draft. Cancelling it returns you to the previously selected entry, even if it was still loading.
 - **Saving an entry** temporarily locks the form. Repeated saves share one request. The first page or entry switch waits for success. If the save fails, you can continue editing. If the result is uncertain, check the dictionary before retrying to avoid creating a duplicate.
 - **Deleting an entry** selects a neighbor if you stay on the deleted entry. If you have already moved on, the new selection and any edits on the next page are preserved. Counts, reports and example links on the page you opened update when the deletion finishes.
 - **Parts of speech**: only tags listed in the dictionary settings count as parts of speech, so an entry can have several; an empty list means the dictionary does not use them. A word with several parts of speech can put each on its definitions; the entry header marks parts that come from definitions. In the entry list and hover cards, the subtitle shows only the entry's own parts of speech, every meaning is listed (numbered when there are several) and leads with its definition's parts, and the tag row sums up the tags of both layers.
@@ -38,7 +38,7 @@ See [docs/README.md](docs/README.md) for architecture, API, migration, and featu
 
 - **词典**支持新建、切换、导入、导出、配置和删除。导入时遇到相同的词典 ID 会先确认是否覆盖，校验失败时保留原词典。
 - **存储**：每个词典的词条、形态模板、语料库、语言文档、IPA 规则和设置都保存在各自的 SQLite 文件中；旧 JSON 只作为显式导入、导出和迁移格式。
-- **词条**包含词形、发音、标签、多条释义、例句、备注、词源、来源和反向衍生链接。每条释义可带自己的标签，筛选和统计时合并两层标签。打开已保存的词条后，可阅读、完整编辑或按栏目局部编辑。完整编辑底部提供删除、取消与保存，需要空白草稿时使用“新建词条”。
+- **词条**包含词形、发音、标签、多条释义、例句、备注、词源、来源和反向衍生链接。每条释义可带自己的标签，筛选和统计时合并两层标签。打开已保存的词条后，可阅读、完整编辑或按栏目局部编辑。完整编辑底部提供删除、取消与保存，需要空白草稿时使用“新建词条”。取消新建后回到先前选中的词条，即使新建时它还在加载。
 - **保存词条**期间，当前表单暂时锁定，重复保存只提交一次。切页或换词会等保存成功后再前往第一次选择的目标。保存失败可继续编辑。若提示保存结果未确认，请核对词典后再重试，以免重复新建。
 - **删除词条**后，如果仍停留在被删除的词条上，会选中相邻词条。已经换词或切页时，保留新选择和正在编辑的内容。删除完成时，当前页面的相关计数、报告和例句连接随之更新。
 - **词性**：只有词典设置中列出的标签才算词性，因此一个词条可以有多个词性；列表留空表示该词典不使用词性。多词性的词可以把词性分别放在各条释义上；词性要么只挂在词条上，要么挂在每条释义上。词条头部显示词条与释义的全部标签，并标出来自释义的标签、两层重复的标签和混用两层的词性，质量检查也会报告后两种情况和没有词性的释义。词条列表和悬浮卡片中，副标题只显示词条自身的词性，全部释义都会列出（多条时编号），每条前显示该释义的词性，标签行汇总两层标签。
