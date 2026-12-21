@@ -164,7 +164,7 @@ app.js            壳层：启动、导航、词典切换、词条选择、列�
 
 - **`app.js`** 是 `index.html` 加载的唯一模块，它的名字只在本文件内可见。页面描述对象按顺序列在开头的 `PAGES` 数组里，由它逐个 `appPages.register()`；页面集合和登记顺序只看这一处，页面循环（退出提示、退出补发等）按这个顺序访问。
 - **core 文件**导出的顶层声明就是它提供的接口；只供内部用的辅助函数放进闭包。core 不导入 `app.js`、部件或页面，它依赖的状态（如当前语言）也放在 core 里。
-- **工作区**只依赖本目录、core 和共享模型。页面和部件可以引用工作区类型，调用的操作经 `init(shell)` 传入。`app/workspace/entry-api.ts` 负责词条详情、创建、更新及创建并绑定来源。详情缓存与形态试算共用读取函数，词条编辑和快速录入共用创建请求的构造。`app/workspace/config-api.ts` 分别准备配置表单和批量生成发音的请求。`app/workspace/autosave-api.ts` 准备文档、语料和合并补发的请求。`app/workspace/draft-saves.ts` 管理两页的保存队列和退出判断，`lib/exit-autosave.mts` 合并片段、统计在途字节并选择发送方式。工作区不访问 DOM。
+- **工作区**只依赖本目录、core 和共享模型。页面和部件可以引用工作区类型，调用的操作经 `init(shell)` 传入。`app/workspace/dictionary-api.ts` 读取轻量索引和词典工作区。`app/workspace/entry-api.ts` 负责词条详情、创建、更新、删除及创建并绑定来源。详情缓存与形态试算共用读取函数，词条编辑和快速录入共用创建请求的构造。`app/workspace/config-api.ts` 分别准备配置表单和批量生成发音的请求。`app/workspace/autosave-api.ts` 准备文档、语料和合并补发的请求。`app/workspace/corpus-api.ts` 负责移动、分组改名、解除连接和删除。`app/workspace/draft-saves.ts` 管理两页的保存队列和退出判断，`lib/exit-autosave.mts` 合并片段、统计在途字节并选择发送方式。工作区不访问 DOM。
 - **完整和局部词条编辑**由 `app/workspace/entry-edit.ts` 管理。控件保管实时输入。提交前先序列化，登记共用的保存结果，再锁定表单。只有仍属本次编辑的结果才能触发页面操作。
 - **配置保存**由 `app/workspace/config-save.ts` 协调提交、离开、重试和放弃。`bindConfigForm()` 连接页面校验、请求、提示与控件。`bindModuleForm()` 按加载实例应用模块回执。词典资料按本次打开的表单识别，后台文档回执替换词典快照时仍能保存当前资料。
 - **快速录入**每次打开由 `app/workspace/quick-entry.ts` 建立会话，绑定词典实例并管理创建请求和未确认状态。会话同步决定是否启动，只有启动请求的操作能拿到结果。部件据此记录控件和提交时的文本。创建和转入完整编辑使用同一个取值函数。两种编辑流程共用 `lib/entry-edit-model.mts` 的草稿构造和必填规则。
@@ -366,7 +366,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 - **事件目标和标记保证的节点**：委托在页面自己元素上的监听器，事件目标经一个 `event.target as HTMLElement` 的辅助函数取得；标记保证一定存在的祖先和 `data-*` 值用 `closest<HTMLElement>(…)!`、`dataset.tag!` 或封装它们的辅助函数；标记保证是输入框的目标写 `as HTMLInputElement`。这些断言都依赖页面自己的标记，不用于服务端数据。
 - **`init(shell)`**：每个页面在自己的文件里声明它需要的 `shell` 形状（如标签页的 `TagsShell`）。`PageDescriptor` 的 `init` 是 `(shell: never) => void`，任何页面自己的形状都能通过；`app.js` 还是 JavaScript，传入的对象是否满足形状不受检查。
 - **钩子的类型**：`PageDescriptor` 的钩子写成函数类型的属性，不写成方法：方法的参数按双向检查，一个参数比壳层传入的更窄的钩子也能通过。
-- **API 请求和响应**由 `lib/api-contract.mts` 的 `ApiEndpoints` 按方法和路径声明。词条读写、标签修改、文档与语料保存、配置表单及批量生成发音通过 `app/core/api.ts` 的 `request` 或 `prepareRequest` 推导路径参数、请求体和成功结果。路径参数逐段编码，JSON 在准备时序列化，`payload` 提供与 `send()` 发送内容一致的正文。手动保存先准备请求，登记进行中的保存并锁定表单后才发送。尚未迁移的调用方保留 `api(path, options)`，结果为 `unknown`。两种调用共用发送、错误详情、提示和 204 空响应处理。服务端用实际仓储返回类型组装回执，见[后端接口类型](SQLITE_BACKEND_SPEC.md#模块格式与接口类型)。
+- **API 请求和响应**由 `lib/api-contract.mts` 的 `ApiEndpoints` 按方法和路径声明。词典索引和工作区读取、词条读写、标签修改和显示偏好、文档与语料写入、配置表单及批量生成发音通过 `app/core/api.ts` 的 `request` 或 `prepareRequest` 推导路径参数、请求体和成功结果。路径参数逐段编码，JSON 在准备时序列化，`payload` 提供与 `send()` 发送内容一致的正文。手动保存先准备请求，登记进行中的保存并锁定表单后才发送。尚未迁移的调用方保留 `api(path, options)`，结果为 `unknown`。两种调用共用发送、错误详情、提示和 204 空响应处理。服务端用实际仓储返回类型组装回执，见[后端接口类型](SQLITE_BACKEND_SPEC.md#模块格式与接口类型)。
 - **保存的数据和外部输入**：共享模型中读取保存的数据、请求体和旧数据的规范化函数（设置、文档、语料、释义、IPA 设置、搜索与查询参数等）参数是 `unknown`，用 `lib/plain-record.mts` 的 `isPlainRecord()` 或针对字面量联合的类型守卫收窄后再读字段，不用 `as` 把它们直接当作领域类型。`Array.isArray()` 会把 `unknown` 收窄成 `any[]`，所以数组先赋给 `readonly unknown[]` 的变量，元素再逐个收窄；不是对象的元素丢弃。词条整形 `normalizeEntryFields()` 例外：服务端先校验来源和形态表，它的参数是对应的输入类型，释义仍按 `unknown` 读取。固定键集合的结果写成以字面量联合为键的 `Record`（如 `Record<GlossStyleKey, GlossStyle>`），`Object.fromEntries()` 的结果在注释说明后断言为该类型。
 - **`any`、`as` 和 `!`**：不写 `any`；`as` 和 `!` 只用于上面这些标记保证的情况、JavaScript 模块推断出的错误类型（写明原因），以及代码能说明的不变量（写注释）。
 

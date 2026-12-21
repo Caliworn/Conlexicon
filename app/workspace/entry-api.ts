@@ -12,6 +12,10 @@ export function readEntry(id: string, entryId: string) {
   return request("GET /api/dictionaries/:id/entries/:entryId", { params: { id, entryId } });
 }
 
+export function deleteEntry(id: string, entryId: string) {
+  return request("DELETE /api/dictionaries/:id/entries/:entryId", { params: { id, entryId } });
+}
+
 // Editors submit a complete entry. New definitions can lack an ID and new
 // examples still have text only. A draft's id never determines the operation.
 type Submission = Omit<EntryDetail, "definitions"> & { definitions: DefinitionWrite[] };

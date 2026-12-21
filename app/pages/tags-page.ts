@@ -5,7 +5,7 @@
 import { currentLanguage, formatText, t } from "../core/i18n.js";
 import { escapeHtml } from "../core/dom.js";
 import { appConfirm, hideSideDrawer, showSideDrawer } from "../core/dialogs.js";
-import { api, request, showApiErrorToast } from "../core/api.ts";
+import { request, showApiErrorToast } from "../core/api.ts";
 import { showContextMenu } from "../core/context-menu.js";
 import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
 import type { DictionaryInstance } from "../workspace/entry-writes.ts";
@@ -757,9 +757,8 @@ export default (() => {
   function saveTagPreference(field: TagPreference, value: string | number | boolean) {
     return queueTagSave(async (dictionary) => {
       try {
-        const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/settings`, {
-          method: "PUT",
-          body: JSON.stringify({ [field]: value }),
+        const saved = await request("PUT /api/dictionaries/:id/settings", {
+          params: { id: dictionary.id }, body: { [field]: value },
         });
         if (!shell.isDictionaryLoaded(dictionary)) return false;
         const rows = tagManagerRows();

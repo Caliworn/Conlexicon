@@ -2,7 +2,10 @@
 // SQLite dictionary. Only the origin that browsers supply for fetch is added.
 const assert = require("node:assert/strict");
 const { api, request, apiErrorToastMessage } = require("../app/core/api.ts");
-const { createEntryFromDraft, prepareEntrySave, readEntry } = require("../app/workspace/entry-api.ts");
+const { createEntryFromDraft, deleteEntry, prepareEntrySave, readEntry } = require("../app/workspace/entry-api.ts");
+const { readDictionaryIndex, readDictionaryWorkspace } = require("../app/workspace/dictionary-api.ts");
+const { moveCorpusItem, renameCorpusGroup, unlinkCorpusDefinition, deleteCorpusItem } = require("../app/workspace/corpus-api.ts");
+const { prepareCorpusSave } = require("../app/workspace/autosave-api.ts");
 
 async function checkEntryApi(port) {
   const origin = `http://127.0.0.1:${port}`;
@@ -96,6 +99,53 @@ async function checkEntryApi(port) {
     const download = await fetch(`${origin}/api/export?dictionaryId=${id}`);
     assert.match(download.headers.get("content-disposition"), /^attachment; filename="conlexicon-dict-entry-api-\d{4}-\d{2}-\d{2}\.json"$/);
     assert.deepEqual(await download.json(), before);
+
+    const index = await readDictionaryIndex(signal);
+    assert.equal(calls.at(-1).init.signal, signal);
+    const row = index.dictionaries.find((item) => item.id === id);
+    const workspace = await readDictionaryWorkspace(id, signal);
+    assert.deepEqual(row.summary, workspace.summary);
+    assert.equal(row.updatedAt, workspace.updatedAt);
+    assert.equal(calls.at(-1).init.signal, signal);
+    assert.deepEqual(workspace.tagRegistry, bound.tagRegistry);
+    assert.equal(Object.hasOwn(row, "settings"), false, "reading the index must not load other dictionaries' modules");
+
+    const text = { group: "old", name: "", content: "sentence" };
+    const first = await prepareCorpusSave(id, "", text, "").send();
+    const second = await prepareCorpusSave(id, "", text, "").send();
+    const moved = await moveCorpusItem(id, second.item.id, { beforeItemId: first.item.id });
+    assert.deepEqual(moved.location, { group: "old", index: 0 });
+    const renamed = await renameCorpusGroup(id, "old", "new", false);
+    assert.deepEqual(renamed.group, { name: "new", count: 2 });
+    assert.equal(renamed.movedCount, 2);
+
+    const definition = bound.ownerEntry.definitions[0];
+    const unlinked = await unlinkCorpusDefinition(id, example.itemId, definition.id);
+    assert.equal(unlinked.entryId, entryId);
+    assert.deepEqual(unlinked.links, []);
+    assert.deepEqual((await readEntry(id, entryId)).definitions[0].examples, []);
+    const unreferenced = await deleteCorpusItem(id, example.itemId, false);
+    assert.deepEqual(unreferenced.entryIds, []);
+    assert.equal(calls.at(-1).path, `/api/dictionaries/${id}/corpus/items/${example.itemId}`);
+    const linked = await createEntryFromDraft(id, { ...fresh, definitions: [
+      { meaning: "linked", examples: [{ itemId: first.item.id }] },
+    ] });
+    await assert.rejects(deleteCorpusItem(id, first.item.id, false), { status: 409, code: "corpus_item_linked" });
+    const deleted = await deleteCorpusItem(id, first.item.id, true);
+    assert.match(calls.at(-1).path, /\?unlink=true$/);
+    assert.deepEqual(deleted.entryIds, [linked.entry.id]);
+    for (const change of [moved, renamed, unlinked, unreferenced, deleted]) {
+      assert.equal(change.id, id);
+      assert.ok(change.updatedAt);
+    }
+
+    const removed = await deleteEntry(id, entryId);
+    assert.equal(calls.at(-1).path, detail);
+    assert.equal(calls.at(-1).init.method, "DELETE");
+    const remaining = await readDictionaryWorkspace(id);
+    assert.deepEqual(remaining.summary, removed.summary);
+    assert.equal(remaining.updatedAt, removed.updatedAt);
+    assert.equal(remaining.summary.entryCount, linked.summary.entryCount - 1);
   } finally {
     globalThis.fetch = fetch;
   }

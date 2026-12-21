@@ -90,7 +90,7 @@ export default (() => {
     listReview = review;
     renderDictionaryManager();
     try {
-      const index = await api("/api/state", { signal: AbortSignal.timeout(30_000) });
+      const index = await shell.readDictionaryIndex(AbortSignal.timeout(30_000));
       if (!Array.isArray(index?.dictionaries)) throw new Error("Missing dictionary list");
       review.dictionaries = index.dictionaries;
     } catch (error) {

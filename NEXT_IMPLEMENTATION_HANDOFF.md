@@ -92,7 +92,7 @@
 
 ### 前端重构与 TypeScript 迁移（当前功能线）
 
-- **F5a 词典写回和缓存失效**沿用 `app/workspace/entry-writes.ts` 的实例识别和回执归并。从 `app.js` 迁出 `applyEntryWriteToDictionary`、`resetEntryReadStateAfterSave` 和相关缓存操作，让删除、批量与模块写入等调用点共用明确的失效规则。保留现有失效范围，核对完整编辑与快速录入、跨词典和覆盖导入后的迟到响应，以及无关表单的草稿。见[壳层拆分与验收](docs/FRONTEND_REFACTOR_PLAN.md#f5-壳层的五次交付)。
+- **F5a 词典写回和缓存失效**沿用 `app/workspace/entry-writes.ts` 的实例识别与回执归并，复用[迁移计划](docs/TYPESCRIPT_PLAN.md#29-特殊传输与兼容范围)中的索引与写回类型，从 `app.js` 迁出 `applyEntryWriteToDictionary`、`resetEntryReadStateAfterSave` 和相关缓存操作，让删除、批量与模块写入等调用点共用明确的失效规则。保留现有失效范围，核对完整编辑与快速录入、跨词典和覆盖导入后的迟到响应，以及无关表单的草稿。见[壳层拆分与验收](docs/FRONTEND_REFACTOR_PLAN.md#f5-壳层的五次交付)。
 - **执行顺序**按[重构计划 F4–F6](docs/FRONTEND_REFACTOR_PLAN.md#25-实施路线)，其余迁移按 [TS 计划 F7](docs/TYPESCRIPT_PLAN.md#f7-剩余批次)收尾。各计划文首维护各自进度。每步核对行为、类型、测试和文档，开发者逐项分派实装，提交另按明确指令执行。
 - **分工**按开发者 2026-12-16 的安排，本线由 Codex 做设计复评和改动审查。受派实装时，在动工前复评，完成后逐项复查。F5 逐步核对状态归属和跨页回归。Opus 5.6 发布前不默认安排 Claude 参与评价。开发者可另请审查，外部意见不作为开工或交付的前置条件。
 

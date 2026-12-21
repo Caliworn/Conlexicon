@@ -916,7 +916,7 @@ export default (() => {
       }
       let result;
       try {
-        result = await api(corpusItemApiPath(dictionary, itemId, "/move"), { method: "POST", body: JSON.stringify(body) });
+        result = await shell.moveCorpusItem(dictionary.id, itemId, body);
       } catch (error) {
         listState.moveEpoch += 1;
         showApiErrorToast(error, "saveFailed");
@@ -1226,10 +1226,7 @@ export default (() => {
     try {
       let result;
       try {
-        result = await api(shell.corpusApiPath(dictionary, "/groups/rename"), {
-          method: "POST",
-          body: JSON.stringify({ from, to, merge: Boolean(counts.get(to)) }),
-        });
+        result = await shell.renameCorpusGroup(dictionary.id, from, to, Boolean(counts.get(to)));
       } catch (error) {
         if (error.code === "corpus_group_rename_conflict") {
           // Not a failure: the dialog now describes the current target.
@@ -1473,7 +1470,7 @@ export default (() => {
     }
     let result;
     try {
-      result = await api(corpusItemApiPath(dictionary, draftState.itemId, `/links/${encodeURIComponent(definitionId)}`), { method: "DELETE" });
+      result = await shell.unlinkCorpusDefinition(dictionary.id, draftState.itemId, definitionId);
     } catch (error) {
       showApiErrorToast(error, "saveFailed");
       if (error.code === "corpus_link_not_found" && corpusDraftState === draftState) {
@@ -1653,7 +1650,6 @@ export default (() => {
     if (!instance || !item?.id) {
       return;
     }
-    const path = corpusItemApiPath(dictionary, item.id);
     const name = shell.corpusItemLabel(corpusShownItem(item));
     try {
       // Reading the links first means the confirmation can list them and the
@@ -1667,7 +1663,7 @@ export default (() => {
       if (!(await appConfirm(message, { danger: true })) || shell.activeDictionaryInstance() !== instance) {
         return;
       }
-      const result = await api(links.length ? `${path}?unlink=true` : path, { method: "DELETE" });
+      const result = await shell.deleteCorpusItem(dictionary.id, item.id, links.length > 0);
       if (!shell.isDictionaryLoaded(instance)) return;
       const saved = shell.updateLoadedDictionary(dictionary.id, { updatedAt: result.updatedAt });
       if (result.entryIds.length) shell.resetEntryReadStateAfterSave(dictionary.id);

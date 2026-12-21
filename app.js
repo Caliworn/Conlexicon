@@ -14,7 +14,9 @@ import {
 } from "./app/workspace/config-api.ts";
 import { createDraftSaves } from "./app/workspace/draft-saves.ts";
 import { createConfigSave } from "./app/workspace/config-save.ts";
-import { readEntry } from "./app/workspace/entry-api.ts";
+import { deleteCorpusItem, moveCorpusItem, renameCorpusGroup, unlinkCorpusDefinition } from "./app/workspace/corpus-api.ts";
+import { readDictionaryIndex, readDictionaryWorkspace } from "./app/workspace/dictionary-api.ts";
+import { deleteEntry, readEntry } from "./app/workspace/entry-api.ts";
 import { openEntryEdit } from "./app/workspace/entry-edit.ts";
 import { createEntryWrites } from "./app/workspace/entry-writes.ts";
 import { openQuickEntrySession } from "./app/workspace/quick-entry.ts";
@@ -47,7 +49,6 @@ import * as entrySearchModel from "./lib/entry-search-model.mts";
 import * as glossModel from "./lib/gloss-model.mts";
 import * as ipaModel from "./lib/ipa-model.mts";
 import * as morphologyModel from "./lib/morphology-model.mts";
-import { isPlainRecord } from "./lib/plain-record.mts";
 import * as searchNormalizationModel from "./lib/search-normalization-model.mts";
 import * as tagModel from "./lib/tag-model.mts";
 
@@ -654,7 +655,7 @@ function shortcutHelpHtml() {
 
 async function loadState() {
   try {
-    const serverState = await api("/api/state");
+    const serverState = await readDictionaryIndex();
     backendAvailable = true;
     backendMessage = "";
     setCurrentLanguage(serverState.uiLanguage);
@@ -694,24 +695,13 @@ function mergeDictionaryMetadataSnapshot(previous, metadata) {
   };
 }
 
-async function fetchDictionaryWorkspace(dictionaryId, signal) {
-  const workspace = await api(`/api/dictionaries/${encodeURIComponent(dictionaryId)}`, { signal });
-  // A refresh may be the only way to resolve an unconfirmed save. Do
-  // not replace a draft with defaults normalized from a partial response.
-  if (workspace?.id !== dictionaryId || !workspace.updatedAt || !isPlainRecord(workspace.settings)
-    || !isPlainRecord(workspace.morphology) || !isPlainRecord(workspace.docs)) {
-    throw new Error("Missing or mismatched dictionary workspace");
-  }
-  return workspace;
-}
-
 async function applyServerState(source, signal) {
   // Keep the previous form and write target together until the next
   // workspace can be published. Either GET may fail during a switch.
   const next = source.dictionaries.find((item) => item.id === source.activeDictionaryId);
   const loaded = next && loadedDictionaryInstances.has(next.id)
     && state.dictionaries.some((item) => item.id === next.id && item.updatedAt === next.updatedAt);
-  const workspace = next && !loaded ? await fetchDictionaryWorkspace(next.id, signal) : null;
+  const workspace = next && !loaded ? await readDictionaryWorkspace(next.id, signal) : null;
   const previousDictionaryIds = new Set(state.dictionaries.map((dictionary) => dictionary.id));
   const previousLoadedById = new Map(
     state.dictionaries
@@ -7184,7 +7174,7 @@ function bindModuleForm(form, { module, dirty, fill, ...options }) {
     apply,
     async recover(signal) {
       const current = activeDictionaryInstance();
-      const saved = await fetchDictionaryWorkspace(current.id, signal);
+      const saved = await readDictionaryWorkspace(current.id, signal);
       if (activeDictionaryInstance() !== current) throw new Error("Dictionary changed during recovery");
       apply({ id: current.id, updatedAt: saved.updatedAt, [module]: saved[module] });
     },
@@ -7382,7 +7372,7 @@ function isDictionaryLoaded(instance) {
 const entryWrites = createEntryWrites({
   instance: (id) => loadedDictionaryInstances.get(id),
   snapshot: (id) => state.dictionaries.find((item) => item.id === id),
-  readMetadata: fetchDictionaryWorkspace,
+  readMetadata: readDictionaryWorkspace,
   merge: applyEntryWriteToDictionary,
   cacheDetail: cacheSavedEntryDetail,
   invalidate: invalidateDictionaryQueryCache,
@@ -7581,7 +7571,7 @@ async function activateDictionary(dictionaryId) {
 }
 
 async function refreshState(signal, selectedId = state.selectedDictionaryConfigId) {
-  const serverState = await api("/api/state", { signal });
+  const serverState = await readDictionaryIndex(signal);
   backendAvailable = true;
   backendMessage = "";
   setCurrentLanguage(serverState.uiLanguage);
@@ -7903,6 +7893,7 @@ appPages.get("editor").init({
   applyTagFilter,
   arrangedTags,
   beginEntryChange: entryWrites.beginChange,
+  deleteEntry,
   closeMobileDrawers,
   activeDictionaryInstance,
   openEntryEdit: (opening, form) => openEntryEdit({
@@ -8130,7 +8121,7 @@ appPages.get("docs").init({
   activeDictionaryInstance,
   isDictionaryLoaded,
   readSavedDocs: async (id) => {
-    const { docs, updatedAt } = await fetchDictionaryWorkspace(id);
+    const { docs, updatedAt } = await readDictionaryWorkspace(id);
     return { id, docs, updatedAt };
   },
   dictionarySettings,
@@ -8177,6 +8168,7 @@ appPages.get("manager").init({
   bindConfigForm,
   renderAvailability,
   prepareSave: prepareDictionarySave,
+  readDictionaryIndex,
   dictionaries: () => state.dictionaries,
   activeDictionaryId: () => state.activeDictionaryId,
   selectedDictionaryConfigId: () => state.selectedDictionaryConfigId,
@@ -8261,6 +8253,10 @@ appPages.get("quality").init({
 });
 appPages.get("corpus").init({
   openCorpusQueue: draftSaves.corpus,
+  deleteCorpusItem,
+  moveCorpusItem,
+  renameCorpusGroup,
+  unlinkCorpusDefinition,
   reportDraftFailure,
   activeDictionaryInstance,
   isDictionaryLoaded,

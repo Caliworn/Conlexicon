@@ -5,7 +5,7 @@ import { escapeHtml } from "../core/dom.js";
 import { appConfirm, appEditSwitchPrompt, showToast } from "../core/dialogs.js";
 import { appOverlays } from "../core/overlays.ts";
 import { closeContextMenu } from "../core/context-menu.js";
-import { api, showApiErrorToast } from "../core/api.ts";
+import { showApiErrorToast } from "../core/api.ts";
 import { DefinitionForm } from "../components/definition-form.js";
 import { GlossView } from "../components/gloss-view.js";
 import { LexicalNetwork } from "../components/lexical-network.js";
@@ -1086,9 +1086,7 @@ export default (() => {
     const replacement = selected === entry.id ? shell.adjacentLoadedEntryId(entry.id) : selected;
     const record = shell.beginEntryChange(dictionary);
     try {
-      const deleted = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/entries/${encodeURIComponent(entry.id)}`, {
-        method: "DELETE",
-      });
+      const deleted = await shell.deleteEntry(dictionary.id, entry.id);
       const detail = shell.activeDictionaryInstance() === dictionary && shell.selectedEntry();
       await record(deleted, detail && detail.id !== entry.id ? [detail] : []);
       if (shell.activeDictionaryInstance() !== dictionary) return true;

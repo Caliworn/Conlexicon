@@ -72,7 +72,7 @@
 
 **F2 与 A05 的先后**。按[增量保存计划第 4 节](ENTRY_INCREMENTAL_SAVE_PLAN.md#4-a05-设计基于-updatedat-的条件保存)，A05 实施时 PUT 必须发送 `{ entry, expectedUpdatedAt }`，缺失基准返回 400，版本不符返回 409 `entry_version_conflict`。F2 只声明现行请求体，不预加可选参数或并列两种 PUT。F3 在打开完整或局部编辑时取基准，保存请求由同一个词条更新函数构造。A05 实施时同时更新端点类型、请求构造、服务端校验与冲突交互，覆盖缺失基准的类型反例和运行时拒绝。新建与 `sourceBinding.expectedUpdatedAt` 各自沿用现有语义。
 
-`app/core/api.ts` 保留旧 `api(path, options)` 给未迁移调用方。它和按端点推导类型的客户端共用发送和错误处理。标签修改沿用现有共享类型，标签显示偏好的保存随标签相关改动接入。最后一个旧调用迁走后删除旧入口。
+`app/core/api.ts` 保留旧 `api(path, options)` 给未迁移调用方。它和按端点推导类型的客户端共用发送和错误处理。标签登记表修改和标签显示偏好也使用按端点推导的类型。最后一个旧调用迁走后删除旧入口。
 
 ### 2.7 文件覆盖、依赖和反例
 
@@ -101,6 +101,7 @@
 | 导入与整组 ExPex | 经 `request` 发送 JSON。保留导入覆盖、重新生成 ID、profile 和大小限制。ExPex 的 `group` 必填但允许空串，返回文本与计数 |
 | 导出下载 | 按同一端点声明构造下载 URL，保留浏览器导航下载和 `Content-Disposition` |
 | 配置表单 | `app/workspace/config-api.ts` 分别准备词典资料、新建词典、其他设置、自动 IPA、形态函数和批量生成发音的请求。修改资料时词典 ID 只在路径里。新建回执含接管词典所需的资料、设置、标签、文档和形态。形态函数保存整个形态模块。IPA 的试运行、零目标与实际写入按响应分别处理 |
+| 索引与写回 | `dictionary-api.ts` 分别读取轻量索引和含模块的工作区。`entry-api.ts` 的删除只接收时间和计数。`corpus-api.ts` 区分移动、分组改名、解除单条连接和删除语料。移动只允许一个相邻目标，删除的解除连接参数放在查询串中 |
 | 文档和已有语料补发 | `app/workspace/autosave-api.ts` 准备普通写入和 `POST /api/dictionaries/:id/autosave` 请求。`draft-saves.ts` 为每个草稿保留提交快照，合并回执按片段核对。传输方式变更与等价类型转换分开交付 |
 | 首次创建语料 | 独立的 `POST /api/dictionaries/:id/corpus/items` 保留插入位置。开启自动保存且浏览器支持时，与合并请求共享 [`keepalive` 额度](APP_SHELL_SPEC.md#文档和语料的退出保护)。未确认前不自动重建，收到 ID 后才可更新 |
 

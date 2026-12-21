@@ -2,7 +2,7 @@
 // builds them and the pages that read them. Types only: both sides import them with import type,
 // so stripping leaves nothing and the browser never loads this file. These are the shapes on the
 // wire, kept apart from the domain objects and the SQLite rows even where the fields agree.
-import type { DictionarySettings } from "./dictionary-data-model.mts";
+import type { DictionarySettings, UiDensity, UiSkin } from "./dictionary-data-model.mts";
 import type { IpaRule, IpaSyllableSettings } from "./ipa-model.mts";
 import type { EntryMorphologyTable, Morphology, MorphologyMode } from "./morphology-model.mts";
 import type { SourceReference } from "./source-reference-model.mts";
@@ -148,6 +148,19 @@ export interface CorpusItemDetail extends CorpusText {
   updatedAt: string;
 }
 
+export type CorpusMove =
+  | { beforeItemId: string; afterItemId?: never }
+  | { afterItemId: string; beforeItemId?: never };
+
+interface CorpusLink {
+  entryId: string;
+  lemma: string;
+  definitionId: string;
+  definitionPosition: number;
+  meaning: string;
+  parts: string[];
+}
+
 interface DictionaryWrite {
   id: string;
   updatedAt: string;
@@ -162,6 +175,19 @@ export interface DictionaryFields {
 interface DictionaryMetadata extends DictionaryWrite, DictionaryFields {
   createdAt: string;
 }
+
+export interface DictionaryIndexRow extends DictionaryMetadata {
+  summary: EntryWriteResponse["summary"];
+}
+
+interface DictionaryModules {
+  settings: DictionarySettings;
+  tagRegistry: TagRegistryRow[];
+  docs: LanguageDocs;
+  morphology: Morphology;
+}
+
+export type DictionaryWorkspace = DictionaryIndexRow & DictionaryModules;
 
 // The manager sends only the three editable fields. The ID is assigned by
 // the server on creation and belongs in the path on an update.
@@ -207,15 +233,23 @@ export type AutosaveResponse = DictionaryWrite & AutosaveParts<LanguageDocs, Cor
 
 // Request and success types only. Routing and decoding stay on the server.
 export interface ApiEndpoints {
+  "GET /api/state": {
+    response: {
+      activeDictionaryId: string;
+      dictionaries: DictionaryIndexRow[];
+      uiLanguage: "zh" | "en";
+      uiTheme: "light" | "dark";
+      uiSkin: UiSkin;
+      uiDensity: UiDensity;
+    };
+  };
+  "GET /api/dictionaries/:id": {
+    response: DictionaryWorkspace;
+  };
   "POST /api/dictionaries": {
     body: DictionaryFormBody;
     // The manager can adopt the new workspace before refreshing the list.
-    response: DictionaryMetadata & {
-      settings: DictionarySettings;
-      tagRegistry: TagRegistryRow[];
-      docs: LanguageDocs;
-      morphology: Morphology;
-    };
+    response: DictionaryMetadata & DictionaryModules;
   };
   "PUT /api/dictionaries/:id/meta": {
     body: DictionaryFormBody;
@@ -251,6 +285,21 @@ export interface ApiEndpoints {
     body: { item: CorpusWrite; afterItemId?: never };
     response: CorpusSaveResponse;
   };
+  "POST /api/dictionaries/:id/corpus/items/:itemId/move": {
+    body: CorpusMove;
+    response: DictionaryWrite & { location: { group: string; index: number } };
+  };
+  "POST /api/dictionaries/:id/corpus/groups/rename": {
+    body: { from: string; to: string; merge: boolean };
+    response: DictionaryWrite & { group: { name: string; count: number }; movedCount: number };
+  };
+  "DELETE /api/dictionaries/:id/corpus/items/:itemId/links/:definitionId": {
+    response: DictionaryWrite & { entryId: string; links: CorpusLink[] };
+  };
+  "DELETE /api/dictionaries/:id/corpus/items/:itemId": {
+    query: { unlink?: "true" };
+    response: DictionaryWrite & { entryIds: string[] };
+  };
   "POST /api/dictionaries/:id/autosave": {
     body: AutosaveBody;
     response: AutosaveResponse;
@@ -265,6 +314,9 @@ export interface ApiEndpoints {
   "PUT /api/dictionaries/:id/entries/:entryId": {
     body: DirectOrWrapped<EntryUpdate>;
     response: EntryWriteResponse;
+  };
+  "DELETE /api/dictionaries/:id/entries/:entryId": {
+    response: { updatedAt: string; summary: EntryWriteResponse["summary"] };
   };
   "POST /api/dictionaries/:id/entries/create-source": {
     body: { entry: NewEntry; sourceBinding: SourceBinding };
