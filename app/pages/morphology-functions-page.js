@@ -3,11 +3,11 @@
 import { t } from "../core/i18n.js";
 import { submitFormFromSaveShortcut } from "../core/dom.js";
 import { appConfirm, showToast } from "../core/dialogs.js";
-import { showApiErrorToast } from "../core/api.ts";
 import * as morphologyModel from "../../lib/morphology-model.mts";
 
 export default (() => {
   let shell;
+  let config;
   const dom = {};
 
   function init(shellApi) {
@@ -18,7 +18,13 @@ export default (() => {
       rightVInput: document.querySelector("#morphologyRightVObjectsInput"),
     });
     document.querySelector("#morphologyFunctionsOpenDictionaryManagerButton").addEventListener("click", () => shell.showView("manager"));
-    dom.form.addEventListener("submit", saveMorphologyFunctions);
+    config = shell.bindModuleForm(dom.form, {
+      module: "morphology",
+      promptKey: "unsavedMorphologyConfirm",
+      dirty: morphologyFunctionsFormIsDirty,
+      prepare: prepareFunctions,
+      fill: fillMorphologyFunctionsForm,
+    });
   }
 
   function savedFunctions(dictionary = shell.activeDictionary()) {
@@ -33,8 +39,8 @@ export default (() => {
   }
 
   // Both sides are normalized, so their keys and lists come in the same order.
-  function morphologyFunctionsFormIsDirty() {
-    return JSON.stringify(collectMorphologyFunctions()) !== JSON.stringify(savedFunctions());
+  function morphologyFunctionsFormIsDirty(functions = collectMorphologyFunctions()) {
+    return JSON.stringify(functions) !== JSON.stringify(savedFunctions());
   }
 
   function fillMorphologyFunctionsForm(dictionary) {
@@ -43,40 +49,24 @@ export default (() => {
     dom.rightVInput.value = functions.rightV.join("，");
   }
 
-  async function saveMorphologyFunctions(event) {
-    event.preventDefault();
+  function prepareFunctions(signal, unconfirmed) {
     const dictionary = shell.activeDictionary();
     if (!dictionary) {
       showToast(t("createDictionaryFirstToast"));
-      return false;
+      return "invalid";
     }
-    if (!morphologyFunctionsFormIsDirty()) {
-      showToast(t("noChangesToSave"));
-      return true;
-    }
-    const morphology = shell.normalizeMorphology({
-      ...dictionary.morphology,
-      functions: collectMorphologyFunctions(),
-    });
+    const functions = collectMorphologyFunctions();
+    if (!unconfirmed && !morphologyFunctionsFormIsDirty(functions)) return "unchanged";
+    const morphology = shell.normalizeMorphology({ ...dictionary.morphology, functions });
     const functionErrors = morphologyModel.validateMorphologyFunctionUsage(morphology);
     if (functionErrors.length) {
-      await appConfirm(functionErrors.join("\n"), {
+      void appConfirm(functionErrors.join("\n"), {
         title: t("invalidMorphologyFunctionObjects"),
         alert: true,
       });
-      return false;
+      return "invalid";
     }
-    try {
-      const saved = await shell.prepareSave(dictionary.id, morphology).send();
-      shell.applyDictionaryModulePayload(saved);
-      shell.resetEntryReadStateAfterSave();
-      shell.render();
-      showToast(t("dictionarySaved"));
-      return true;
-    } catch (error) {
-      showApiErrorToast(error, "dictionarySaveFailed");
-      return false;
-    }
+    return shell.prepareSave(dictionary.id, morphology, signal);
   }
 
   return {
@@ -84,12 +74,8 @@ export default (() => {
     id: "morphology-functions",
     init,
     render: (dictionary) => fillMorphologyFunctionsForm(dictionary),
-    formIsDirty: () => Boolean(shell.activeDictionary()) && morphologyFunctionsFormIsDirty(),
-    confirmLeave() {
-      return this.formIsDirty()
-        ? shell.confirmUnsavedChanges(t("unsavedMorphologyConfirm"), { save: () => saveMorphologyFunctions({ preventDefault() {} }) })
-        : true;
-    },
+    formIsDirty: () => config.dirty(),
+    confirmLeave: () => config.leave(),
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.form, event),
   };
 })();

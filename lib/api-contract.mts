@@ -209,8 +209,13 @@ export type AutosaveResponse = DictionaryWrite & AutosaveParts<LanguageDocs, Cor
 export interface ApiEndpoints {
   "POST /api/dictionaries": {
     body: DictionaryFormBody;
-    // The configuration form consumes the metadata from the full response.
-    response: DictionaryMetadata;
+    // The manager can adopt the new workspace before refreshing the list.
+    response: DictionaryMetadata & {
+      settings: DictionarySettings;
+      tagRegistry: TagRegistryRow[];
+      docs: LanguageDocs;
+      morphology: Morphology;
+    };
   };
   "PUT /api/dictionaries/:id/meta": {
     body: DictionaryFormBody;

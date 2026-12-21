@@ -6,12 +6,14 @@ import { aText, currentLanguage, formatText, setCurrentLanguage, t } from "./app
 import { escapeHtml, initAutoHeightTextareas, initEdgeFades, isSaveShortcutEvent, scheduleEdgeFade, syncEdgeFades } from "./app/core/dom.js";
 import { appPages } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
+import { configFormControls } from "./app/core/config-form.ts";
 import { appEditSwitchPrompt, appInfoDialog, initDialogs, showToast } from "./app/core/dialogs.js";
 import { api, apiErrorToastMessage, showApiErrorToast } from "./app/core/api.ts";
 import {
   prepareDictionarySave, prepareFunctionsSave, prepareIpaBatch, prepareIpaSave, prepareSettingsSave,
 } from "./app/workspace/config-api.ts";
 import { createDraftSaves } from "./app/workspace/draft-saves.ts";
+import { createConfigSave } from "./app/workspace/config-save.ts";
 import { readEntry } from "./app/workspace/entry-api.ts";
 import { openEntryEdit } from "./app/workspace/entry-edit.ts";
 import { createEntryWrites } from "./app/workspace/entry-writes.ts";
@@ -45,6 +47,7 @@ import * as entrySearchModel from "./lib/entry-search-model.mts";
 import * as glossModel from "./lib/gloss-model.mts";
 import * as ipaModel from "./lib/ipa-model.mts";
 import * as morphologyModel from "./lib/morphology-model.mts";
+import { isPlainRecord } from "./lib/plain-record.mts";
 import * as searchNormalizationModel from "./lib/search-normalization-model.mts";
 import * as tagModel from "./lib/tag-model.mts";
 
@@ -663,7 +666,6 @@ async function loadState() {
       ...serverState,
       selectedEntryId: state.selectedEntryId,
       selectedDictionaryConfigId: state.selectedDictionaryConfigId || serverState.activeDictionaryId,
-      activeView: state.activeView,
     });
   } catch (error) {
     backendAvailable = false;
@@ -693,25 +695,30 @@ function mergeDictionaryMetadataSnapshot(previous, metadata) {
 }
 
 async function fetchDictionaryWorkspace(dictionaryId, signal) {
-  return api(`/api/dictionaries/${encodeURIComponent(dictionaryId)}`, { signal });
-}
-
-async function ensureDictionarySnapshotLoaded(dictionaryId) {
-  if (!dictionaryId || loadedDictionaryInstances.has(dictionaryId)) {
-    return null;
+  const workspace = await api(`/api/dictionaries/${encodeURIComponent(dictionaryId)}`, { signal });
+  // A refresh may be the only way to resolve an unconfirmed save. Do
+  // not replace a draft with defaults normalized from a partial response.
+  if (workspace?.id !== dictionaryId || !workspace.updatedAt || !isPlainRecord(workspace.settings)
+    || !isPlainRecord(workspace.morphology) || !isPlainRecord(workspace.docs)) {
+    throw new Error("Missing or mismatched dictionary workspace");
   }
-  const workspace = await fetchDictionaryWorkspace(dictionaryId);
-  return replaceDictionaryInState(workspace);
+  return workspace;
 }
 
-async function applyServerState(source) {
+async function applyServerState(source, signal) {
+  // Keep the previous form and write target together until the next
+  // workspace can be published. Either GET may fail during a switch.
+  const next = source.dictionaries.find((item) => item.id === source.activeDictionaryId);
+  const loaded = next && loadedDictionaryInstances.has(next.id)
+    && state.dictionaries.some((item) => item.id === next.id && item.updatedAt === next.updatedAt);
+  const workspace = next && !loaded ? await fetchDictionaryWorkspace(next.id, signal) : null;
   const previousDictionaryIds = new Set(state.dictionaries.map((dictionary) => dictionary.id));
   const previousLoadedById = new Map(
     state.dictionaries
       .filter((dictionary) => loadedDictionaryInstances.has(dictionary.id))
       .map((dictionary) => [dictionary.id, dictionary]),
   );
-  const normalizedState = normalizeState(source);
+  const normalizedState = normalizeState({ ...source, activeView: state.activeView });
   const nextLoadedDictionaryInstances = new Map();
   const nextDictionaryIds = new Set(normalizedState.dictionaries.map((dictionary) => dictionary.id));
 
@@ -736,7 +743,7 @@ async function applyServerState(source) {
 
   state = normalizedState;
   loadedDictionaryInstances = nextLoadedDictionaryInstances;
-  await ensureDictionarySnapshotLoaded(state.activeDictionaryId);
+  if (workspace) replaceDictionaryInState(workspace);
 }
 
 function normalizeState(source) {
@@ -2181,14 +2188,23 @@ function renderAvailability() {
   elements.ipaSandboxRow.hidden = elements.ipaPanel.hidden;
   elements.tagsNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "tags";
   elements.tagsPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "tags";
-  elements.batchIpaAllButton.disabled = !backendAvailable || !hasDictionary;
-  elements.batchIpaMissingButton.disabled = !backendAvailable || !hasDictionary;
+  // A dictionary change can still be loading when a configuration
+  // page opens. Its old values must not be editable for the new ID.
+  const changing = appPages.get("manager").commands.changingWorkspace();
+  for (const panel of [elements.settingsPanel, elements.ipaPanel, elements.morphologyFunctionsPanel]) {
+    panel.inert = changing && !panel.hidden;
+    if (panel.inert) panel.setAttribute("aria-busy", "true");
+    else panel.removeAttribute("aria-busy");
+  }
+  elements.batchIpaAllButton.disabled = !backendAvailable || !hasDictionary || changing;
+  elements.batchIpaMissingButton.disabled = !backendAvailable || !hasDictionary || changing;
   elements.editorTopBar.hidden = !backendAvailable || !hasDictionary;
   elements.contentGrid.hidden = !backendAvailable || !hasDictionary;
   elements.toolList.hidden = !backendAvailable;
   elements.managerGrid.hidden = !backendAvailable;
-  elements.addDictionaryButton.disabled = !backendAvailable;
-  elements.importInput.disabled = !backendAvailable;
+  elements.managerGrid.inert = changing;
+  elements.addDictionaryButton.disabled = !backendAvailable || changing;
+  elements.importInput.disabled = !backendAvailable || changing;
 
   if (!backendAvailable) {
     const message = `${backendMessage} ${t("backendHint")}`;
@@ -7128,6 +7144,53 @@ async function confirmUnsavedChanges(message, actions = {}) {
   return true;
 }
 
+// The pages own validation and the fields to submit. A module uses the
+// active instance, the manager supplies its selected profile instead.
+function bindConfigForm(form, {
+  target = activeDictionaryInstance, dirty, prepare, apply, recover, promptKey,
+  savedKey = "dictionarySaved", confirmRetry, reviewCreation,
+}) {
+  const unknownKey = () => target() === "" ? "dictionaryCreationUnconfirmed" : "draftSaveUnconfirmed";
+  const config = createConfigSave({
+    ...configFormControls(form, { pageScrollTop, scrollPageTo, closeMobileDrawers }),
+    target, dirty, prepare, apply, recover, confirmRetry,
+    prompt: (actions, unconfirmed) => confirmUnsavedChanges(t(unconfirmed ? unknownKey() : promptKey), actions),
+    unchanged: () => showToast(t("noChangesToSave")),
+    saved: (created) => showToast(t(created ? "dictionaryCreated" : savedKey)),
+    failed: (error, unconfirmed) => {
+      if (!unconfirmed) return showApiErrorToast(error, "dictionarySaveFailed");
+      showToast(apiErrorToastMessage(error, unknownKey(), " "));
+      if (target() === "") reviewCreation();
+    },
+    refreshFailed: (error) => showToast(apiErrorToastMessage(error, "configRefreshFailed", " ")),
+  });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!form.closest("[inert]")) config.submit().catch((error) => console.error(error));
+  });
+  return config;
+}
+
+function bindModuleForm(form, { module, dirty, fill, ...options }) {
+  function apply(saved) {
+    const dictionary = applyDictionaryModulePayload(saved);
+    resetEntryReadStateAfterSave(saved.id);
+    fill(dictionary);
+  }
+
+  return bindConfigForm(form, {
+    ...options,
+    dirty: () => Boolean(activeDictionary()) && !form.closest("[inert]") && dirty(),
+    apply,
+    async recover(signal) {
+      const current = activeDictionaryInstance();
+      const saved = await fetchDictionaryWorkspace(current.id, signal);
+      if (activeDictionaryInstance() !== current) throw new Error("Dictionary changed during recovery");
+      apply({ id: current.id, updatedAt: saved.updatedAt, [module]: saved[module] });
+    },
+  });
+}
+
 // The tags page opens the entry list filtered by a tag from its counts and row menus.
 async function openTagEntries(tag) {
   await showView("editor");
@@ -7454,8 +7517,11 @@ function forgetDictionaryViewStates(dictionaryId) {
   appPages.get("docs").commands.forgetDraft(dictionaryId);
 }
 
-// A created dictionary becomes the current one, with no entry selected; refreshState() loads it.
-function adoptCreatedDictionary(dictionaryId) {
+// POST returns the new, empty dictionary. Adopt it before reloading the
+// index so a failed refresh cannot turn a confirmed creation into a retry.
+function adoptCreatedDictionary(created) {
+  const dictionaryId = created.id;
+  replaceDictionaryInState({ ...created, summary: { entryCount: 0, rootCount: 0 } });
   state.selectedDictionaryConfigId = dictionaryId;
   state.activeDictionaryId = dictionaryId;
   resetRootExpansionState();
@@ -7487,11 +7553,11 @@ async function activateDictionary(dictionaryId) {
     return;
   }
 
+  let activated = false;
   try {
     await api(`/api/dictionaries/${encodeURIComponent(dictionaryId)}/activate`, { method: "POST" });
-    state.activeDictionaryId = dictionary.id;
+    activated = true;
     resetRootExpansionState();
-    state.selectedDictionaryConfigId = dictionary.id;
     state.selectedEntryId = "";
     resetSelectedEntryDetailState();
     editorCommands().closeEditor();
@@ -7502,15 +7568,15 @@ async function activateDictionary(dictionaryId) {
     searchQuery = "";
     elements.searchInput.value = "";
     setPartFilterDraft("");
-    await refreshState();
+    await refreshState(undefined, dictionary.id);
     showToast(`${t("switchedTo")} “${dictionary.name}”`);
   } catch (error) {
-    showApiErrorToast(error, "dictionarySwitchFailed");
+    showApiErrorToast(error, activated ? "dictionarySwitchRefreshFailed" : "dictionarySwitchFailed");
   }
 }
 
-async function refreshState() {
-  const serverState = await api("/api/state");
+async function refreshState(signal, selectedId = state.selectedDictionaryConfigId) {
+  const serverState = await api("/api/state", { signal });
   backendAvailable = true;
   backendMessage = "";
   setCurrentLanguage(serverState.uiLanguage);
@@ -7521,9 +7587,8 @@ async function refreshState() {
   await applyServerState({
     ...serverState,
     selectedEntryId: state.selectedEntryId,
-    selectedDictionaryConfigId: state.selectedDictionaryConfigId || serverState.activeDictionaryId,
-    activeView: state.activeView,
-  });
+    selectedDictionaryConfigId: selectedId || serverState.activeDictionaryId,
+  }, signal);
   resetEntryQueryState();
   resetTagUsageState();
   render();
@@ -7533,6 +7598,7 @@ async function showView(view) {
   if (view !== state.activeView && !(await leaveActiveView())) {
     return;
   }
+  if (!(await appPages.get("manager").commands.ensureWorkspace())) return;
   announcePageShown(view);
   // Rendering a configuration page fills its form with the saved values.
   if (view === state.activeView && appPages.get(view).formIsDirty?.()) {
@@ -8069,39 +8135,32 @@ appPages.get("docs").init({
   showView,
 });
 appPages.get("morphology-functions").init({
+  bindModuleForm,
   prepareSave: prepareFunctionsSave,
   activeDictionary,
   showView,
-  confirmUnsavedChanges,
   normalizeMorphology,
-  applyDictionaryModulePayload,
-  resetEntryReadStateAfterSave,
-  render,
 });
 appPages.get("ipa").init({
+  bindModuleForm,
   prepareSave: prepareIpaSave,
   prepareIpaBatch,
   activeDictionary,
   dictionarySettings,
   showView,
-  confirmUnsavedChanges,
-  applyDictionaryModulePayload,
   applyEntryWriteToDictionary,
   resetEntryReadStateAfterSave,
-  render,
   stableJson,
   setupListDragSort,
   stickyViewHeaderObserver,
 });
 appPages.get("settings").init({
+  bindModuleForm,
   prepareSave: prepareSettingsSave,
   activeDictionary,
   dictionarySettings,
   showView,
-  confirmUnsavedChanges,
-  applyDictionaryModulePayload,
-  resetEntryReadStateAfterSave,
-  render,
+  renderToolNav,
   stableJson,
   setupListDragSort,
   setupMasonryLayout,
@@ -8111,6 +8170,8 @@ appPages.get("settings").init({
   cancelScheduledCorpusSave: () => appPages.get("corpus").commands.cancelScheduledSave(),
 });
 appPages.get("manager").init({
+  bindConfigForm,
+  renderAvailability,
   prepareSave: prepareDictionarySave,
   dictionaries: () => state.dictionaries,
   activeDictionaryId: () => state.activeDictionaryId,
@@ -8121,9 +8182,7 @@ appPages.get("manager").init({
   dictionaryStatsText,
   dictionaryEntryCount,
   emptyState,
-  confirmUnsavedChanges,
   stableJson,
-  render,
   refreshState,
   updateDictionaryMetadataInState,
   activateDictionary,

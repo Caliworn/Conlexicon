@@ -1022,6 +1022,11 @@ fieldset {
   background: var(--ui-canvas-bg);
 }
 
+.config-save-status {
+  position: fixed;
+  inset: auto 0 22px;
+}
+
 @keyframes contentUpdateSpin {
   to {
     transform: rotate(360deg);

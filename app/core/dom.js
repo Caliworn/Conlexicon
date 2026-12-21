@@ -23,7 +23,7 @@ export function submitFormFromSaveShortcut(form, event) {
     return false;
   }
   event.preventDefault();
-  form.requestSubmit();
+  if (!event.repeat && !form.closest("[inert]")) form.requestSubmit();
   return true;
 }
 

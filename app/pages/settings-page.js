@@ -3,13 +3,14 @@
 import { t } from "../core/i18n.js";
 import { escapeHtml, submitFormFromSaveShortcut } from "../core/dom.js";
 import { showToast } from "../core/dialogs.js";
-import { searchNormalizationValidationMessage, showApiErrorToast } from "../core/api.ts";
+import { searchNormalizationValidationMessage } from "../core/api.ts";
 import * as dictionaryData from "../../lib/dictionary-data-model.mts";
 import * as entrySearchModel from "../../lib/entry-search-model.mts";
 import * as searchNormalizationModel from "../../lib/search-normalization-model.mts";
 
 export default (() => {
   let shell;
+  let config;
   const dom = {};
 
   function init(shellApi) {
@@ -41,7 +42,18 @@ export default (() => {
       settingsOpenDictionaryManagerButton: document.querySelector("#settingsOpenDictionaryManagerButton"),
     });
     dom.settingsOpenDictionaryManagerButton.addEventListener("click", () => shell.showView("manager"));
-    dom.settingsForm.addEventListener("submit", saveSettings);
+    config = shell.bindModuleForm(dom.settingsForm, {
+      module: "settings",
+      promptKey: "unsavedSettingsConfirm",
+      dirty: settingsFormIsDirty,
+      prepare: prepareSettings,
+      fill(dictionary) {
+        if (!dictionary.settings.docsAutoSave) shell.cancelScheduledDocsSave();
+        if (!dictionary.settings.corpusAutoSave) shell.cancelScheduledCorpusSave();
+        shell.renderToolNav();
+        fillSettingsForm(dictionary);
+      },
+    });
     dom.searchFieldEnabledInputs.forEach((input) => {
       input.addEventListener("change", syncEntrySearchSettingsControls);
     });
@@ -318,75 +330,26 @@ export default (() => {
     };
   }
 
-  function settingsFormIsDirty() {
-    return shell.stableJson(settingsFormSnapshot()) !== shell.stableJson(savedSettingsSnapshot());
+  function settingsFormIsDirty(snapshot = settingsFormSnapshot()) {
+    return shell.stableJson(snapshot) !== shell.stableJson(savedSettingsSnapshot());
   }
 
-  function collectDictionarySettingsFromForm(existing = {}) {
-    return {
-      ...(existing || {}),
-      glossStyles: collectGlossStyleForm(),
-      corpusAutoSave: dom.corpusAutoSaveInput.checked,
-      docsAutoSave: dom.docsAutoSaveInput.checked,
-      showEmptyEntrySections: dom.showEmptyEntrySectionsInput.checked,
-      entrySectionOrder: collectEntrySectionOrder(),
-      search: collectEntrySearchSettingsForm(),
-      searchHighlight: dom.searchHighlightInput.checked,
-      partialEditPageSwitchAction: dictionaryData.normalizeEditPageSwitchAction(dom.savePartialOnSwitchInput.value),
-      fullEditPageSwitchAction: dictionaryData.normalizeEditPageSwitchAction(dom.saveFullOnSwitchInput.value),
-      newEntryButtonAction: dictionaryData.normalizeNewEntryButtonAction(dom.newEntryButtonActionInput.value),
-      allowEmptyPronunciation: dom.allowEmptyPronunciationInput.checked,
-      allowEmptyTags: dom.allowEmptyTagsInput.checked,
-      allowEmptyDefinitions: dom.allowEmptyDefinitionsInput.checked,
-      toolNavOrder: collectToolNavOrder(),
-    };
-  }
-
-  async function saveSettings(event, options = {}) {
-    event.preventDefault();
+  function prepareSettings(signal, unconfirmed) {
     const dictionary = shell.activeDictionary();
     if (!dictionary) {
       showToast(t("createDictionaryFirstToast"));
-      return false;
+      return "invalid";
     }
 
-    if (!settingsFormIsDirty()) {
-      if (options.showToast !== false) {
-        showToast(t("noChangesToSave"));
-      }
-      return true;
-    }
-
-    const entrySearchSettings = collectEntrySearchSettingsForm();
-    if (!entrySearchModel.searchSettingsHaveEnabledField(entrySearchSettings)) {
+    const snapshot = settingsFormSnapshot();
+    if (!unconfirmed && !settingsFormIsDirty(snapshot)) return "unchanged";
+    if (!entrySearchModel.searchSettingsHaveEnabledField(snapshot.search)) {
       showToast(t("searchFieldRequired"));
       dom.searchFieldEnabledInputs[0]?.focus();
-      return false;
+      return "invalid";
     }
-    if (!validateSearchNormalizationForm(entrySearchSettings)) {
-      return false;
-    }
-
-    const settings = collectDictionarySettingsFromForm(dictionary.settings);
-    if (!settings.docsAutoSave) {
-      shell.cancelScheduledDocsSave();
-    }
-    if (!settings.corpusAutoSave) {
-      shell.cancelScheduledCorpusSave();
-    }
-    try {
-      const saved = await shell.prepareSave(dictionary.id, settings).send();
-      shell.applyDictionaryModulePayload(saved);
-      shell.resetEntryReadStateAfterSave();
-      shell.render();
-      if (options.showToast !== false) {
-        showToast(t("dictionarySaved"));
-      }
-    } catch (error) {
-      showApiErrorToast(error, "dictionarySaveFailed");
-      return false;
-    }
-    return true;
+    if (!validateSearchNormalizationForm(snapshot.search)) return "invalid";
+    return shell.prepareSave(dictionary.id, { ...dictionary.settings, ...snapshot }, signal);
   }
 
   return {
@@ -397,12 +360,8 @@ export default (() => {
       relabelOrderCards();
       layoutSections();
     },
-    formIsDirty: () => Boolean(shell.activeDictionary()) && settingsFormIsDirty(),
-    confirmLeave() {
-      return this.formIsDirty()
-        ? shell.confirmUnsavedChanges(t("unsavedSettingsConfirm"), { save: () => saveSettings({ preventDefault() {} }) })
-        : true;
-    },
+    formIsDirty: () => config.dirty(),
+    confirmLeave: () => config.leave(),
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.settingsForm, event),
   };
 })();

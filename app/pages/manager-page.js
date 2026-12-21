@@ -10,16 +10,42 @@ import { api, showApiErrorToast } from "../core/api.ts";
 export default (() => {
   let shell;
   const dom = {};
-  let pendingChanges = 0;
+  let config;
+  let profile = "";
+  let listReview = null;
+  let changingDictionary = false;
+  let pendingRefresh = "";
+
+  function changingWorkspace() {
+    return changingDictionary || Boolean(pendingRefresh);
+  }
 
   // A shortcut can open quick entry after a change starts but before its
   // response replaces the dictionary. Include the workspace refresh, too.
   async function withDictionaryChange(change) {
-    pendingChanges++;
+    if (changingDictionary || config.saving || config.deciding) return;
+    changingDictionary = true;
+    shell.renderAvailability();
     try {
       return await change();
     } finally {
-      pendingChanges--;
+      changingDictionary = false;
+      shell.renderAvailability();
+    }
+  }
+
+  // An import can replace a dictionary without changing its ID. Until a
+  // fresh read succeeds, even a correctly addressed write may undo it.
+  async function refreshAfterChange(action) {
+    try {
+      await shell.refreshState();
+      pendingRefresh = "";
+      showToast(t(action === "import" ? "imported" : "dictionaryDeleted"));
+      return true;
+    } catch (error) {
+      pendingRefresh = action;
+      showApiErrorToast(error, action === "import" ? "importRefreshFailed" : "deleteRefreshFailed");
+      return false;
     }
   }
 
@@ -39,7 +65,16 @@ export default (() => {
       importInput: document.querySelector("#importInput"),
     });
     dom.addButton.addEventListener("click", prepareNewDictionary);
-    dom.form.addEventListener("submit", saveDictionary);
+    config = shell.bindConfigForm(dom.form, {
+      target: () => profile,
+      dirty: dictionaryFormIsDirty,
+      prepare: prepareDictionarySave,
+      apply: applyDictionarySave,
+      promptKey: "unsavedDictionaryConfirm",
+      confirmRetry: () => appConfirm(t("dictionaryCreationUnconfirmed"), { confirmText: t("createDictionaryAgain") }),
+      reviewCreation,
+      recover: shell.refreshState,
+    });
     dom.deleteButton.addEventListener("click", () => withDictionaryChange(deleteSelectedDictionary));
     dom.importInput.addEventListener("change", importData);
   }
@@ -48,15 +83,37 @@ export default (() => {
     return shell.dictionaries().find((dictionary) => dictionary.id === shell.selectedDictionaryConfigId()) || null;
   }
 
+  // Show the latest list for comparison without changing the open form or
+  // inferring a new ID from a name. Save or discard refreshes the workspace.
+  async function reviewCreation() {
+    const review = { status: "loading" };
+    listReview = review;
+    renderDictionaryManager();
+    try {
+      const index = await api("/api/state", { signal: AbortSignal.timeout(30_000) });
+      if (!Array.isArray(index?.dictionaries)) throw new Error("Missing dictionary list");
+      review.dictionaries = index.dictionaries;
+    } catch (error) {
+      review.status = "dictionaryListLoadFailed";
+      console.error("Could not check the dictionary list after creation", error);
+    }
+    if (listReview === review) renderDictionaryManager();
+  }
+
   function renderDictionaryManager() {
     dom.managerList.innerHTML = "";
 
-    if (!shell.dictionaries().length) {
+    if (listReview && !listReview.dictionaries) {
+      dom.managerList.append(shell.emptyState(t(listReview.status)));
+      return;
+    }
+    const dictionaries = listReview ? listReview.dictionaries : shell.dictionaries();
+    if (!dictionaries.length) {
       dom.managerList.append(shell.emptyState(t("noDictionary")));
       return;
     }
 
-    shell.dictionaries().forEach((dictionary) => {
+    dictionaries.forEach((dictionary) => {
       const card = document.createElement("article");
       const isActive = dictionary.id === shell.activeDictionaryId();
       const isSelected = dictionary.id === shell.selectedDictionaryConfigId();
@@ -76,20 +133,18 @@ export default (() => {
         </div>
       `;
       card.querySelector('[data-action="config"]').addEventListener("click", async () => {
+        if (changingDictionary) return;
         if (dictionary.id === shell.selectedDictionaryConfigId()) {
-          // Its edited form stays as it is.
-          if (dictionaryFormIsDirty()) {
-            return;
-          }
-        } else if (!(await confirmLeaveUnsavedDictionaryForm())) {
+          if (config.dirty()) return;
+        } else if (!(await config.leave())) {
           return;
         }
         shell.selectDictionaryConfig(dictionary.id);
-        fillDictionaryForm(dictionary);
+        fillDictionaryForm(selectedDictionaryConfig());
         renderDictionaryManager();
       });
       card.querySelector('[data-action="activate"]')?.addEventListener("click", async () => {
-        if (!(await confirmLeaveUnsavedDictionaryForm())) {
+        if (changingDictionary || !(await config.leave())) {
           return;
         }
         await withDictionaryChange(() => shell.activateDictionary(dictionary.id));
@@ -100,7 +155,11 @@ export default (() => {
   }
 
   function fillDictionaryForm(dictionary) {
+    listReview = null;
     const isExisting = Boolean(dictionary);
+    // A background document receipt may replace the dictionary snapshot
+    // without replacing the open profile.
+    profile = isExisting ? { id: dictionary.id } : "";
 
     dom.mode.textContent = isExisting ? t("config") : t("new");
     dom.formTitle.textContent = isExisting ? dictionary.name : t("newDictionary");
@@ -129,21 +188,12 @@ export default (() => {
     };
   }
 
-  function dictionaryFormIsDirty() {
-    return shell.stableJson(dictionaryFormSnapshot()) !== shell.stableJson(savedDictionarySnapshot());
-  }
-
-  async function confirmLeaveUnsavedDictionaryForm() {
-    if (!dictionaryFormIsDirty()) {
-      return true;
-    }
-    return shell.confirmUnsavedChanges(t("unsavedDictionaryConfirm"), {
-      save: () => saveDictionary({ preventDefault() {} }),
-    });
+  function dictionaryFormIsDirty(snapshot = dictionaryFormSnapshot()) {
+    return shell.stableJson(snapshot) !== shell.stableJson(savedDictionarySnapshot());
   }
 
   async function prepareNewDictionary() {
-    if (!(await confirmLeaveUnsavedDictionaryForm())) {
+    if (changingDictionary || !(await config.leave())) {
       return;
     }
     shell.selectDictionaryConfig("");
@@ -152,47 +202,28 @@ export default (() => {
     dom.nameInput.focus();
   }
 
-  function saveDictionary(event) {
-    event.preventDefault();
-    return withDictionaryChange(saveDictionaryForm);
+  function prepareDictionarySave(signal, unconfirmed) {
+    const snapshot = dictionaryFormSnapshot();
+    if (!snapshot.name) {
+      showToast(t("name"));
+      dom.nameInput.focus();
+      return "invalid";
+    }
+    if (!unconfirmed && snapshot.id && !dictionaryFormIsDirty(snapshot)) return "unchanged";
+    const { id, ...fields } = snapshot;
+    return shell.prepareSave(id, fields, signal);
   }
 
-  async function saveDictionaryForm() {
-    const dictionaryId = dom.id.value;
-    const payload = {
-      name: dom.nameInput.value.trim(),
-      language: dom.languageInput.value.trim(),
-      description: dom.descriptionInput.value.trim(),
-    };
-
-    if (!payload.name) {
-      showToast(t("name"));
-      return false;
+  async function applyDictionarySave(saved, signal) {
+    if (dom.id.value) {
+      shell.updateDictionaryMetadataInState(saved);
+    } else {
+      shell.adoptCreatedDictionary(saved);
     }
-
-    if (dictionaryId && !dictionaryFormIsDirty()) {
-      showToast(t("noChangesToSave"));
-      return true;
-    }
-
-    try {
-      const saved = await shell.prepareSave(dictionaryId, payload).send();
-      if (dictionaryId) {
-        shell.updateDictionaryMetadataInState(saved);
-        shell.selectDictionaryConfig(dictionaryId);
-        shell.render();
-        showToast(t("dictionarySaved"));
-      } else {
-        shell.adoptCreatedDictionary(saved.id);
-        showToast(t("dictionaryCreated"));
-      }
-
-      await shell.refreshState();
-      return true;
-    } catch (error) {
-      showApiErrorToast(error, "dictionarySaveFailed");
-      return false;
-    }
+    // A confirmed ID belongs to this form even if reloading the list fails.
+    fillDictionaryForm(saved);
+    renderDictionaryManager();
+    await shell.refreshState(signal);
   }
 
   async function deleteSelectedDictionary() {
@@ -209,8 +240,7 @@ export default (() => {
     try {
       await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}`, { method: "DELETE" });
       shell.forgetDeletedDictionary(dictionary.id);
-      await shell.refreshState();
-      showToast(t("dictionaryDeleted"));
+      await refreshAfterChange("delete");
     } catch (error) {
       showApiErrorToast(error, "dictionaryDeleteFailed");
     }
@@ -247,12 +277,15 @@ export default (() => {
     return /^dict-[a-z0-9-]+$/i.test(String(id || "").trim());
   }
 
-  function importData(event) {
+  async function importData(event) {
     const file = event.target.files[0];
     if (!file) {
       return;
     }
-
+    if (changingDictionary || !(await config.leave())) {
+      dom.importInput.value = "";
+      return;
+    }
     return withDictionaryChange(async () => {
       try {
         const imported = JSON.parse(await file.text());
@@ -303,8 +336,7 @@ export default (() => {
           body: JSON.stringify(imported),
         });
         shell.resetAfterImport(dictionaryId, overwrite);
-        await shell.refreshState();
-        showToast(t("imported"));
+        await refreshAfterChange("import");
       } catch (error) {
         showApiErrorToast(error, "importFailed");
       } finally {
@@ -316,10 +348,14 @@ export default (() => {
   return {
     id: "manager",
     init,
-    commands: { isChangingDictionary: () => pendingChanges > 0 },
+    commands: {
+      changingWorkspace,
+      isChangingDictionary: () => changingWorkspace() || config.saving,
+      ensureWorkspace: () => !pendingRefresh || withDictionaryChange(() => refreshAfterChange(pendingRefresh)),
+    },
     render() {
-      renderDictionaryManager();
       fillDictionaryForm(selectedDictionaryConfig());
+      renderDictionaryManager();
     },
     renderLocale() {
       const configuredDictionary = selectedDictionaryConfig();
@@ -329,12 +365,8 @@ export default (() => {
       }
       renderDictionaryManager();
     },
-    formIsDirty: () => dictionaryFormIsDirty(),
-    confirmLeave() {
-      return this.formIsDirty()
-        ? shell.confirmUnsavedChanges(t("unsavedDictionaryConfirm"), { save: () => saveDictionary({ preventDefault() {} }) })
-        : true;
-    },
+    formIsDirty: () => changingWorkspace() || config.dirty(),
+    confirmLeave: () => changingWorkspace() || config.leave(),
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.form, event),
   };
 })();

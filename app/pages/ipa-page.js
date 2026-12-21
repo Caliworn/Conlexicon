@@ -8,6 +8,8 @@ import * as ipaModel from "../../lib/ipa-model.mts";
 
 export default (() => {
   let shell;
+  let config;
+  let batch = null;
   let stackedIpaMediaQuery;
   const dom = {};
 
@@ -28,7 +30,14 @@ export default (() => {
     placeIpaSandbox();
     stackedIpaMediaQuery.addEventListener("change", placeIpaSandbox);
     dom.ipaOpenDictionaryManagerButton.addEventListener("click", () => shell.showView("manager"));
-    dom.ipaForm.addEventListener("submit", saveIpaSettings);
+    config = shell.bindModuleForm(dom.ipaForm, {
+      module: "settings",
+      promptKey: "unsavedIpaConfirm",
+      savedKey: "ipaSaved",
+      dirty: ipaFormIsDirty,
+      prepare: prepareIpaSettings,
+      fill: renderIpa,
+    });
     [
       dom.ipaVowelsInput,
       dom.ipaOnsetClustersInput,
@@ -36,7 +45,8 @@ export default (() => {
       dom.ipaComplexPhonemesInput,
     ].forEach((input) => {
       input.addEventListener("blur", () => {
-        input.value = ipaModel.splitSymbolList(input.value).join(" ");
+        // Inert also blurs the field. Keep the exact text for a refused save.
+        if (!dom.ipaForm.inert) input.value = ipaModel.splitSymbolList(input.value).join(" ");
       });
     });
     dom.ipaMappingHelpButton.addEventListener("click", () => {
@@ -153,24 +163,10 @@ export default (() => {
   }
 
   function ipaFormSnapshot() {
-    const defaultStressRaw = dom.ipaDefaultStressInput.value.trim();
-    const ipa = ipaModel.normalizeIpaSettings({
-      mappings: collectIpaRuleList(dom.ipaMappingList),
-      syllable: {
-        vowels: dom.ipaVowelsInput.value,
-        separator: dom.ipaSyllableSeparatorInput.value.trim() || ".",
-        onsetClusters: ipaModel.normalizeClusterList(dom.ipaOnsetClustersInput.value),
-        codaClusters: ipaModel.normalizeClusterList(dom.ipaCodaClustersInput.value),
-        complexPhonemes: ipaModel.normalizeClusterList(dom.ipaComplexPhonemesInput.value),
-      },
-      defaultStress: defaultStressRaw,
-      unstressMonosyllables: dom.ipaUnstressMonosyllablesInput.checked,
-    });
+    const defaultStress = dom.ipaDefaultStressInput.value.trim();
     return {
-      mappings: ipa.mappings,
-      syllable: ipa.syllable,
-      defaultStress: defaultStressRaw,
-      unstressMonosyllables: ipa.unstressMonosyllables,
+      ...ipaSettingsFromForm(defaultStress),
+      defaultStress,
       ipaKeyboard: ipaModel.normalizeIpaKeyboard(dom.ipaKeyboardInput.value),
     };
   }
@@ -186,60 +182,38 @@ export default (() => {
     };
   }
 
-  function ipaFormIsDirty() {
-    return shell.stableJson(ipaFormSnapshot()) !== shell.stableJson(savedIpaSnapshot());
+  function ipaFormIsDirty(snapshot = ipaFormSnapshot()) {
+    return shell.stableJson(snapshot) !== shell.stableJson(savedIpaSnapshot());
   }
 
-  function parseIpaDefaultStressInput() {
-    const value = dom.ipaDefaultStressInput.value.trim();
+  function parseDefaultStress(value) {
     if (!/^[+-]?\d+$/.test(value)) {
       return null;
     }
     return Number.parseInt(value, 10);
   }
 
-  async function saveIpaSettings(event, options = {}) {
-    event.preventDefault();
+  function prepareIpaSettings(signal, unconfirmed) {
     const dictionary = shell.activeDictionary();
     if (!dictionary) {
       showToast(t("createDictionaryFirstToast"));
-      return false;
+      return "invalid";
     }
 
-    const defaultStress = parseIpaDefaultStressInput();
+    const snapshot = ipaFormSnapshot();
+    const defaultStress = parseDefaultStress(snapshot.defaultStress);
     if (!Number.isInteger(defaultStress)) {
       showToast(t("ipaDefaultStressInvalid"));
       dom.ipaDefaultStressInput.focus();
-      return false;
+      return "invalid";
     }
 
-    if (!ipaFormIsDirty()) {
-      if (options.showToast !== false) {
-        showToast(t("noChangesToSave"));
-      }
-      return true;
-    }
-
-    const ipa = ipaSettingsFromForm();
-    try {
-      const saved = await shell.prepareSave(dictionary.id, {
-        ...ipa, ipaKeyboard: ipaModel.normalizeIpaKeyboard(dom.ipaKeyboardInput.value),
-      }).send();
-      shell.applyDictionaryModulePayload(saved);
-      shell.resetEntryReadStateAfterSave();
-      shell.render();
-      if (options.showToast !== false) {
-        showToast(t("ipaSaved"));
-      }
-      return true;
-    } catch (error) {
-      showApiErrorToast(error, "dictionarySaveFailed");
-      return false;
-    }
+    if (!unconfirmed && !ipaFormIsDirty(snapshot)) return "unchanged";
+    return shell.prepareSave(dictionary.id, { ...snapshot, defaultStress }, signal);
   }
 
-  function ipaSettingsFromForm() {
-    const defaultStress = parseIpaDefaultStressInput();
+  function ipaSettingsFromForm(stress = dom.ipaDefaultStressInput.value.trim()) {
+    const defaultStress = parseDefaultStress(stress);
     return ipaModel.normalizeIpaSettings({
       mappings: collectIpaRuleList(dom.ipaMappingList),
       syllable: {
@@ -261,37 +235,42 @@ export default (() => {
     dom.ipaSandboxFinal.textContent = preview.final || "—";
   }
 
+  function renderIpa(dictionary) {
+    fillIpaForm(dictionary);
+    renderIpaSandbox();
+  }
+
   async function batchGenerateIpa(mode) {
-    let dictionary = shell.activeDictionary();
-    if (!dictionary) {
+    if (batch || config.saving || config.deciding) return;
+    if (!shell.activeDictionary()) {
       showToast(t("createDictionaryFirstToast"));
       return;
     }
-    const defaultStress = parseIpaDefaultStressInput();
-    if (!Number.isInteger(defaultStress)) {
+    if (!Number.isInteger(parseDefaultStress(dom.ipaDefaultStressInput.value.trim()))) {
       showToast(t("ipaDefaultStressInvalid"));
       dom.ipaDefaultStressInput.focus();
       return;
     }
-    if (ipaFormIsDirty()) {
-      const shouldSave = await appConfirm(t("batchIpaUnsavedSettingsConfirm"), {
-        title: t("autoIpa"),
-        confirmText: t("saveAndGenerate"),
-        cancelText: t("cancel"),
-      });
-      if (!shouldSave) {
-        return;
-      }
-      const saved = await saveIpaSettings({ preventDefault() {} }, { showToast: false });
-      if (!saved) {
-        return;
-      }
-      dictionary = shell.activeDictionary();
-    }
-    const overwrite = mode === "all";
+
+    const attempt = {};
+    batch = attempt;
     try {
-      // A dry run counts the targets so an empty run needs no confirmation.
-      const { targetCount } = await runEntryBatch(dictionary, { operation: "generateIpa", mode, dryRun: true });
+      if (config.dirty()) {
+        const shouldSave = await appConfirm(t("batchIpaUnsavedSettingsConfirm"), {
+          title: t("autoIpa"),
+          confirmText: t("saveAndGenerate"),
+          cancelText: t("cancel"),
+        });
+        if (!shouldSave || !(await config.submit({ quiet: true })) || config.deciding) return;
+      }
+
+      const dictionary = shell.activeDictionary();
+      const body = { operation: "generateIpa", mode };
+      const overwrite = mode === "all";
+      const { targetCount } = await shell.prepareIpaBatch(dictionary.id, { ...body, dryRun: true }).send();
+      // The preview counted entries under the saved settings. It cannot
+      // authorize a later visit or a different draft.
+      if (batch !== attempt || config.deciding || shell.activeDictionary() !== dictionary || config.dirty()) return;
       if (!targetCount) {
         showToast(overwrite ? `${t("batchIpaUpdated")} 0` : t("batchIpaNoMissing"));
         return;
@@ -299,41 +278,42 @@ export default (() => {
       const confirmed = await appConfirm(overwrite ? t("batchIpaAllConfirm") : t("batchIpaMissingConfirm"), {
         danger: overwrite,
       });
-      if (!confirmed) {
-        return;
-      }
-      const saved = await runEntryBatch(dictionary, { operation: "generateIpa", mode });
-      showToast(`${t("batchIpaUpdated")} ${saved.targetCount}`);
+      if (!confirmed) return;
+      await config.runBatch(() => applyIpaBatch(dictionary, body));
     } catch (error) {
       showApiErrorToast(error, "saveFailed");
+    } finally {
+      if (batch === attempt) batch = null;
     }
   }
 
-  // Runs a whole-dictionary edit on the server from its saved settings.
-  async function runEntryBatch(dictionary, body) {
-    const result = await shell.prepareIpaBatch(dictionary.id, body).send();
-    if (!body.dryRun && result.targetCount) {
-      shell.applyEntryWriteToDictionary(dictionary.id, result);
-      shell.resetEntryReadStateAfterSave();
-      shell.render();
+  // Resolve the shared result here so a waiting navigation observes
+  // the same refusal and stays on this page.
+  async function applyIpaBatch(dictionary, body) {
+    try {
+      const saved = await shell.prepareIpaBatch(dictionary.id, body).send();
+      if (saved.targetCount) {
+        shell.applyEntryWriteToDictionary(dictionary.id, saved);
+        shell.resetEntryReadStateAfterSave(dictionary.id);
+      }
+      showToast(`${t("batchIpaUpdated")} ${saved.targetCount}`);
+      return true;
+    } catch (error) {
+      showApiErrorToast(error, "saveFailed");
+      return false;
     }
-    return result;
   }
 
   return {
     id: "ipa",
     init,
-    render(dictionary) {
-      fillIpaForm(dictionary);
-      renderIpaSandbox();
-    },
+    render: renderIpa,
     renderLocale: () => renderIpaSandbox(),
-    formIsDirty: () => Boolean(shell.activeDictionary()) && ipaFormIsDirty(),
-    confirmLeave() {
-      return this.formIsDirty()
-        ? shell.confirmUnsavedChanges(t("unsavedIpaConfirm"), { save: () => saveIpaSettings({ preventDefault() {} }) })
-        : true;
+    onOtherPageShown() {
+      batch = null;
     },
+    formIsDirty: () => config.dirty(),
+    confirmLeave: () => config.leave(),
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.ipaForm, event),
   };
 })();

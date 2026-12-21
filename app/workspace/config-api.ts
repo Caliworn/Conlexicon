@@ -4,14 +4,36 @@ import type { DictionaryFields, IpaBatch } from "../../lib/api-contract.mts";
 import type { DictionarySettings } from "../../lib/dictionary-data-model.mts";
 import type { IpaSettings } from "../../lib/ipa-model.mts";
 import type { Morphology } from "../../lib/morphology-model.mts";
+import { isPlainRecord } from "../../lib/plain-record.mts";
 import { prepareRequest } from "../core/api.ts";
 
+// A 2xx without the module would refill the form from the previous
+// snapshot. Require the data needed to apply this particular save.
+function configWrite<T extends { id: string; updatedAt: string }>(
+  id: string,
+  request: { path: string; payload: string; send(): Promise<T> },
+  hasData: (saved: T) => boolean,
+) {
+  return {
+    ...request,
+    async send() {
+      const saved = await request.send();
+      if (!saved?.id || !saved.updatedAt || (id && saved.id !== id) || !hasData(saved)) {
+        throw new Error("Missing or mismatched configuration receipt");
+      }
+      return saved;
+    },
+  };
+}
+
 export function prepareSettingsSave(id: string, settings: DictionarySettings, signal?: AbortSignal) {
-  return prepareRequest("PUT /api/dictionaries/:id/settings", { params: { id }, body: settings, signal });
+  const request = prepareRequest("PUT /api/dictionaries/:id/settings", { params: { id }, body: settings, signal });
+  return configWrite(id, request, (saved) => isPlainRecord(saved.settings));
 }
 
 export function prepareIpaSave(id: string, ipa: IpaSettings & { ipaKeyboard: string[] }, signal?: AbortSignal) {
-  return prepareRequest("PUT /api/dictionaries/:id/settings/ipa", { params: { id }, body: ipa, signal });
+  const request = prepareRequest("PUT /api/dictionaries/:id/settings/ipa", { params: { id }, body: ipa, signal });
+  return configWrite(id, request, (saved) => isPlainRecord(saved.settings?.ipa) && Array.isArray(saved.settings.ipaKeyboard));
 }
 
 export function prepareIpaBatch(id: string, body: IpaBatch, signal?: AbortSignal) {
@@ -19,11 +41,18 @@ export function prepareIpaBatch(id: string, body: IpaBatch, signal?: AbortSignal
 }
 
 export function prepareFunctionsSave(id: string, morphology: Morphology, signal?: AbortSignal) {
-  return prepareRequest("PUT /api/dictionaries/:id/morphology", { params: { id }, body: morphology, signal });
+  const request = prepareRequest("PUT /api/dictionaries/:id/morphology", { params: { id }, body: morphology, signal });
+  return configWrite(id, request, (saved) => isPlainRecord(saved.morphology?.functions) && Array.isArray(saved.morphology.slots));
 }
 
 export function prepareDictionarySave(id: string, fields: DictionaryFields & { id?: never }, signal?: AbortSignal) {
-  return id
-    ? prepareRequest("PUT /api/dictionaries/:id/meta", { params: { id }, body: fields, signal })
-    : prepareRequest("POST /api/dictionaries", { params: {}, body: fields, signal });
+  const profile = (saved: DictionaryFields) => typeof saved.name === "string"
+    && typeof saved.language === "string" && typeof saved.description === "string";
+  if (id) {
+    const request = prepareRequest("PUT /api/dictionaries/:id/meta", { params: { id }, body: fields, signal });
+    return configWrite(id, request, profile);
+  }
+  const request = prepareRequest("POST /api/dictionaries", { params: {}, body: fields, signal });
+  return configWrite(id, request, (saved) => profile(saved) && isPlainRecord(saved.settings)
+    && isPlainRecord(saved.docs) && isPlainRecord(saved.morphology) && Array.isArray(saved.tagRegistry));
 }

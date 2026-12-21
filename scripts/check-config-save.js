@@ -1,0 +1,131 @@
+// Configuration saves use a synchronous snapshot and an asynchronous
+// result. Drive reentry, replacement and prompt decisions without a DOM.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createConfigSave } = require("../app/workspace/config-save.ts");
+
+function setup() {
+  const view = {
+    target: { id: "dict" }, value: "draft", saved: "before", events: [],
+    request: Promise.withResolvers(), answer: Promise.withResolvers(),
+  };
+  const form = createConfigSave({
+    target: () => view.target,
+    dirty: () => view.value !== view.saved,
+    prepare(signal, force) {
+      view.events.push("prepare");
+      if (!view.value) return "invalid";
+      if (!force && view.value === view.saved) return "unchanged";
+      const text = view.value;
+      return { send() {
+        view.events.push(["send", text]);
+        view.signal = signal;
+        return view.request.promise;
+      } };
+    },
+    apply(saved, signal) {
+      assert.equal(signal, view.signal);
+      view.saved = saved.value;
+      view.events.push("apply");
+      return view.refresh?.promise;
+    },
+    recover: () => view.events.push("recover"),
+    async prompt(actions) {
+      view.events.push("prompt");
+      return actions[await view.answer.promise]();
+    },
+    lock(activity) {
+      view.events.push(["lock", activity]);
+      view.onLock?.();
+    },
+    unlock: (restore) => view.events.push(["unlock", restore]),
+    failed: (error, uncertain) => view.events.push(["failed", uncertain]),
+    refreshFailed: () => view.events.push("refreshFailed"),
+    unchanged: () => view.events.push("unchanged"),
+    saved: () => view.events.push("saved"),
+  });
+  return { view, form };
+}
+
+test("the pending result precedes a synchronous blur and belongs to one destination", async () => {
+  const { view, form } = setup();
+  let blur;
+  view.onLock = () => {
+    view.value = "changed by blur";
+    blur = form.submit();
+  };
+  const submitted = form.submit();
+  assert.equal(blur, submitted);
+  assert.equal(form.saving, true);
+  assert.equal(form.submit(), submitted);
+  const leaving = form.leave();
+  assert.equal(await form.leave(), false);
+  assert.equal(await form.runBatch(async () => true), false);
+  assert.ok(view.signal instanceof AbortSignal);
+  view.request.resolve({ value: "draft" });
+  assert.equal(await submitted, true);
+  assert.equal(await leaving, true);
+  assert.equal(form.saving, false);
+  assert.deepEqual(view.events, ["prepare", ["lock", "save"], ["send", "draft"], "apply", "saved", ["unlock", false]]);
+});
+
+test("invalid and unchanged forms settle without locking or sending", async () => {
+  const { view, form } = setup();
+  view.value = "";
+  assert.equal(await form.submit(), false);
+  view.value = view.saved;
+  assert.equal(await form.submit(), true);
+  assert.deepEqual(view.events, ["prepare", "prepare", "unchanged"]);
+});
+
+for (const stage of ["prompt", "write"]) {
+  test("replacement with the same ID while awaiting a " + stage + " blocks the old transition", async () => {
+    const { view, form } = setup();
+    if (stage === "write") {
+      form.submit();
+      await Promise.resolve();
+    }
+    const leaving = form.leave();
+    assert.equal(await form.leave(), false);
+    view.target = { id: view.target.id };
+    view.answer.resolve("save");
+    view.request.resolve({ value: "obsolete" });
+    assert.equal(await leaving, false);
+    assert.equal(view.saved, "before");
+    if (stage === "prompt") assert.deepEqual(view.events, ["prompt"]);
+  });
+}
+
+test("a timeout remains uncertain across refusal and is resolved by reading before discard", async () => {
+  const { view, form } = setup();
+  const attempt = form.submit();
+  view.request.reject(new DOMException("Timed out", "TimeoutError"));
+  assert.equal(await attempt, false);
+  view.value = view.saved;
+  assert.equal(form.dirty(), true);
+  view.request = Promise.withResolvers();
+  const retry = form.submit();
+  view.request.reject(Object.assign(new Error("Refused"), { status: 400 }));
+  assert.equal(await retry, false);
+  assert.equal(form.unconfirmed, true);
+  const leaving = form.leave();
+  view.answer.resolve("discard");
+  assert.equal(await leaving, true);
+  assert.equal(form.unconfirmed, false);
+  assert.deepEqual(view.events.slice(-4), ["prompt", ["lock", "recover"], "recover", ["unlock", false]]);
+});
+
+test("a confirmed profile is not retried when its refresh fails", async () => {
+  const { view, form } = setup();
+  view.target = "";
+  view.refresh = Promise.withResolvers();
+  const submitted = form.submit();
+  view.request.resolve({ value: view.value });
+  await Promise.resolve();
+  const leaving = form.leave();
+  view.refresh.reject(new Error("index unavailable"));
+  assert.equal(await submitted, false);
+  assert.equal(await leaving, false);
+  assert.equal(form.dirty(), false);
+  assert.deepEqual(view.events.slice(-3), ["apply", "refreshFailed", ["unlock", true]]);
+});
