@@ -2,7 +2,7 @@
 // SQLite dictionary. Only the origin that browsers supply for fetch is added.
 const assert = require("node:assert/strict");
 const { api, request, apiErrorToastMessage } = require("../app/core/api.ts");
-const { createEntryFromDraft, deleteEntry, prepareEntrySave, readEntry } = require("../app/workspace/entry-api.ts");
+const { createEntryFromDraft, deleteEntry, prepareEntrySave, readEntry, readEntryRelations } = require("../app/workspace/entry-api.ts");
 const { readDictionaryIndex, readDictionaryWorkspace } = require("../app/workspace/dictionary-api.ts");
 const { moveCorpusItem, renameCorpusGroup, unlinkCorpusDefinition, deleteCorpusItem } = require("../app/workspace/corpus-api.ts");
 const { prepareCorpusSave } = require("../app/workspace/autosave-api.ts");
@@ -31,6 +31,14 @@ async function checkEntryApi(port) {
     assert.equal(calls.at(-1).init.method, "GET");
     assert.equal(calls.at(-1).init.body, undefined);
     assert.deepEqual(owner.definitions, []);
+    assert.deepEqual(await readEntryRelations(id, entryId), {
+      entryId,
+      sources: [{ sourceText: "source", targetEntryId: "", matchedEntryId: "", matchedLemma: "", matchedEntry: null }],
+      derivedEntries: [],
+    });
+    assert.equal(calls.at(-1).path, `/api/dictionaries/${id}/entry-relations/${encodeURIComponent(entryId)}`);
+    assert.equal(calls.at(-1).init.method, "GET");
+    assert.equal(calls.at(-1).init.body, undefined);
 
     const signal = AbortSignal.timeout(30000);
     const draft = { ...owner, tags: ["first"], definitions: [{ meaning: "before", examples: [{ content: "sentence" }] }] };
@@ -77,10 +85,30 @@ async function checkEntryApi(port) {
     assert.deepEqual(bound.ownerEntry.definitions[0].examples[0], example);
     assert.deepEqual(await readEntry(id, entryId), bound.ownerEntry);
 
+    const { items } = await api(`${collection}?limit=20`);
+    const ownerSummary = items.find((item) => item.id === entryId);
+    const sourceSummary = items.find((item) => item.id === bound.entry.id);
+    assert.equal(Object.hasOwn(ownerSummary, "definitions"), false, "summaries must not transfer full examples");
+    assert.deepEqual(ownerSummary.definitionPreviews, [
+      { id: bound.ownerEntry.definitions[0].id, position: 0, meaning: "before", parts: [] },
+    ]);
+    assert.deepEqual(await readEntryRelations(id, entryId), {
+      entryId,
+      sources: [{
+        sourceText: source.lemma, targetEntryId: bound.entry.id,
+        matchedEntryId: bound.entry.id, matchedLemma: source.lemma, matchedEntry: sourceSummary,
+      }],
+      derivedEntries: [],
+    });
+    assert.deepEqual(await readEntryRelations(id, bound.entry.id), {
+      entryId: bound.entry.id, sources: [], derivedEntries: [ownerSummary],
+    });
+
     const read = () => api(`/api/export?dictionaryId=${id}`);
     const before = await read();
     await assert.rejects(prepareEntrySave(id, source, { sourceBinding })(), { status: 409, code: "source_binding_conflict" });
     await assert.rejects(readEntry(id, "missing"), { status: 404, code: "entry_not_found" });
+    await assert.rejects(readEntryRelations(id, "missing"), { status: 404, code: "entry_not_found" });
     await assert.rejects(prepareEntrySave(id, owner, { entryId: "missing" })(), { status: 404, code: "entry_not_found" });
     await assert.rejects(request("POST /api/dictionaries/:id/entries", { params: { id }, body: fresh }),
       { status: 400, code: "entry_id_not_allowed" });

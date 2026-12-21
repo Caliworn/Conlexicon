@@ -12,6 +12,10 @@ export function readEntry(id: string, entryId: string) {
   return request("GET /api/dictionaries/:id/entries/:entryId", { params: { id, entryId } });
 }
 
+export function readEntryRelations(id: string, entryId: string) {
+  return request("GET /api/dictionaries/:id/entry-relations/:entryId", { params: { id, entryId } });
+}
+
 export function deleteEntry(id: string, entryId: string) {
   return request("DELETE /api/dictionaries/:id/entries/:entryId", { params: { id, entryId } });
 }

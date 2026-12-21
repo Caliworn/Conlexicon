@@ -16,7 +16,7 @@ import { createDraftSaves } from "./app/workspace/draft-saves.ts";
 import { createConfigSave } from "./app/workspace/config-save.ts";
 import { deleteCorpusItem, moveCorpusItem, renameCorpusGroup, unlinkCorpusDefinition } from "./app/workspace/corpus-api.ts";
 import { readDictionaryIndex, readDictionaryWorkspace } from "./app/workspace/dictionary-api.ts";
-import { deleteEntry, readEntry } from "./app/workspace/entry-api.ts";
+import { deleteEntry, readEntry, readEntryRelations } from "./app/workspace/entry-api.ts";
 import { openEntryEdit } from "./app/workspace/entry-edit.ts";
 import { createDictionaries } from "./app/workspace/dictionaries.ts";
 import { openQuickEntrySession } from "./app/workspace/quick-entry.ts";
@@ -6591,7 +6591,7 @@ function fetchEntryRelation(dictionary, entry, key) {
   const pending = { status: "loading", relation: null, error: null };
   entryRelationsCache.set(key, pending);
   trimEntryRelationsCache(key);
-  api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/entry-relations/${encodeURIComponent(entry.id)}`)
+  readEntryRelations(dictionary.id, entry.id)
     .then((relation) => {
       if (entryRelationsCache.get(key) !== pending) return;
       entryRelationsCache.set(key, { status: "success", relation, error: null });

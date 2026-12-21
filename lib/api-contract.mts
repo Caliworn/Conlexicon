@@ -30,6 +30,32 @@ export interface EntryDetail {
   updatedAt: string;
 }
 
+// The list, related entries and source candidates use the same summary.
+// Definition previews carry their own parts of speech, without examples.
+export interface EntrySummary {
+  id: string;
+  lemma: string;
+  pronunciation: string;
+  tags: string[];
+  effectiveTags: string[];
+  definitionPreviews: { id: string; position: number; meaning: string; parts: string[] }[];
+  createdAt: string;
+  updatedAt: string;
+  parts: string[];
+}
+
+export interface EntryRelations {
+  entryId: string;
+  sources: {
+    sourceText: string;
+    targetEntryId: string;
+    matchedEntryId: string;
+    matchedLemma: string;
+    matchedEntry: EntrySummary | null;
+  }[];
+  derivedEntries: EntrySummary[];
+}
+
 // Omitted fields get their model defaults, including on a full PUT. The client
 // may send the text of an existing example but only the link is authoritative.
 export type ExampleWrite =
@@ -306,6 +332,9 @@ export interface ApiEndpoints {
   };
   "GET /api/dictionaries/:id/entries/:entryId": {
     response: EntryDetail;
+  };
+  "GET /api/dictionaries/:id/entry-relations/:entryId": {
+    response: EntryRelations;
   };
   "POST /api/dictionaries/:id/entries": {
     body: DirectOrWrapped<NewEntry>;

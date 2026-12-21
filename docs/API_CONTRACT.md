@@ -150,7 +150,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `PATCH` | `/api/dictionaries/:id/entries` | 批量更新词条字段 | `{ id, updatedAt, entries, settings? }` | 当前仅允许 patch `tags`（词条级标签）和 `pronunciation`，不接受释义标签；`entries` 只包含本次更新的词条；可附带 `settings` 与本次更新一并保存，附带时与 `PUT /settings` 一样检查搜索自定义规则。 |
 | `POST` | `/api/dictionaries/:id/entries/batch` | 按已保存设置批量改写整本词典 | 试运行：`{ operation, targetCount, dryRun: true }`；执行：`{ id, updatedAt, operation, targetCount, dryRun: false, summary }` | 见下方“整词典批处理”。 |
 
-单条详情和三种写入的接口类型见 `lib/api-contract.mts`。详情包含完整释义及例句的 `itemId` 和 `content`。写入响应的 `entry` 与详情同形，`summary` 包含 `entryCount` 和 `rootCount`。仅在这次写入登记了新标签时返回 `tagRegistry`，行中含显示名消歧信息，不含使用计数。
+单条详情、关系和三种写入的接口类型见 `lib/api-contract.mts`。详情包含完整释义及例句的 `itemId` 和 `content`。写入响应的 `entry` 与详情同形，`summary` 包含 `entryCount` 和 `rootCount`。仅在这次写入登记了新标签时返回 `tagRegistry`，行中含显示名消歧信息，不含使用计数。
 
 #### 词条写入校验
 
@@ -723,7 +723,7 @@ tagRegistry: [{ tag, partOfSpeech, displayLabel, color, displayAmbiguous }]
 GET /api/dictionaries/:id/entry-relations/:entryId
 ```
 
-返回当前词条的来源匹配和直接衍生词：
+词条不存在时返回 404 `entry_not_found`。成功时返回 `EntryRelations`，包含当前词条的来源匹配和直接衍生词。
 
 ```js
 {
@@ -732,12 +732,12 @@ GET /api/dictionaries/:id/entry-relations/:entryId
     { sourceText, targetEntryId, matchedEntryId, matchedLemma, matchedEntry }
   ],
   derivedEntries: [
-    { id, lemma, pronunciation, tags, definitionPreviews, createdAt, updatedAt }
+    { id, lemma, pronunciation, tags, effectiveTags, definitionPreviews, createdAt, updatedAt, parts }
   ]
 }
 ```
 
-`targetEntryId` 是来源保存的目标 ID（未绑定时为空字符串）；`matchedEntry` 是该 ID 对应的 summary DTO，未绑定时为 `null`。词条详情和词汇网络直接消费 DTO，不回到完整活动词典扫描；同名词条不参与猜测匹配，`matchedEntryId` 只来自精确目标 ID。
+`targetEntryId` 是保存的目标 ID。未绑定时它与 `matchedEntryId`、`matchedLemma` 均为空串，`matchedEntry` 为 `null`。绑定来源排在纯文本之前，各自按保存位置排列，只按目标 ID 匹配。直接衍生词按 `lemmaAsc` 排序，去重并排除当前词条。`matchedEntry` 与 `derivedEntries` 的元素均使用列表的 `EntrySummary`，每条 `definitionPreviews` 只含 `id`、`position`、`meaning` 和 `parts`。
 
 词汇网络详情视图和词根模式均已接入后端关系/词根读取端点。词根模式复用 SQLite repository 的稳定词根拓扑，关系端点不读拓扑，也不返回同根组；词典摘要的严格 `rootCount` 独立按无来源词条轻量计算。来源匹配与直接衍生词仍由相同 repository 关系边界返回，不再由前端扫描完整活动词典。
 
@@ -817,8 +817,8 @@ GET /api/dictionaries/:id/root-groups/:rootId/entries?q=&fields=&fuzzyFields=&so
 
 性能与缓存边界：
 
-- repository 以独立 relation generation 缓存与搜索条件无关的 `rootId -> derivedIds` 稳定拓扑，并同时维护 `entryId -> rootIds`、`rootId -> group` 反向索引；词根查询会话进一步维护 `rootId -> resultIndex`。`/root-groups`、组内子项和 `/entry-relations/:entryId` 复用该拓扑，词典摘要计数不依赖它。拓扑组和查询结果位置的定位均为 O(1)，关系响应仍需按实际返回条目数读取并构建 DTO。词条增删、来源目标变化、整库替换和词典删除会使其失效；lemma 改名及其他普通词条保存/patch 仅同步轻量排序记录，其他模块保存不触碰拓扑。查询 session/cursor 的 cache generation 仍按查询一致性要求独立失效。
-- `/root-groups` 搜索直接从 `entry_search_values` / `entry_morphology_search_values` 获取命中 ID，再筛选稳定拓扑，不导出完整词典 snapshot。`entry-relations/:entryId` 复用同一拓扑的反向索引。质量检查的来源循环不读取该缓存，而是在自己的最小事实读取上调用同一 `etymology-graph-model`。
+- repository 以独立 relation generation 缓存与搜索条件无关的 `rootId -> derivedIds` 稳定拓扑，并同时维护 `entryId -> rootIds`、`rootId -> group` 反向索引；词根查询会话进一步维护 `rootId -> resultIndex`。`/root-groups` 和组内子项复用该拓扑，词典摘要计数不依赖它。拓扑组和查询结果位置的定位均为 O(1)。词条增删、来源目标变化、整库替换和词典删除会使其失效；lemma 改名及其他普通词条保存/patch 仅同步轻量排序记录，其他模块保存不触碰拓扑。查询 session/cursor 的 cache generation 仍按查询一致性要求独立失效。
+- `/root-groups` 搜索直接从 `entry_search_values` / `entry_morphology_search_values` 获取命中 ID，再筛选稳定拓扑，不导出完整词典 snapshot。`/entry-relations/:entryId` 直接查询 `entry_sources`，按返回条目构造摘要。质量检查的来源循环不读取该缓存，而是在自己的最小事实读取上调用同一 `etymology-graph-model`。
 - SQLite 后端用 `entry_sources(target_entry_id)` 索引支持词根分组和词汇网络查询；`source_text` 保留显示/搜索文本，旧 JSON conversion 与 migration 不参与运行期查询。
 - 前端词根模式正常路径以 `/root-groups` 为准；请求失败时显示失败状态，不回退前端本地完整分组。父级未加载窗口以 `pageInfo.total` 和 `windowMetrics` 建立占位，因此滚动范围和导航条可在折叠、搜索自动展开及全局展开状态下代表完整词根组集合。全局展开采用状态意图：父级页进入可见范围后才加载各组衍生词；单组收起作为例外保留到重新展开或“全部收起/全部展开”重置。组内衍生词不建立第二层分页窗口。
 

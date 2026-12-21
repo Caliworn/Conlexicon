@@ -1,6 +1,6 @@
 # 前端重构计划
 
-状态：开发者于 2026-12-16 确定按编辑、保存与离开流程推进重构。F0–F5a 已实施。F5b 已修复详情读取失败、取消新建后的详情恢复和词汇网络焦点问题，待接入关系接口类型并拆分详情与关系读取。F7 的进度见 [TypeScript 迁移计划](TYPESCRIPT_PLAN.md)。分工见[交接路线图](../NEXT_IMPLEMENTATION_HANDOFF.md#6-路线图)。
+状态：开发者于 2026-12-16 确定按编辑、保存与离开流程推进重构。F0–F5a 已实施。F5b 已完成三项修复并接入关系接口类型，待拆分详情与关系读取。F7 的进度见 [TypeScript 迁移计划](TYPESCRIPT_PLAN.md)。分工见[交接路线图](../NEXT_IMPLEMENTATION_HANDOFF.md#6-路线图)。
 
 ## 1. 问题
 

@@ -104,6 +104,7 @@
 | 导出下载 | 按同一端点声明构造下载 URL，保留浏览器导航下载和 `Content-Disposition` |
 | 配置表单 | `app/workspace/config-api.ts` 分别准备词典资料、新建词典、其他设置、自动 IPA、形态函数和批量生成发音的请求。修改资料时词典 ID 只在路径里。新建回执含接管词典所需的资料、设置、标签、文档和形态。形态函数保存整个形态模块。IPA 的试运行、零目标与实际写入按响应分别处理 |
 | 索引与写回 | `dictionary-api.ts` 分别读取轻量索引和含模块的工作区。`entry-api.ts` 的删除只接收时间和计数。`corpus-api.ts` 区分移动、分组改名、解除单条连接和删除语料。移动只允许一个相邻目标，删除的解除连接参数放在查询串中 |
+| 词条关系 | `entry-api.ts` 用词典和词条 ID 读取 `GET /entry-relations/:entryId`。来源匹配允许为空，匹配项和直接衍生词共用 `EntrySummary`，只含释义预览。`lib/entry-details.mts` 按同一契约构造列表和关系中的摘要 |
 | 文档和已有语料补发 | `app/workspace/autosave-api.ts` 准备普通写入和 `POST /api/dictionaries/:id/autosave` 请求。`draft-saves.ts` 为每个草稿保留提交快照，合并回执按片段核对。传输方式变更与等价类型转换分开交付 |
 | 首次创建语料 | 独立的 `POST /api/dictionaries/:id/corpus/items` 保留插入位置。开启自动保存且浏览器支持时，与合并请求共享 [`keepalive` 额度](APP_SHELL_SPEC.md#文档和语料的退出保护)。未确认前不自动重建，收到 ID 后才可更新 |
 

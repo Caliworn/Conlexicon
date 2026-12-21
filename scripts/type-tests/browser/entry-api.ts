@@ -2,7 +2,7 @@
 // Each @ts-expect-error must catch a bad call. A weaker signature makes the
 // directive unused, which fails check:types.
 import { api, request } from "../../../app/core/api.ts";
-import { prepareEntrySave, readEntry } from "../../../app/workspace/entry-api.ts";
+import { prepareEntrySave, readEntry, readEntryRelations } from "../../../app/workspace/entry-api.ts";
 import type { EntryDetail, SourceBinding } from "../../../lib/api-contract.mts";
 
 export async function checkEntryEndpoints(id: string, entryId: string, sourceBinding: SourceBinding) {
@@ -13,6 +13,8 @@ export async function checkEntryEndpoints(id: string, entryId: string, sourceBin
   const params = { id, entryId };
   const entry = { lemma: "sample", definitions: [{ examples: [{ content: "new" }, { itemId: "linked" }] }] };
   const existing: EntryDetail = await readEntry(id, entryId);
+  const relations = await readEntryRelations(id, entryId);
+  const parts: string[] = relations.derivedEntries[0].definitionPreviews[0].parts;
   const created = await request(create, { params: { id }, body: entry });
   const updated = await request(update, { params, body: existing });
   const bound = await request(bind, { params: { id }, body: { entry, sourceBinding } });
@@ -25,6 +27,12 @@ export async function checkEntryEndpoints(id: string, entryId: string, sourceBin
 
   // @ts-expect-error Entry reads require both path parameters.
   await request(detail, { params: { id } });
+  // @ts-expect-error A relation read must identify the entry as well as the dictionary.
+  await request("GET /api/dictionaries/:id/entry-relations/:entryId", { params: { id } });
+  // @ts-expect-error An unbound source has no matching summary.
+  relations.sources[0].matchedEntry.id;
+  // @ts-expect-error Previews omit examples, even when the owner has linked corpus items.
+  relations.derivedEntries[0].definitionPreviews[0].examples;
   // @ts-expect-error Detail has no request body.
   await request(detail, { params, body: entry });
   // @ts-expect-error The list query is not part of a detail request.
@@ -58,5 +66,5 @@ export async function checkEntryEndpoints(id: string, entryId: string, sourceBin
   await request<EntryDetail>(create, { params: { id }, body: entry });
   // @ts-expect-error The raw URL client returns unknown, not an unchecked entry.
   (await api("/api/state")).entry;
-  return { itemId, count: updated.summary.entryCount, entryId: created.entry.id, owner };
+  return { itemId, count: updated.summary.entryCount, entryId: created.entry.id, owner, parts };
 }

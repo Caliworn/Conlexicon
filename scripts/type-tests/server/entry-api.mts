@@ -4,13 +4,15 @@ import { parseEntryWrite, parseSourceBinding } from "../../../lib/dictionary-wri
 import { collectEntryDetails } from "../../../lib/entry-details.mts";
 import { createEntry, createSourceEntry, readEntry, updateEntry } from "../../../lib/entry-http.mts";
 import type { SqliteDictionaryRepository } from "../../../lib/sqlite-dictionary-repository.js";
-import type { CreateSourceResponse, EntryDetail, EntryWriteResponse } from "../../../lib/api-contract.mts";
+import type { CreateSourceResponse, EntryDetail, EntryRelations, EntryWriteResponse } from "../../../lib/api-contract.mts";
 
 export async function checkEntryEndpoints(repository: SqliteDictionaryRepository, id: string, entryId: string, body: unknown) {
   const parsed = parseEntryWrite(body, { entryId });
   const meaning: string | undefined = parsed.entry.definitions?.[0].meaning;
   const binding = parseSourceBinding(body, true);
   const detail = await readEntry(repository, id, entryId);
+  const relations = await repository.getEntryRelations(id, entryId);
+  const related: EntryRelations = relations;
   const created = await createEntry(repository, id, body);
   const updated = await updateEntry(repository, id, entryId, body);
   const bound = await createSourceEntry(repository, id, body);
@@ -28,11 +30,15 @@ export async function checkEntryEndpoints(repository: SqliteDictionaryRepository
   collectEntryDetails([]).example({ definitionId: "sense", content: "text" });
   // @ts-expect-error The actual repository must not leak any into a saved example.
   saved.entry?.definitions[0].examples[0].itemId.toFixed();
+  // @ts-expect-error A repository source may be unbound.
+  relations.sources[0].matchedEntry.lemma;
+  // @ts-expect-error Related entries carry only summary fields.
+  relations.derivedEntries[0].definitions;
   // @ts-expect-error A required summary cannot disappear during response construction.
   const incomplete: EntryWriteResponse = { entry: created.entry };
   // @ts-expect-error A regular update cannot supply a source response.
   const missingOwner: CreateSourceResponse = updated;
   // @ts-expect-error The endpoint returns the entry itself, not an envelope.
   detail.entry;
-  return { owner, result, meaning, incomplete, missingOwner };
+  return { owner, related, result, meaning, incomplete, missingOwner };
 }
