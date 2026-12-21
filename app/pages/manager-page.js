@@ -118,6 +118,7 @@ export default (() => {
       const isActive = dictionary.id === shell.activeDictionaryId();
       const isSelected = dictionary.id === shell.selectedDictionaryConfigId();
       card.className = `dictionary-manager-card${isSelected ? " selected" : ""}`;
+      card.dataset.dictionaryId = dictionary.id;
       card.innerHTML = `
         <div>
           <strong>${escapeHtml(dictionary.name)}</strong>
@@ -356,6 +357,13 @@ export default (() => {
     render() {
       fillDictionaryForm(selectedDictionaryConfig());
       renderDictionaryManager();
+    },
+    onEntryDeleted(dictionary) {
+      // The separate list for reviewing a missing creation receipt is a
+      // snapshot. Do not mix it with the local index or refill the form.
+      if (listReview) return;
+      const card = dom.managerList.querySelector(`[data-dictionary-id="${CSS.escape(dictionary.id)}"] small`);
+      if (card) card.textContent = shell.dictionaryStatsText(dictionary);
     },
     renderLocale() {
       const configuredDictionary = selectedDictionaryConfig();

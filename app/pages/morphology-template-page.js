@@ -2299,6 +2299,7 @@ export default (() => {
     init,
     render: (dictionary) => renderMorphologyTemplatePage(dictionary),
     renderLocale: (dictionary) => renderMorphologyTemplatePage(dictionary),
+    onEntryDeleted: (dictionary) => renderMorphologyTemplateDerived(dictionary),
     onTagUsageLoaded: () => renderMorphologyTemplateDerived(),
     updateLayout: () => updateMorphologyTableListHeight(),
     confirmLeave: () => (shell.activeDictionary() ? confirmLeaveMorphologyTemplates() : true),

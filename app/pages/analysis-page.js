@@ -1240,6 +1240,7 @@ export default (() => {
     init,
     render: (dictionary) => renderAnalysis(dictionary),
     renderLocale: (dictionary) => renderAnalysis(dictionary),
+    onEntryDeleted: (dictionary) => renderAnalysis(dictionary),
     commands: {
       // A query finished loading for the current dictionary while this page is shown.
       queryLoaded(name) {

@@ -220,6 +220,7 @@ const dictionaries = createDictionaries({
   resetTags: resetTagUsageState,
   resetRoots: resetRootGroupsQueryState,
   refreshActiveFilterFacts,
+  loadedTagUsageRows: () => loadedTagUsageRows(activeDictionary()),
   setTagUsageRows,
 });
 const QUALITY_SOURCE = Object.freeze({ type: "dictionaryQuality", version: 1, options: {} });
@@ -7684,6 +7685,7 @@ appPages.get("editor").init({
   applyTagFilter,
   arrangedTags,
   beginEntryChange: dictionaries.entries.beginChange,
+  notifyEntryDeleted: (entryId) => appPages.get(state.activeView).onEntryDeleted?.(activeDictionary(), entryId),
   deleteEntry,
   closeMobileDrawers,
   activeDictionaryInstance,

@@ -680,6 +680,7 @@ export default (() => {
     init,
     render: (dictionary) => renderQuality(dictionary),
     renderLocale: (dictionary) => renderQuality(dictionary),
+    onEntryDeleted: (dictionary) => renderQuality(dictionary),
     commands: {
       // The page scroll of the current category, kept per dictionary.
       rememberScroll(top) {

@@ -41,6 +41,7 @@ interface Reads {
   resetTags(): void;
   resetRoots(): void;
   refreshActiveFilterFacts(): void;
+  loadedTagUsageRows(): TagUsageRow[] | null;
   setTagUsageRows(dictionary: DictionaryWorkspace, rows: TagUsageRow[]): void;
 }
 
@@ -171,9 +172,12 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace)
     return dictionary;
   }
 
-  function tagPreferencesSaved(token: DictionaryInstance, saved: SettingsSaveResponse, rows: TagUsageRow[]) {
+  function tagPreferencesSaved(token: DictionaryInstance, saved: SettingsSaveResponse) {
+    // A preference does not change usage. Reuse a completed read for this
+    // version only. Pending or failed reads have no counts to publish.
+    const rows = token.id === reads.activeId() ? reads.loadedTagUsageRows() : null;
     const dictionary = moduleSaved(token, saved);
-    if (dictionary && token.id === reads.activeId()) reads.setTagUsageRows(dictionary, rows);
+    if (dictionary && rows) reads.setTagUsageRows(dictionary, rows);
     return dictionary;
   }
 

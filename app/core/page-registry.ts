@@ -29,6 +29,8 @@ export interface PageDescriptor {
   exitAutosave?: (dictionary: Dictionary) => ExitSave | null;
   resumeAutosave?: (dictionary: Dictionary) => void;
   onOtherPageShown?: () => void;
+  // A deletion requested in the editor finished while this page was open.
+  onEntryDeleted?: (dictionary: Dictionary, entryId: string) => void;
   onTagUsageLoaded?: () => void;
   updateLayout?: () => void;
   commands?: Record<string, (...args: never[]) => unknown>;

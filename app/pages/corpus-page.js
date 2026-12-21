@@ -730,20 +730,40 @@ export default (() => {
   }
 
   async function loadCorpusItemLinks(dictionary, draftState) {
+    const read = Symbol();
+    draftState.linkRead = read;
     try {
       const { links } = await api(corpusItemApiPath(dictionary, draftState.itemId, "/links"));
-      if (corpusDraftState !== draftState) {
+      if (corpusDraftState !== draftState || draftState.linkRead !== read) {
         return;
       }
       draftState.links = links;
+      draftState.item = { ...draftState.item, linkCount: links.length };
       draftState.linksStatus = "success";
     } catch (error) {
-      if (corpusDraftState !== draftState) {
+      if (corpusDraftState !== draftState || draftState.linkRead !== read) {
         return;
       }
       draftState.linksStatus = "error";
       console.error(error);
     }
+    renderCorpusLinks();
+  }
+
+  function onEntryDeleted(dictionary, entryId) {
+    // The response doesn't list affected corpus items. Refresh their
+    // counts separately from the form and its current autosave queue.
+    void resetCorpusListData(dictionary);
+    const draft = corpusDraftState;
+    if (!draft?.itemId) return;
+    if (draft.linksStatus !== "success") {
+      void loadCorpusItemLinks(dictionary, draft);
+      return;
+    }
+    const links = draft.links.filter((link) => link.entryId !== entryId);
+    if (links.length === draft.links.length) return;
+    draft.links = links;
+    draft.item = { ...draft.item, linkCount: links.length };
     renderCorpusLinks();
   }
 
@@ -1729,6 +1749,7 @@ export default (() => {
     init,
     render: (dictionary) => renderCorpus(dictionary),
     renderLocale: (dictionary) => renderCorpusLocale(dictionary),
+    onEntryDeleted,
     updateLayout: () => updateCorpusBrowserHeight(),
     confirmLeave: () => (shell.activeDictionary() ? resolveCorpusDraft() : true),
     handleSaveShortcut(event) {

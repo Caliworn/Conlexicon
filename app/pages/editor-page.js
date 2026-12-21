@@ -1104,6 +1104,8 @@ export default (() => {
       if (visible) {
         shell.render({ preserveEditorSurface: editorSurfaceIsOpen() });
         if (sameContext && replacement) shell.scheduleEntryCardScroll(replacement);
+      } else {
+        shell.notifyEntryDeleted(entry.id);
       }
       showToast(t("deletedEntry"));
       return true;

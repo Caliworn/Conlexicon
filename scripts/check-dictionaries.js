@@ -33,9 +33,10 @@ async function setup() {
     resetDetail() { state.detail = ""; },
     cacheDetail(id, entry) { details.set(id + "/" + entry.id, entry, { dictionaryId: id }); },
     resetEntries() { state.resets.add("entries"); },
-    resetTags() { state.resets.add("tags"); },
+    resetTags() { state.resets.add("tags"); state.usage = null; },
     resetRoots() { state.resets.add("roots"); },
     refreshActiveFilterFacts() { state.resets.add("filters"); },
+    loadedTagUsageRows() { return state.usage?.rows ?? null; },
     setTagUsageRows(dictionary, rows) { state.usage = { dictionary, rows }; },
   }, async (id, signal) => {
     state.reads.push(id);
@@ -180,10 +181,16 @@ async function checkTagsAndIpa() {
   assert.deepEqual(data.get(A).tagRegistry, [tag]);
   assert.deepEqual(state.usage, { dictionary: data.get(A), rows: usage });
   checkReads(A, "entries");
-  data.tagPreferencesSaved(token, { id: A, updatedAt: "settings", settings: { searchHighlight: false } }, usage);
+  data.tagPreferencesSaved(token, { id: A, updatedAt: "settings", settings: { searchHighlight: false } });
   assert.equal(data.get(A).settings.searchHighlight, false);
   assert.deepEqual(data.get(A).tagRegistry, [tag]);
   assert.deepEqual(state.usage, { dictionary: data.get(A), rows: usage });
+  state.usage = null;
+  data.tagPreferencesSaved(token, { id: A, updatedAt: "pending", settings: {} });
+  assert.equal(state.usage, null, "unavailable counts must stay distinct from a successful empty result");
+  data.tagsChanged(token, { ...version, tagRegistry: [] });
+  data.tagPreferencesSaved(token, { id: A, updatedAt: "empty", settings: {} });
+  assert.deepEqual(state.usage, { dictionary: data.get(A), rows: [] });
 }
 
 async function checkOverlaps() {

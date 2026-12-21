@@ -121,10 +121,11 @@ export default (() => {
     view: "list" as "list" | "compact",
   };
   let tagManagerRenderedSignature = "";
-  // Every save on the page, registry changes and display options alike, runs here one at a
-  // time. Leaving the page waits for the queue: each response re-renders the active page, and
-  // on another page that would refill its forms. The saves report their own errors, so the
-  // queue does not reject.
+  // Keep the rows behind the visible controls during a usage refresh. A
+  // blur or menu action still belongs to these rows until the result arrives.
+  let displayedRows: TagUsageRow[] | null = null;
+  // Registry changes and display options run one at a time. Leaving the
+  // page waits for the queue. Saves report their own errors.
   let tagSaveQueue: Promise<unknown> = Promise.resolve();
   let tagDragState: {
     tag: string;
@@ -293,7 +294,7 @@ export default (() => {
   // rendering and the moves it asks for stay apart: tagModel.tagMoveToIndex and
   // tagMoveStep work on tag order alone, whatever the rows look like.
   function tagManagerRows(): TagUsageRow[] {
-    return shell.tagUsage().rows;
+    return displayedRows ?? [];
   }
 
   function tagManagerVisibleRows(rows = tagManagerRows()): TagUsageRow[] {
@@ -398,12 +399,10 @@ export default (() => {
   }
 
   function tagManagerZonesSignature() {
-    const { status, rows } = shell.tagUsage();
     const { view, query, adding, addError, highlighted, activeTags } = tagManagerState;
     return shell.stableJson({
       currentLanguage,
-      status,
-      rows,
+      rows: tagManagerRows().map(({ entryCount: _count, ...row }) => row),
       view,
       query,
       adding,
@@ -441,23 +440,53 @@ export default (() => {
     return [...dom.zones.querySelectorAll<HTMLElement>("[data-tag]")].find((row) => row.dataset.tag === tag) || null;
   }
 
+  // Changing usage alone must leave the edit controls, selection and
+  // browser undo stack in place. Compact tiles only show the unused state.
+  function refreshTagCounts(rows: TagUsageRow[]) {
+    const counts = new Map(rows.map((row) => [row.tag, row.entryCount]));
+    for (const node of dom.zones.querySelectorAll<HTMLElement>("[data-tag]")) {
+      const tag = node.dataset.tag!;
+      const count = counts.get(tag)!;
+      node.classList.toggle("is-unused", !count);
+      const button = node.querySelector<HTMLButtonElement>('[data-tag-control="count"]');
+      if (button && button.textContent !== String(count)) {
+        button.textContent = String(count);
+        button.disabled = !count;
+        button.setAttribute("aria-label", formatText("tagManagerCountFor", { tag, count }));
+      }
+    }
+  }
+
   function renderTagManagerZones() {
-    const signature = tagManagerZonesSignature();
-    if (signature !== tagManagerRenderedSignature) {
-      tagManagerRenderedSignature = signature;
-      const focused = focusedTagControl();
-      const rows = tagManagerRows();
-      const visibleRows = tagManagerVisibleRows(rows);
-      if (shell.tagUsage().status === "error") {
-        dom.zones.innerHTML = `<div class="tag-zone-error"><p class="muted-text">${escapeHtml(t("tagManagerLoadFailed"))}</p><button class="secondary-button" type="button" data-control-tone="neutral" data-tag-retry>${escapeHtml(t("sourceCandidatesRetry"))}</button></div>`;
-      } else if (shell.tagUsage().status === "success") {
+    const usage = shell.tagUsage();
+    const previous = displayedRows;
+    if (usage.status === "success") displayedRows = usage.rows;
+    if (!displayedRows) {
+      tagManagerRenderedSignature = "";
+      dom.summary.replaceChildren();
+      dom.zones.replaceChildren();
+    } else {
+      const rows = displayedRows;
+      const signature = tagManagerZonesSignature();
+      if (signature !== tagManagerRenderedSignature) {
+        tagManagerRenderedSignature = signature;
+        const focused = focusedTagControl();
+        const visibleRows = tagManagerVisibleRows(rows);
         renderTagManagerSummary(rows);
         rebuildingTagRows = true;
         dom.zones.innerHTML = `${tagZoneHtml(true, rows, visibleRows)}${tagZoneHtml(false, rows, visibleRows)}`;
         rebuildingTagRows = false;
         restoreTagControlFocus(focused);
+      } else if (rows !== previous) {
+        renderTagManagerSummary(rows);
+        refreshTagCounts(rows);
       }
     }
+    dom.zones.querySelector(".tag-zone-error")?.remove();
+    if (usage.status === "error") {
+      dom.zones.insertAdjacentHTML("afterbegin", `<div class="tag-zone-error"><p class="muted-text">${escapeHtml(t("tagManagerLoadFailed"))}</p><button class="secondary-button" type="button" data-control-tone="neutral" data-tag-retry>${escapeHtml(t("sourceCandidatesRetry"))}</button></div>`);
+    }
+    if (!displayedRows) return;
     if (tagManagerState.pendingReveal) {
       const row = tagRowElement(tagManagerState.pendingReveal);
       if (row) {
@@ -749,7 +778,7 @@ export default (() => {
         const saved = await request("PUT /api/dictionaries/:id/settings", {
           params: { id: dictionary.id }, body: { [field]: value },
         });
-        const updated = shell.tagPreferencesSaved(dictionary, saved, tagManagerRows());
+        const updated = shell.tagPreferencesSaved(dictionary, saved);
         if (!updated || shell.activeDictionaryInstance() !== dictionary) return false;
         renderTagManager(updated);
         return true;
@@ -917,9 +946,11 @@ export default (() => {
     render: (dictionary) => renderTagManager(dictionary),
     confirmLeave: confirmLeaveTagManager,
     renderLocale: () => renderTagManagerZones(),
+    onEntryDeleted: (dictionary) => shell.startTagUsageCheck(dictionary),
     onTagUsageLoaded: () => renderTagManagerZones(),
     // open() sets the highlight before switching; any later switch elsewhere clears it.
     onOtherPageShown() {
+      displayedRows = null;
       tagManagerState.highlighted = new Set();
     },
     commands: {
