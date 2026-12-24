@@ -20,15 +20,14 @@ function workspace(id) {
 }
 
 async function setup() {
-  const state = { active: A, detail: A, reads: [], counted: [], resets: new Set(), usage: null, read: workspace };
+  const state = { active: A, detail: A, reads: [], counted: [], resets: new Set(), resumed: [], usage: null, read: workspace };
   const pages = new QueryPageCache();
   const details = new QueryPageCache();
-  const facts = new Map();
-  const pendingFacts = new Map();
+  const facts = new QueryPageCache();
   const relations = new Set();
   const data = createDictionaries({
     activeId: () => state.active,
-    pages, facts, pendingFacts,
+    lists: [pages, facts],
     entryReads: {
       invalidateDetails(id, preserveSelection) {
         details.invalidateDictionary(id);
@@ -40,7 +39,8 @@ async function setup() {
     resetEntries() { state.resets.add("entries"); },
     resetTags() { state.resets.add("tags"); state.usage = null; },
     resetRoots() { state.resets.add("roots"); },
-    refreshActiveFilterFacts() { state.resets.add("filters"); },
+    // What the list would query with, had it started right here.
+    resumeEntries() { state.resumed.push([data.get(state.active).updatedAt, state.resets.size, state.usage?.rows]); },
     loadedTagUsageRows() { return state.usage?.rows ?? null; },
     setTagUsageRows(dictionary, rows) { state.usage = { dictionary, rows }; },
     renderCounts(dictionary) { state.counted.push(dictionary); },
@@ -58,8 +58,7 @@ async function setup() {
     for (const id of [A, B]) {
       pages.set(id, "page", { dictionaryId: id });
       details.set(id, "detail", { dictionaryId: id });
-      facts.set(id + "\0open", "available");
-      pendingFacts.set(id + "\0open|tag", "request");
+      facts.set(id, "available", { dictionaryId: id });
       relations.add(id);
     }
   }
@@ -68,12 +67,11 @@ async function setup() {
     const unchanged = scope === "unchanged";
     assert.equal(pages.get(id), unchanged ? "page" : undefined);
     assert.equal(details.get(id), unchanged ? "detail" : undefined);
-    assert.equal(facts.has(id + "\0open"), unchanged);
-    assert.equal(pendingFacts.has(id + "\0open|tag"), unchanged);
+    assert.equal(facts.get(id), unchanged ? "available" : undefined);
     assert.equal(relations.has(id), scope !== "entries");
     if (id === state.active) {
       assert.equal(state.detail, unchanged ? id : "");
-      assert.deepEqual(state.resets, new Set(scope === "entries" ? ["entries", "tags", "roots", "filters"] : []));
+      assert.deepEqual(state.resets, new Set(scope === "entries" ? ["entries", "tags", "roots"] : []));
     }
   }
 
@@ -143,6 +141,7 @@ async function checkWriteScopes() {
     assert.deepEqual(state.reads, [A]);
     checkReads(A, scope);
     checkReads(B, "unchanged");
+    assert.deepEqual(state.resumed, [["saved", scope === "entries" ? 3 : 0, undefined]], "resume once, on the saved data");
   }
 }
 
@@ -171,6 +170,7 @@ async function checkRetiredAndInactive() {
   checkReads(A, "unchanged");
   checkReads(B, "unchanged");
   data.tagsChanged(inactive, { ...version, tagRegistry: usage });
+  assert.deepEqual(state.resumed, [], "neither a retired instance nor another dictionary has a list on screen");
   assert.deepEqual(data.get(A).tagRegistry, [tag]);
   assert.equal(state.usage, null);
   checkReads(A, "entries");
@@ -191,6 +191,7 @@ async function checkTagsAndIpa() {
   assert.equal(data.get(A).settings.searchHighlight, false);
   assert.deepEqual(data.get(A).tagRegistry, [tag]);
   assert.deepEqual(state.usage, { dictionary: data.get(A), rows: usage });
+  assert.deepEqual(state.resumed.map(([, , rows]) => rows), [usage, usage], "resume with the counts in place");
   state.usage = null;
   data.tagPreferencesSaved(token, { id: A, updatedAt: "pending", settings: {} });
   assert.equal(state.usage, null, "unavailable counts must stay distinct from a successful empty result");
@@ -215,7 +216,9 @@ async function checkOverlaps() {
   data.moduleSaved(token, { ...version, docs: { markdown: "newer" } });
   const summary = { entryCount: 3, rootCount: 1 };
   state.read = (id) => ({ ...workspace(id), updatedAt: "latest", summary, tagRegistry: [tag] });
+  state.resumed = [];
   await finish({ entry, summary: counts });
+  assert.deepEqual(state.resumed, [["latest", 3, undefined]], "not before the re-read has settled");
   assert.deepEqual(state.reads, [A, A]);
   assert.equal(data.get(A).updatedAt, "latest");
   assert.deepEqual(data.get(A).summary, summary);
@@ -224,10 +227,13 @@ async function checkOverlaps() {
   assert.equal(details.get(A + "/one"), undefined, "a concurrent write can change the links in the saved detail");
 
   state.detail = A;
+  state.resumed = [];
   data.entries.recover(token, true);
   assert.equal(state.detail, A, "an unconfirmed save must preserve the selection during recovery");
+  assert.equal(state.resumed.length, 1);
   data.entries.recover(token, false);
   assert.equal(state.detail, "");
+  assert.equal(state.resumed.length, 1, "after a discard the caller resumes the list, or leaves");
 }
 
 // The list is read again after an unconfirmed write, so the counts beside it
@@ -269,7 +275,8 @@ async function checkUnconfirmed() {
   assert.equal(data.get(A).updatedAt, "settings");
 
   // The server may have counted this deletion before the unconfirmed write.
-  const deletion = data.entries.beginChange(token);
+  const deletion = data.entries.beginDeletion(token);
+  const { length: resumed } = state.resumed;
   const recovered = Promise.withResolvers();
   state.read = () => recovered.promise;
   data.entries.recover(token, false);
@@ -280,6 +287,7 @@ async function checkUnconfirmed() {
   await settled();
   assert.deepEqual(data.get(A).summary, latest.summary);
   assert.equal(data.get(A).updatedAt, "both");
+  assert.equal(state.resumed.length, resumed, "its page resumes the reads, once the deleted entry is no longer selected");
   await data.entries.begin(token)(saved);
   const counted = state.counted.length;
 
@@ -298,6 +306,24 @@ async function checkUnconfirmed() {
   assert.equal(state.counted.length, counted);
 }
 
+// The write itself is confirmed, so the list has to come back even if the
+// counts that an overlapping write needs cannot be read.
+async function checkFailedReread() {
+  const { data, state, token } = await setup();
+  const finish = data.entries.begin(token);
+  data.moduleSaved(token, { ...version, docs: { markdown: "newer" } });
+  state.read = async () => { throw new Error("offline"); };
+  state.resumed = [];
+  const report = console.error;
+  console.error = () => {};
+  try {
+    await finish({ entry: { id: "one", updatedAt: "saved" }, summary: counts });
+  } finally {
+    console.error = report;
+  }
+  assert.equal(state.resumed.length, 1);
+}
+
 async function main() {
   await checkIndex();
   await checkWriteScopes();
@@ -305,6 +331,7 @@ async function main() {
   await checkTagsAndIpa();
   await checkOverlaps();
   await checkUnconfirmed();
+  await checkFailedReread();
   console.log("Dictionary instances, write scopes and cache invalidation checks passed.");
 }
 

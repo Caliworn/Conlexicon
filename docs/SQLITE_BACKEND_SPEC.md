@@ -374,7 +374,7 @@ SqliteDictionaryRepository
   主数据、projection、排序和页面 DTO 组装
 ```
 
-- **前端页面缓存**保存 `{ items, pageInfo, searchSummary }`（词根组首窗另带 `windowMetrics`），不保存完整词典或完整详情。key 由词典 ID、`dictionary.updatedAt`、查询种类、规范化查询 descriptor、cursor 和 limit 组成，不跨 `updatedAt` 命中。只缓存成功响应；已被当前界面 `requestId` 淘汰的迟到响应，只要词典版本和查询 key 仍匹配，仍可写入缓存。同 key 请求共享一个 Promise。成功写入、词典覆盖或删除后按词典清空。单条完整详情使用独立的同类缓存，保存响应直接更新其中的当前词条。
+- **前端页面缓存**保存词条、总数、窗口游标和搜索摘要（按结果筛选时另带各类数量，词根组首窗另带 `windowMetrics`），不保存完整词典或完整详情。key 由词典 ID、`dictionary.updatedAt`、查询种类、规范化查询 descriptor、cursor 和 limit 组成，不跨 `updatedAt` 命中。只缓存成功响应；已被新查询取代的迟到响应，只要词典版本和查询 key 仍匹配，仍可写入缓存。同 key 请求共享一个 Promise。成功写入、词典覆盖或删除后按词典清空。单条完整详情使用独立的同类缓存，保存响应直接更新其中的当前词条。
 - **后端会话**缓存结果身份而不缓存词条：完整规范化 descriptor、有序结果（entries 为 `orderedIds` 与 `entryIndexById`；词根组为组身份、匹配标记与 `groupIndexByRootId`）、同一轮 projection 匹配聚合的 `searchSummary`、`total` 和 `estimatedBytes`。`searchHits` 与页面 DTO 按当前窗口从 projection 和主表回读，不长期驻留内存。只有 digest 无法恢复字段、fuzzy 配置和命中定位语义，因此会话必须保留完整 descriptor。
 - **repository** 负责规范化、结构筛选、projection 匹配、稳定排序和 DTO 组装，成功写入后通知缓存失效。缓存模块不复制搜索、词性、标签或形态语义；缓存 miss 必须与无缓存查询产生完全相同的顺序、`total`、`searchHits` 和 DTO。
 
@@ -405,7 +405,7 @@ cursor 由 `lib/result-window-cursor.js` 编码，绑定 process epoch、`cacheG
 
 ### 7.6 容量与并发
 
-- 当前参数：`QuerySessionCache` 每词典 8 个会话、全局约 64 MiB、空闲 2 分钟；`FeatureResultSessionCache` 默认每词典 4 份、约 32 MiB、空闲 2 分钟；前端页面缓存 4 项、约 16 MiB，单条详情缓存 12 项、约 12 MiB。它们是实现参数而非 API 语义，应按 `estimatedBytes` 和实际命中率调整。
+- 当前参数：`QuerySessionCache` 每词典 8 个会话、全局约 64 MiB、空闲 2 分钟；`FeatureResultSessionCache` 默认每词典 4 份、约 32 MiB、空闲 2 分钟；前端页面缓存分三份，分别用于普通列表窗口、词条定位、词根模式与标签用量，每份 4 项、约 16 MiB，单条详情缓存 12 项、约 12 MiB。它们是实现参数而非 API 语义，应按 `estimatedBytes` 和实际命中率调整。
 - 每个缓存同时受数量、全局估算字节、idle TTL 和 LRU 限制。单项超过上限时直接不缓存，但正常返回结果；淘汰只影响性能，不改变查询结果，也不使有效 cursor 失效。功能结果视图增长尚未计入字节预算，见[审计清单](AUDIT_OPEN_ISSUES.md) A17。
 - 同 key 的并发构建合并为一个 in-flight Promise；失败的 Promise 不留在缓存中。
 

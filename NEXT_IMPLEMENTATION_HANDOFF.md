@@ -92,7 +92,7 @@
 
 ### 前端重构与 TypeScript 迁移（当前功能线）
 
-- **F5c 普通列表与筛选**分三步。先做 F5c1，从 `app.js` 的 `renderEntryListContent`、`renderRootModeEntries`、`maybeSelectInitialEditorEntry` 和 `renderEntries` 的调用处入手，将启动查询和初始选词移出绘制。F5c2 分离窗口高度，F5c3 迁入工作区。词根模式的窗口状态留给 F5d。A51、A52、A55 随 F5e 处理，F5f 安排剩余的壳层职责。见[壳层拆分与验收](docs/FRONTEND_REFACTOR_PLAN.md#f5-壳层的分步交付)。
+- **下一步是 F5d 词根模式**，将其查询迁入工作区，一并处理 A71。A51、A52、A55 随 F5e 处理，F5f 安排剩余的壳层职责。见[壳层拆分与验收](docs/FRONTEND_REFACTOR_PLAN.md#f5-壳层的分步交付)。
 - **执行顺序**按[重构计划 F4–F6](docs/FRONTEND_REFACTOR_PLAN.md#25-实施路线)，其余迁移按 [TS 计划 F7](docs/TYPESCRIPT_PLAN.md#f7-剩余批次)收尾。各计划文首维护各自进度。每步核对行为、类型、测试和文档，开发者逐项分派实装，提交另按明确指令执行。
 - **分工**按开发者 2026-12-16 的安排，本线由 Codex 做设计复评和改动审查。受派实装时，在动工前复评，完成后逐项复查。F5 逐步核对状态归属和跨页回归。Opus 5.6 发布前不默认安排 Claude 参与评价。开发者可另请审查，外部意见不作为开工或交付的前置条件。
 

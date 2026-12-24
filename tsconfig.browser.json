@@ -34,6 +34,7 @@
     "lib/entry-sort-control.mts",
     "lib/entry-toolbar-menus.mts",
     "lib/list-navigator.mts",
+    "lib/query-window-heights.mts",
     "lib/root-group-layout.mts",
     "lib/liquid-glass-engine.mts",
     "lib/liquid-glass-geometry.mts"

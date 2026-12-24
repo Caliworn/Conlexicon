@@ -400,7 +400,7 @@ GET /api/dictionaries/:id/entries?filter=&q=&fields=&fuzzyFields=&part=&tags=&ta
 
 编辑器选择状态不通过完整词典 snapshot 预检目标 ID。没有当前选择时，普通列表首窗的第一项可作为初始选择；搜索或筛选排除当前词条时仍保留既有详情。显式导航直接读取 `/entries/:entryId`，`entry_not_found` 时恢复导航前选择并提示。删除当前词条只从虚拟列表已加载顺序选择下一项或上一项，没有已加载候选时等待刷新后的普通首窗；删除未选中词条不改变选择。词汇网络内部导航只消费已加载节点 DTO，不为选择目标扫描完整词典。
 
-当前搜索输入采用 250ms debounce，连续输入会重置计时；前端用递增请求 ID 忽略迟到的旧响应。普通词条和词根组的首窗请求各自一次只发一个：上一个首窗尚未返回时，新查询的状态照常切换，但请求等它返回后才发出，其间被更新的查询替换掉的不再发送（`app.js` 的 `createLatestRequestGate()`）。服务端同步执行、无法丢弃已收到的查询，这样慢查询期间连续输入最多多算一次。后续窗口、定位和概览请求不经过这道闸门。后端所有排序以词条 ID 作为最终稳定键，避免同词形或同时间记录跨窗口边界漂移。`nextCursor` 表示顺序下一页，最后一页为空；`windowCursor` 始终绑定同一结果集合的起点，即使当前响应来自最后一页也可继续用于任意 `windowOffset`。两类 cursor 都绑定当前服务进程 epoch、词典查询缓存 generation 和规范化查询 descriptor；会话被 TTL/LRU 淘汰时后端可重建查询并继续读取，服务重启、成功写入或查询条件变化则返回 `query_cursor_stale`。前端收到 stale cursor 后从首窗重建查询。
+当前搜索输入采用 250ms debounce，连续输入会重置计时；前端只采用与当前条件一致的响应。普通词条和词根组的首窗请求各自一次只发一个：上一个首窗尚未返回时，新查询的状态照常切换，但请求等它返回后才发出，其间被更新的查询替换掉的不再发送（`app/workspace/query-windows.ts` 的 `createLatestRequestGate()`）。服务端同步执行、无法丢弃已收到的查询，这样慢查询期间连续输入最多多算一次。后续窗口、定位和概览请求不经过这道闸门。后端所有排序以词条 ID 作为最终稳定键，避免同词形或同时间记录跨窗口边界漂移。`nextCursor` 表示顺序下一页，最后一页为空；`windowCursor` 始终绑定同一结果集合的起点，即使当前响应来自最后一页也可继续用于任意 `windowOffset`。两类 cursor 都绑定当前服务进程 epoch、词典查询缓存 generation 和规范化查询 descriptor；会话被 TTL/LRU 淘汰时后端可重建查询并继续读取，服务重启、成功写入或查询条件变化则返回 `query_cursor_stale`。前端收到 stale cursor 后从首窗重建查询。
 
 目标词条位于尚未加载的窗口时，当前前端不会根据完整词典 snapshot 猜测页号，而会请求：
 
@@ -1287,9 +1287,9 @@ activityDistribution
 - 多个稳定条件按 AND 组合，标签自身保留 `any / all / exact`；不引入通用递归 `and/or/not` 表达式，出现真实的组合筛选界面后再评估。不能跨 source 求交：EntryFilter、feature result 与质量结果整体替换当前筛选。
 - 标签 descriptor 保存原始标签并按结构键精确比较，不保存显示替换，也不沿用自由文本的模糊规范化。
 
-前端筛选状态（`app.js`）：
+前端筛选状态（`app/workspace/entry-filters.ts`）：
 
-- 运行期只有一个 `activeFilter`：EntryFilter descriptor（可带 `searchScope`），或 `resultSource` 加 category/value（质量为 selector）。不保存匹配 ID、已翻译标题或问题 map；词性筛选同样是 `EntryFilter.part`，不再有独立的词性状态。
+- 运行期只有一个当前筛选：EntryFilter descriptor（可带 `searchScope`），或 `resultSource` 加 category/value（质量为 selector）。不保存匹配 ID、已翻译标题或问题 map；词性筛选同样是 `EntryFilter.part`，不再有独立的词性状态。
 - 标题使用独立于查询身份的语义化 `titleDescriptor`：固定标题保存 i18n key，字段值标题保存 label key 与原始值或 value key。切换界面语言只重新渲染标题，不失效列表、事实或功能结果缓存。
 - 循环变体只替换 filter 或 category/value。EntryFilter 变体的可用性来自按词典版本与规范化 filter 缓存的 `unknown / available / empty` 结构事实：进入筛选、事实失效或词条写入后由批量 `/entries/filter-facts` 补齐未知项；无搜索首窗的总数可直接写入精确事实，有搜索且有命中可证明结构非空，搜索零命中不判定结构为空。feature 与质量变体的可用性来自同一份 summary，不发存在性探针。
 - 搜索输入只重查当前 `Filter ∩ Search`，不为其他变体重复探测。刷新按钮只在当前远程查询失败时作为重试出现，只使当前查询及其定位缓存失效，保留同词典的其他查询、词根窗口和 facets。

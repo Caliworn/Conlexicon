@@ -6,6 +6,7 @@ const { createEntryFromDraft, deleteEntry, prepareEntrySave, readEntry, readEntr
 const { readDictionaryIndex, readDictionaryWorkspace } = require("../app/workspace/dictionary-api.ts");
 const { moveCorpusItem, renameCorpusGroup, unlinkCorpusDefinition, deleteCorpusItem } = require("../app/workspace/corpus-api.ts");
 const { prepareCorpusSave } = require("../app/workspace/autosave-api.ts");
+const { checkListQueryApi } = require("./list-query-api-contract");
 
 async function checkEntryApi(port) {
   const origin = `http://127.0.0.1:${port}`;
@@ -174,6 +175,8 @@ async function checkEntryApi(port) {
     assert.deepEqual(remaining.summary, removed.summary);
     assert.equal(remaining.updatedAt, removed.updatedAt);
     assert.equal(remaining.summary.entryCount, linked.summary.entryCount - 1);
+
+    await checkListQueryApi();
   } finally {
     globalThis.fetch = fetch;
   }

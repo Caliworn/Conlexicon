@@ -8,7 +8,7 @@ export async function checkWriteBack(data: Dictionaries, saved: DictionaryWorksp
   data.moduleSaved(token, settings)?.settings.searchHighlight;
   data.tagsChanged(token, { ...settings, tagRegistry: rows });
   data.beginIpaBatch(token)({ operation: "generateIpa", dryRun: true, targetCount: 1 });
-  await data.entries.beginChange(token)(removed);
+  await data.entries.beginDeletion(token)(removed);
   // @ts-expect-error A listed dictionary may be just an index row.
   data.get(saved.id)?.settings;
   // @ts-expect-error A replaceable snapshot cannot identify a loaded instance.

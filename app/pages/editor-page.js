@@ -239,15 +239,15 @@ export default (() => {
     return currentEdit?.session.dirty() ?? false;
   }
 
-  // Discarding an unconfirmed save drops the list query. Staying on this page
-  // only redraws the selection, so the query has to start again here. Another
-  // page or filter passes resumeList: false. The next full render starts it.
+  // Discarding an unconfirmed save drops the list query without resuming it
+  // (EntryWrites.recover), because the edit may be closing on the way to another
+  // page or filter. Those pass resumeList: false and start the query they need.
   async function closePendingEditsForPageSwitch({ resumeList = true } = {}) {
     const edit = currentEdit;
     if (!edit) return true;
     try {
       const left = await edit.session.leave();
-      if (left && resumeList && edit.session.unconfirmed) shell.renderEntries();
+      if (left && resumeList && edit.session.unconfirmed) shell.refreshEntryList();
       return left;
     } catch (error) {
       console.error(error);
@@ -1071,9 +1071,8 @@ export default (() => {
     } else {
       showToast(editSwitchMessage());
       console.error(result.error);
-      // Let the user check the list while keeping this draft and its
+      // The list reloads for the user to check, and this draft keeps its
       // selection. A matching lemma does not confirm the write.
-      shell.renderEntries();
     }
   }
 
@@ -1111,7 +1110,7 @@ export default (() => {
     const edit = currentEdit;
     const selected = shell.selectedEntryId();
     const replacement = selected === entry.id ? shell.adjacentLoadedEntryId(entry.id) : selected;
-    const record = shell.beginEntryChange(dictionary);
+    const record = shell.beginEntryDeletion(dictionary);
     try {
       const deleted = await shell.deleteEntry(dictionary.id, entry.id);
       const detail = shell.activeDictionaryInstance() === dictionary && shell.selectedEntry();
@@ -1208,8 +1207,8 @@ export default (() => {
       }
     },
     renderLocale() {
-      shell.renderPartFilterLocale();
-      shell.renderEntries({ allowQueryStart: false });
+      shell.renderPartFilter();
+      shell.renderEntries();
       renderDetail();
       LexicalNetwork.render();
     },

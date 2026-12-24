@@ -17,6 +17,13 @@ import { createConfigSave } from "./app/workspace/config-save.ts";
 import { deleteCorpusItem, moveCorpusItem, renameCorpusGroup, unlinkCorpusDefinition } from "./app/workspace/corpus-api.ts";
 import { readDictionaryIndex, readDictionaryWorkspace } from "./app/workspace/dictionary-api.ts";
 import { deleteEntry, readEntry } from "./app/workspace/entry-api.ts";
+import { createEntryConditions } from "./app/workspace/entry-conditions.ts";
+import { createEntryFilters, qualitySelectorEntryCount } from "./app/workspace/entry-filters.ts";
+import { ENTRY_WINDOW_SIZE, QUALITY_SOURCE, entryListParams } from "./app/workspace/entry-query-api.ts";
+import { createEntryQuery } from "./app/workspace/entry-query.ts";
+import {
+  addRemainingWindows, createLatestRequestGate, createQueryWindow, evictDistantWindows, loadedItems,
+} from "./app/workspace/query-windows.ts";
 import { createEntryReads } from "./app/workspace/entry-reads.ts";
 import { openEntryEdit } from "./app/workspace/entry-edit.ts";
 import { createDictionaries } from "./app/workspace/dictionaries.ts";
@@ -44,6 +51,7 @@ import { createEntrySortControl } from "./lib/entry-sort-control.mts";
 import { createEntryToolbarMenus } from "./lib/entry-toolbar-menus.mts";
 import { createEngine as createLiquidGlassEngine } from "./lib/liquid-glass-engine.mts";
 import * as listNavigator from "./lib/list-navigator.mts";
+import { createQueryWindowHeights } from "./lib/query-window-heights.mts";
 import * as rootGroupLayout from "./lib/root-group-layout.mts";
 import * as entryQueryModel from "./lib/entry-query-model.mts";
 import * as entrySearchModel from "./lib/entry-search-model.mts";
@@ -82,17 +90,12 @@ let state = {
 
 let backendAvailable = true;
 let backendMessage = "";
-let searchQuery = "";
-const runtimeEntrySearchProfiles = new Map();
 let entrySearchConfigOpen = false;
 let entryFilterMenuOpen = false;
 let skinPickerOpen = false;
 const ENTRY_SEARCH_DEBOUNCE_MS = 250;
-const ENTRY_QUERY_WINDOW_PAGE_SIZE = 200;
 const ROOT_GROUP_QUERY_WINDOW_PAGE_SIZE = 100;
-const QUERY_WINDOW_MAX_LOADED_PAGES = 5;
 let entrySearchDebounceTimer = 0;
-let entrySort = "lemmaAsc";
 let currentTheme = "light";
 let themeChangePending = false;
 let currentSkin = "classic";
@@ -144,8 +147,6 @@ const liquidGlassOpticalEngine = createLiquidGlassEngine({
   // The product keeps baked highlights only; refraction stays in the Lab.
   refraction: false,
 });
-const entryFilterFactsByDictionaryVersion = new Map();
-const entryFilterFactsInFlight = new Map();
 let lastPointerPosition = "";
 let rootMode = false;
 let rootExpansionMode = "manual";
@@ -155,20 +156,25 @@ let rootExpansionMode = "manual";
 // still be sized (recordRootToggledGroups).
 const rootToggledGroups = new Map();
 let rootNavigationContextId = "";
-let activeFilter = null;
-let entryQueryState = {
-  key: "",
-  status: "idle",
-  items: [],
-  pageInfo: null,
-  searchSummary: null,
-  error: null,
-  requestId: 0,
-  pages: [],
-  visiblePageIndexes: new Set(),
-  windowCursor: "",
-  updateToken: 0,
-};
+// A filter was just opened or changed and its first result is to be selected.
+let selectFirstFilterResult = false;
+const entryConditions = createEntryConditions(activeDictionary);
+const entryFilters = createEntryFilters({
+  dictionary: activeDictionary,
+  changed: renderPartFilter,
+});
+const entryQuery = createEntryQuery({
+  dictionary: activeDictionary,
+  selectedId: () => state.selectedEntryId,
+  started: () => beginStaleContentUpdate("list", entryListHasSettledContent),
+  arrived: entryResultsArrived,
+  failed() {
+    renderActiveFilterRefreshAvailability();
+    renderEntries();
+  },
+  located: entryLocated,
+  expired: restartEntryQueryAfterStale,
+}, entryConditions, entryFilters);
 // The registry with usage counts. The filter menu's parts and the tag manager
 // read the same rows.
 let tagUsageState = {
@@ -181,7 +187,7 @@ let rootGroupsQueryState = {
   key: "",
   status: "idle",
   groups: [],
-  pageInfo: null,
+  total: 0,
   searchSummary: null,
   error: null,
   requestId: 0,
@@ -202,14 +208,12 @@ const entryReads = createEntryReads({
 const { selectedEntry, relationState } = entryReads;
 const dictionaries = createDictionaries({
   activeId: () => state.activeDictionaryId,
-  pages: queryPageCache,
+  lists: [entryQuery, entryFilters, queryPageCache],
   entryReads,
-  facts: entryFilterFactsByDictionaryVersion,
-  pendingFacts: entryFilterFactsInFlight,
-  resetEntries: resetEntryQueryState,
+  resetEntries: entryQuery.reset,
   resetTags: resetTagUsageState,
   resetRoots: resetRootGroupsQueryState,
-  refreshActiveFilterFacts,
+  resumeEntries: refreshEditorReads,
   loadedTagUsageRows: () => loadedTagUsageRows(activeDictionary()),
   setTagUsageRows,
   renderCounts(dictionary) {
@@ -217,7 +221,6 @@ const dictionaries = createDictionaries({
     appPages.get(state.activeView).renderCounts?.(dictionary);
   },
 });
-const QUALITY_SOURCE = Object.freeze({ type: "dictionaryQuality", version: 1, options: {} });
 const QUALITY_SEVERITY_SUBPAGES = Object.freeze(["high", "medium", "low"]);
 const QUALITY_MODULE_SUBPAGES = Object.freeze(["lemma", "tags", "ipa", "network", "other"]);
 let entryCardScrollRequestId = 0;
@@ -249,16 +252,22 @@ function applyUiDensity() {
   }
   entryVirtualList.estimatedItemHeight = estimate;
   entryVirtualList.sizes.clear();
+  entryWindowHeights.reset();
+  rootWindowHeights.reset();
   return true;
 }
 function syncUiDensity() {
   if (!applyUiDensity()) {
     return;
   }
-  renderEntryListContent({ allowQueryStart: false });
+  renderEntryListContent();
   scheduleListSidebarLayoutRefresh();
 }
 const entryVirtualList = createVirtualListState(entryCardEstimatedHeight());
+// Heights of the query windows of each list mode, and the mode whose rows the list last drew.
+const entryWindowHeights = createQueryWindowHeights();
+const rootWindowHeights = createQueryWindowHeights();
+let shownWindowHeights = null;
 // The entry list's navigator replaces its native scrollbar. Root mode has the
 // thumb alone for now, positioned by estimated row heights.
 let entryListNavigator = null;
@@ -674,6 +683,7 @@ async function loadState() {
     console.error(error);
   }
 
+  resumeEditorView();
   render();
   finishAppBoot();
 }
@@ -690,115 +700,7 @@ async function applyServerState(source, signal) {
     uiSkin: source.uiSkin,
     uiDensity: source.uiDensity,
   };
-}
-
-function defaultEntrySearchProfile(dictionary = activeDictionary()) {
-  const search = dictionarySettings(dictionary).search;
-  return {
-    fields: Object.fromEntries(ENTRY_SEARCH_FIELD_KEYS.map((field) => [
-      field,
-      {
-        enabled: search.fields[field].enabled,
-        fuzzy: search.fields[field].fuzzy,
-      },
-    ])),
-  };
-}
-
-function normalizeRuntimeEntrySearchProfile(profile, dictionary = activeDictionary()) {
-  const defaults = defaultEntrySearchProfile(dictionary);
-  const normalized = entrySearchModel.normalizeEntrySearchSettings({
-    fields: profile?.fields || defaults.fields,
-  });
-  if (!entrySearchModel.searchSettingsHaveEnabledField(normalized)) {
-    return defaults;
-  }
-  return {
-    fields: Object.fromEntries(ENTRY_SEARCH_FIELD_KEYS.map((field) => [
-      field,
-      {
-        enabled: normalized.fields[field].enabled,
-        fuzzy: normalized.fields[field].fuzzy,
-      },
-    ])),
-  };
-}
-
-function runtimeEntrySearchProfile(dictionary = activeDictionary()) {
-  if (!dictionary?.id) {
-    return defaultEntrySearchProfile(dictionary);
-  }
-  if (!runtimeEntrySearchProfiles.has(dictionary.id)) {
-    runtimeEntrySearchProfiles.set(dictionary.id, defaultEntrySearchProfile(dictionary));
-  }
-  return runtimeEntrySearchProfiles.get(dictionary.id);
-}
-
-function setRuntimeEntrySearchProfile(profile, dictionary = activeDictionary()) {
-  if (!dictionary?.id) {
-    return;
-  }
-  runtimeEntrySearchProfiles.set(
-    dictionary.id,
-    normalizeRuntimeEntrySearchProfile(profile, dictionary),
-  );
-  entrySearchRuntimeCache = {
-    dictionary: null,
-    search: null,
-    profile: null,
-    options: null,
-  };
-}
-
-function runtimeEntrySearchProfileIsDefault(dictionary = activeDictionary()) {
-  if (!dictionary) {
-    return true;
-  }
-  return stableJson(runtimeEntrySearchProfile(dictionary))
-    === stableJson(defaultEntrySearchProfile(dictionary));
-}
-
-let entrySearchRuntimeCache = {
-  dictionary: null,
-  search: null,
-  profile: null,
-  options: null,
-};
-
-function entrySearchQueryOptions(dictionary = activeDictionary()) {
-  const search = dictionary?.settings?.search;
-  const profile = runtimeEntrySearchProfile(dictionary);
-  if (entrySearchRuntimeCache.dictionary === dictionary
-    && entrySearchRuntimeCache.search === search
-    && entrySearchRuntimeCache.profile === profile
-    && entrySearchRuntimeCache.options) {
-    return entrySearchRuntimeCache.options;
-  }
-  const normalizedSearch = entrySearchModel.normalizeEntrySearchSettings({
-    ...search,
-    fields: profile.fields,
-  });
-  const options = entrySearchModel.searchSettingsQueryOptions(normalizedSearch);
-  entrySearchRuntimeCache = {
-    dictionary,
-    search,
-    profile,
-    options,
-  };
-  return options;
-}
-
-function normalizeEntrySearchText(value, dictionary = activeDictionary()) {
-  return entrySearchQueryOptions(dictionary).normalizeText(value);
-}
-
-function entrySearchQuerySignature(dictionary = activeDictionary()) {
-  const { fields, fuzzyFields, normalization } = entrySearchQueryOptions(dictionary);
-  return [
-    [...fields].join(","),
-    [...fuzzyFields].join(","),
-    stableJson(normalization),
-  ].join("|");
+  ensureValidAppState();
 }
 
 function entrySectionLabel(section) {
@@ -1453,15 +1355,7 @@ function entryCardScrollQueryIsReady() {
   if (!dictionary) {
     return true;
   }
-  if (rootMode && rootGroupsQueryCanUseApi(dictionary)) {
-    return rootGroupsQueryState.status === "success"
-      && rootGroupsQueryState.key === rootGroupsQueryApiKey(dictionary);
-  }
-  if (!rootMode && entryQueryCanUseApi(dictionary)) {
-    return entryQueryState.status === "success"
-      && entryQueryState.key === entryQueryApiKey(dictionary);
-  }
-  return true;
+  return currentListQuery()?.status === "success";
 }
 
 function flushPendingEntryCardScroll() {
@@ -1479,7 +1373,7 @@ function flushPendingEntryCardScroll() {
       return;
     }
     let key = `entry:${entryId}`;
-    if (rootMode && !activeFilter) {
+    if (rootMode) {
       key = options.rootId && options.rootId !== entryId
         ? `derived:${options.rootId}:${entryId}`
         : `root:${options.rootId || entryId}`;
@@ -2045,9 +1939,9 @@ function entrySearchFieldLabel(field) {
   return t(labels[field] || field);
 }
 
-function entrySearchProfileSummary(profile) {
-  const enabledFields = ENTRY_SEARCH_FIELD_KEYS.filter((field) => profile.fields[field]?.enabled);
-  const fuzzyCount = enabledFields.filter((field) => profile.fields[field]?.fuzzy).length;
+function entrySearchFieldsSummary(searchFields) {
+  const enabledFields = ENTRY_SEARCH_FIELD_KEYS.filter((field) => searchFields[field].enabled);
+  const fuzzyCount = enabledFields.filter((field) => searchFields[field].fuzzy).length;
   const fields = enabledFields.length === ENTRY_SEARCH_FIELD_KEYS.length
     ? t("searchSettingsAllFields")
     : (enabledFields.length === 1
@@ -2085,7 +1979,7 @@ function setEntryFilterMenuOpen(open) {
 }
 
 function currentFilterDisplayTitle(dictionary = activeDictionary()) {
-  return activeFilter ? activeFilterDisplayTitle(dictionary) : "";
+  return activeFilterDisplayTitle(dictionary);
 }
 
 async function applyEntryFilterDraft() {
@@ -2095,10 +1989,11 @@ async function applyEntryFilterDraft() {
   }
   const part = elements.partFilter.value || "";
   if (!part) {
-    activeFilter = null;
+    entryFilters.clear();
     rootMode = false;
     setEntryFilterMenuOpen(false);
-    resetEntryQueryState();
+    entryQuery.reset();
+    resumeEntryList();
     revealEntryBrowserForResults();
     render();
     return;
@@ -2108,21 +2003,25 @@ async function applyEntryFilterDraft() {
   }
 }
 
-function currentEntrySearchSummary(dictionary) {
-  if (!normalizeEntrySearchText(searchQuery, dictionary)) {
+// What the list shows or waits for. Null when the conditions have changed since
+// it was asked for.
+function currentListQuery() {
+  if (!rootMode) return entryQuery.current();
+  return rootGroupsQueryState.key && rootGroupsQueryState.key === rootGroupsQueryApiKey() ? rootGroupsQueryState : null;
+}
+
+function currentEntrySearchSummary() {
+  if (!entryConditions.normalizedText()) {
     return { status: "empty", summary: null };
   }
-  const queryState = rootMode ? rootGroupsQueryState : entryQueryState;
-  const expectedKey = rootMode
-    ? rootGroupsQueryApiKey(dictionary)
-    : entryQueryApiKey(dictionary);
-  if (queryState.key !== expectedKey || queryState.status === "loading") {
+  const query = currentListQuery();
+  if (!query || query.status === "loading") {
     return { status: "loading", summary: null };
   }
-  if (queryState.status !== "success" || !queryState.searchSummary) {
+  if (query.status !== "success" || !query.searchSummary) {
     return { status: "unavailable", summary: null };
   }
-  return { status: "success", summary: queryState.searchSummary };
+  return { status: "success", summary: query.searchSummary };
 }
 
 function renderEntrySearchConfig() {
@@ -2135,8 +2034,8 @@ function renderEntrySearchConfig() {
     return;
   }
 
-  const profile = runtimeEntrySearchProfile(dictionary);
-  const matchState = currentEntrySearchSummary(dictionary);
+  const fields = entryConditions.fields();
+  const matchState = currentEntrySearchSummary();
   const countByField = new Map(
     (matchState.summary?.fields || []).map((item) => [item.field, item.entryCount]),
   );
@@ -2146,7 +2045,7 @@ function renderEntrySearchConfig() {
       ? { type: "fuzzy", field: document.activeElement.dataset.runtimeSearchFuzzy }
       : null);
   elements.entrySearchConfigFields.innerHTML = ENTRY_SEARCH_FIELD_KEYS.map((field) => {
-    const config = profile.fields[field];
+    const config = fields[field];
     const label = entrySearchFieldLabel(field);
     const hasCount = config.enabled && countByField.has(field);
     const countText = hasCount ? String(countByField.get(field)) : "–";
@@ -2173,8 +2072,8 @@ function renderEntrySearchConfig() {
     `;
   }).join("");
 
-  const isDefault = runtimeEntrySearchProfileIsDefault(dictionary);
-  const summary = entrySearchProfileSummary(profile);
+  const isDefault = entryConditions.hasDefaultFields();
+  const summary = entrySearchFieldsSummary(fields);
   elements.entrySearchConfigButton.disabled = unavailable;
   elements.entrySearchConfigButton.classList.toggle("active", !isDefault);
   elements.entrySearchConfigButton.setAttribute("aria-label", summary);
@@ -2196,23 +2095,7 @@ function renderEntrySearchConfig() {
 
 function renderPartFilter() {
   const dictionary = activeDictionary();
-  if (activeFilter) {
-    rootMode = false;
-  } else if (rootMode) {
-    setPartFilterDraft("");
-  }
-  if (activeFilterUsesEntryQuery()) {
-    refreshActiveFilterFacts(dictionary);
-  }
-  startTagUsageCheck(dictionary);
-  const usedParts = tagUsagePartsForRender(dictionary);
-  renderPartFilterControls(dictionary, usedParts);
-}
-
-function renderPartFilterLocale() {
-  const dictionary = activeDictionary();
-  const usedParts = tagUsagePartsForRender(dictionary);
-  renderPartFilterControls(dictionary, usedParts);
+  renderPartFilterControls(dictionary, tagUsagePartsForRender(dictionary));
 }
 
 function renderPartFilterChips() {
@@ -2279,14 +2162,14 @@ function renderPartFilterControls(dictionary, usedParts = null) {
   renderPartFilterChips();
   elements.searchInput.disabled = !dictionary;
   renderEntrySearchConfig();
-  const hasCurrentFilter = Boolean(activeFilter);
+  const hasCurrentFilter = Boolean(entryFilters.current());
   elements.entryFilterButton.disabled = !dictionary;
   elements.entryFilterButton.classList.toggle("active", hasCurrentFilter);
   elements.rootModeToggleButton.querySelector("span").textContent = t("rootMode");
   elements.rootModeToggleButton.setAttribute("aria-pressed", String(rootMode));
   elements.entryListStatus.toggleAttribute("data-filtered", hasCurrentFilter);
   renderActiveFilterRefreshAvailability();
-  elements.activeFilterCycleButton.hidden = !activeFilter || !canCycleActiveFilter();
+  elements.activeFilterCycleButton.hidden = !entryFilters.canCycle();
   const filterTitle = currentFilterDisplayTitle(dictionary);
   elements.activeFilterLabel.innerHTML = filterTitle
     ? `<span data-tooltip-overflow>${escapeHtml(filterTitle)}</span>`
@@ -2308,9 +2191,9 @@ function renderPartFilterControls(dictionary, usedParts = null) {
 // Expand/collapse only appear in root mode, in the row the filter status uses
 // otherwise.
 function renderRootModeControls() {
-  const filtered = Boolean(activeFilter);
+  const filtered = Boolean(entryFilters.current());
   const rootAvailable = rootMode && !filtered;
-  const hasRootSearch = Boolean(normalizeEntrySearchText(searchQuery));
+  const hasRootSearch = Boolean(entryConditions.normalizedText());
   const rootGroupsReady = rootMode && rootGroupsQueryState.status === "success";
   if (filtered) {
     elements.rootModeToggleButton.setAttribute("aria-disabled", "true");
@@ -2333,9 +2216,9 @@ function renderRootModeControls() {
 // applies, with the number of results (root groups in root mode).
 function renderEntryListStatus() {
   const dictionary = activeDictionary();
-  const root = rootMode && !activeFilter;
-  const searching = Boolean(dictionary && normalizeEntrySearchText(searchQuery, dictionary));
-  const shown = Boolean(dictionary) && (root || searching || Boolean(activeFilter));
+  const filtered = Boolean(entryFilters.current());
+  const searching = Boolean(entryConditions.normalizedText());
+  const shown = Boolean(dictionary) && (rootMode || searching || filtered);
   const count = elements.entryListStatusCount;
   elements.entryListStatus.hidden = !shown;
   if (!shown) {
@@ -2343,41 +2226,34 @@ function renderEntryListStatus() {
     count.dataset.kind = "";
     return;
   }
-  const kind = root ? "root" : "entries";
-  const queryState = root ? rootGroupsQueryState : entryQueryState;
-  const current = queryState.status === "success"
-    && queryState.key === (root ? rootGroupsQueryApiKey(dictionary) : entryQueryApiKey(dictionary));
-  if (!current) {
+  const kind = rootMode ? "root" : "entries";
+  const query = currentListQuery();
+  if (query?.status !== "success") {
     // While the next query loads, the previous count of the same kind stays, dimmed.
-    if (queryState.status === "error" || count.dataset.kind !== kind) {
+    if (query?.status === "error" || count.dataset.kind !== kind) {
       count.textContent = "";
     }
     count.toggleAttribute("data-stale", Boolean(count.textContent));
     return;
   }
-  const total = queryState.pageInfo.total;
+  const { total } = query;
   const number = total.toLocaleString();
   count.dataset.kind = kind;
   count.removeAttribute("data-stale");
-  if (root) {
+  if (rootMode) {
     count.textContent = searching
       ? aText(`命中 ${number} 个词根组`, `${number} matching root ${total === 1 ? "group" : "groups"}`)
       : aText(`${number} 个词根组`, `${number} root ${total === 1 ? "group" : "groups"}`);
-  } else if (activeFilter) {
+  } else if (filtered) {
     count.textContent = aText(`${number} 条`, `${number} ${total === 1 ? "entry" : "entries"}`);
   } else {
     count.textContent = aText(`${number} 条结果`, `${number} ${total === 1 ? "result" : "results"}`);
   }
 }
 
+// Results reload by themselves after a change, so only a failure offers a retry.
 function renderActiveFilterRefreshAvailability() {
-  const remoteQueryFailed = activeFilterUsesRemoteQuery() && entryQueryState.status === "error";
-  elements.activeFilterRefreshButton.hidden = !activeFilter
-    || (activeFilterUsesRemoteQuery() && !remoteQueryFailed);
-  elements.activeFilterRefreshButton.setAttribute(
-    "aria-label",
-    t(remoteQueryFailed ? "retryActiveFilter" : "refreshActiveFilter"),
-  );
+  elements.activeFilterRefreshButton.hidden = !entryFilters.current() || entryQuery.current()?.status !== "error";
 }
 
 function createVirtualListState(estimatedItemHeight) {
@@ -2812,14 +2688,13 @@ function setEntryListNavigatorActive(active) {
 // Plain entry queries and root mode have segments; feature and quality results
 // show the thumb alone (plan D21).
 function entryListOverviewApplies() {
-  return rootMode
-    ? rootGroupsQueryState.status === "success"
-    : entryQueryState.status === "success" && !activeFilterUsesFeatureQuery();
+  const filter = entryFilters.current();
+  return currentListQuery()?.status === "success" && !(filter && "resultSource" in filter);
 }
 
 // The two modes build their query keys alike, so the mode is part of the key.
 function entryListOverviewKey() {
-  return rootMode ? `root\u0000${rootGroupsQueryState.key}` : `entries\u0000${entryQueryState.key}`;
+  return `${rootMode ? "root" : "entries"}\u0000${currentListQuery()?.key}`;
 }
 
 // The bubble's position. Normal mode counts results. Root mode positions by
@@ -2843,7 +2718,7 @@ function entryListPositionText(index) {
   }
   const groupIndex = rootRowGroupIndex(entryVirtualList.items[low].value, (index - rows[low].start) / rows[low].count);
   const position = (groupIndex + 1).toLocaleString();
-  const groups = rootGroupsQueryState.pageInfo.total.toLocaleString();
+  const groups = rootGroupsQueryState.total.toLocaleString();
   return aText(`${position} / ${groups} 组`, `${position} / ${groups} groups`);
 }
 
@@ -2878,7 +2753,7 @@ function requestEntryListOverview() {
     return;
   }
   entryListOverview = { key, status: "loading", data: null, labeled: null, signature: "" };
-  const params = rootMode ? rootGroupsQueryParams(dictionary) : entryQueryParams(dictionary);
+  const params = rootMode ? rootGroupsQueryParams() : new URLSearchParams(entryListParams(entryQuery.current()));
   params.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone);
   api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/${rootMode ? "root-group-overview" : "entry-overview"}?${params}`)
     .then((data) => {
@@ -3269,13 +3144,40 @@ function disconnectMasonryLayoutsWithin(root) {
   });
 }
 
-function renderEntries(options = {}) {
-  renderEntryListContent(options);
+/* Starts what the entry list needs: its query, the tag usage and the facts of the
+   filter bar. Drawing never does. The events that change the query, bring the
+   editor back or drop its results call this. A read that matches the current
+   conditions is left alone, also one that failed, so a second call costs nothing. */
+function resumeEntryList() {
+  const dictionary = activeDictionary();
+  if (!dictionary || !backendAvailable || state.activeView !== "editor") {
+    return;
+  }
+  entryFilters.loadFacts();
+  startTagUsageCheck(dictionary);
+  if (rootMode) {
+    startRootGroupsQuery(dictionary);
+  } else {
+    entryQuery.start();
+    // The results may already be here, for a selection that was cleared since.
+    selectArrivedEntry();
+  }
+}
+
+function refreshEntryList() {
+  if (state.activeView !== "editor") {
+    return;
+  }
+  resumeEntryList();
+  renderEntries();
+}
+
+function renderEntries() {
+  renderEntryListContent();
   renderEntryListStatus();
 }
 
-function renderEntryListContent(options = {}) {
-  const allowQueryStart = options.allowQueryStart !== false;
+function renderEntryListContent() {
   const dictionary = activeDictionary();
   if (!dictionary) {
     finishStaleContentUpdate("list");
@@ -3284,41 +3186,36 @@ function renderEntryListContent(options = {}) {
     return;
   }
 
-  if (!activeFilter && rootMode) {
-    renderRootModeEntries({ allowQueryStart });
+  if (rootMode) {
+    renderRootModeEntries();
     return;
   }
 
-  if (allowQueryStart) {
-    startEntryQueryApiCheck(dictionary);
-  }
-  const queryPages = entryQueryWindowForRender(dictionary);
-  if (!queryPages) {
-    if (entryQueryState.status === "loading") {
-      if (staleContentUpdateRetainsContent("list")) {
-        return;
-      }
-      entryListHasSettledContent = false;
-      renderVirtualListEmpty(elements.entryList, entryVirtualList, emptyState(aText("加载中", "Loading"), ""));
-      return;
-    }
-    finishStaleContentUpdate("list");
-    entryListHasSettledContent = false;
-    renderVirtualListEmpty(
-      elements.entryList,
-      entryVirtualList,
-      emptyState(aText("无法加载词条列表", "Could not load entries"), aText("请刷新或稍后重试。", "Refresh or try again later.")),
-    );
+  const query = entryQuery.current();
+  if (query?.status !== "success") {
+    renderEntryListWithoutResults(aText("无法加载词条列表", "Could not load entries"));
     return;
   }
-  maybeSelectInitialEditorEntry(entryQueryState.items);
-  renderEntryRows(entryQueryState.items, {
-    pageInfo: entryQueryState.pageInfo,
-    windowPages: queryPages,
-    onRangeChange: (range) => handleEntryQueryWindowRange(dictionary, range),
-  });
+  renderEntryRows(query);
   finishStaleContentUpdate("list");
   entryListHasSettledContent = true;
+}
+
+// The current query has no results yet: it failed, is loading, or has not started
+// because a typed search waits for its delay or a write-back is still being
+// recorded. Only a failure replaces rows that are already on screen.
+function renderEntryListWithoutResults(failure) {
+  const failed = currentListQuery()?.status === "error";
+  if (!failed && entryListHasSettledContent) {
+    return;
+  }
+  if (failed) {
+    finishStaleContentUpdate("list");
+  }
+  entryListHasSettledContent = false;
+  renderVirtualListEmpty(elements.entryList, entryVirtualList, failed
+    ? emptyState(failure, aText("请刷新或稍后重试。", "Refresh or try again later."))
+    : emptyState(aText("加载中", "Loading"), ""));
 }
 
 // An empty dictionary and a search or filter without results read differently.
@@ -3328,90 +3225,72 @@ function entryListEmptyState() {
     : emptyState(t("noMatch"), t("noMatchBody"));
 }
 
-function renderEntryRows(entries = [], options = {}) {
-  const windowPages = Array.isArray(options.windowPages) ? options.windowPages : null;
-  if (!entries.length && !windowPages?.some((page) => page.status !== "success" || page.items.length)) {
+function renderEntryRows({ id, total, windows }) {
+  if (!total) {
     renderVirtualListEmpty(elements.entryList, entryVirtualList, entryListEmptyState());
     return;
   }
 
   // Result indexes let the list navigator position by result instead of pixels.
-  const resultTotal = Number(options.pageInfo?.total) || 0;
-  const rows = windowPages
-    ? windowPages.flatMap((page) => page.status === "success"
-      ? page.items.map((entry, position) => ({
-        kind: "entry",
-        entry,
-        qualityIssues: entry.qualityIssues || [],
-        windowPageIndex: page.index,
-        windowEstimateScale: page.estimateScale || 1,
-        resultIndex: page.offset + position,
-      }))
-      : [{
-        kind: "window-placeholder",
-        windowPageIndex: page.index,
-        status: page.status,
-        estimatedHeight: Math.max(page.estimatedHeight || entryVirtualList.estimatedItemHeight, entryVirtualList.estimatedItemHeight),
-        resultIndex: page.offset,
-        resultCount: Math.max(0, Math.min(ENTRY_QUERY_WINDOW_PAGE_SIZE, resultTotal - page.offset)),
-      }])
-    : entries.map((entry, position) => ({
+  const cardHeight = entryVirtualList.estimatedItemHeight;
+  const windowResultCount = (window) => Math.max(0, Math.min(ENTRY_WINDOW_SIZE, total - window.offset));
+  const windowEstimate = (window) => windowResultCount(window) * cardHeight;
+  syncQueryWindowHeights(entryWindowHeights, id, windows, windowEstimate);
+  const rows = windows.flatMap((window) => window.status === "success"
+    ? window.items.map((entry, position) => ({
       kind: "entry",
       entry,
       qualityIssues: entry.qualityIssues || [],
-      resultIndex: position,
-    }));
-  if (!windowPages && options.pageInfo?.hasMore) {
-    rows.push({
-      kind: "truncation",
-      loaded: entries.length,
-      total: options.pageInfo.total,
-      messageKey: "entryResultsTruncated",
-    });
-  }
+      windowPageIndex: window.index,
+      windowEstimateScale: entryWindowHeights.scale(window.index),
+      resultIndex: window.offset + position,
+    }))
+    : [{
+      kind: "window-placeholder",
+      windowPageIndex: window.index,
+      status: window.status,
+      estimatedHeight: Math.max(entryWindowHeights.measured(window.index) || windowEstimate(window), cardHeight),
+      resultIndex: window.offset,
+      resultCount: windowResultCount(window),
+    }]);
   const settingsSizeSignature = entryCardSettingsSizeSignature();
-  const sizeCacheKey = (row) => row.kind === "truncation"
-    ? `truncation:entries:${currentLanguage}:${row.loaded}:${row.total}`
-    : row.kind === "window-placeholder"
-      ? `window-placeholder:entries:${row.windowPageIndex}:${Math.round(row.estimatedHeight)}`
+  const sizeCacheKey = (row) => row.kind === "window-placeholder"
+    ? `window-placeholder:entries:${row.windowPageIndex}:${Math.round(row.estimatedHeight)}`
     : entryCardSizeCacheKey(row.entry, {
       qualityIssues: row.qualityIssues,
       role: "entry",
       settingsSizeSignature,
     });
-  if (windowPages) {
-    settleQueryWindowEstimateScales(windowPages, rows, {
-      naturalHeight: () => entryVirtualList.estimatedItemHeight,
-      sizeCacheKey,
-    });
-  }
+  settleQueryWindowScales(entryWindowHeights, rows, {
+    naturalHeight: () => cardHeight,
+    sizeCacheKey,
+  });
   renderVirtualList(elements.entryList, entryVirtualList, rows, {
     resetToken: entryVirtualResetToken(),
-    getKey: (row) => row.kind === "truncation"
-      ? `truncation:entries:${row.loaded}:${row.total}`
-      : row.kind === "window-placeholder"
-        ? `window-placeholder:entries:${row.windowPageIndex}`
+    getKey: (row) => row.kind === "window-placeholder"
+      ? `window-placeholder:entries:${row.windowPageIndex}`
       : `entry:${row.entry.id}`,
-    getEstimatedHeight: (row) => row.kind === "truncation"
-      ? 44
-      : row.kind === "window-placeholder"
-        ? row.estimatedHeight
-      : entryVirtualList.estimatedItemHeight * (row.windowEstimateScale || 1),
+    getEstimatedHeight: (row) => row.kind === "window-placeholder"
+      ? row.estimatedHeight
+      : cardHeight * row.windowEstimateScale,
     getSizeCacheKey: sizeCacheKey,
     updateItem: (card, row) => {
       if (row.kind !== "entry" || !card?.matches(".entry-card") || card.dataset.entryId !== row.entry.id) return false;
       reconcileVirtualCard(card, createEntryCard(row.entry, { qualityIssues: row.qualityIssues }));
       return true;
     },
-    renderItem: (row) => row.kind === "truncation"
-      ? renderEntryQueryTruncationNotice(row)
-      : row.kind === "window-placeholder"
-        ? renderQueryWindowPlaceholder(row)
+    renderItem: (row) => row.kind === "window-placeholder"
+      ? renderQueryWindowPlaceholder(row)
       : createEntryCard(row.entry, { qualityIssues: row.qualityIssues }),
-    onRangeChange: options.onRangeChange,
+    // A navigator drag loads windows only once the pointer pauses.
+    onRangeChange: (range) => entryQuery.show(windowsInRange(range), { load: !entryListNavigatorHoldsLoads }),
   });
   setEntryListNavigatorActive(true);
   alignEntryListJump();
+}
+
+function windowsInRange(range) {
+  return new Set(range.items.map((row) => row.windowPageIndex));
 }
 
 function renderQueryWindowPlaceholder(row) {
@@ -3423,33 +3302,15 @@ function renderQueryWindowPlaceholder(row) {
   return placeholder;
 }
 
-function renderRootModeEntries(options = {}) {
+function renderRootModeEntries() {
   const dictionary = activeDictionary();
-  if (options.allowQueryStart !== false) {
-    startRootGroupsQueryApiCheck(dictionary);
-  }
-  const groupPages = rootGroupsQueryForRender(dictionary);
-  if (!groupPages) {
-    if (rootGroupsQueryState.status === "loading") {
-      if (staleContentUpdateRetainsContent("list")) {
-        return;
-      }
-      entryListHasSettledContent = false;
-      renderVirtualListEmpty(elements.entryList, entryVirtualList, emptyState(aText("加载中", "Loading"), ""));
-      return;
-    }
-    finishStaleContentUpdate("list");
-    entryListHasSettledContent = false;
-    renderVirtualListEmpty(
-      elements.entryList,
-      entryVirtualList,
-      emptyState(aText("无法加载词根模式", "Could not load root mode"), aText("请刷新或稍后重试。", "Refresh or try again later.")),
-    );
+  if (currentListQuery()?.status !== "success") {
+    renderEntryListWithoutResults(aText("无法加载词根模式", "Could not load root mode"));
     return;
   }
   renderRootModeGroups(rootGroupsQueryState.groups, {
-    pageInfo: rootGroupsQueryState.pageInfo,
-    windowPages: groupPages,
+    requestId: rootGroupsQueryState.requestId,
+    windowPages: rootGroupsQueryState.pages,
     onRangeChange: (range) => handleRootGroupsWindowRange(dictionary, range),
   });
   finishStaleContentUpdate("list");
@@ -3511,20 +3372,22 @@ function renderRootModeGroups(groups = [], options = {}) {
     }
   };
   if (windowPages) {
+    const windowEstimate = (page) => rootGroupWindowEstimate(page, toggledByWindow);
+    syncQueryWindowHeights(rootWindowHeights, options.requestId, windowPages, windowEstimate);
     windowPages.forEach((page) => {
       if (page.status === "success") {
-        page.items.forEach((group, position) => appendGroupRows(group, page.offset + position, page.index, page.estimateScale || 1));
+        const scale = rootWindowHeights.scale(page.index);
+        page.items.forEach((group, position) => appendGroupRows(group, page.offset + position, page.index, scale));
       } else {
-        const estimatedHeight = Math.max(page.estimatedHeight || cardHeight, cardHeight);
+        const weight = windowEstimate(page);
         rows.push({
           kind: "window-placeholder",
           windowPageIndex: page.index,
           groupStart: page.offset,
-          groupCount: page.windowMetric?.groupCount,
+          groupCount: page.windowMetric.groupCount,
           status: page.status,
-          estimatedHeight,
-          // The first window has no totals until it loads.
-          weight: page.windowMetric ? rootGroupWindowEstimate(page, toggledByWindow) : estimatedHeight,
+          estimatedHeight: Math.max(rootWindowHeights.measured(page.index) || weight, cardHeight),
+          weight,
         });
       }
     });
@@ -3559,7 +3422,7 @@ function renderRootModeGroups(groups = [], options = {}) {
       settingsSizeSignature,
     });
   if (windowPages) {
-    settleQueryWindowEstimateScales(windowPages, rows, {
+    settleQueryWindowScales(rootWindowHeights, rows, {
       naturalHeight: (row) => row.weight,
       // A placeholder for derived entries is as tall as it is told to be.
       sizeCacheKey: (row) => (row.kind === "derived-placeholder" ? "" : sizeCacheKey(row)),
@@ -3594,18 +3457,16 @@ function renderRootModeGroups(groups = [], options = {}) {
   alignEntryListJump();
 }
 
+// The list starts at the top again when this changes.
 function entryVirtualResetToken() {
-  return [
-    state.activeDictionaryId,
-    rootMode ? "root" : "entries",
-    normalizeEntrySearchText(searchQuery),
-    stableJson(activeFilterUsesEntryQuery() ? activeFilter.filter : null),
-    entrySort,
-    entryQueryState.status === "success" ? "api" : "local",
-    rootGroupsQueryState.status === "success" ? "root-api" : "root-local",
-    stableJson(activeFilter?.titleDescriptor || null),
-    activeFilter?.variantIndex ?? "",
-  ].join("|");
+  return JSON.stringify([
+    state.activeDictionaryId, rootMode, entryConditions.normalizedText(), entryConditions.sort(), activeFilterIdentity(),
+  ]);
+}
+
+function activeFilterIdentity() {
+  const filter = entryFilters.current();
+  return filter && [filter.titleDescriptor, filter.filter, entryFilters.index()];
 }
 
 function virtualListSignaturePart(value) {
@@ -3621,7 +3482,7 @@ function entryCardSettingsSizeSignature() {
     settings.entryListRawTagDisplay ? "raw-tags" : "display-tags",
     settings.entryListRawPartDisplay ? "raw-parts" : "display-parts",
     settings.entryListTagFiltering ? "tag-filtering" : "no-tag-filtering",
-    entrySearchQuerySignature(),
+    entryConditions.fieldsKey(),
     tagRegistrySignature(),
   ].map(virtualListSignaturePart).join(";");
 }
@@ -3656,10 +3517,8 @@ function entryCardSizeCacheKey(entry, options = {}) {
     "entry-card",
     state.activeDictionaryId,
     rootMode ? "root-mode" : "entry-mode",
-    normalizeEntrySearchText(searchQuery),
-    stableJson(activeFilterUsesEntryQuery() ? activeFilter.filter : null),
-    stableJson(activeFilter?.titleDescriptor || null),
-    activeFilter?.variantIndex ?? "",
+    entryConditions.normalizedText(),
+    JSON.stringify(activeFilterIdentity()),
     options.role || "entry",
     options.rootId || "",
     options.expanded ? "expanded" : "collapsed",
@@ -3670,15 +3529,6 @@ function entryCardSizeCacheKey(entry, options = {}) {
   ].map(virtualListSignaturePart).join("|");
 }
 
-function rootGroupsQueryCanUseApi(dictionary = activeDictionary()) {
-  return Boolean(
-    backendAvailable
-    && dictionary
-    && rootMode
-    && !activeFilter
-  );
-}
-
 function rootGroupsQueryApiKey(dictionary = activeDictionary()) {
   if (!dictionary) {
     return "";
@@ -3686,9 +3536,7 @@ function rootGroupsQueryApiKey(dictionary = activeDictionary()) {
   return [
     dictionary.id,
     dictionary.updatedAt || "",
-    normalizeEntrySearchText(searchQuery, dictionary),
-    entrySort,
-    entrySearchQuerySignature(dictionary),
+    entryConditions.key(),
   ].join("|");
 }
 
@@ -3696,58 +3544,10 @@ function queryPageCacheKey(kind, key) {
   return `${kind}\u0000${key}`;
 }
 
-// Sends one first-window request at a time and, of those that arrive meanwhile,
-// only the latest. The server answers queries one after another and cannot drop
-// one it has received, so every prefix typed during a slow search would
-// otherwise queue a full scan whose result nobody reads. A task returns its
-// request's promise, or nothing when its query has been replaced.
-function createLatestRequestGate() {
-  let inFlight = false;
-  let waiting = null;
-  const run = (task) => {
-    if (inFlight) {
-      waiting = task;
-      return;
-    }
-    const request = task();
-    if (!request) {
-      return;
-    }
-    inFlight = true;
-    request.finally(() => {
-      inFlight = false;
-      const next = waiting;
-      waiting = null;
-      if (next) {
-        run(next);
-      }
-    });
-  };
-  return run;
-}
-
-const sendEntryQueryFirstWindow = createLatestRequestGate();
 const sendRootGroupsFirstWindow = createLatestRequestGate();
 
-function createQueryWindowPage(cursor = "", index = 0, status = "loading") {
-  return {
-    index,
-    offset: 0,
-    cursor: String(cursor || ""),
-    status,
-    items: [],
-    pageInfo: null,
-    error: null,
-    estimatedHeight: 0,
-    estimateScale: 1,
-    reservedHeight: 0,
-    windowMetric: null,
-    lastAccessAt: performance.now(),
-  };
-}
-
 function rootSearchExpandsGroups() {
-  return Boolean(normalizeEntrySearchText(searchQuery));
+  return Boolean(entryConditions.normalizedText());
 }
 
 function rootGroupMatchedDerivedCount(group) {
@@ -3769,10 +3569,6 @@ function expandRootGroup(rootId) {
   } else if (!rootToggledGroups.has(rootId)) {
     rootToggledGroups.set(rootId, null);
   }
-}
-
-function rootGroupEstimatedHeight(group) {
-  return rootGroupLayout.groupHeight(entryVirtualList.estimatedItemHeight, group, rootGroupIsExpanded(group));
 }
 
 // A group index holds only for the query it was read in: after the search or the
@@ -3825,27 +3621,10 @@ function rootGroupWindowEstimate(page, toggledByWindow) {
 
 function applyRootGroupWindowMetrics(state, pageInfo = null) {
   const metrics = pageInfo?.windowMetrics || [];
-  const toggledByWindow = rootToggledGroupsByWindow();
   metrics.forEach((metric, index) => {
     const page = state.pages[index];
-    if (!page) {
-      return;
-    }
-    page.windowMetric = metric;
-    if (page.status !== "success") {
-      page.estimatedHeight = rootGroupWindowEstimate(page, toggledByWindow);
-      page.estimateScale = 1;
-    }
-  });
-}
-
-function refreshRootGroupWindowHeightEstimates() {
-  const toggledByWindow = rootToggledGroupsByWindow();
-  rootGroupsQueryState.pages.forEach((page) => {
-    page.estimateScale = 1;
-    page.reservedHeight = 0;
-    if (page.status !== "success" && page.windowMetric) {
-      page.estimatedHeight = rootGroupWindowEstimate(page, toggledByWindow);
+    if (page) {
+      page.windowMetric = metric;
     }
   });
 }
@@ -3854,35 +3633,25 @@ function resetRootExpansionState() {
   rootExpansionMode = "manual";
   rootToggledGroups.clear();
   rootGroupDerivedStates.clear();
-  refreshRootGroupWindowHeightEstimates();
+  rootWindowHeights.reset();
 }
 
-/* A window that replaces its placeholder keeps the placeholder's height, so the
-   rows below it do not move. The scale that does this is settled at the next
-   render (settleQueryWindowEstimateScales), which knows which of the window's
-   rows come back at a height measured before the window was evicted. */
-function preserveQueryWindowPageHeight(page, naturalHeight, hasWindowCursor) {
-  const safeNaturalHeight = Math.max(0, Number(naturalHeight) || 0);
-  const reservedHeight = Math.max(0, Number(page.estimatedHeight) || 0);
-  page.estimateScale = 1;
-  if (hasWindowCursor && reservedHeight > 0 && safeNaturalHeight > 0) {
-    page.reservedHeight = reservedHeight;
-    return;
-  }
-  page.reservedHeight = 0;
-  page.estimatedHeight = safeNaturalHeight;
+// Takes over the heights of the windows on screen before this draw's rows replace them. The
+// two modes share one list, so its rows count only for the mode that drew them.
+function syncQueryWindowHeights(heights, requestId, pages, estimate) {
+  const shown = shownWindowHeights === heights;
+  heights.sync(requestId, pages, {
+    shownHeight: (index) => (shown ? shownQueryWindowHeight(index) : 0),
+    estimate,
+  });
+  shownWindowHeights = heights;
 }
 
-/* Rows with a cached height render at that height whatever their estimate, so
-   only the others can make up the difference to the placeholder. Scaling every
-   row by placeholder / natural counted the measured rows' deviation twice and
-   left a reloaded window taller or shorter than the placeholder it replaced. */
-function settleQueryWindowEstimateScales(pages, rows, { naturalHeight, sizeCacheKey }) {
-  pages.forEach((page) => {
-    if (page.status !== "success" || !page.reservedHeight) {
-      return;
-    }
-    const pageRows = rows.filter((row) => row.windowPageIndex === page.index);
+// Scales the rows of a window that replaced its placeholder in this draw. Rows measured
+// before the window was evicted come back at that height.
+function settleQueryWindowScales(heights, rows, { naturalHeight, sizeCacheKey }) {
+  heights.unsettled().forEach((windowIndex) => {
+    const pageRows = rows.filter((row) => row.windowPageIndex === windowIndex);
     let cached = 0;
     let uncached = 0;
     pageRows.forEach((row) => {
@@ -3896,90 +3665,21 @@ function settleQueryWindowEstimateScales(pages, rows, { naturalHeight, sizeCache
         uncached += naturalHeight(row);
       }
     });
-    const scale = (page.reservedHeight - cached) / uncached;
-    page.estimateScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
-    page.reservedHeight = 0;
+    const scale = heights.settle(windowIndex, { cached, uncached });
     pageRows.forEach((row) => {
-      row.windowEstimateScale = page.estimateScale;
+      row.windowEstimateScale = scale;
       if (row.kind === "derived-placeholder") {
-        row.estimatedHeight = row.weight * page.estimateScale;
+        row.estimatedHeight = row.weight * scale;
       }
     });
   });
 }
 
-function queryWindowLoadedItems(pages = []) {
-  return pages.flatMap((page) => page.status === "success" ? page.items : []);
-}
-
-function queryWindowAggregatePageInfo(pages = []) {
-  const successfulPage = [...pages].reverse().find((page) => page.pageInfo);
-  return successfulPage ? {
-    ...successfulPage.pageInfo,
-    hasMore: pages.some((page) => page.status !== "success"),
-  } : null;
-}
-
-function populateQueryWindowPages(state, firstPage, pageSize, estimatedItemHeight) {
-  if (firstPage.index !== 0 || state.pages.length !== 1 || !firstPage.pageInfo) {
-    return;
-  }
-  const total = Math.max(0, Number(firstPage.pageInfo.total) || 0);
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
-  state.windowCursor = firstPage.pageInfo.windowCursor || "";
-  for (let index = 1; index < pageCount; index += 1) {
-    const page = createQueryWindowPage(state.windowCursor, index, "unloaded");
-    page.offset = index * pageSize;
-    page.estimatedHeight = Math.min(pageSize, total - page.offset) * estimatedItemHeight;
-    state.pages.push(page);
-  }
-}
-
-function queryWindowPageHeight(virtualList, pageIndex, fallback = 0) {
-  const matching = virtualList.items.filter((item) => item.value?.windowPageIndex === pageIndex);
-  if (!matching.length) {
-    return fallback;
-  }
-  return matching.reduce((total, item) => (
-    total + (virtualList.sizes.get(item.key) || item.estimatedHeight || virtualList.estimatedItemHeight)
+function shownQueryWindowHeight(windowIndex) {
+  const { items, sizes } = entryVirtualList;
+  return items.reduce((total, item) => (
+    item.value.windowPageIndex === windowIndex ? total + (sizes.get(item.key) || item.estimatedHeight) : total
   ), 0);
-}
-
-function evictDistantQueryWindowPages(
-  pages,
-  virtualList,
-  activePageIndexes = new Set(),
-  protectedEntryId = "",
-  options = {},
-) {
-  const loaded = pages.filter((page) => page.status === "success");
-  if (loaded.length <= QUERY_WINDOW_MAX_LOADED_PAGES) {
-    return false;
-  }
-  const activeIndexes = activePageIndexes.size ? [...activePageIndexes] : [loaded[loaded.length - 1].index];
-  const activeCenter = activeIndexes.reduce((sum, index) => sum + index, 0) / activeIndexes.length;
-  const protectedIds = protectedEntryId instanceof Set
-    ? protectedEntryId
-    : new Set([protectedEntryId].filter(Boolean));
-  const candidates = loaded
-    .filter((page) => !activePageIndexes.has(page.index))
-    .filter((page) => !page.items.some((item) => protectedIds.has(item.id || item.root?.id)))
-    .sort((left, right) => Math.abs(right.index - activeCenter) - Math.abs(left.index - activeCenter));
-  let remaining = loaded.length;
-  let changed = false;
-  for (const page of candidates) {
-    if (remaining <= QUERY_WINDOW_MAX_LOADED_PAGES) {
-      break;
-    }
-    page.estimatedHeight = queryWindowPageHeight(virtualList, page.index, page.estimatedHeight);
-    options.onEvict?.(page);
-    page.items = [];
-    page.status = "evicted";
-    page.error = null;
-    remaining -= 1;
-    changed = true;
-  }
-  return changed;
 }
 
 function compactRootGroupsQueryResult(result) {
@@ -4000,7 +3700,7 @@ function resetRootGroupsQueryState() {
     key: "",
     status: "idle",
     groups: [],
-    pageInfo: null,
+    total: 0,
     searchSummary: null,
     error: null,
     requestId: rootGroupsQueryState.requestId + 1,
@@ -4012,24 +3712,14 @@ function resetRootGroupsQueryState() {
   rootGroupDerivedStates.clear();
 }
 
-function rootGroupsQueryParams(dictionary) {
-  const params = new URLSearchParams();
-  if (searchQuery.trim()) {
-    params.set("q", searchQuery.trim());
-  }
-  if (entrySort) {
-    params.set("sort", entrySort);
-  }
-  const { fields, fuzzyFields } = entrySearchQueryOptions(dictionary);
-  params.set("fields", [...fields].join(","));
-  if (fuzzyFields.size) {
-    params.set("fuzzyFields", [...fuzzyFields].join(","));
-  }
-  return params;
+function rootGroupsQueryParams() {
+  return new URLSearchParams(entryListParams({
+    filter: null, search: entryConditions.search(), sort: entryConditions.sort(),
+  }));
 }
 
 function rootGroupsQueryUrl(dictionary, options = {}) {
-  const params = rootGroupsQueryParams(dictionary);
+  const params = rootGroupsQueryParams();
   params.set("limit", String(ROOT_GROUP_QUERY_WINDOW_PAGE_SIZE));
   Object.entries(options).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== "") {
@@ -4040,7 +3730,7 @@ function rootGroupsQueryUrl(dictionary, options = {}) {
 }
 
 function rootGroupsLocationUrl(dictionary, entryId, options = {}) {
-  const params = rootGroupsQueryParams(dictionary);
+  const params = rootGroupsQueryParams();
   params.set("entryId", entryId);
   params.set("limit", String(ROOT_GROUP_QUERY_WINDOW_PAGE_SIZE));
   Object.entries(options).forEach(([key, value]) => {
@@ -4051,20 +3741,12 @@ function rootGroupsLocationUrl(dictionary, entryId, options = {}) {
   return `/api/dictionaries/${encodeURIComponent(dictionary.id)}/root-groups/location?${params}`;
 }
 
-function rootGroupsQueryForRender(dictionary) {
-  const key = rootGroupsQueryApiKey(dictionary);
-  if (rootGroupsQueryState.status !== "success" || rootGroupsQueryState.key !== key) {
-    return null;
-  }
-  return rootGroupsQueryState.pages;
-}
-
 function rootGroupDerivedStateKey(dictionary, rootId) {
   return `${rootGroupsQueryApiKey(dictionary)}\u0000${rootId}`;
 }
 
 function rootGroupDerivedUrl(dictionary, rootId) {
-  const params = rootGroupsQueryParams(dictionary);
+  const params = rootGroupsQueryParams();
   return `/api/dictionaries/${encodeURIComponent(dictionary.id)}/root-groups/${encodeURIComponent(rootId)}/entries?${params}`;
 }
 
@@ -4130,9 +3812,19 @@ function startRootGroupDerivedLoad(dictionary, rootId) {
 }
 
 function syncRootGroupsQueryWindowState() {
-  rootGroupsQueryState.groups = queryWindowLoadedItems(rootGroupsQueryState.pages);
-  rootGroupsQueryState.pageInfo = queryWindowAggregatePageInfo(rootGroupsQueryState.pages);
+  rootGroupsQueryState.groups = loadedItems(rootGroupsQueryState.pages);
   recordRootToggledGroups();
+}
+
+// The entries of a group go with its window.
+function evictDistantRootWindows(near, keptIds) {
+  const dictionary = activeDictionary();
+  evictDistantWindows(rootGroupsQueryState.pages, near, {
+    keep: (group) => keptIds.includes(group.root.id),
+    evicted: (groups) => groups.forEach((group) => {
+      rootGroupDerivedStates.delete(rootGroupDerivedStateKey(dictionary, group.root.id));
+    }),
+  });
 }
 
 function rootGroupsPageCacheKey(key, cursor = "") {
@@ -4149,7 +3841,7 @@ function restartRootGroupsWindowAfterStale() {
   const selectedEntryId = state.selectedEntryId;
   const rootId = rootNavigationContextId;
   resetRootGroupsQueryState();
-  renderEntries();
+  refreshEntryList();
   if (selectedEntryId) {
     scheduleEntryCardScroll(selectedEntryId, rootId ? { rootId } : {});
   }
@@ -4160,13 +3852,11 @@ function loadRootGroupsWindowPage(dictionary, page) {
   const requestId = rootGroupsQueryState.requestId;
   const updateToken = rootGroupsQueryState.updateToken;
   page.status = "loading";
-  page.error = null;
-  page.lastAccessAt = performance.now();
   return queryPageCache.load({
-    key: rootGroupsPageCacheKey(key, `${rootGroupsQueryState.windowCursor || page.cursor}\u0000${page.offset}`),
+    key: rootGroupsPageCacheKey(key, `${rootGroupsQueryState.windowCursor}\u0000${page.offset}`),
     dictionaryId: dictionary.id,
     load: () => api(rootGroupsQueryUrl(dictionary, {
-      cursor: rootGroupsQueryState.windowCursor || page.cursor,
+      cursor: rootGroupsQueryState.windowCursor,
       windowOffset: rootGroupsQueryState.windowCursor ? page.offset : "",
       limit: ROOT_GROUP_QUERY_WINDOW_PAGE_SIZE,
     })),
@@ -4181,25 +3871,13 @@ function loadRootGroupsWindowPage(dictionary, page) {
       ) {
         return;
       }
-      page.estimatedHeight = queryWindowPageHeight(entryVirtualList, page.index, page.estimatedHeight);
       page.status = "success";
       page.items = result.groups;
-      page.pageInfo = result.pageInfo;
+      rootGroupsQueryState.total = result.pageInfo.total;
+      rootGroupsQueryState.windowCursor = result.pageInfo.windowCursor;
       rootGroupsQueryState.searchSummary = result.searchSummary;
-      page.error = null;
-      page.lastAccessAt = performance.now();
-      // A query's first window replaces no placeholder: the height read above
-      // then belongs to whatever the list showed before, not to this window.
-      const replacesPlaceholder = Boolean(rootGroupsQueryState.windowCursor);
-      populateQueryWindowPages(
-        rootGroupsQueryState,
-        page,
-        ROOT_GROUP_QUERY_WINDOW_PAGE_SIZE,
-        entryVirtualList.estimatedItemHeight,
-      );
+      addRemainingWindows(rootGroupsQueryState.pages, result.pageInfo.total, ROOT_GROUP_QUERY_WINDOW_PAGE_SIZE);
       applyRootGroupWindowMetrics(rootGroupsQueryState, result.pageInfo);
-      const naturalHeight = result.groups.reduce((total, group) => total + rootGroupEstimatedHeight(group), 0);
-      preserveQueryWindowPageHeight(page, naturalHeight, replacesPlaceholder);
       rootGroupsQueryState.status = "success";
       rootGroupsQueryState.error = null;
       if (page.index === 0) {
@@ -4207,20 +3885,7 @@ function loadRootGroupsWindowPage(dictionary, page) {
         finishStaleContentUpdate("list", updateToken);
       }
       syncRootGroupsQueryWindowState();
-      const protectedRootIds = new Set([rootNavigationContextId, state.selectedEntryId].filter(Boolean));
-      evictDistantQueryWindowPages(
-        rootGroupsQueryState.pages,
-        entryVirtualList,
-        rootGroupsQueryState.visiblePageIndexes,
-        protectedRootIds,
-        {
-          onEvict: (evictedPage) => {
-            evictedPage.items.forEach((group) => {
-              rootGroupDerivedStates.delete(rootGroupDerivedStateKey(dictionary, group.root.id));
-            });
-          },
-        },
-      );
+      evictDistantRootWindows(rootGroupsQueryState.visiblePageIndexes, [rootNavigationContextId, state.selectedEntryId]);
       syncRootGroupsQueryWindowState();
       renderPartFilter();
       renderEntrySearchConfig();
@@ -4240,7 +3905,7 @@ function loadRootGroupsWindowPage(dictionary, page) {
         key,
         status: "error",
         groups: [],
-        pageInfo: null,
+        total: 0,
         searchSummary: null,
         error,
         requestId,
@@ -4262,9 +3927,7 @@ function handleRootGroupsWindowRange(dictionary, range) {
   if (rootGroupsQueryState.key !== rootGroupsQueryApiKey(dictionary) || rootGroupsQueryState.status !== "success") {
     return;
   }
-  const visiblePageIndexes = new Set(
-    range.items.map((row) => row?.windowPageIndex).filter((index) => Number.isInteger(index)),
-  );
+  const visiblePageIndexes = windowsInRange(range);
   rootGroupsQueryState.visiblePageIndexes = visiblePageIndexes;
   // A navigator drag loads windows only once the pointer pauses.
   if (entryListNavigatorHoldsLoads) {
@@ -4281,7 +3944,6 @@ function handleRootGroupsWindowRange(dictionary, range) {
     if (!page) {
       return;
     }
-    page.lastAccessAt = performance.now();
     if (["unloaded", "evicted"].includes(page.status)) {
       loadRootGroupsWindowPage(dictionary, page);
     }
@@ -4297,16 +3959,9 @@ function handleRootGroupsWindowRange(dictionary, range) {
   });
 }
 
-function startRootGroupsQueryApiCheck(dictionary) {
-  if (!rootGroupsQueryCanUseApi(dictionary)) {
-    if (rootGroupsQueryState.status !== "idle") {
-      resetRootGroupsQueryState();
-    }
-    return;
-  }
-
+function startRootGroupsQuery(dictionary) {
   const key = rootGroupsQueryApiKey(dictionary);
-  if (rootGroupsQueryState.key === key && ["loading", "success", "error"].includes(rootGroupsQueryState.status)) {
+  if (rootGroupsQueryState.key === key) {
     return;
   }
   if (rootGroupsQueryState.key && rootGroupsQueryState.key !== key) {
@@ -4315,13 +3970,12 @@ function startRootGroupsQueryApiCheck(dictionary) {
 
   const requestId = rootGroupsQueryState.requestId + 1;
   const updateToken = beginStaleContentUpdate("list", entryListHasSettledContent);
-  const firstPage = createQueryWindowPage("", 0);
-  firstPage.estimatedHeight = ROOT_GROUP_QUERY_WINDOW_PAGE_SIZE * entryVirtualList.estimatedItemHeight;
+  const firstPage = createQueryWindow();
   rootGroupsQueryState = {
     key,
     status: "loading",
     groups: [],
-    pageInfo: null,
+    total: 0,
     searchSummary: null,
     error: null,
     requestId,
@@ -4335,499 +3989,46 @@ function startRootGroupsQueryApiCheck(dictionary) {
   ));
 }
 
-function entryQueryCanUseApi(dictionary = activeDictionary()) {
-  return Boolean(
-    backendAvailable
-    && dictionary
-    && !rootMode
-  );
-}
-
-function entryQueryApiKey(dictionary = activeDictionary()) {
-  if (!dictionary) {
-    return "";
-  }
-  const settings = dictionarySettings(dictionary);
-  return [
-    dictionary.id,
-    dictionary.updatedAt || "",
-    normalizeEntrySearchText(searchQuery, dictionary),
-    stableJson(activeFilterUsesEntryQuery() ? activeFilter.filter : null),
-    stableJson(activeFilterUsesEntryQuery() ? activeFilter.searchScope : null),
-    stableJson(activeFilterUsesFeatureQuery() ? activeFilter.resultSource : null),
-    activeFilterUsesFeatureQuery() ? activeFilter.category : "",
-    activeFilterUsesFeatureQuery() ? activeFilter.value : "",
-    activeFilterUsesFeatureQuery() ? activeFilter.scope : "",
-    entrySort,
-    entrySearchQuerySignature(dictionary),
-  ].join("|");
-}
-
-function compactEntryQueryResult(result) {
-  return {
-    items: result.items.map((item) => (item.entry
-      ? { ...item.entry, feature: item.feature, ...(item.issues ? { qualityIssues: item.issues } : {}) }
-      : item)),
-    pageInfo: result.pageInfo,
-    searchSummary: result.searchSummary,
-    // Only feature and quality responses carry a summary and source.
-    summary: result.summary || null,
-    source: result.source || null,
-  };
-}
-
-function recordFeatureResultSummary(result) {
-  if (!activeFilterUsesFeatureQuery() || !result?.summary) {
-    return;
-  }
-  const resultCountForVariant = (variant) => {
-    if (variant.resultSource?.type === QUALITY_SOURCE.type) {
-      return qualitySelectorEntryCount(result.summary, variant.category, variant.value);
-    }
-    if (variant.resultSource?.type === "ipaAutoCompare") {
-      return result.summary.views.find((item) => item.key === variant.category).entryCount;
-    }
-    if (variant.resultSource?.type === "ipaDistribution") {
-      const facets = {
-        unit: "units",
-        initial: "initials",
-        final: "finals",
-        syllableCount: "syllableCounts",
-      };
-      // A bucket that no longer exists has no entries.
-      const row = result.summary.distributions[facets[variant.category]]
-        .find((item) => String(item.value) === String(variant.value));
-      return row?.entryCount ?? 0;
-    }
-    if (variant.resultSource?.type === "morphologyAnalysis") {
-      const summary = result.summary;
-      if (variant.category === "assignment") {
-        return summary.assignment[
-          variant.value === "assigned" ? "assignedEntryCount" : "unassignedEntryCount"
-        ];
-      }
-      if (variant.category === "mode") {
-        return summary.modes.find((item) => item.mode === variant.value).entryCount;
-      }
-      if (variant.category === "table") {
-        return summary.tables.find((item) => item.tableId === variant.value)?.assignedEntryCount ?? 0;
-      }
-      if (variant.category === "override") {
-        const fields = {
-          any: "entryCount",
-          active: "activeEntryCount",
-          inactive: "inactiveEntryCount",
-        };
-        return Math.max(0, Number(summary.overrides?.[fields[variant.value]]) || 0);
-      }
-      const row = summary.overrideTables.find((item) => item.tableId === variant.value);
-      const fields = {
-        any: "entryCount",
-        active: "activeEntryCount",
-        inactive: "inactiveEntryCount",
-      };
-      return Math.max(0, Number(row?.[fields[variant.scope || "any"]]) || 0);
-    }
-    return 0;
-  };
-  activeFilter.variants = activeFilter.variants.map((variant) => (
-    activeFilterVariantUsesFeatureQuery(variant)
-      ? { ...variant, resultCount: resultCountForVariant(variant) }
-      : variant
-  ));
-  activeFilter.resultCount = resultCountForVariant(activeFilter);
-}
-
-function resetEntryQueryState() {
-  entryQueryState = {
-    key: "",
-    status: "idle",
-    items: [],
-    pageInfo: null,
-    searchSummary: null,
-    error: null,
-    requestId: entryQueryState.requestId + 1,
-    pages: [],
-    visiblePageIndexes: new Set(),
-    windowCursor: "",
-    updateToken: 0,
-  };
-}
-
-function entryQuerySearchDescriptor(dictionary, descriptor = activeFilterUsesEntryQuery() ? activeFilter : null) {
-  const usesStructuredFilter = activeFilterVariantUsesEntryQuery(descriptor);
-  const configuredSearch = entrySearchQueryOptions(dictionary);
-  const fields = usesStructuredFilter && descriptor.searchScope?.fields?.length
-    ? new Set(descriptor.searchScope.fields)
-    : configuredSearch.fields;
-  const fuzzyFields = usesStructuredFilter && Array.isArray(descriptor.searchScope?.fuzzyFields)
-    ? new Set(descriptor.searchScope.fuzzyFields)
-    : configuredSearch.fuzzyFields;
-  return {
-    text: searchQuery.trim(),
-    fields: [...fields],
-    fuzzyFields: [...fuzzyFields],
-  };
-}
-
-function entryQueryParams(dictionary, descriptor = activeFilterUsesEntryQuery() ? activeFilter : null) {
-  const params = new URLSearchParams();
-  const search = entryQuerySearchDescriptor(dictionary, descriptor);
-  if (search.text) {
-    params.set("q", search.text);
-  }
-  const usesStructuredFilter = activeFilterVariantUsesEntryQuery(descriptor);
-  if (usesStructuredFilter) {
-    params.set("filter", entryQueryModel.serializeEntryFilter(descriptor.filter));
-  }
-  if (entrySort) {
-    params.set("sort", entrySort);
-  }
-  params.set("fields", search.fields.join(","));
-  if (search.fuzzyFields.length) {
-    params.set("fuzzyFields", search.fuzzyFields.join(","));
-  }
-  return params;
-}
-
-function entryQueryUrl(dictionary, options = {}) {
-  const params = entryQueryParams(dictionary);
-  params.set("limit", String(ENTRY_QUERY_WINDOW_PAGE_SIZE));
-  Object.entries(options).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== "") {
-      params.set(key, String(value));
-    }
-  });
-  return `/api/dictionaries/${encodeURIComponent(dictionary.id)}/entries?${params}`;
-}
-
-function entryQueryLocationUrl(dictionary, entryId) {
-  const params = entryQueryParams(dictionary);
-  params.set("limit", String(ENTRY_QUERY_WINDOW_PAGE_SIZE));
-  return `/api/dictionaries/${encodeURIComponent(dictionary.id)}/entries/${encodeURIComponent(entryId)}/location?${params}`;
-}
-
-function featureResultQueryBody(dictionary, options = {}) {
-  const search = entryQuerySearchDescriptor(dictionary);
-  const page = {
-    limit: ENTRY_QUERY_WINDOW_PAGE_SIZE,
-    cursor: options.cursor || "",
-    windowOffset: options.windowOffset === "" ? null : options.windowOffset ?? null,
-  };
-  if (activeFilter.resultSource.type === QUALITY_SOURCE.type) {
-    return {
-      source: activeFilter.resultSource,
-      view: {
-        itemKind: "entry",
-        selector: activeFilter.category === "all"
-          ? { group: "all" }
-          : { group: activeFilter.category, value: activeFilter.value },
-        search,
-        sort: entrySort,
-      },
-      page,
-    };
-  }
-  return {
-    source: activeFilter.resultSource,
-    view: {
-      category: activeFilter.category,
-      ...(activeFilter.value ? { value: activeFilter.value } : {}),
-      ...(activeFilter.scope ? { scope: activeFilter.scope } : {}),
-      search,
-      sort: entrySort,
-    },
-    page,
-  };
-}
-
-function featureResultQueryPath(dictionary, action) {
-  const base = `/api/dictionaries/${encodeURIComponent(dictionary.id)}`;
-  return activeFilter.resultSource.type === QUALITY_SOURCE.type
-    ? `${base}/quality/${action}`
-    : `${base}/analysis/features/${action}`;
-}
-
-function loadEntryQueryApiPage(dictionary, options = {}) {
-  if (!activeFilterUsesFeatureQuery()) {
-    return api(entryQueryUrl(dictionary, options));
-  }
-  return api(featureResultQueryPath(dictionary, "query"), {
-    method: "POST",
-    body: JSON.stringify(featureResultQueryBody(dictionary, options)),
-  });
-}
-
-function loadEntryQueryApiLocation(dictionary, entryId) {
-  if (!activeFilterUsesFeatureQuery()) {
-    return api(entryQueryLocationUrl(dictionary, entryId));
-  }
-  return api(featureResultQueryPath(dictionary, "location"), {
-    method: "POST",
-    body: JSON.stringify({
-      ...featureResultQueryBody(dictionary),
-      entryId,
-    }),
-  });
-}
-
-function entryQueryWindowForRender(dictionary) {
-  const key = entryQueryApiKey(dictionary);
-  if (entryQueryState.status !== "success" || entryQueryState.key !== key) {
-    return null;
-  }
-  return entryQueryState.pages;
-}
-
-function syncEntryQueryWindowState() {
-  entryQueryState.items = queryWindowLoadedItems(entryQueryState.pages);
-  entryQueryState.pageInfo = queryWindowAggregatePageInfo(entryQueryState.pages);
-}
-
-function maybeSelectInitialEditorEntry(entries = []) {
-  const firstEntry = entries[0];
-  const draftingNewEntry = editorCommands().mode() === "edit" && !state.selectedEntryId;
-  if (
-    !firstEntry
-    || state.activeView !== "editor"
-    || state.selectedEntryId
-    || draftingNewEntry
-    || rootMode
-    || activeFilter
-  ) {
-    return false;
-  }
+// With nothing selected, the editor shows the first entry of the plain list. A filter opened
+// from elsewhere selects its first result, once. This runs when the first window arrives and
+// when the list resumes with its results in place. An edit started while the query was pending
+// keeps its entry and form: the filter's request is used up and only the list changes. A new
+// entry being drafted has no selection either and is left alone.
+function selectArrivedEntry() {
+  const query = entryQuery.current();
+  if (query?.status !== "success" || state.activeView !== "editor" || rootMode) return;
+  const firstEntry = loadedItems(query.windows)[0];
+  const filtered = Boolean(entryFilters.current());
+  if (!firstEntry || (filtered ? !selectFirstFilterResult : state.selectedEntryId)) return;
+  selectFirstFilterResult = false;
+  if (editorSurfaceIsOpen()) return;
   state.selectedEntryId = firstEntry.id;
-  editorCommands().closeEditor();
+  if (filtered) editorCommands().closeEditor();
   void entryReads.loadSelected();
   renderEditorEntrySelection();
-  return true;
+  if (filtered) scheduleEntryCardScroll(firstEntry.id);
 }
 
-// A filter opened from elsewhere selects its first result when the first page arrives. An edit
-// started while the query was pending keeps its entry and form: the request is used up and
-// only the list changes.
-function selectFirstFilterResult(items) {
-  const firstEntry = items[0];
-  if (!activeFilter.selectFirstOnLoad || !firstEntry) {
-    return;
+function entryResultsArrived(first) {
+  if (first) {
+    selectArrivedEntry();
+    if (entryFilters.current()) renderPartFilter();
   }
-  activeFilter.selectFirstOnLoad = false;
-  if (editorSurfaceIsOpen()) {
-    return;
-  }
-  state.selectedEntryId = firstEntry.id;
-  editorCommands().closeEditor();
-  void entryReads.loadSelected();
-  renderEditorEntrySelection();
-  scheduleEntryCardScroll(firstEntry.id);
+  renderEntrySearchConfig();
+  renderEntries();
+  flushPendingEntryCardScroll();
 }
 
 // A chosen or just edited entry stays selected when pending filter results arrive.
 function keepSelectedEntry() {
-  if (activeFilter && state.selectedEntryId) activeFilter.selectFirstOnLoad = false;
+  if (state.selectedEntryId) selectFirstFilterResult = false;
 }
 
-function entryQueryPageCacheKey(key, cursor = "") {
-  return queryPageCacheKey("entries", `${key}\u0000${cursor}`);
-}
-
-function invalidateCurrentEntryQueryCache(dictionary) {
-  if (!dictionary) {
-    return;
-  }
-  const key = entryQueryApiKey(dictionary);
-  queryPageCache.invalidatePrefix(queryPageCacheKey("entries", `${key}\u0000`), {
-    dictionaryId: dictionary.id,
-  });
-  queryPageCache.invalidatePrefix(queryPageCacheKey("entry-location", `${key}\u0000`), {
-    dictionaryId: dictionary.id,
-  });
-}
-
-function restartEntryQueryWindowAfterStale(dictionary) {
-  const selectedEntryId = state.selectedEntryId;
-  resetEntryQueryState();
-  renderEntries();
-  if (selectedEntryId) {
-    scheduleEntryCardScroll(selectedEntryId);
-  }
-}
-
-function loadEntryQueryWindowPage(dictionary, page) {
-  const key = entryQueryState.key;
-  const requestId = entryQueryState.requestId;
-  const updateToken = entryQueryState.updateToken;
-  const filterFactContext = page.index === 0 && activeFilterUsesEntryQuery()
-    ? {
-        dictionaryId: dictionary.id,
-        dictionaryUpdatedAt: dictionary.updatedAt,
-        filter: entryQueryModel.normalizeEntryFilter(activeFilter.filter),
-        hasSearch: Boolean(entryQuerySearchDescriptor(dictionary).text),
-      }
-    : null;
-  page.status = "loading";
-  page.error = null;
-  page.lastAccessAt = performance.now();
-  return queryPageCache.load({
-    key: entryQueryPageCacheKey(key, `${entryQueryState.windowCursor || page.cursor}\u0000${page.offset}`),
-    dictionaryId: dictionary.id,
-    load: () => loadEntryQueryApiPage(dictionary, {
-      cursor: entryQueryState.windowCursor || page.cursor,
-      windowOffset: entryQueryState.windowCursor ? page.offset : "",
-      limit: ENTRY_QUERY_WINDOW_PAGE_SIZE,
-    }),
-    transform: compactEntryQueryResult,
-  })
-    .then((result) => {
-      recordEntryQueryFilterFact(filterFactContext, result);
-      if (
-        entryQueryState.requestId !== requestId
-        || entryQueryState.key !== key
-        || entryQueryApiKey(activeDictionary()) !== key
-        || !entryQueryState.pages.includes(page)
-      ) {
-        return;
-      }
-      recordFeatureResultSummary(result);
-      page.estimatedHeight = queryWindowPageHeight(entryVirtualList, page.index, page.estimatedHeight);
-      page.status = "success";
-      page.items = result.items;
-      page.pageInfo = result.pageInfo;
-      entryQueryState.searchSummary = result.searchSummary;
-      page.error = null;
-      page.lastAccessAt = performance.now();
-      preserveQueryWindowPageHeight(
-        page,
-        result.items.length * entryVirtualList.estimatedItemHeight,
-        Boolean(entryQueryState.windowCursor),
-      );
-      populateQueryWindowPages(
-        entryQueryState,
-        page,
-        ENTRY_QUERY_WINDOW_PAGE_SIZE,
-        entryVirtualList.estimatedItemHeight,
-      );
-      entryQueryState.status = "success";
-      entryQueryState.error = null;
-      // The toolbar render below reads the aggregate page info (the result count).
-      syncEntryQueryWindowState();
-      if (page.index === 0) {
-        if (activeFilterUsesRemoteQuery()) {
-          selectFirstFilterResult(result.items);
-          renderPartFilter();
-        }
-        entryQueryState.updateToken = 0;
-        finishStaleContentUpdate("list", updateToken);
-      }
-      renderEntrySearchConfig();
-      evictDistantQueryWindowPages(
-        entryQueryState.pages,
-        entryVirtualList,
-        entryQueryState.visiblePageIndexes,
-        state.selectedEntryId,
-      );
-      syncEntryQueryWindowState();
-      renderEntries();
-      flushPendingEntryCardScroll();
-    })
-    .catch((error) => {
-      if (entryQueryState.requestId !== requestId || entryQueryState.key !== key) {
-        return;
-      }
-      if (error?.code === "query_cursor_stale") {
-        invalidateQueryPageCacheAfterCursorStale(dictionary);
-        restartEntryQueryWindowAfterStale(dictionary);
-        return;
-      }
-      entryQueryState = {
-        key,
-        status: "error",
-        items: [],
-        pageInfo: null,
-        searchSummary: null,
-        error,
-        requestId,
-        pages: [],
-        visiblePageIndexes: new Set(),
-        windowCursor: "",
-        updateToken: 0,
-      };
-      if (page.index === 0) {
-        finishStaleContentUpdate("list", updateToken);
-      }
-      console.error(error);
-      renderActiveFilterRefreshAvailability();
-      renderEntries();
-    });
-}
-
-function handleEntryQueryWindowRange(dictionary, range) {
-  if (entryQueryState.key !== entryQueryApiKey(dictionary) || entryQueryState.status !== "success") {
-    return;
-  }
-  const visiblePageIndexes = new Set(
-    range.items.map((row) => row?.windowPageIndex).filter((index) => Number.isInteger(index)),
-  );
-  entryQueryState.visiblePageIndexes = visiblePageIndexes;
-  // A navigator drag loads windows only once the pointer pauses.
-  if (entryListNavigatorHoldsLoads) {
-    return;
-  }
-  visiblePageIndexes.forEach((index) => {
-    const page = entryQueryState.pages.find((candidate) => candidate.index === index);
-    if (!page) {
-      return;
-    }
-    page.lastAccessAt = performance.now();
-    if (["unloaded", "evicted"].includes(page.status)) {
-      loadEntryQueryWindowPage(dictionary, page);
-    }
-  });
-  const adjacentPageIndexes = new Set(
-    [...visiblePageIndexes].flatMap((index) => [index - 1, index + 1]).filter((index) => index >= 0),
-  );
-  adjacentPageIndexes.forEach((index) => {
-    const page = entryQueryState.pages.find((candidate) => candidate.index === index);
-    if (page?.status === "unloaded") {
-      loadEntryQueryWindowPage(dictionary, page);
-    }
-  });
-}
-
-function startEntryQueryApiCheck(dictionary) {
-  if (!entryQueryCanUseApi(dictionary)) {
-    if (entryQueryState.status !== "idle") {
-      resetEntryQueryState();
-    }
-    return;
-  }
-
-  const key = entryQueryApiKey(dictionary);
-  if (entryQueryState.key === key && ["loading", "success", "error"].includes(entryQueryState.status)) {
-    return;
-  }
-
-  const requestId = entryQueryState.requestId + 1;
-  const updateToken = beginStaleContentUpdate("list", entryListHasSettledContent);
-  const firstPage = createQueryWindowPage("", 0);
-  firstPage.estimatedHeight = ENTRY_QUERY_WINDOW_PAGE_SIZE * entryVirtualList.estimatedItemHeight;
-  entryQueryState = {
-    key,
-    status: "loading",
-    items: [],
-    pageInfo: null,
-    searchSummary: null,
-    error: null,
-    requestId,
-    pages: [firstPage],
-    visiblePageIndexes: new Set([0]),
-    windowCursor: "",
-    updateToken,
-  };
-  sendEntryQueryFirstWindow(() => (
-    entryQueryState.requestId === requestId ? loadEntryQueryWindowPage(dictionary, firstPage) : null
-  ));
+function restartEntryQueryAfterStale() {
+  invalidateQueryPageCacheAfterCursorStale(activeDictionary());
+  refreshEntryList();
+  // An entry that was being located is looked for in the new results.
+  if (!pendingEntryCardScroll) scheduleEntryCardScroll(state.selectedEntryId);
 }
 
 function tagUsageApiKey(dictionary = activeDictionary()) {
@@ -5037,7 +4238,7 @@ function createEntryCard(entry, options = {}) {
   const settings = dictionarySettings();
   const rawParts = settings.entryListRawPartDisplay;
   const partText = entryOwnPartText(entry, undefined, { raw: rawParts });
-  const { fields: searchFields, fuzzyFields } = entrySearchQueryOptions();
+  const { fields: searchFields, fuzzyFields } = entryConditions.options();
   const lemmaSearchEnabled = searchFields.has("lemma");
   const pronunciationSearchEnabled = searchFields.has("pronunciation");
   const tagSearchEnabled = searchFields.has("tags");
@@ -5100,8 +4301,8 @@ function createEntryCard(entry, options = {}) {
 // matching snippets, so the reason for a hit stays visible.
 function createDerivedEntryRow(entry, rootId) {
   const rawParts = dictionarySettings().entryListRawPartDisplay;
-  const { fields: searchFields, fuzzyFields } = entrySearchQueryOptions();
-  const searching = Boolean(normalizeEntrySearchText(searchQuery));
+  const { fields: searchFields, fuzzyFields } = entryConditions.options();
+  const searching = Boolean(entryConditions.normalizedText());
   const partText = entryOwnPartText(entry, undefined, { raw: rawParts });
   const subtitle = [
     searching && searchFields.has("pronunciation") && entry.pronunciation
@@ -5169,16 +4370,25 @@ function renderEntryListSelection() {
   });
 }
 
-// Only navigation and edits can request fresh detail. A layout or locale
-// change just draws the current state, including an outstanding failure.
-function resumeEditorSelection() {
-  if (state.activeView !== "editor" || editorSurfaceIsOpen()) return;
+// Only navigation and edits can request fresh data. A layout or locale change
+// just draws the current state, including an outstanding failure.
+function resumeEditorView() {
+  if (state.activeView !== "editor") return;
+  resumeEntryList();
+  if (editorSurfaceIsOpen()) return;
   entryReads.resumeSelection();
   LexicalNetwork.resumeRelations();
 }
 
+// A write-back dropped what the entry page had read. Its receipt can arrive after
+// returning there, so nothing else would read the open entry again.
+function refreshEditorReads() {
+  resumeEditorView();
+  if (state.activeView === "editor") renderEntries();
+}
+
 function refreshAfterEntryChange() {
-  resumeEditorSelection();
+  resumeEditorView();
   render({ preserveEditorSurface: editorSurfaceIsOpen() });
 }
 
@@ -5360,6 +4570,7 @@ async function switchToEntry(entryId, options = {}) {
   const previousRootNavigationContextId = rootNavigationContextId;
   state.selectedEntryId = entryId;
   keepSelectedEntry();
+  abandonEntryCardScroll();
   editorCommands().closeEditor();
   const navigationOptions = prepareRootModeEntryNavigation(entryId, options);
   const pending = entryReads.loadSelected();
@@ -5383,7 +4594,7 @@ async function navigateToEntryFromReport(entryId) {
   if (!entryId) {
     return;
   }
-  activeFilter = null;
+  entryFilters.clear();
   await showView("editor");
   if (state.activeView !== "editor") {
     return;
@@ -5392,7 +4603,7 @@ async function navigateToEntryFromReport(entryId) {
 }
 
 function prepareRootModeEntryNavigation(entryId, options = {}) {
-  if (!rootMode || activeFilter) {
+  if (!rootMode) {
     return options;
   }
 
@@ -5430,6 +4641,23 @@ function scheduleEntryCardScroll(entryId, options = {}) {
   flushPendingEntryCardScroll();
 }
 
+// The list stays where it is while the detail of another chosen entry loads.
+function abandonEntryCardScroll() {
+  pendingEntryCardScroll = null;
+  entryCardScrollRequestId += 1;
+  entryQuery.abandonLocation();
+}
+
+function entryLocated(entryId, outcome) {
+  if (outcome === "loaded") {
+    renderEntries();
+    flushPendingEntryCardScroll();
+  } else if (pendingEntryCardScroll?.entryId === entryId) {
+    if (outcome === "missing" && pendingEntryCardScroll.options.reportMissing) showToast(t("currentEntryNotInList"));
+    pendingEntryCardScroll = null;
+  }
+}
+
 function markPendingEntryLocationRequest(entryId, requestKey) {
   if (!pendingEntryCardScroll || pendingEntryCardScroll.entryId !== entryId) {
     return false;
@@ -5448,84 +4676,6 @@ function clearPendingEntryLocationRequest(entryId, requestKey) {
   ) {
     pendingEntryCardScroll.locationRequestKey = "";
   }
-}
-
-function startEntryQueryLocation(dictionary, entryId) {
-  const key = entryQueryState.key;
-  const requestId = entryQueryState.requestId;
-  const requestKey = `entry-location\u0000${key}\u0000${entryId}`;
-  if (!markPendingEntryLocationRequest(entryId, requestKey)) {
-    return;
-  }
-  queryPageCache.load({
-    key: queryPageCacheKey("entry-location", `${key}\u0000${entryId}`),
-    dictionaryId: dictionary.id,
-    load: () => loadEntryQueryApiLocation(dictionary, entryId),
-    transform: (result) => ({
-      ...compactEntryQueryResult(result),
-      location: result?.location || null,
-    }),
-  })
-    .then((result) => {
-      if (
-        entryQueryState.requestId !== requestId
-        || entryQueryState.key !== key
-        || entryQueryApiKey(activeDictionary()) !== key
-        || pendingEntryCardScroll?.entryId !== entryId
-      ) {
-        return;
-      }
-      recordFeatureResultSummary(result);
-      entryQueryState.searchSummary = result.searchSummary;
-      renderEntrySearchConfig();
-      if (!result.location?.found) {
-        if (pendingEntryCardScroll?.options?.reportMissing) {
-          showToast(t("currentEntryNotInList"));
-        }
-        pendingEntryCardScroll = null;
-        return;
-      }
-      const page = entryQueryState.pages.find((candidate) => candidate.index === result.location.windowIndex);
-      if (!page) {
-        return;
-      }
-      page.estimatedHeight = queryWindowPageHeight(entryVirtualList, page.index, page.estimatedHeight);
-      page.offset = result.location.windowOffset;
-      page.cursor = result.pageInfo?.windowCursor || entryQueryState.windowCursor;
-      page.status = "success";
-      page.items = result.items;
-      page.pageInfo = result.pageInfo;
-      page.error = null;
-      page.lastAccessAt = performance.now();
-      entryQueryState.windowCursor = result.pageInfo?.windowCursor || entryQueryState.windowCursor;
-      preserveQueryWindowPageHeight(
-        page,
-        result.items.length * entryVirtualList.estimatedItemHeight,
-        Boolean(entryQueryState.windowCursor),
-      );
-      syncEntryQueryWindowState();
-      evictDistantQueryWindowPages(
-        entryQueryState.pages,
-        entryVirtualList,
-        new Set([page.index]),
-        entryId,
-      );
-      syncEntryQueryWindowState();
-      renderEntries();
-      flushPendingEntryCardScroll();
-    })
-    .catch((error) => {
-      if (error?.code === "query_cursor_stale") {
-        invalidateQueryPageCacheAfterCursorStale(dictionary);
-        restartEntryQueryWindowAfterStale(dictionary);
-        return;
-      }
-      console.error(error);
-      if (pendingEntryCardScroll?.entryId === entryId) {
-        pendingEntryCardScroll = null;
-      }
-    })
-    .finally(() => clearPendingEntryLocationRequest(entryId, requestKey));
 }
 
 function startRootGroupQueryLocation(dictionary, entryId, options = {}) {
@@ -5581,35 +4731,13 @@ function startRootGroupQueryLocation(dictionary, entryId, options = {}) {
       // The nearest group is often in a window already on screen; that window
       // is kept as it is, measured heights and all.
       if (page.status !== "success") {
-        page.estimatedHeight = queryWindowPageHeight(entryVirtualList, page.index, page.estimatedHeight);
         page.offset = result.location.windowOffset;
-        page.cursor = result.pageInfo?.windowCursor || rootGroupsQueryState.windowCursor;
         page.status = "success";
         page.items = result.groups;
-        page.pageInfo = result.pageInfo;
-        page.error = null;
-        page.lastAccessAt = performance.now();
         rootGroupsQueryState.windowCursor = result.pageInfo?.windowCursor || rootGroupsQueryState.windowCursor;
         applyRootGroupWindowMetrics(rootGroupsQueryState, result.pageInfo);
-        preserveQueryWindowPageHeight(
-          page,
-          result.groups.reduce((total, group) => total + rootGroupEstimatedHeight(group), 0),
-          Boolean(rootGroupsQueryState.windowCursor),
-        );
         syncRootGroupsQueryWindowState();
-        evictDistantQueryWindowPages(
-          rootGroupsQueryState.pages,
-          entryVirtualList,
-          new Set([page.index]),
-          new Set([rootId, entryId]),
-          {
-            onEvict: (evictedPage) => {
-              evictedPage.items.forEach((group) => {
-                rootGroupDerivedStates.delete(rootGroupDerivedStateKey(dictionary, group.root.id));
-              });
-            },
-          },
-        );
+        evictDistantRootWindows(new Set([page.index]), [rootId, entryId]);
         syncRootGroupsQueryWindowState();
       }
       renderEntries();
@@ -5637,14 +4765,11 @@ function ensureQueryWindowForEntryScroll(entryId, options = {}) {
   if (!dictionary) {
     return;
   }
-  if (!rootMode && entryQueryState.status === "success") {
-    if (entryQueryState.pages.some((page) => page.items.some((entry) => entry.id === entryId))) {
-      return;
-    }
-    startEntryQueryLocation(dictionary, entryId);
+  if (!rootMode) {
+    entryQuery.locate(entryId);
     return;
   }
-  if (!rootMode || rootGroupsQueryState.status !== "success") {
+  if (rootGroupsQueryState.status !== "success") {
     return;
   }
   let rootId = String(options.rootId || "");
@@ -5690,236 +4815,6 @@ function editorSurfaceIsOpen() {
   return editorCommands().editorSurfaceIsOpen();
 }
 
-function activeFilterVariantUsesEntryQuery(variant) {
-  return Boolean(variant?.filter && typeof variant.filter === "object" && !Array.isArray(variant.filter));
-}
-
-function activeFilterUsesEntryQuery() {
-  return activeFilterVariantUsesEntryQuery(activeFilter);
-}
-
-function activeFilterVariantUsesFeatureQuery(variant) {
-  if (Number(variant?.resultSource?.version) !== 1) {
-    return false;
-  }
-  if (variant.resultSource.type === "ipaAutoCompare") {
-    return ["match", "looseMismatch", "strictMismatch"].includes(variant.category);
-  }
-  if (variant.resultSource.type === "ipaDistribution") {
-    return ["unit", "initial", "final", "syllableCount"].includes(variant.category)
-      && String(variant.value ?? "").trim() !== "";
-  }
-  if (variant.resultSource.type === QUALITY_SOURCE.type) {
-    const value = String(variant.value ?? "").trim();
-    if (variant.category === "all") {
-      return !value;
-    }
-    const values = variant.category === "severity" ? QUALITY_SEVERITY_SUBPAGES : QUALITY_MODULE_SUBPAGES;
-    return ["severity", "module"].includes(variant.category) && values.includes(value);
-  }
-  if (variant.resultSource.type === "morphologyAnalysis") {
-    const category = String(variant.category || "");
-    const value = String(variant.value ?? "").trim();
-    const scope = String(variant.scope ?? "").trim();
-    if (category === "assignment") {
-      return ["assigned", "unassigned"].includes(value) && !scope;
-    }
-    if (category === "mode") {
-      return ["auto", "manual"].includes(value) && !scope;
-    }
-    if (category === "table") {
-      return Boolean(value) && !scope;
-    }
-    if (category === "override") {
-      return ["any", "active", "inactive"].includes(value) && !scope;
-    }
-    if (category === "overrideTable") {
-      return Boolean(value) && ["", "any", "active", "inactive"].includes(scope);
-    }
-  }
-  return false;
-}
-
-function activeFilterUsesFeatureQuery() {
-  return activeFilterVariantUsesFeatureQuery(activeFilter);
-}
-
-function activeFilterUsesRemoteQuery() {
-  return activeFilterUsesEntryQuery() || activeFilterUsesFeatureQuery();
-}
-
-function entryFilterIdentity(filter) {
-  return stableJson(entryQueryModel.normalizeEntryFilter(filter));
-}
-
-function entryFilterFactsVersionKey(dictionary) {
-  return `${dictionary?.id || ""}\u0000${dictionary?.updatedAt || ""}`;
-}
-
-function entryFilterFactsForDictionary(dictionary, create = false) {
-  const versionKey = entryFilterFactsVersionKey(dictionary);
-  if (!versionKey || versionKey === "\u0000") {
-    return null;
-  }
-  if (!entryFilterFactsByDictionaryVersion.has(versionKey) && create) {
-    entryFilterFactsByDictionaryVersion.set(versionKey, new Map());
-  }
-  return entryFilterFactsByDictionaryVersion.get(versionKey) || null;
-}
-
-function entryFilterFact(dictionary, filter) {
-  return entryFilterFactsForDictionary(dictionary)?.get(entryFilterIdentity(filter)) || null;
-}
-
-function setEntryFilterFact(dictionary, filter, fact = {}) {
-  const facts = entryFilterFactsForDictionary(dictionary, true);
-  if (!facts) {
-    return null;
-  }
-  const identity = entryFilterIdentity(filter);
-  const existing = facts.get(identity);
-  const total = Number.isSafeInteger(fact.total) && fact.total >= 0
-    ? fact.total
-    : existing?.total ?? null;
-  const available = fact.available === true || total > 0;
-  const empty = fact.available === false || total === 0;
-  const normalized = {
-    status: available ? "available" : empty ? "empty" : "unknown",
-    total,
-    generation: Number.isSafeInteger(fact.generation) ? fact.generation : existing?.generation ?? null,
-  };
-  facts.set(identity, normalized);
-  return normalized;
-}
-
-function seedActiveFilterFacts(dictionary, variants = []) {
-  variants.forEach((variant) => {
-    if (activeFilterVariantUsesEntryQuery(variant) && variant.initialFilterFact) {
-      setEntryFilterFact(dictionary, variant.filter, variant.initialFilterFact);
-    }
-  });
-}
-
-function activeFilterVariantFactStatus(variant, dictionary = activeDictionary()) {
-  if (activeFilterVariantUsesFeatureQuery(variant)) {
-    return Number(variant.resultCount) > 0 ? "available" : "empty";
-  }
-  return entryFilterFact(dictionary, variant.filter)?.status || "unknown";
-}
-
-function storeEntryFilterFactsResponse(dictionary, targets, result) {
-  const currentDictionary = dictionaries.get(dictionary.id);
-  if (!currentDictionary || currentDictionary.updatedAt !== dictionary.updatedAt) {
-    return false;
-  }
-  targets.forEach((target) => {
-    const fact = result?.facts?.[target.id];
-    if (fact?.available === true || fact?.available === false) {
-      setEntryFilterFact(currentDictionary, target.filter, {
-        available: fact.available,
-        generation: result.generation,
-      });
-    }
-  });
-  if (activeDictionary()?.id === dictionary.id && activeFilterUsesEntryQuery()) {
-    renderPartFilter();
-  }
-  return true;
-}
-
-async function loadEntryFilterFacts(dictionary, targets) {
-  const requestKey = [
-    entryFilterFactsVersionKey(dictionary),
-    ...targets.map((target) => entryFilterIdentity(target.filter)).sort(),
-  ].join("|");
-  if (entryFilterFactsInFlight.has(requestKey)) {
-    return entryFilterFactsInFlight.get(requestKey);
-  }
-  const request = api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/entries/filter-facts`, {
-    method: "POST",
-    body: JSON.stringify({
-      filters: targets.map((target) => ({ id: target.id, filter: target.filter })),
-    }),
-  })
-    .then((result) => {
-      if (entryFilterFactsInFlight.get(requestKey) === request) {
-        storeEntryFilterFactsResponse(dictionary, targets, result);
-      }
-      return result;
-    })
-    .finally(() => {
-      if (entryFilterFactsInFlight.get(requestKey) === request) entryFilterFactsInFlight.delete(requestKey);
-    });
-  entryFilterFactsInFlight.set(requestKey, request);
-  return request;
-}
-
-async function refreshActiveFilterFacts(dictionary = activeDictionary()) {
-  if (!backendAvailable || !dictionary || !activeFilterUsesEntryQuery()) {
-    return;
-  }
-  const byIdentity = new Map();
-  activeFilter.variants.forEach((variant) => {
-    if (!activeFilterVariantUsesEntryQuery(variant)) {
-      return;
-    }
-    const identity = entryFilterIdentity(variant.filter);
-    if (entryFilterFact(dictionary, variant.filter)?.status !== undefined) {
-      return;
-    }
-    if (!byIdentity.has(identity)) {
-      byIdentity.set(identity, variant.filter);
-    }
-  });
-  const filters = [...byIdentity.values()];
-  const batches = [];
-  for (let offset = 0; offset < filters.length; offset += 16) {
-    batches.push(filters.slice(offset, offset + 16).map((filter, index) => ({
-      id: `filter-${offset + index}`,
-      filter,
-    })));
-  }
-  try {
-    await Promise.all(batches.map((targets) => loadEntryFilterFacts(dictionary, targets)));
-  } catch (error) {
-    console.error(error);
-  }
-}
-
-function recordEntryQueryFilterFact(context, result) {
-  if (!context || !Number.isSafeInteger(result?.pageInfo?.total)) {
-    return;
-  }
-  const dictionary = dictionaries.get(context.dictionaryId);
-  if (!dictionary || dictionary.updatedAt !== context.dictionaryUpdatedAt) {
-    return;
-  }
-  const total = result.pageInfo.total;
-  if (total > 0) {
-    setEntryFilterFact(dictionary, context.filter, {
-      available: true,
-      ...(context.hasSearch ? {} : { total }),
-    });
-  } else if (!context.hasSearch) {
-    setEntryFilterFact(dictionary, context.filter, { available: false, total: 0 });
-  }
-}
-
-function activeFilterStateForVariant(base, variant, variantIndex) {
-  return {
-    ...base,
-    titleDescriptor: variant.titleDescriptor,
-    filter: variant.filter,
-    searchScope: variant.searchScope,
-    resultSource: variant.resultSource,
-    category: variant.category,
-    value: variant.value,
-    scope: variant.scope,
-    resultCount: variant.resultCount,
-    variantIndex,
-  };
-}
-
 async function activateFilter(action) {
   const dictionary = activeDictionary();
   if (!dictionary || !action?.variants?.length) {
@@ -5934,37 +4829,23 @@ async function activateFilter(action) {
     return false;
   }
 
-  const variants = normalizeActiveFilterVariants(action);
-  seedActiveFilterFacts(dictionary, variants);
-  const activeVariant = variants.find((variant) => (
-    activeFilterVariantFactStatus(variant, dictionary) !== "empty"
-  )) || variants[0];
-  if (!activeVariant) {
-    return false;
-  }
-  activeFilter = activeFilterStateForVariant({
-    meta: activeVariant.key && action.meta ? { ...action.meta, activeKey: activeVariant.key } : action.meta,
-    variants,
-    selectFirstOnLoad: false,
-  }, activeVariant, variants.indexOf(activeVariant));
+  entryFilters.open(action.variants);
   rootMode = false;
-  if (activeVariant.initialSearchText) {
-    searchQuery = activeVariant.initialSearchText;
+  const { initialSearchText } = entryFilters.current();
+  if (initialSearchText) {
+    entryConditions.setText(initialSearchText);
   }
-  elements.searchInput.value = searchQuery;
+  elements.searchInput.value = entryConditions.text();
   announcePageShown("editor");
   state.activeView = "editor";
   revealEntryBrowserForResults();
-  activeFilter.selectFirstOnLoad = !action.preferredEntryId;
+  selectFirstFilterResult = !action.preferredEntryId;
   if (action.preferredEntryId) {
     state.selectedEntryId = action.preferredEntryId;
   }
-  resetEntryQueryState();
-  resumeEditorSelection();
+  entryQuery.reset();
+  resumeEditorView();
   render();
-  if (activeFilterUsesEntryQuery()) {
-    refreshActiveFilterFacts(dictionary);
-  }
   if (state.selectedEntryId) {
     scheduleEntryCardScroll(state.selectedEntryId);
   }
@@ -5992,67 +4873,22 @@ async function applyTagFilter(entry, tag) {
 }
 
 function clearActiveFilter() {
-  if (!activeFilter) {
+  if (!entryFilters.current()) {
     return;
   }
-  activeFilter = null;
+  entryFilters.clear();
   setEntryFilterMenuOpen(false);
-  resetEntryQueryState();
+  entryQuery.reset();
+  resumeEntryList();
   // Refreshing, clearing or cycling the filter only changes the list; an open edit stays.
   render({ preserveEditorSurface: editorSurfaceIsOpen() });
-}
-
-function normalizeActiveFilterVariants(action) {
-  const variants = action?.variants?.length
-    ? action.variants
-    : [action];
-  return variants
-    .map((variant) => {
-      const usesEntryQuery = activeFilterVariantUsesEntryQuery(variant);
-      const usesFeatureQuery = activeFilterVariantUsesFeatureQuery(variant);
-      const filter = usesEntryQuery ? entryQueryModel.normalizeEntryFilter(variant.filter) : null;
-      const search = usesEntryQuery && (variant.searchScope || variant.search)
-        ? entryQueryModel.normalizeEntrySearch(variant.searchScope || variant.search)
-        : null;
-      return {
-        key: variant.key || "",
-        titleDescriptor: normalizeActiveFilterTitleDescriptor(variant.titleDescriptor),
-        filter,
-        searchScope: search ? { fields: search.fields, fuzzyFields: search.fuzzyFields } : null,
-        initialSearchText: usesEntryQuery
-          ? String(variant.initialSearchText ?? variant.search?.text ?? "").trim()
-          : "",
-        initialFilterFact: usesEntryQuery && variant.initialFilterFact
-          ? { ...variant.initialFilterFact }
-          : null,
-        resultSource: usesFeatureQuery ? {
-          type: variant.resultSource.type,
-          version: 1,
-          options: {},
-        } : null,
-        category: usesFeatureQuery ? variant.category : "",
-        value: usesFeatureQuery ? String(variant.value ?? "").trim() : "",
-        scope: usesFeatureQuery
-          ? String(variant.scope ?? (
-            variant.category === "overrideTable" ? "any" : ""
-          )).trim()
-          : "",
-        resultCount: usesFeatureQuery ? Math.max(0, Number(variant.resultCount) || 0) : 0,
-      };
-    })
-    .filter((variant, index) => (
-      activeFilterVariantUsesEntryQuery(variant)
-      || activeFilterVariantUsesFeatureQuery(variant)
-    ));
 }
 
 
 
 function activeFilterDisplayTitle(dictionary = activeDictionary()) {
-  if (!activeFilter) {
-    return "";
-  }
-  return activeFilterTitleText(activeFilter.titleDescriptor, dictionary);
+  const filter = entryFilters.current();
+  return filter ? activeFilterTitleText(filter.titleDescriptor, dictionary) : "";
 }
 
 function activeFilterTitleDescriptor(key, options = {}) {
@@ -6110,13 +4946,11 @@ function tagActiveFilterAction(tag, options = {}) {
   }, {
     allowEmptyActive: Boolean(options.allowEmptyActive),
     available: options.allowEmptyActive ? true : undefined,
-    key: "tag",
-    meta: { type: "tag", tag },
   });
 }
 
 function currentEntryPartFilter() {
-  return activeFilterUsesEntryQuery() ? activeFilter.filter.part || "" : "";
+  return entryFilters.current()?.filter?.part || "";
 }
 
 function entryPartFilterAction(part) {
@@ -6124,69 +4958,29 @@ function entryPartFilterAction(part) {
   const titleDescriptor = normalizedPart === NO_PART_FILTER_VALUE
     ? activeFilterValueTitleDescriptor("activeFilterPartOfSpeech", "", { valueKey: "noPart" })
     : activeFilterValueTitleDescriptor("activeFilterPartOfSpeech", normalizedPart, { valueType: "tag" });
-  return entryFilterAction(titleDescriptor, { part: normalizedPart }, {
-    key: "part",
-    meta: { type: "part", part: normalizedPart },
-  });
+  return entryFilterAction(titleDescriptor, { part: normalizedPart });
 }
 
 
-
-function refreshActiveFilterState() {
-  const dictionary = activeDictionary();
-  if (!activeFilter || !dictionary) {
-    return false;
-  }
-  invalidateCurrentEntryQueryCache(dictionary);
-  resetEntryQueryState();
-  return true;
-}
 
 function refreshActiveFilter() {
-  if (!refreshActiveFilterState()) {
+  if (!entryFilters.current()) {
     return;
   }
+  entryQuery.discard();
+  resumeEntryList();
   revealEntryBrowserForResults();
   render({ preserveEditorSurface: editorSurfaceIsOpen() });
   scheduleEntryCardScroll(state.selectedEntryId);
 }
 
-function nextActiveFilterVariantIndex() {
-  const variants = activeFilter?.variants || [];
-  if (variants.length < 2) {
-    return -1;
-  }
-  const currentIndex = Math.max(0, activeFilter.variantIndex || 0);
-  for (let step = 1; step < variants.length; step += 1) {
-    const index = (currentIndex + step) % variants.length;
-    const variant = variants[index];
-    if (activeFilterVariantFactStatus(variant) !== "empty") {
-      return index;
-    }
-  }
-  return -1;
-}
-
-function canCycleActiveFilter() {
-  return nextActiveFilterVariantIndex() >= 0;
-}
-
 function cycleActiveFilterVariant() {
-  const nextIndex = nextActiveFilterVariantIndex();
-  if (nextIndex < 0) {
+  if (!entryFilters.cycle()) {
     return;
   }
-  const dictionary = activeDictionary();
-  if (!dictionary) {
-    return;
-  }
-  const next = activeFilter.variants[nextIndex];
-  activeFilter = activeFilterStateForVariant({
-    ...activeFilter,
-    meta: next.key && activeFilter.meta ? { ...activeFilter.meta, activeKey: next.key } : activeFilter.meta,
-    selectFirstOnLoad: activeFilterVariantUsesEntryQuery(next) || activeFilterVariantUsesFeatureQuery(next),
-  }, next, nextIndex);
-  resetEntryQueryState();
+  selectFirstFilterResult = true;
+  entryQuery.reset();
+  resumeEntryList();
   revealEntryBrowserForResults();
   render({ preserveEditorSurface: editorSurfaceIsOpen() });
 }
@@ -6213,8 +5007,8 @@ function dictionaryRootCountSummary(dictionary) {
 
 function highlightSearchText(value, fuzzyEnabled = false, searchEnabled = true) {
   const text = String(value || "");
-  const searchOptions = entrySearchQueryOptions();
-  const query = searchOptions.normalizeText(searchQuery);
+  const searchOptions = entryConditions.options();
+  const query = entryConditions.normalizedText();
   if (!dictionarySettings().searchHighlight) {
     return escapeHtml(text);
   }
@@ -6267,7 +5061,7 @@ function highlightSearchText(value, fuzzyEnabled = false, searchEnabled = true) 
 
 function highlightFuzzyText(value, query) {
   const text = String(value || "");
-  const normalizeSearch = entrySearchQueryOptions().normalizeText;
+  const normalizeSearch = entryConditions.options().normalizeText;
   let queryIndex = 0;
   let html = "";
   for (const char of text) {
@@ -6283,8 +5077,8 @@ function highlightFuzzyText(value, query) {
 
 function renderEntrySearchSnippets(entry) {
   const dictionary = activeDictionary();
-  const searchOptions = entrySearchQueryOptions(dictionary);
-  const query = searchQuery;
+  const searchOptions = entryConditions.options();
+  const query = entryConditions.text();
   if (!searchOptions.normalizeText(query)) {
     return "";
   }
@@ -6366,7 +5160,7 @@ function compactSearchSnippet(value) {
 }
 
 function fuzzyScore(value, query) {
-  return entrySearchModel.fuzzyScore(value, query, { normalizeText: entrySearchQueryOptions().normalizeText });
+  return entrySearchModel.fuzzyScore(value, query, { normalizeText: entryConditions.options().normalizeText });
 }
 
 // The single entry hover card shared by the lexical network, source links,
@@ -6671,15 +5465,6 @@ function qualityIssueText(issue) {
   };
 }
 
-// Unique affected entries, including members of global issues.
-function qualitySelectorEntryCount(summary, group, value) {
-  if (group === "all") {
-    return summary.affectedEntryCount;
-  }
-  const rows = group === "severity" ? summary.severities : summary.modules;
-  return rows.find((row) => row.key === value).entryCount;
-}
-
 function qualityIssueModuleLabel(module) {
   const labels = {
     lemma: aText("词形问题", "Word-form issues"),
@@ -6708,26 +5493,16 @@ function entryFilterAction(titleDescriptor, filter, options = {}) {
   }
   const createVariant = (variantTitleDescriptor, variantFilter, variant = {}) => {
     const search = variant.search ? entryQueryModel.normalizeEntrySearch(variant.search) : null;
-    const hasResultCount = variant.resultCount !== undefined
-      && Number.isFinite(Number(variant.resultCount));
-    const resultCount = hasResultCount ? Math.max(0, Number(variant.resultCount)) : null;
     return {
-      key: variant.key || "",
       titleDescriptor: normalizeActiveFilterTitleDescriptor(variantTitleDescriptor),
       filter: entryQueryModel.normalizeEntryFilter(variantFilter),
       searchScope: search ? { fields: search.fields, fuzzyFields: search.fuzzyFields } : null,
       initialSearchText: search?.text || "",
-      initialFilterFact: hasResultCount
-        ? { available: resultCount > 0, total: resultCount }
-        : null,
+      ...(variant.resultCount !== undefined && { available: Number(variant.resultCount) > 0 }),
     };
   };
   const variants = [
-    createVariant(titleDescriptor, filter, {
-      key: options.key,
-      search: options.search,
-      available,
-    }),
+    createVariant(titleDescriptor, filter, { search: options.search }),
     ...(options.variants || []).map((variant) => createVariant(
       variant.titleDescriptor,
       variant.filter,
@@ -6737,14 +5512,12 @@ function entryFilterAction(titleDescriptor, filter, options = {}) {
   return {
     type: "active-filter",
     variants,
-    meta: options.meta || null,
   };
 }
 
 
 function featureResultActiveFilterAction(source, variants, activeCategory, activeValue = "", activeScope = "") {
   const normalizedVariants = (variants || []).map((variant) => ({
-    key: variant.key,
     titleDescriptor: normalizeActiveFilterTitleDescriptor(variant.titleDescriptor),
     resultSource: source,
     category: variant.category || variant.key,
@@ -6770,10 +5543,6 @@ function featureResultActiveFilterAction(source, variants, activeCategory, activ
         || variant.scope !== active.scope
       )),
     ],
-    meta: {
-      type: "feature-result",
-      sourceType: source?.type || "",
-    },
   };
 }
 
@@ -7083,7 +5852,7 @@ function forgetDictionaryViewStates(dictionaryId) {
   appPages.get("quality").commands.forgetViewState(dictionaryId);
   appPages.get("corpus").commands.forgetViewState(dictionaryId);
   appPages.get("morphology-tables").commands.forgetViewState(dictionaryId);
-  runtimeEntrySearchProfiles.delete(dictionaryId);
+  entryConditions.forget(dictionaryId);
   appPages.get("docs").commands.forgetDraft(dictionaryId);
 }
 
@@ -7131,11 +5900,11 @@ async function activateDictionary(dictionaryId) {
     state.selectedEntryId = "";
     entryReads.resetDetail();
     editorCommands().closeEditor();
-    activeFilter = null;
+    entryFilters.clear();
     rootMode = false;
     rootNavigationContextId = "";
     pendingEntryCardScroll = null;
-    searchQuery = "";
+    entryConditions.setText("");
     elements.searchInput.value = "";
     setPartFilterDraft("");
     await refreshState(undefined, dictionary.id);
@@ -7159,9 +5928,9 @@ async function refreshState(signal, selectedId = state.selectedDictionaryConfigI
     selectedEntryId: state.selectedEntryId,
     selectedDictionaryConfigId: selectedId || serverState.activeDictionaryId,
   }, signal);
-  resetEntryQueryState();
+  entryQuery.reset();
   resetTagUsageState();
-  resumeEditorSelection();
+  resumeEditorView();
   render();
 }
 
@@ -7177,7 +5946,7 @@ async function showView(view) {
     return;
   }
   state.activeView = view;
-  resumeEditorSelection();
+  resumeEditorView();
   render();
   closeMobileDrawers();
 }
@@ -7250,12 +6019,12 @@ function resumeAutomaticModuleSaves() {
 }
 
 elements.searchInput.addEventListener("input", (event) => {
-  searchQuery = event.target.value;
+  entryConditions.setText(event.target.value);
   renderPartFilter();
   window.clearTimeout(entrySearchDebounceTimer);
   entrySearchDebounceTimer = window.setTimeout(() => {
     entrySearchDebounceTimer = 0;
-    renderEntries();
+    refreshEntryList();
   }, ENTRY_SEARCH_DEBOUNCE_MS);
 });
 
@@ -7318,26 +6087,27 @@ elements.entrySearchConfigFields.addEventListener("change", (event) => {
   if (!dictionary || !field || !ENTRY_SEARCH_FIELD_KEYS.includes(field)) {
     return;
   }
-  const current = runtimeEntrySearchProfile(dictionary);
+  const current = entryConditions.fields();
   if (enabledField
     && !event.target.checked
-    && ENTRY_SEARCH_FIELD_KEYS.filter((key) => current.fields[key].enabled).length === 1) {
+    && ENTRY_SEARCH_FIELD_KEYS.filter((key) => current[key].enabled).length === 1) {
     event.target.checked = true;
     showToast(t("searchFieldRequired"));
     return;
   }
   const fields = Object.fromEntries(ENTRY_SEARCH_FIELD_KEYS.map((key) => [
     key,
-    { ...current.fields[key] },
+    { ...current[key] },
   ]));
   if (enabledField) {
     fields[field].enabled = event.target.checked;
   } else {
     fields[field].fuzzy = event.target.checked;
   }
-  setRuntimeEntrySearchProfile({ fields }, dictionary);
+  entryConditions.setFields(fields);
   window.clearTimeout(entrySearchDebounceTimer);
   entrySearchDebounceTimer = 0;
+  resumeEntryList();
   renderPartFilter();
   renderEntries();
 });
@@ -7347,9 +6117,10 @@ elements.entrySearchDefaultButton.addEventListener("click", () => {
   if (!dictionary) {
     return;
   }
-  setRuntimeEntrySearchProfile(defaultEntrySearchProfile(dictionary), dictionary);
+  entryConditions.resetFields();
   window.clearTimeout(entrySearchDebounceTimer);
   entrySearchDebounceTimer = 0;
+  resumeEntryList();
   renderPartFilter();
   renderEntries();
 });
@@ -7393,15 +6164,13 @@ document.addEventListener("keydown", (event) => {
 });
 
 elements.rootModeToggleButton.addEventListener("click", () => {
-  if (activeFilter) {
+  if (entryFilters.current()) {
     return;
   }
   rootMode = !rootMode;
   setEntryFilterMenuOpen(false);
   rootNavigationContextId = "";
-  if (rootMode) {
-    setPartFilterDraft("");
-  }
+  resumeEntryList();
   renderPartFilter();
   renderEntries();
 });
@@ -7409,21 +6178,20 @@ elements.rootModeToggleButton.addEventListener("click", () => {
 elements.expandAllRootsButton.addEventListener("click", () => {
   if (
     !rootMode
-    || activeFilter
-    || normalizeEntrySearchText(searchQuery)
+    || entryConditions.normalizedText()
     || rootGroupsQueryState.status !== "success"
   ) {
     return;
   }
   rootExpansionMode = "all";
   rootToggledGroups.clear();
-  refreshRootGroupWindowHeightEstimates();
+  rootWindowHeights.reset();
   renderPartFilter();
   renderEntries();
 });
 
 elements.collapseAllRootsButton.addEventListener("click", () => {
-  if (!rootMode || activeFilter || normalizeEntrySearchText(searchQuery)) {
+  if (!rootMode || entryConditions.normalizedText()) {
     return;
   }
   resetRootExpansionState();
@@ -7432,8 +6200,8 @@ elements.collapseAllRootsButton.addEventListener("click", () => {
 });
 
 elements.sortSelect.addEventListener("change", (event) => {
-  entrySort = event.target.value;
-  renderEntries();
+  entryConditions.setSort(event.target.value);
+  refreshEntryList();
 });
 
 elements.toolButtons.forEach((button) => {
@@ -7459,15 +6227,15 @@ appPages.get("editor").init({
   syncGlassSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
   openCorpusItem: (itemId) => appPages.get("corpus").commands.openItem(itemId),
   renderPartFilter,
-  renderPartFilterLocale,
   renderEntries,
+  refreshEntryList,
   activeDictionary,
   activeTagDisplayIdentity,
   adjacentLoadedEntryId,
   applyEntrySummaryTooltip,
   applyTagFilter,
   arrangedTags,
-  beginEntryChange: dictionaries.entries.beginChange,
+  beginEntryDeletion: dictionaries.entries.beginDeletion,
   notifyEntryDeleted: (entryId) => appPages.get(state.activeView).onEntryDeleted?.(activeDictionary(), entryId),
   deleteEntry,
   closeMobileDrawers,
@@ -7486,7 +6254,7 @@ appPages.get("editor").init({
   entryPartText,
   relationState,
   requirementMessage,
-  entrySearchQueryOptions,
+  entrySearchQueryOptions: entryConditions.options,
   finishStaleContentUpdate,
   generateIpaFromLemma,
   keepSelectedEntry,
@@ -7651,7 +6419,7 @@ QuickEntry.init({
   showView,
   closeMobileDrawers,
   confirmUnsavedChanges,
-  ENTRY_QUERY_WINDOW_PAGE_SIZE,
+  ENTRY_WINDOW_SIZE,
   parseTagListText,
   serializeTagList,
   arrangedTags,

@@ -20,6 +20,7 @@ interface EntryData {
   cacheDetail(id: string, entry: EntryDetail): void;
   invalidate(id: string, options: { preserveSelection: boolean }): void;
   resetReads(id: string): void;
+  resumeReads(id: string): void;
 }
 
 export function createEntryWrites(data: EntryData) {
@@ -61,6 +62,9 @@ export function createEntryWrites(data: EntryData) {
   function recover(dictionary: DictionaryInstance, preserveSelection: boolean) {
     if (!data.loaded(dictionary)) return;
     invalidate(dictionary, preserveSelection);
+    // Discarding the draft can be the first step to another page or filter, so
+    // there the caller decides whether this list is still wanted.
+    if (preserveSelection) data.resumeReads(dictionary.id);
     void readLatest(dictionary).then((metadata) => {
       if (metadata) data.recount(dictionary, metadata);
     });
@@ -68,7 +72,9 @@ export function createEntryWrites(data: EntryData) {
 
   // Capture before dispatch. A late response can still update its own
   // dictionary, even if its editor has been closed or replaced.
-  function beginChange(dictionary: DictionaryInstance, signal?: AbortSignal) {
+  // Afterwards the caller resumes the reads: a deleted entry is still selected
+  // until its page has moved the selection.
+  function beginDeletion(dictionary: DictionaryInstance, signal?: AbortSignal) {
     const { id } = dictionary;
     const before = data.snapshot(id);
     const refresh = latestRefresh.get(dictionary);
@@ -81,15 +87,25 @@ export function createEntryWrites(data: EntryData) {
         invalidate(dictionary, false);
         // A manual save and its refresh share one timeout budget.
         const metadata = await readLatest(dictionary, signal);
-        if (!metadata) return;
-        data.merge(dictionary, metadata);
+        if (metadata) {
+          data.merge(dictionary, metadata);
+          data.resetReads(id);
+        }
       } else {
         // This write began after any pending read, so its counts are newer.
         latestRefresh.delete(dictionary);
         data.merge(dictionary, change);
         for (const entry of details) data.cacheDetail(id, entry);
+        data.resetReads(id);
       }
-      data.resetReads(id);
+    };
+  }
+
+  function beginChange(dictionary: DictionaryInstance, signal?: AbortSignal) {
+    const record = beginDeletion(dictionary, signal);
+    return async (...change: Parameters<typeof record>) => {
+      await record(...change);
+      if (data.loaded(dictionary)) data.resumeReads(dictionary.id);
     };
   }
 
@@ -101,7 +117,7 @@ export function createEntryWrites(data: EntryData) {
     );
   }
 
-  return { begin, beginChange, recover };
+  return { begin, beginChange, beginDeletion, recover };
 }
 
 export type EntryWrites = ReturnType<typeof createEntryWrites>;

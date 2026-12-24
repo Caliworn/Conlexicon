@@ -85,6 +85,7 @@ function workspace() {
       data.details.clear();
     },
     resetReads: (id) => data.events.push(["reset", id]),
+    resumeReads() {},
   });
 
   function open(opening = { section: "full", entry: detail() }) {

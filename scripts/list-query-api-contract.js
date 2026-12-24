@@ -1,0 +1,114 @@
+// Read every kind of list query through the browser's own operations. The
+// counts that the filters take over come from the same responses.
+const assert = require("node:assert/strict");
+const { api } = require("../app/core/api.ts");
+const { createEntryConditions } = require("../app/workspace/entry-conditions.ts");
+const { createEntryFilters } = require("../app/workspace/entry-filters.ts");
+const {
+  ENTRY_WINDOW_SIZE, QUALITY_SOURCE, readEntryLocation, readEntryWindow, readFilterFacts,
+} = require("../app/workspace/entry-query-api.ts");
+const { normalizeEntryFilter } = require("../lib/entry-query-model.mts");
+
+const TOTAL = 450;
+const start = { cursor: "", offset: 0 };
+const variant = (type, category, value = "", scope = "") => ({
+  titleDescriptor: { key: category }, resultSource: { type, version: 1, options: {} }, category, value, scope, resultCount: 1,
+});
+
+// Requires the caller's fetch to reach the server (scripts/entry-api-contract.js).
+async function checkListQueryApi() {
+  const id = "dict-list-query";
+  const lemma = (index) => `w${String(index).padStart(3, "0")}`;
+  await api("/api/import", {
+    method: "POST",
+    body: JSON.stringify({
+      id,
+      entries: Array.from({ length: TOTAL }, (_, index) => ({
+        id: `e/${index}`, lemma: lemma(index), pronunciation: index % 3 ? "ta" : "", tags: [index % 2 ? "odd" : "even"],
+        definitions: [{ meaning: index === 7 ? "a rare gloss" : "common" }],
+      })),
+    }),
+  });
+  const dictionary = await api(`/api/dictionaries/${id}`);
+  const conditions = createEntryConditions(() => dictionary);
+  const query = (filter = null) => ({ filter, search: conditions.search(), sort: conditions.sort() });
+
+  const first = await readEntryWindow(id, query(), start);
+  assert.equal(first.items.length, ENTRY_WINDOW_SIZE);
+  assert.equal(first.total, TOTAL);
+  assert.equal(first.searchSummary, null);
+  const last = await readEntryWindow(id, query(), { cursor: first.cursor, offset: 400 });
+  assert.equal(last.cursor, first.cursor, "every window names the same query");
+  assert.deepEqual([last.items.length, last.items[0].lemma, last.items.at(-1).lemma], [50, lemma(400), lemma(449)]);
+  const located = await readEntryLocation(id, query(), "e/250");
+  assert.equal(located.cursor, first.cursor);
+  assert.deepEqual([located.location.found, located.location.windowIndex, located.location.windowOffset], [true, 1, 200]);
+  assert.equal(located.items[50].id, "e/250");
+
+  conditions.setSort("lemmaDesc");
+  assert.equal((await readEntryWindow(id, query(), start)).items[0].lemma, lemma(449));
+  conditions.setSort("lemmaAsc");
+  conditions.setText("  rare ");
+  const searched = await readEntryWindow(id, query(), start);
+  assert.deepEqual([searched.total, searched.searchSummary.matchedEntryCount], [1, 1]);
+  const { field, value, sourceType, sourcePosition } = searched.items[0].searchHits[0];
+  assert.deepEqual([field, value, sourceType, sourcePosition], ["definitions", "a rare gloss", "definition", 0]);
+  const fields = structuredClone(conditions.fields());
+  fields.definitions.enabled = false;
+  conditions.setFields(fields);
+  assert.equal((await readEntryWindow(id, query(), start)).total, 0);
+  const missing = await readEntryLocation(id, query(), "e/7");
+  assert.equal(missing.location.found, false);
+  assert.equal(missing.cursor, (await readEntryWindow(id, query(), start)).cursor);
+  conditions.setText("");
+
+  const withPart = (tag) => ({ filter: normalizeEntryFilter({ tags: { values: [tag], mode: "any" } }) });
+  assert.equal((await readEntryWindow(id, query(withPart("odd")), start)).total, TOTAL / 2);
+  assert.deepEqual(await readFilterFacts(id, [withPart("odd").filter, withPart("none").filter]), [true, false]);
+
+  // Both kinds of result, their windows, locations and counts.
+  const filters = createEntryFilters({ dictionary: () => dictionary, changed() {} });
+  const results = [
+    [variant("ipaAutoCompare", "strictMismatch"), null],
+    [variant("ipaDistribution", "initial", "t"), 300],
+    [variant("ipaDistribution", "syllableCount", "1"), 300],
+    [variant("morphologyAnalysis", "assignment", "unassigned"), TOTAL],
+    [variant("morphologyAnalysis", "mode", "auto"), TOTAL],
+    [variant("morphologyAnalysis", "override", "any"), 0],
+    [variant(QUALITY_SOURCE.type, "all"), 150],
+    [variant(QUALITY_SOURCE.type, "module", "ipa"), 150],
+    [variant(QUALITY_SOURCE.type, "severity", "low"), 150],
+  ];
+  for (const [filter, total] of results) {
+    const name = `${filter.resultSource.type} ${filter.category} ${filter.value}`;
+    const result = await readEntryWindow(id, query(filter), start);
+    if (total !== null) assert.equal(result.total, total, name);
+    filters.open([filter]);
+    filters.recordCounts(result.resultSummary);
+    assert.equal(filters.current().resultCount, result.total, name);
+    if (!result.items.length) continue;
+    const target = result.items[0];
+    assert.ok(target.lemma, name);
+    assert.equal(Boolean(target.qualityIssues?.length), filter.resultSource.type === QUALITY_SOURCE.type, name);
+    const found = await readEntryLocation(id, query(filter), target.id);
+    assert.deepEqual([found.location.found, found.location.windowIndex, found.items[0].id], [true, 0, target.id], name);
+    assert.equal(found.cursor, result.cursor, name);
+    if (result.total > ENTRY_WINDOW_SIZE) {
+      const next = await readEntryWindow(id, query(filter), { cursor: result.cursor, offset: ENTRY_WINDOW_SIZE });
+      assert.equal(next.items.length, Math.min(ENTRY_WINDOW_SIZE, result.total - ENTRY_WINDOW_SIZE), name);
+      assert.notEqual(next.items[0].id, target.id, name);
+    }
+  }
+  // A table that has gone counts as empty instead of failing.
+  const summary = (await readEntryWindow(id, query(results[4][0]), start)).resultSummary;
+  filters.open([variant("morphologyAnalysis", "table", "gone"), variant("morphologyAnalysis", "overrideTable", "gone", "any")]);
+  filters.recordCounts(summary);
+  assert.deepEqual([filters.current().resultCount, filters.canCycle()], [0, false]);
+
+  // Any write ends the cursor.
+  await api(`/api/dictionaries/${id}/entries`, { method: "POST", body: JSON.stringify({ lemma: "new" }) });
+  assert.notEqual((await readEntryLocation(id, query(), "e/250")).cursor, first.cursor);
+  await assert.rejects(readEntryWindow(id, query(), { cursor: first.cursor, offset: 200 }), { status: 409, code: "query_cursor_stale" });
+}
+
+module.exports = { checkListQueryApi };

@@ -3,6 +3,7 @@
 // so stripping leaves nothing and the browser never loads this file. These are the shapes on the
 // wire, kept apart from the domain objects and the SQLite rows even where the fields agree.
 import type { DictionarySettings, UiDensity, UiSkin } from "./dictionary-data-model.mts";
+import type { EntryFilter, EntryQuerySort, EntrySearchQuery } from "./entry-query-model.mts";
 import type { IpaRule, IpaSyllableSettings } from "./ipa-model.mts";
 import type { EntryMorphologyTable, Morphology, MorphologyMode } from "./morphology-model.mts";
 import type { SourceReference } from "./source-reference-model.mts";
@@ -257,6 +258,77 @@ export type AutosaveBody = { updatedAt?: string }
   & AutosaveParts<Partial<LanguageDocs>, Partial<CorpusText> & { id: string }>;
 export type AutosaveResponse = DictionaryWrite & AutosaveParts<LanguageDocs, CorpusItemDetail>;
 
+// The entry list. A window holds the results from windowOffset on, and its
+// cursor opens any other window of the same query until the dictionary changes.
+export type EntryListParams = {
+  q?: string;
+  filter?: string;
+  fields?: string;
+  fuzzyFields?: string;
+  sort?: EntryQuerySort;
+};
+type WindowParams = { limit?: string; cursor?: string; windowOffset?: string };
+type WindowPage = { limit: number; cursor?: string; windowOffset?: number };
+
+export interface SearchSummary {
+  matchedEntryCount: number;
+  fields: { field: string; matching: "strict" | "fuzzy"; entryCount: number }[];
+}
+
+// A search adds what it matched in the entry, for the card to show.
+export interface ListedEntry extends EntrySummary {
+  searchHits?: { field: string; value: string; sourceType: string; sourcePosition: number }[];
+}
+
+export interface WindowResponse<Item> {
+  items: Item[];
+  pageInfo: { total: number; hasMore: boolean; nextCursor: string; windowCursor: string };
+  // Null when the query has no search text.
+  searchSummary: SearchSummary | null;
+}
+
+export type EntryLocation = { found: true; windowIndex: number; windowOffset: number } | { found: false };
+type Located<Response> = Response & { location: EntryLocation };
+
+type EntryCount<Key extends string> = Record<Key, string> & { entryCount: number };
+type Bucket = { value: string | number; occurrenceCount: number; entryCount: number };
+type OverrideCounts = { entryCount: number; activeEntryCount: number; inactiveEntryCount: number };
+// Only the counts the list filters read. The pages show more of each summary.
+export type FeatureSummary =
+  | { views: EntryCount<"key">[] }
+  | { distributions: Record<"units" | "initials" | "finals" | "syllableCounts", Bucket[]> }
+  | {
+      assignment: { assignedEntryCount: number; unassignedEntryCount: number };
+      modes: EntryCount<"mode">[];
+      tables: { tableId: string; assignedEntryCount: number }[];
+      overrides: OverrideCounts;
+      overrideTables: (OverrideCounts & { tableId: string })[];
+    };
+export interface QualitySummary {
+  affectedEntryCount: number;
+  severities: EntryCount<"key">[];
+  modules: EntryCount<"key">[];
+}
+export interface QualityIssue {
+  id: string;
+  code: string;
+  severity: string;
+  module: string;
+  entryId: string;
+  params: Record<string, unknown>;
+}
+
+export interface ResultSource { type: string; version: 1; options: Record<string, never> }
+type ResultQuery<View> = {
+  source: ResultSource;
+  view: View & { search: EntrySearchQuery; sort: EntryQuerySort };
+  page: WindowPage;
+};
+type FeatureQuery = ResultQuery<{ category: string; value?: string; scope?: string }>;
+type QualityQuery = ResultQuery<{ itemKind: "entry"; selector: { group: string; value?: string } }>;
+type FeatureWindow = WindowResponse<{ entry: ListedEntry }> & { summary: FeatureSummary };
+type QualityWindow = WindowResponse<{ entry: ListedEntry; issues: QualityIssue[] }> & { summary: QualitySummary };
+
 // Request and success types only. Routing and decoding stay on the server.
 export interface ApiEndpoints {
   "GET /api/state": {
@@ -329,6 +401,29 @@ export interface ApiEndpoints {
   "POST /api/dictionaries/:id/autosave": {
     body: AutosaveBody;
     response: AutosaveResponse;
+  };
+  "GET /api/dictionaries/:id/entries": {
+    query: EntryListParams & WindowParams;
+    response: WindowResponse<ListedEntry>;
+  };
+  "GET /api/dictionaries/:id/entries/:entryId/location": {
+    query: EntryListParams & { limit?: string };
+    response: Located<WindowResponse<ListedEntry>>;
+  };
+  "POST /api/dictionaries/:id/entries/filter-facts": {
+    body: { filters: { id: string; filter: EntryFilter }[] };
+    response: { facts: Record<string, { available: boolean }> };
+  };
+  // Their pages also read summaries and issue windows, through api().
+  "POST /api/dictionaries/:id/analysis/features/query": { body: FeatureQuery; response: FeatureWindow };
+  "POST /api/dictionaries/:id/analysis/features/location": {
+    body: FeatureQuery & { entryId: string };
+    response: Located<FeatureWindow>;
+  };
+  "POST /api/dictionaries/:id/quality/query": { body: QualityQuery; response: QualityWindow };
+  "POST /api/dictionaries/:id/quality/location": {
+    body: QualityQuery & { entryId: string };
+    response: Located<QualityWindow>;
   };
   "GET /api/dictionaries/:id/entries/:entryId": {
     response: EntryDetail;

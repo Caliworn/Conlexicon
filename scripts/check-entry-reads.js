@@ -29,8 +29,8 @@ function setup() {
   }, { readEntry: hold(details), readEntryRelations: hold(relations) });
   const data = createDictionaries({
     activeId: () => state.dictionary, entryReads: reads,
-    pages: { invalidateDictionary() {} }, facts: new Map(), pendingFacts: new Map(),
-    resetEntries() {}, resetTags() {}, resetRoots() {}, refreshActiveFilterFacts() {},
+    lists: [],
+    resetEntries() {}, resetTags() {}, resetRoots() {}, resumeEntries() {},
     // Leave the count refresh of an unconfirmed write pending.
   }, () => new Promise(() => {}));
   const adopt = (id) => data.adopt({

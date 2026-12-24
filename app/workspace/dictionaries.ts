@@ -24,29 +24,22 @@ type Profile = ApiResponse<"PUT /api/dictionaries/:id/meta">;
 type Version = Pick<DictionaryWorkspace, "id" | "updatedAt">;
 type Changes = Partial<Pick<DictionaryWorkspace, "summary" | "tagRegistry" | "settings" | "docs" | "morphology">>;
 
-// Only the query owners can render or start a read. Write-back decides
-// which existing results are invalid and whether the active view is affected.
+// Only the query owners can render or start a read. Write-back decides which
+// existing results are invalid, and asks the owners to resume once its data is
+// in place: a receipt can arrive after its page has given way to the editor.
 type DictionaryCache = { invalidateDictionary(id: string): void };
-type KeyedCache = Pick<Map<string, unknown>, "keys" | "delete">;
 interface Reads {
   activeId(): string;
-  pages: DictionaryCache;
+  // What was read from the dictionary's entries, apart from the open entry.
+  lists: readonly DictionaryCache[];
   entryReads: Pick<EntryReads, "invalidateDetails" | "invalidateRelations" | "cacheDetail">;
-  facts: KeyedCache;
-  pendingFacts: KeyedCache;
   resetEntries(): void;
   resetTags(): void;
   resetRoots(): void;
-  refreshActiveFilterFacts(): void;
+  resumeEntries(): void;
   loadedTagUsageRows(): TagUsageRow[] | null;
   setTagUsageRows(dictionary: DictionaryWorkspace, rows: TagUsageRow[]): void;
   renderCounts(dictionary: DictionaryWorkspace): void;
-}
-
-function forgetKeys(cache: KeyedCache, prefix: string) {
-  for (const key of cache.keys()) {
-    if (key.startsWith(prefix)) cache.delete(key);
-  }
 }
 
 function profile({ id, name, language, description, createdAt, updatedAt }: Profile) {
@@ -72,10 +65,8 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace)
   const loaded = (token: DictionaryInstance | undefined) => token !== undefined && instance(token.id) === token;
 
   function invalidate(id: string, { preserveSelection = false } = {}) {
-    reads.pages.invalidateDictionary(id);
+    for (const list of reads.lists) list.invalidateDictionary(id);
     reads.entryReads.invalidateDetails(id, preserveSelection);
-    forgetKeys(reads.facts, id + "\u0000");
-    forgetKeys(reads.pendingFacts, id + "\u0000");
   }
 
   function forgetInstance(id: string) {
@@ -89,7 +80,17 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace)
     reads.resetEntries();
     reads.resetTags();
     reads.resetRoots();
-    reads.refreshActiveFilterFacts();
+  }
+
+  function resumeEntries(id: string) {
+    if (id === reads.activeId()) reads.resumeEntries();
+  }
+
+  // The list's query carries the dictionary version, so it has to run again
+  // even when the change did not touch any entry.
+  function changed(id: string, affectsEntries: boolean) {
+    if (affectsEntries) resetEntries(id);
+    resumeEntries(id);
   }
 
   // Fetch first. If loading fails, the previous editor, its instance and
@@ -133,6 +134,7 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace)
     if (!row) return;
     invalidate(saved.id);
     row.snapshot = { ...row.snapshot, ...profile(saved) };
+    changed(saved.id, false);
   }
 
   function update(token: DictionaryInstance, { id, updatedAt }: Version, changes: Changes = {}) {
@@ -146,11 +148,11 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace)
   // A module response only replaces that module. A document write does
   // not change the rows, tags or relations of entries already on screen.
   function moduleSaved(token: DictionaryInstance, saved: ModuleSave) {
-    if ("docs" in saved) return update(token, saved, { docs: normalizeDocs(saved.docs) });
-    const dictionary = "settings" in saved
-      ? update(token, saved, { settings: normalizeDictionarySettings(saved.settings) })
-      : update(token, saved, { morphology: normalizeMorphology(saved.morphology, { ensureEntityId }) });
-    if (dictionary) resetEntries(token.id);
+    const changes = "docs" in saved ? { docs: normalizeDocs(saved.docs) }
+      : "settings" in saved ? { settings: normalizeDictionarySettings(saved.settings) }
+        : { morphology: normalizeMorphology(saved.morphology, { ensureEntityId }) };
+    const dictionary = update(token, saved, changes);
+    if (dictionary) changed(token.id, !("docs" in saved));
     return dictionary;
   }
 
@@ -159,7 +161,7 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace)
     const affectsEntries = "entryId" in saved
       || ("entryIds" in saved && saved.entryIds.length > 0)
       || ("item" in saved && saved.item.linkCount > 0);
-    if (dictionary && affectsEntries) resetEntries(token.id);
+    if (dictionary) changed(token.id, affectsEntries);
     return dictionary;
   }
 
@@ -169,6 +171,7 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace)
     if (dictionary) {
       resetEntries(token.id);
       if (token.id === reads.activeId()) reads.setTagUsageRows(dictionary, saved.tagRegistry);
+      resumeEntries(token.id);
     }
     return dictionary;
   }
@@ -177,8 +180,12 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace)
     // A preference does not change usage. Reuse a completed read for this
     // version only. Pending or failed reads have no counts to publish.
     const rows = token.id === reads.activeId() ? reads.loadedTagUsageRows() : null;
-    const dictionary = moduleSaved(token, saved);
-    if (dictionary && rows) reads.setTagUsageRows(dictionary, rows);
+    const dictionary = update(token, saved, { settings: normalizeDictionarySettings(saved.settings) });
+    if (dictionary) {
+      resetEntries(token.id);
+      if (rows) reads.setTagUsageRows(dictionary, rows);
+      resumeEntries(token.id);
+    }
     return dictionary;
   }
 
@@ -202,6 +209,7 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace)
     cacheDetail: reads.entryReads.cacheDetail,
     invalidate,
     resetReads: resetEntries,
+    resumeReads: resumeEntries,
   });
 
   function beginIpaBatch(token: DictionaryInstance) {

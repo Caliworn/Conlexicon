@@ -84,6 +84,7 @@
 
 ### 3.4 窗口加载与缩放
 
+- 高度在每次绘制前更新：窗口在已加载和占位之间变化时，从仍在屏幕上的旧行读出它的当前高度。只有这些行属于同一模式的同一次查询时才读取，否则沿用上次的实测值，没有则用估算值。换查询、切换密度、全部展开或全部收起时清空记录。从未量过的窗口每次绘制时按当前密度和展开状态估算。
 - 窗口加载时，先读出占位的当前高度，加载后让整窗的像素总高等于它，滚动位置不变时同一像素处还是原来那一行。
 - 从未加载过的窗口，各行都是估算高度，整窗按“占位高度 ÷ 自然估算高度”缩放。
 - 被淘汰后重新加载的窗口，量过的行直接用缓存的真实高度，只缩放没有缓存高度的行：缩放系数 = (占位高度 − 缓存高度之和) ÷ 无缓存行的自然估算之和。这样重载后整窗与占位等高。实测 1 万条压力词典中，拖回这样的窗口落点与目标相差不到 0.3 条；同一页内卡片高矮成片分布时，理论上仍可能差几条。
@@ -136,6 +137,7 @@
   - `minThumb`、`loadDelay`、`tickThreshold`、`tickGap`（默认 32、50、100、20）。
 
   概览为 `{ size, buckets: [{ start, count, full, short }] }`：分段按结果顺序排列，`start`、`count` 用布局单位，`full` 和 `short` 是气泡和刻度的标签。`size` 达到门槛才显示刻度。布局单位和 `size` 代表什么由调用方决定，位置和数量的文字也由调用方生成。
+- `lib/query-window-heights.mts`：两种模式各窗口的实测高度、占位高度与缩放系数，由 `scripts/check-query-window-heights.js` 测试。
 - `lib/root-group-layout.mts`：词根模式的行权重、窗口权重公式、展开记录修正和分段起点换算（`segmentStarts()`），由 `scripts/check-root-group-layout.js` 测试。
 - `lib/entry-overview-model.js`：分段切分、时间粒度、时区边界和排序单位，由 `scripts/check-entry-overview.js` 测试。
 - `app.js`：布局由 `entryListNavigatorRows()` 生成，概览的请求、缓存和刻度换算在 `requestEntryListOverview()`、`syncEntryListOverview()`，点刻度落位在 `jumpEntryListToSegment()`，气泡文字在 `entryListPositionText()`。
@@ -153,6 +155,6 @@
 
 ## 9. 测试与验收
 
-- Node 检查（都在 `node scripts/check-all.js` 中）：`check-list-navigator.js`（换算的互逆不变量、抓手几何、刻度合并与分块）、`check-root-group-layout.js`（权重公式、展开记录修正、分段起点）、`check-entry-overview.js`（排序单位、时间粒度、时区边界、按排序顺序切段与无日期段、仓库与路由的概览、两种模式的分段一致、非法时区）。
+- Node 检查（都在 `node scripts/check-all.js` 中）：`check-list-navigator.js`（换算的互逆不变量、抓手几何、刻度合并与分块）、`check-root-group-layout.js`（权重公式、展开记录修正、分段起点）、`check-query-window-heights.js`（淘汰、重载、换查询时的窗口高度）、`check-entry-overview.js`（排序单位、时间粒度、时区边界、按排序顺序切段与无日期段、仓库与路由的概览、两种模式的分段一致、非法时区）。
 - 浏览器面板驱动不了原生滚动条，但导航条可以用模拟指针事件测拖动、点轨道和点刻度；落点误差用 1 万条压力词典测。
 - 按 `AGENTS.md` 的 UI 验收检查项：中英文、明暗、三套皮肤、320／480／768／1024／1440px、长词形和大词典。真实鼠标滚轮、触控板惯性、触屏和读屏须人工确认，未完成的项记在交接文档。

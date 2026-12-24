@@ -523,7 +523,7 @@ export const QuickEntry = (() => {
     }
     const params = new URLSearchParams({ sort: "createdDesc" });
     if (restart) {
-      params.set("limit", String(Math.min(shell.ENTRY_QUERY_WINDOW_PAGE_SIZE, recent.earlierCount + QUICK_ENTRY_RECENT_PAGE_SIZE)));
+      params.set("limit", String(Math.min(shell.ENTRY_WINDOW_SIZE, recent.earlierCount + QUICK_ENTRY_RECENT_PAGE_SIZE)));
     } else {
       params.set("limit", String(QUICK_ENTRY_RECENT_PAGE_SIZE));
       params.set("cursor", recent.nextCursor);
