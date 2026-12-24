@@ -5168,7 +5168,9 @@ function renderEntryListSelection() {
 // Only navigation and edits can request fresh detail. A layout or locale
 // change just draws the current state, including an outstanding failure.
 function resumeEditorSelection() {
-  if (state.activeView === "editor" && !editorSurfaceIsOpen()) entryReads.resumeSelection();
+  if (state.activeView !== "editor" || editorSurfaceIsOpen()) return;
+  entryReads.resumeSelection();
+  LexicalNetwork.resumeRelations();
 }
 
 function refreshAfterEntryChange() {

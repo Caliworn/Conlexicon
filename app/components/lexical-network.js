@@ -543,6 +543,12 @@ export const LexicalNetwork = (() => {
     };
   }
 
+  // A write can invalidate the relations on screen. The network may show another
+  // entry than the detail, so its own entry has to be read again.
+  function resumeRelations() {
+    if (networkLayer) shell.loadRelations(networkEntryId);
+  }
+
   // Relations load after the first render; the open network redraws when its entry's arrive.
   function relationLoaded(entryId) {
     if (networkLayer && networkEntryId === entryId) {
@@ -555,5 +561,6 @@ export const LexicalNetwork = (() => {
     render: renderLexicalNetwork,
     scheduleLayout: scheduleLexicalNetworkLayout,
     relationLoaded,
+    resumeRelations,
   };
 })();

@@ -273,7 +273,9 @@ export default (() => {
     }
 
     const status = shell.detailStatus();
-    const entry = shell.selectedEntry();
+    // Quick entry can invalidate the detail under a partial edit. Until the edit
+    // closes and reads it again, redraw the entry the edit started from.
+    const entry = shell.selectedEntry() || currentEdit?.session.initial;
     const retainingStaleDetail = status === "loading" && shell.staleContentUpdateRetainsContent("detail");
 
     dom.entryForm.hidden = true;
@@ -440,7 +442,10 @@ export default (() => {
       dom.displayDefinitions.append(item);
     });
 
-    renderEntryRelationSections(entry, showEmptySections, shell.relationState(entry.id));
+    // The same write drops the relations. Keep the sections already on screen.
+    if (shell.selectedEntry()) {
+      renderEntryRelationSections(entry, showEmptySections, shell.relationState(entry.id));
+    }
     renderMorphologyDisplay(entry, showEmptySections);
     dom.displayEntryNotesSection.hidden = !entry.notes && !showEmptySections;
     dom.displayEntryNotes.textContent = entry.notes || "";
@@ -462,8 +467,11 @@ export default (() => {
       morphology: dom.displayMorphologySection,
       notes: dom.displayEntryNotesSection,
     };
-    shell.dictionarySettings().entrySectionOrder
-      .forEach((section) => dom.entryDisplay.append(sections[section]));
+    const ordered = shell.dictionarySettings().entrySectionOrder.map((section) => sections[section]);
+    // Moving a section clears the undo history of a partial edit inside it.
+    if (ordered.some((section, index) => section.nextElementSibling !== (ordered[index + 1] ?? null))) {
+      dom.entryDisplay.append(...ordered);
+    }
   }
 
   function sourceSummaries(relationState) {

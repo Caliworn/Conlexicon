@@ -1,7 +1,7 @@
 // Entry reads can outlive their selection. Stop the actual HTTP request
 // and decide whether to return the response before or after navigating.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, holdRequests, reloadApp } = require("./support/app");
+const { api, getEntry, holdRequests, putSettings, reloadApp } = require("./support/app");
 
 const cards = (page) => page.locator("#entryList .entry-card");
 const selected = (page) => page.locator("#entryList .entry-card.active");
@@ -326,6 +326,113 @@ test("discarding a partial edit after quick entry leaves later search focus alon
   await expect(search).toHaveValue("keep");
   expect(reads.count()).toBe(1);
 });
+
+test("a language change keeps the partial edit whose detail was invalidated", async ({ page, app }) => {
+  const parent = await getEntry(app, await selected(page).getAttribute("data-entry-id"));
+  await api(app, "PUT", `/api/dictionaries/${app.dictionaryId}/entries/${parent.id}`, {
+    ...parent, notes: "saved notes", etymology: { sources: [], description: "saved etymology" },
+  });
+  await api(app, "POST", `/api/dictionaries/${app.dictionaryId}/entries`, {
+    lemma: "zzderived", etymology: { sources: [{ entryId: parent.id, text: parent.lemma }] },
+  });
+  await reloadApp(page);
+  await expect(page.locator("#displayDerived")).toContainText("zzderived");
+  const { entry, reads, section, field } = await quickSaveOverPartial(page, app);
+  const relations = await holdRequests(page, "GET", /\/entry-relations\//);
+  await page.locator("#languageToggleButton").click();
+  await expect(section.locator(".partial-edit-status")).toHaveText("Editing");
+  const live = section.locator(".inline-partial-edit-form textarea").first();
+  await expect(live).toBeVisible();
+  await expect(live).toHaveValue("unsaved local draft");
+  await expect(lemma(page)).toHaveText(entry.lemma);
+  await expect(page.locator("#displayEntryNotes")).toHaveText("saved notes");
+  await expect(page.locator("#displayEtymology")).toContainText("saved etymology");
+  await expect(page.locator("#displayDerived")).toContainText("zzderived");
+  expect(reads.count() + relations.count()).toBe(0);
+
+  await live.focus();
+  await page.keyboard.press("Control+z");
+  await expect(live).not.toHaveValue("unsaved local draft");
+  await live.fill("changed after the switch");
+  await page.keyboard.press("Control+s");
+  await expect(section.locator(".inline-partial-edit-form")).toHaveCount(0);
+  await expect(section).toContainText("changed after the switch");
+  const saved = await getEntry(app, entry.id);
+  expect(saved.definitions[0].meaning).toBe("changed after the switch");
+  expect(saved.notes).toBe("saved notes");
+});
+
+for (const section of ["etymology", "morphology", "notes"]) {
+  test(`a language change keeps the ${section} edit after quick entry`, async ({ page, app }) => {
+    const entry = await getEntry(app, await selected(page).getAttribute("data-entry-id"));
+    await putSettings(app, { showEmptyEntrySections: true });
+    await reloadApp(page);
+    await expect(lemma(page)).toHaveText(entry.lemma);
+    const reads = await holdDetail(page, entry.id);
+    const host = page.locator(`#entryDisplay [data-edit-section="${section}"]`);
+    await host.click({ button: "right" });
+    const form = host.locator(".inline-partial-edit-form");
+    await expect(form).toBeVisible();
+    await page.getByRole("button", { name: "快速录入", exact: true }).click();
+    const quick = page.locator("#quickEntryPanel");
+    await quick.getByRole("textbox", { name: "词形", exact: true }).fill("zzquickpartial");
+    await page.keyboard.press("Control+Enter");
+    await expect(quick.locator("#quickEntryRecentList")).toContainText("zzquickpartial");
+    await page.keyboard.press("Escape");
+    await page.locator("#languageToggleButton").click();
+    await expect(form).toBeVisible();
+    expect(reads.count()).toBe(0);
+    await form.getByRole("button", { name: "Cancel" }).click();
+    await reads.reach(1);
+    await reads.pass(0);
+    await expect(lemma(page)).toHaveText(entry.lemma);
+    await expect(host).toBeVisible();
+  });
+}
+
+for (const target of ["neighbour", "selected"]) {
+  test(`a late deletion reads the relations again for the network's ${target} entry`, async ({ page, app }) => {
+    const parent = await getEntry(app, await selected(page).getAttribute("data-entry-id"));
+    const create = async (text, source) => (await api(app, "POST", `/api/dictionaries/${app.dictionaryId}/entries`, {
+      lemma: text, etymology: { sources: [{ entryId: source.id, text: source.lemma }] },
+    })).entry;
+    const child = await create("zzchild", parent);
+    await create("zzfirst", child);
+    await create("zzsecond", child);
+    await reloadApp(page);
+    await expect(page.locator("#displayDerived")).toContainText("zzchild");
+
+    const deletions = await holdRequests(page, "DELETE", /\/entries\/[^/]+$/);
+    await cards(page).nth(3).click({ button: "right" });
+    await page.getByRole("menu", { name: "词条操作" }).getByRole("menuitem", { name: "删除" }).click();
+    await page.getByRole("button", { name: "确认", exact: true }).click();
+    await deletions.reach(1);
+
+    await networkButton(page).click();
+    const network = page.locator("#lexicalNetworkPanel");
+    const derived = network.locator('.network-svg-node.derived[data-network-active="true"]');
+    await expect(derived.filter({ has: page.locator("text", { hasText: "zzchild" }) })).toHaveCount(1);
+    if (target === "neighbour") {
+      await derived.filter({ has: page.locator("text", { hasText: "zzchild" }) }).focus();
+      await page.keyboard.press("Enter");
+      await expect(derived).toHaveCount(2);
+    }
+    const count = await derived.count();
+    const focus = target === "neighbour" ? child : parent;
+    const reads = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith(`/entry-relations/${focus.id}`)) reads.push(request.url());
+    });
+    await deletions.pass(0);
+    await expect(page.locator("#toast")).toContainText("已删除");
+    await expect(derived).toHaveCount(count);
+    await expect(page.locator("#networkStatus")).toBeHidden();
+    await expect(page.locator("#networkTitle")).toHaveText(focus.lemma);
+    await expect(page.locator("#entryDetailPanel")).toHaveAttribute("aria-busy", "false");
+    expect(reads).toHaveLength(1);
+    await expect(derived).toHaveCount(count);
+  });
+}
 
 for (const moved of [false, true]) {
   test(`opening the network directly from a partial edit after quick entry ${moved ? "respects new focus" : "waits for the entry"}`, async ({ page, app }) => {
