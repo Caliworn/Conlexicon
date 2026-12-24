@@ -17,6 +17,8 @@ export default (() => {
   let pendingRefresh = "";
   // From a confirmed import or deletion until the workspace has reloaded.
   let awaitingReload = false;
+  // The deletion request, until the server confirms or refuses it.
+  let deletion = null;
 
   function changingWorkspace() {
     return changingDictionary || Boolean(pendingRefresh);
@@ -243,12 +245,29 @@ export default (() => {
     }
 
     try {
-      await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}`, { method: "DELETE" });
+      const request = api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}`, { method: "DELETE" });
+      deletion = { confirmed: request.then(() => true, () => false), leaving: false };
+      try {
+        await request;
+      } finally {
+        deletion = null;
+      }
       shell.forgetDeletedDictionary(dictionary.id);
       await refreshAfterChange("delete");
     } catch (error) {
       showApiErrorToast(error, "dictionaryDeleteFailed");
     }
+  }
+
+  // Unlike an import, a deletion starts without asking about the draft. If it
+  // is refused the draft is still valid, so leaving waits for the answer.
+  async function confirmLeave() {
+    if (deletion && config.dirty()) {
+      if (deletion.leaving) return false;
+      deletion.leaving = true;
+      if (!(await deletion.confirmed)) return config.leave();
+    }
+    return changingWorkspace() || config.leave();
   }
 
   function exportDictionary(dictionaryId) {
@@ -382,7 +401,7 @@ export default (() => {
       renderDictionaryManager();
     },
     formIsDirty: () => changingWorkspace() || config.dirty(),
-    confirmLeave: () => changingWorkspace() || config.leave(),
+    confirmLeave,
     // The locked form still shows the values from before the import or deletion.
     hasUnsavedChangesOnExit: () => !awaitingReload && config.protectExit(),
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.form, event),

@@ -991,6 +991,7 @@ export default (() => {
     const refresh = editingFullEntry() || edit.session.unconfirmed;
     closeEditor();
     if (edit.returnEntryId) shell.setSelectedEntryId(edit.returnEntryId);
+    shell.keepSelectedEntry();
     if (!navigating) {
       if (refresh) shell.refreshAfterEntryChange();
       void focusClosedPartialEditHost(host);
@@ -1066,6 +1067,7 @@ export default (() => {
     const restoreFocus = !navigating && (document.activeElement === document.body || edit.form.contains(document.activeElement));
     closeEditor();
     if (savedEntry && !navigating) shell.setSelectedEntryId(savedEntry.id);
+    shell.keepSelectedEntry();
     shell.refreshAfterEntryChange();
     // Rendering reorders the sections, which would drop focus set before it.
     if (restoreFocus) void focusClosedPartialEditHost(host);

@@ -612,9 +612,10 @@ test.describe("discarding an unconfirmed save on the way to another entry", () =
       test(`${label} keeps the ${rootMode ? "root" : "entry"} list loading to its end`, async ({ page, app }) => {
         const list = page.locator("#entryList");
         const queryPath = rootMode ? /\/root-groups$/ : /\/entries$/;
+        const isQuery = (request) => request.method() === "GET" && queryPath.test(new URL(request.url()).pathname);
         const queries = [];
         page.on("requestfinished", (request) => {
-          if (request.method() === "GET" && queryPath.test(new URL(request.url()).pathname)) queries.push(request.url());
+          if (isQuery(request)) queries.push(request.url());
         });
         if (rootMode) {
           await page.locator("#rootModeToggleButton").click();
@@ -624,6 +625,15 @@ test.describe("discarding an unconfirmed save on the way to another entry", () =
         await edit(page);
         await page.keyboard.press("Control+s");
         await writes.reach(1);
+        // Count from the request, so a late response is not taken for a new query.
+        const running = new Set();
+        let started = 0;
+        page.on("request", (request) => {
+          if (!isQuery(request)) return;
+          started += 1;
+          running.add(request);
+        });
+        for (const event of ["requestfinished", "requestfailed"]) page.on(event, (request) => running.delete(request));
         const beforeFailure = queries.length;
         await writes.fail(0);
         await expect(page.locator("#toast")).toContainText("保存结果未确认");
@@ -636,14 +646,14 @@ test.describe("discarding an unconfirmed save on the way to another entry", () =
         await confirmDialog(page).getByRole("button", { name: "放弃更改" }).click();
         await expect(detailLemma(page)).toHaveText(lemma);
         await expect(list.locator(".active[data-entry-id]")).toHaveAttribute("data-entry-id", id);
-        await page.waitForLoadState("networkidle");
+        await expect.poll(() => running.size).toBe(0);
 
-        const beforeLocale = queries.length;
+        const beforeLocale = started;
         await page.locator("#languageToggleButton").click();
         await expect(page.locator("html")).toHaveAttribute("lang", "en");
         await expect(list.locator("[data-entry-id]").first()).toBeVisible();
-        await page.waitForLoadState("networkidle");
-        expect(queries.length).toBe(beforeLocale);
+        await page.evaluate(() => new Promise(requestAnimationFrame));
+        expect(started).toBe(beforeLocale);
 
         // Windows that never load leave only placeholders at the end.
         await expect(async () => {
@@ -657,7 +667,7 @@ test.describe("discarding an unconfirmed save on the way to another entry", () =
               });
           })).toBe(true);
         }).toPass({ timeout: 10000 });
-        expect(queries.length).toBeGreaterThan(beforeLocale);
+        expect(started).toBeGreaterThan(beforeLocale);
       });
     }
   }

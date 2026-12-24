@@ -92,6 +92,53 @@ test.describe("choosing another entry while filter results load", () => {
   }
 });
 
+test.describe("finishing with an entry while filter results load", () => {
+  const actions = {
+    "saving a full edit": async (page) => {
+      await page.getByRole("button", { name: "编辑词条" }).click();
+      await page.locator("#notesInput").fill("saved while loading");
+      await page.keyboard.press("Control+s");
+      await expect(page.locator("#displayEntryNotes")).toHaveText("saved while loading");
+    },
+    "saving a local edit": async (page) => {
+      await page.locator('#entryDisplay [data-edit-section="basic"]').click({ button: "right" });
+      await page.locator('.inline-partial-edit-form [data-field="pronunciation"]').fill("saved");
+      await page.keyboard.press("Control+s");
+      await expect(page.locator("#displayPronunciation")).toHaveText("saved");
+    },
+    "cancelling an edit": async (page) => {
+      await page.getByRole("button", { name: "编辑词条" }).click();
+      await page.locator("#notesInput").fill("dropped");
+      await page.locator("#cancelEditButton").click();
+      await expect(page.locator("#entryDisplay")).toBeVisible();
+    },
+    "closing the lexical network": async (page) => {
+      await page.locator("#openLexicalNetworkButton").click();
+      await expect(page.locator("#lexicalNetworkPanel")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#lexicalNetworkPanel")).toBeHidden();
+    },
+  };
+  for (const [label, act] of Object.entries(actions)) {
+    test(`${label} keeps that entry selected`, async ({ page }) => {
+      const selected = page.locator("#entryList .entry-card.active");
+      const heading = page.locator("#entryDisplay h3").first();
+      const id = await selected.getAttribute("data-entry-id");
+      const lemma = (await selected.locator("strong").first().textContent()).trim();
+      await expect(heading).toHaveText(lemma);
+      const results = await holdFilterResults(page);
+      await openNounFilterFromTags(page);
+      await act(page);
+      results.release();
+      await expect(entryCards(page)).toHaveCount(8);
+      expect(await entryCards(page).first().getAttribute("data-entry-id")).not.toBe(id);
+      // A replaced selection would show the old heading until its detail arrives.
+      await expect(page.locator("#entryDetailPanel")).toHaveAttribute("aria-busy", "false");
+      await expect(heading).toHaveText(lemma);
+    });
+  }
+});
+
 test("without an edit, the filter shows its first result", async ({ page }) => {
   await openNounFilterFromTags(page);
   await expect(entryCards(page)).toHaveCount(8);

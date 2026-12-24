@@ -293,6 +293,69 @@ test.describe("reloading after a confirmed deletion or import", () => {
   }
 });
 
+test.describe("leaving while a deletion is pending", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 400 DELETE |test refusal/] });
+
+  const start = async (page, draft) => {
+    const deletions = await holdRequests(page, "DELETE", /\/api\/dictionaries\/[^/]+$/);
+    await openView(page, "manager");
+    const name = page.locator("#dictionaryNameInput");
+    if (draft) await name.fill(draft);
+    await page.locator("#deleteDictionaryButton").click();
+    await confirmDialog(page).getByRole("button", { name: "确认" }).click();
+    await deletions.reach(1);
+    return { deletions, name };
+  };
+
+  test("a refusal keeps the draft and asks about it before leaving", async ({ page, app }) => {
+    const { deletions, name } = await start(page, "Unsaved name");
+    await openView(page, "settings");
+    await openView(page, "tags");
+    await expect(page.locator("#dictionaryManagerView")).toHaveClass(/\bactive\b/);
+    expect(await exitPrompt(page)).toBe(true);
+    await deletions.refuse(0);
+    await expect(confirmDialog(page)).toContainText("词典设置中有未保存的更改。");
+    await confirmDialog(page).getByRole("button", { name: "取消" }).click();
+    await expect(name).toHaveValue("Unsaved name");
+    await expect(page.locator("#dictionaryForm")).toHaveJSProperty("inert", false);
+    expect(await exitPrompt(page)).toBe(true);
+    await name.fill("Edited after refusal");
+    await openView(page, "settings");
+    await confirmDialog(page).getByRole("button", { name: "保存", exact: true }).click();
+    await expect(page.locator("#settingsView")).toHaveClass(/\bactive\b/);
+    expect((await state(app)).dictionaries[0].name).toBe("Edited after refusal");
+  });
+
+  test("a refusal without navigation leaves the draft editable", async ({ page }) => {
+    const { deletions, name } = await start(page, "Unsaved name");
+    await deletions.refuse(0);
+    await expect(page.locator("#toast")).toBeVisible();
+    await expect(confirmDialog(page)).toBeHidden();
+    await expect(page.locator("#dictionaryForm")).toHaveJSProperty("inert", false);
+    await expect(name).toHaveValue("Unsaved name");
+    expect(await exitPrompt(page)).toBe(true);
+  });
+
+  test("a confirmed deletion continues to the first page chosen, without asking", async ({ page, app }) => {
+    const { deletions } = await start(page, "Unsaved name");
+    await openView(page, "settings");
+    await openView(page, "tags");
+    await deletions.pass(0);
+    await expect(page.locator("#settingsView")).toHaveClass(/\bactive\b/);
+    await expect(confirmDialog(page)).toBeHidden();
+    expect(await exitPrompt(page)).toBe(false);
+    expect((await state(app)).dictionaries).toHaveLength(0);
+  });
+
+  test("an unchanged form does not hold the navigation", async ({ page }) => {
+    const { deletions } = await start(page);
+    await openView(page, "tags");
+    await expect(page.locator("#tagsView")).toHaveClass(/\bactive\b/);
+    await deletions.refuse(0);
+    await expect(page.locator("#toast")).toBeVisible();
+  });
+});
+
 test("leaving an edited configuration asks first", async ({ page, app }) => {
   await openView(page, "manager");
   await createDictionary(page, "Other Dictionary");

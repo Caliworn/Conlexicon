@@ -4619,6 +4619,11 @@ function selectFirstFilterResult(items) {
   scheduleEntryCardScroll(firstEntry.id);
 }
 
+// A chosen or just edited entry stays selected when pending filter results arrive.
+function keepSelectedEntry() {
+  if (activeFilter && state.selectedEntryId) activeFilter.selectFirstOnLoad = false;
+}
+
 function entryQueryPageCacheKey(key, cursor = "") {
   return queryPageCacheKey("entries", `${key}\u0000${cursor}`);
 }
@@ -5345,11 +5350,10 @@ async function switchToEntry(entryId, options = {}) {
     return false;
   }
 
-  // Filter results that are still loading must not replace this choice.
-  if (activeFilter) activeFilter.selectFirstOnLoad = false;
   const previousEntryId = state.selectedEntryId;
   const previousRootNavigationContextId = rootNavigationContextId;
   state.selectedEntryId = entryId;
+  keepSelectedEntry();
   editorCommands().closeEditor();
   const navigationOptions = prepareRootModeEntryNavigation(entryId, options);
   const pending = entryReads.loadSelected();
@@ -7479,6 +7483,7 @@ appPages.get("editor").init({
   entrySearchQueryOptions,
   finishStaleContentUpdate,
   generateIpaFromLemma,
+  keepSelectedEntry,
   highlightSearchText,
   pageScrollTop,
   parseTagListText,
@@ -7669,6 +7674,7 @@ LexicalNetwork.init({
   // Closing the network leaves the detail on the entry it last showed.
   selectEntryForDisplay: (entryId) => {
     state.selectedEntryId = entryId;
+    keepSelectedEntry();
     editorCommands().closeEditor();
   },
   prepareRootModeEntryNavigation,
