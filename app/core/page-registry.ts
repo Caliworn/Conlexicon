@@ -31,6 +31,8 @@ export interface PageDescriptor {
   onOtherPageShown?: () => void;
   // A deletion requested in the editor finished while this page was open.
   onEntryDeleted?: (dictionary: Dictionary, entryId: string) => void;
+  // The counts were read again after an unconfirmed entry write.
+  renderCounts?: (dictionary: Dictionary) => void;
   onTagUsageLoaded?: () => void;
   updateLayout?: () => void;
   commands?: Record<string, (...args: never[]) => unknown>;

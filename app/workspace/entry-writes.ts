@@ -16,6 +16,7 @@ interface EntryData {
   snapshot(id: string): EntryMetadata | undefined;
   readMetadata(id: string, signal: AbortSignal): Promise<EntryMetadata>;
   merge(dictionary: DictionaryInstance, metadata: EntryMetadata): void;
+  recount(dictionary: DictionaryInstance, metadata: EntryMetadata): void;
   cacheDetail(id: string, entry: EntryDetail): void;
   invalidate(id: string, options: { preserveSelection: boolean }): void;
   resetReads(id: string): void;
@@ -33,6 +34,34 @@ export function createEntryWrites(data: EntryData) {
     data.resetReads(dictionary.id);
   }
 
+  // Re-read the shared counts and tags. Null means that the read failed or a
+  // later write, read or import has already replaced what it would update.
+  async function readLatest(dictionary: DictionaryInstance, signal = AbortSignal.timeout(30_000)) {
+    const { id } = dictionary;
+    const current = data.snapshot(id);
+    const refresh = Symbol();
+    latestRefresh.set(dictionary, refresh);
+    try {
+      const metadata = await data.readMetadata(id, signal);
+      return latestRefresh.get(dictionary) === refresh && data.loaded(dictionary) && current === data.snapshot(id)
+        ? metadata : null;
+    } catch (error) {
+      // The result of the write itself is already settled. Do not retry it.
+      console.error("Could not refresh dictionary counts after a write", error);
+      return null;
+    }
+  }
+
+  // An unconfirmed write may have reached disk. The counts are for comparison
+  // with the list and do not show whether that write succeeded.
+  function recover(dictionary: DictionaryInstance, preserveSelection: boolean) {
+    if (!data.loaded(dictionary)) return;
+    invalidate(dictionary, preserveSelection);
+    void readLatest(dictionary).then((metadata) => {
+      if (metadata) data.recount(dictionary, metadata);
+    });
+  }
+
   // Capture before dispatch. A late response can still update its own
   // dictionary, even if its editor has been closed or replaced.
   function beginChange(dictionary: DictionaryInstance, signal?: AbortSignal) {
@@ -46,18 +75,9 @@ export function createEntryWrites(data: EntryData) {
         // summary or detail is newer. Re-read shared counts and tags, and
         // let the next detail request load the authoritative links.
         invalidate(dictionary, false);
-        const refresh = Symbol();
-        latestRefresh.set(dictionary, refresh);
-        let metadata;
-        try {
-          // A manual save and its refresh share one timeout budget.
-          metadata = await data.readMetadata(id, signal ?? AbortSignal.timeout(30_000));
-        } catch (error) {
-          // The write was confirmed. A failed refresh must not cause a retry.
-          console.error("Could not refresh dictionary after overlapping writes", error);
-          return;
-        }
-        if (latestRefresh.get(dictionary) !== refresh || !data.loaded(dictionary) || current !== data.snapshot(id)) return;
+        // A manual save and its refresh share one timeout budget.
+        const metadata = await readLatest(dictionary, signal);
+        if (!metadata) return;
         data.merge(dictionary, metadata);
       } else {
         data.merge(dictionary, change);
@@ -75,7 +95,7 @@ export function createEntryWrites(data: EntryData) {
     );
   }
 
-  return { begin, beginChange, invalidate };
+  return { begin, beginChange, recover };
 }
 
 export type EntryWrites = ReturnType<typeof createEntryWrites>;

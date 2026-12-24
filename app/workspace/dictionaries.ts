@@ -40,6 +40,7 @@ interface Reads {
   refreshActiveFilterFacts(): void;
   loadedTagUsageRows(): TagUsageRow[] | null;
   setTagUsageRows(dictionary: DictionaryWorkspace, rows: TagUsageRow[]): void;
+  renderCounts(dictionary: DictionaryWorkspace): void;
 }
 
 function forgetKeys(cache: KeyedCache, prefix: string) {
@@ -189,6 +190,14 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace)
       // A metadata read can include other modules. Only take the entry
       // write's shared fields, leaving all other snapshots untouched.
       update(token, { id: token.id, updatedAt }, { summary, ...(tagRegistry && { tagRegistry }) });
+    },
+    // The caches were already dropped. Keeping the old version lets the next
+    // index refresh load the modules that this read does not take over.
+    recount(token, { summary, tagRegistry }) {
+      const row = records.get(token.id);
+      if (!row?.instance) return;
+      row.snapshot = { ...row.snapshot, summary, ...(tagRegistry && { tagRegistry }) };
+      reads.renderCounts(row.snapshot);
     },
     cacheDetail: reads.entryReads.cacheDetail,
     invalidate,

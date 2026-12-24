@@ -220,8 +220,10 @@ export default (() => {
         }
         return action;
       },
-      confirmCreationRetry: async () => {
-        const confirmed = await appConfirm(editSwitchMessage(), { confirmText: t("createEntryAgain") });
+      confirmRetry: async () => {
+        const confirmed = await appConfirm(editSwitchMessage(), {
+          confirmText: t(edit.session.retryRisk === "entry" ? "createEntryAgain" : "saveEntryAgain"),
+        });
         if (!confirmed && currentEdit === edit) edit.focus?.focus({ preventScroll: true });
         return confirmed;
       },
@@ -254,8 +256,9 @@ export default (() => {
   }
 
   function editSwitchMessage() {
-    const { initial, unconfirmed } = currentEdit.session;
-    if (unconfirmed) return t(initial.id ? "entrySaveUnconfirmed" : "entryCreationUnconfirmed");
+    const { unconfirmed, retryRisk } = currentEdit.session;
+    if (retryRisk) return t(retryRisk === "entry" ? "entryCreationUnconfirmed" : "entryExamplesUnconfirmed");
+    if (unconfirmed) return t("entrySaveUnconfirmed");
     return t(editingFullEntry() ? "fullEditSwitchPrompt" : "partialEditSwitchPrompt");
   }
 

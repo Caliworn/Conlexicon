@@ -2,7 +2,7 @@
 // (docs/APP_SHELL_SPEC.md, "词条区"). Saved values are read back through the API. Leaving
 // an edit is covered in unsaved-changes.spec.js.
 const { test, expect } = require("./support/fixtures");
-const { api, exitPrompt, getEntry, holdRequests, putSettings, reloadApp } = require("./support/app");
+const { api, exitPrompt, getEntry, holdRequests, openView, putSettings, reloadApp } = require("./support/app");
 
 const entryCards = (page) => page.locator("#entryList .entry-card");
 const detailLemma = (page) => page.locator("#displayLemma");
@@ -199,6 +199,79 @@ test.describe("a new entry whose save failed on the server", () => {
     await expect(lemma).toHaveValue("uncertain");
     expect(writes.count()).toBe(1);
     expect((await listEntries(app)).length).toBe(total + 1);
+  });
+});
+
+test.describe("an unconfirmed save that reached the server", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 500 (POST|PUT) .*\/entries(\/[^/]+)?$|Test failure/] });
+
+  for (const full of [true, false]) {
+    test(`a new example in a ${full ? "full" : "local"} edit can be linked instead of created again`, async ({ page, app }) => {
+      const stored = async () => (await api(app, "GET", `/api/export?dictionaryId=${app.dictionaryId}`))
+        .corpus.items.filter((item) => item.content === "zzuncertain example");
+      const entryId = await selectedEntryId(page);
+      const writes = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
+      if (full) await openFullEdit(page);
+      else await page.locator('#entryDisplay [data-edit-section="definitions"]').click({ button: "right" });
+      const definition = (full ? entryForm(page) : partialForm(page)).locator(".definition-form-card").first();
+      const optional = definition.locator('[data-optional-definition-field="example"]');
+      if (await optional.isVisible()) await optional.click();
+      await definition.locator('[data-action="write-new-example"]').click();
+      const example = definition.locator('[data-field="example-new"]');
+      await example.fill("zzuncertain example");
+      await page.keyboard.press("Control+s");
+      await writes.reach(1);
+      expect((await writes.route(0).fetch()).status()).toBe(200);
+      await writes.fail(0);
+      await expect(page.locator("#toast")).toContainText("可能重复创建语料");
+      expect(await stored()).toHaveLength(1);
+
+      await page.keyboard.press("Control+s");
+      await expect(confirmDialog(page)).toContainText("可能重复创建语料");
+      await expect(confirmDialog(page).getByRole("button", { name: "仍要保存" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(example).toBeFocused();
+      await expect(example).toHaveValue("zzuncertain example");
+      expect(writes.count()).toBe(1);
+
+      const [item] = await stored();
+      await definition.locator("[data-example-search]").fill("zzuncertain");
+      await definition.locator(`[data-action="link-example"][data-item-id="${item.id}"]`).click();
+      await definition.locator('[data-action="remove-new-example"]').click();
+      await page.keyboard.press("Control+s");
+      await writes.reach(2);
+      await writes.pass(1);
+      await expect(page.locator("#displayDefinitions")).toContainText("zzuncertain example");
+      await expect(confirmDialog(page)).toHaveCount(0);
+      expect(await stored()).toHaveLength(1);
+      const saved = await getEntry(app, entryId);
+      expect(saved.definitions[0].examples.map((row) => row.itemId)).toContain(item.id);
+    });
+  }
+
+  test("the counts agree in the list, header, manager and deletion prompt", async ({ page, app }) => {
+    const { summary } = (await api(app, "GET", "/api/state")).dictionaries[0];
+    const before = `${summary.entryCount} 个词条 · ${summary.rootCount} 个词根`;
+    const after = `${summary.entryCount + 1} 个词条 · ${summary.rootCount + 1} 个词根`;
+    await expect(page.locator("#dictionaryMeta")).toContainText(before);
+    const writes = await holdRequests(page, "POST", /\/entries$/);
+    await page.keyboard.press("Control+Shift+Enter");
+    await page.locator("#lemmaInput").fill("uncertain");
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    expect((await writes.route(0).fetch()).status()).toBe(201);
+    await writes.fail(0);
+    await expect(page.locator("#dictionaryMeta")).toContainText(after);
+    await expect(page.locator("#lemmaInput")).toHaveValue("uncertain");
+    expect(await exitPrompt(page)).toBe(true);
+
+    await openView(page, "manager");
+    await confirmDialog(page).getByRole("button", { name: "放弃更改" }).click();
+    await expect(page.locator(".dictionary-manager-card.selected small")).toHaveText(after);
+    await page.locator("#deleteDictionaryButton").click();
+    await expect(confirmDialog(page)).toContainText(`${summary.entryCount + 1} 个词条`);
+    await page.keyboard.press("Escape");
+    expect((await listEntries(app)).length).toBe(summary.entryCount + 1);
   });
 });
 

@@ -62,7 +62,7 @@ function workspace() {
   const dictionary = { id: "dict" };
   const data = {
     loaded: dictionary, active: dictionary, selected: "A", snapshot: {}, details: new Map(),
-    events: [], settings: {
+    events: [], refresh: Promise.withResolvers(), settings: {
       allowEmptyPronunciation: true, allowEmptyTags: true, allowEmptyDefinitions: true,
       partialEditPageSwitchAction: "prompt", fullEditPageSwitchAction: "discard",
     },
@@ -112,7 +112,7 @@ function workspace() {
       finish: (entry, navigating) => view.events.push(["finish", entry?.id, navigating]),
       discard: (navigating) => view.events.push(["discard", navigating]),
       prompt: (reason) => view.prompt(reason),
-      confirmCreationRetry: () => view.retry(),
+      confirmRetry: () => view.retry(),
     });
     return view;
   }
@@ -413,6 +413,40 @@ async function checkRefusals() {
   }
 }
 
+async function checkExampleRetries() {
+  const definitions = (...examples) => [{ id: "D", meaning: "m", note: "", tags: [], examples }];
+  const linked = { itemId: "old", content: "linked" };
+  const added = { content: "written here" };
+  for (const section of ["full", "definitions"]) {
+    const { open } = workspace();
+    const entry = { ...detail(), definitions: definitions(linked) };
+    const view = open({ section, entry });
+    let asked = 0;
+    let answer = false;
+    view.retry = async () => { asked++; return answer; };
+    const submit = async (examples, status) => {
+      view.patch = { definitions: definitions(...examples) };
+      const save = view.edit.submit();
+      await new Promise(setImmediate);
+      const request = calls.shift();
+      request?.resolve(Response.json(status === 200 ? receipt() : {}, { status }));
+      return { kind: (await save).kind, sent: Boolean(request) };
+    };
+    // No new example was sent, so nothing can exist twice yet.
+    assert.deepEqual(await submit([], 500), { kind: "unconfirmed", sent: true });
+    assert.equal(view.edit.retryRisk, null);
+    assert.deepEqual(await submit([linked, added], 500), { kind: "unconfirmed", sent: true });
+    assert.equal(view.edit.retryRisk, "examples");
+    assert.deepEqual(await submit([linked, added], 200), { kind: "cancelled", sent: false });
+    answer = true;
+    assert.deepEqual(await submit([linked, added], 400), { kind: "rejected", sent: true });
+    assert.equal(asked, 2, "a refused retry did not settle the earlier save");
+    // Linking the stored item instead leaves nothing to create.
+    assert.deepEqual(await submit([linked, { itemId: "stored", content: "written here" }], 200), { kind: "saved", sent: true });
+    assert.equal(asked, 2);
+  }
+}
+
 async function checkDecisions() {
   const { open } = workspace();
   const clean = open();
@@ -449,6 +483,7 @@ async function main() {
     await checkConcurrentWrites();
     await checkUnknown();
     await checkRefusals();
+    await checkExampleRetries();
     await checkDecisions();
     assert.equal(calls.length, 0, "unexpected extra save");
   } finally {

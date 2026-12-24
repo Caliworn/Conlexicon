@@ -212,6 +212,10 @@ const dictionaries = createDictionaries({
   refreshActiveFilterFacts,
   loadedTagUsageRows: () => loadedTagUsageRows(activeDictionary()),
   setTagUsageRows,
+  renderCounts(dictionary) {
+    if (dictionary.id === state.activeDictionaryId) renderHeader();
+    appPages.get(state.activeView).renderCounts?.(dictionary);
+  },
 });
 const QUALITY_SOURCE = Object.freeze({ type: "dictionaryQuality", version: 1, options: {} });
 const QUALITY_SEVERITY_SUBPAGES = Object.freeze(["high", "medium", "low"]);

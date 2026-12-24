@@ -39,7 +39,12 @@ interface EntryForm {
   finish(saved: EntryDetail | null, navigating: boolean): void;
   discard(navigating: boolean): void;
   prompt(reason: LeaveReason): Promise<"save" | "discard" | "cancel" | false>;
-  confirmCreationRetry(): Promise<boolean>;
+  confirmRetry(): Promise<boolean>;
+}
+
+// New examples have no ID until the server stores them as corpus items.
+function hasNewExamples({ definitions }: Pick<EntryDetail | NewEntryDraft, "definitions">) {
+  return Boolean(definitions?.some(({ examples }) => examples?.some((example) => !example.itemId)));
 }
 
 export function openEntryEdit(workspace: Workspace, opening: Opening, form: EntryForm) {
@@ -54,6 +59,7 @@ export function openEntryEdit(workspace: Workspace, opening: Opening, form: Entr
   let closed = false;
   let pending: Promise<SaveResult> | null = null;
   let unconfirmed = false;
+  let unconfirmedExamples = false;
   let decision: LeaveReason | "retry" | null = null;
 
   function current() {
@@ -83,6 +89,7 @@ export function openEntryEdit(workspace: Workspace, opening: Opening, form: Entr
   async function write(
     send: () => Promise<EntryWriteResponse | CreateSourceResponse>,
     record: ReturnType<EntryWrites["begin"]>,
+    newExamples: boolean,
   ): Promise<SaveResult> {
     let saved;
     try {
@@ -90,14 +97,17 @@ export function openEntryEdit(workspace: Workspace, opening: Opening, form: Entr
       if (!saved?.entry?.id) throw new Error("Missing entry in save response");
     } catch (error) {
       const rejected = writeRefused(error);
-      if (!rejected) writes.invalidate(dictionary, true);
+      if (!rejected) writes.recover(dictionary, true);
       if (!current()) {
         console.error("Save failed after the entry edit ended", error);
         return { kind: "superseded" };
       }
       const result: WriteFailure = { kind: rejected ? "rejected" : "unconfirmed", error };
       // A rejected retry does not resolve an earlier lost response.
-      if (!rejected) unconfirmed = true;
+      if (!rejected) {
+        unconfirmed = true;
+        unconfirmedExamples ||= newExamples;
+      }
       unlock();
       form.failed(result);
       return result;
@@ -136,16 +146,24 @@ export function openEntryEdit(workspace: Workspace, opening: Opening, form: Entr
     const record = writes.begin(dictionary, signal);
     // prepareEntrySave has already serialized the snapshot. Publish its
     // pending result before inert can move focus and run a blur handler.
-    const result = Promise.resolve().then(() => write(send, record));
+    const result = Promise.resolve().then(() => write(send, record, hasNewExamples(candidate)));
     pending = result;
     form.lock();
     return result;
   }
 
-  async function retryCreation(): Promise<SaveResult> {
+  // What a retry could create a second time. Updating the other fields of an
+  // existing entry can be repeated safely.
+  function retryRisk() {
+    if (!unconfirmed) return null;
+    if (!entry) return "entry";
+    return unconfirmedExamples && hasNewExamples(readDraft()) ? "examples" : null;
+  }
+
+  async function confirmRetry(): Promise<SaveResult> {
     decision = "retry";
     try {
-      const confirmed = await form.confirmCreationRetry();
+      const confirmed = await form.confirmRetry();
       if (!current()) return { kind: "superseded" };
       return confirmed ? save() : { kind: "cancelled" };
     } finally {
@@ -157,13 +175,13 @@ export function openEntryEdit(workspace: Workspace, opening: Opening, form: Entr
     if (pending) return pending;
     if (!current()) return Promise.resolve({ kind: "superseded" });
     if (decision) return Promise.resolve({ kind: "cancelled" });
-    return unconfirmed && !entry ? retryCreation() : save();
+    return retryRisk() ? confirmRetry() : save();
   }
 
   function discard() {
     close();
     // Discard only drops the local draft. The write may have reached disk.
-    if (unconfirmed) writes.invalidate(dictionary, false);
+    if (unconfirmed) writes.recover(dictionary, false);
     form.discard(decision === "navigate");
   }
 
@@ -204,6 +222,7 @@ export function openEntryEdit(workspace: Workspace, opening: Opening, form: Entr
     baseUpdatedAt: entry?.updatedAt,
     get saving() { return Boolean(pending); },
     get unconfirmed() { return unconfirmed; },
+    get retryRisk() { return retryRisk(); },
     dirty, submit, leave, cancel, close,
   } as const;
 }

@@ -161,6 +161,14 @@ export default (() => {
     });
   }
 
+  function renderCounts(dictionary) {
+    // The separate list for reviewing a missing creation receipt is a
+    // snapshot. Do not mix it with the local index or refill the form.
+    if (listReview) return;
+    const card = dom.managerList.querySelector(`[data-dictionary-id="${CSS.escape(dictionary.id)}"] small`);
+    if (card) card.textContent = shell.dictionaryStatsText(dictionary);
+  }
+
   function fillDictionaryForm(dictionary) {
     listReview = null;
     const isExisting = Boolean(dictionary);
@@ -385,13 +393,8 @@ export default (() => {
       fillDictionaryForm(selectedDictionaryConfig());
       renderDictionaryManager();
     },
-    onEntryDeleted(dictionary) {
-      // The separate list for reviewing a missing creation receipt is a
-      // snapshot. Do not mix it with the local index or refill the form.
-      if (listReview) return;
-      const card = dom.managerList.querySelector(`[data-dictionary-id="${CSS.escape(dictionary.id)}"] small`);
-      if (card) card.textContent = shell.dictionaryStatsText(dictionary);
-    },
+    onEntryDeleted: renderCounts,
+    renderCounts,
     renderLocale() {
       const configuredDictionary = selectedDictionaryConfig();
       dom.mode.textContent = configuredDictionary ? t("config") : t("new");

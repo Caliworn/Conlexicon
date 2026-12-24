@@ -47,7 +47,7 @@ export function openQuickEntrySession(workspace: Workspace, read: () => QuickEnt
       const refused = writeRefused(error);
       if (!refused) {
         unconfirmed = true;
-        writes.invalidate(dictionary, true);
+        writes.recover(dictionary, true);
       }
       if (!active()) {
         console.error("Quick entry failed after switching dictionaries", error);

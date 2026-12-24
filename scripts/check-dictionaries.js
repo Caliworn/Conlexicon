@@ -20,7 +20,7 @@ function workspace(id) {
 }
 
 async function setup() {
-  const state = { active: A, detail: A, reads: [], resets: new Set(), usage: null, read: workspace };
+  const state = { active: A, detail: A, reads: [], counted: [], resets: new Set(), usage: null, read: workspace };
   const pages = new QueryPageCache();
   const details = new QueryPageCache();
   const facts = new Map();
@@ -43,6 +43,7 @@ async function setup() {
     refreshActiveFilterFacts() { state.resets.add("filters"); },
     loadedTagUsageRows() { return state.usage?.rows ?? null; },
     setTagUsageRows(dictionary, rows) { state.usage = { dictionary, rows }; },
+    renderCounts(dictionary) { state.counted.push(dictionary); },
   }, async (id, signal) => {
     state.reads.push(id);
     return state.read(id, signal);
@@ -223,10 +224,48 @@ async function checkOverlaps() {
   assert.equal(details.get(A + "/one"), undefined, "a concurrent write can change the links in the saved detail");
 
   state.detail = A;
-  data.entries.invalidate(token, true);
+  data.entries.recover(token, true);
   assert.equal(state.detail, A, "an unconfirmed save must preserve the selection during recovery");
-  data.entries.invalidate(token, false);
+  data.entries.recover(token, false);
   assert.equal(state.detail, "");
+}
+
+// The list is read again after an unconfirmed write, so the counts beside it
+// must be, too. A later write or a failed read leaves them alone.
+async function checkUnconfirmed() {
+  const { data, state, token } = await setup();
+  const before = data.get(A);
+  const summary = { entryCount: 3, rootCount: 2 };
+  const settled = () => new Promise(setImmediate);
+  const fresh = { ...workspace(A), updatedAt: "latest", docs: { markdown: "elsewhere" }, summary, tagRegistry: [tag] };
+  state.read = () => fresh;
+  data.entries.recover(token, true);
+  await settled();
+  assert.deepEqual(data.get(A), { ...before, summary, tagRegistry: [tag] }, "only the counts and tags are taken over");
+  assert.deepEqual(state.counted, [data.get(A)]);
+
+  const late = Promise.withResolvers();
+  state.read = () => late.promise;
+  data.entries.recover(token, false);
+  const saved = { entry: { id: "one", updatedAt: "saved" }, summary: { entryCount: 9, rootCount: 9 } };
+  await data.entries.begin(token)(saved);
+  late.resolve(fresh);
+  await settled();
+  assert.deepEqual(data.get(A).summary, saved.summary, "a confirmed write is newer than the read");
+
+  const report = console.error;
+  const errors = [];
+  console.error = (...args) => errors.push(args);
+  try {
+    state.read = async () => { throw new Error("offline"); };
+    data.entries.recover(token, false);
+    await settled();
+  } finally {
+    console.error = report;
+  }
+  assert.equal(errors.length, 1);
+  assert.deepEqual(data.get(A).summary, saved.summary);
+  assert.equal(state.counted.length, 1);
 }
 
 async function main() {
@@ -235,6 +274,7 @@ async function main() {
   await checkRetiredAndInactive();
   await checkTagsAndIpa();
   await checkOverlaps();
+  await checkUnconfirmed();
   console.log("Dictionary instances, write scopes and cache invalidation checks passed.");
 }
 

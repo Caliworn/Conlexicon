@@ -31,7 +31,8 @@ function setup() {
     activeId: () => state.dictionary, entryReads: reads,
     pages: { invalidateDictionary() {} }, facts: new Map(), pendingFacts: new Map(),
     resetEntries() {}, resetTags() {}, resetRoots() {}, refreshActiveFilterFacts() {},
-  });
+    // Leave the count refresh of an unconfirmed write pending.
+  }, () => new Promise(() => {}));
   const adopt = (id) => data.adopt({
     id, name: id, createdAt: "v1", updatedAt: "v1", settings: {}, docs: {}, tagRegistry: [], morphology: {},
   });
@@ -147,13 +148,13 @@ async function checkWriteBack() {
   assert.equal((await cached("a")).entry, ownerEntry);
   assert.equal(details.length, 1, "a retired response cannot overwrite either saved detail in the cache");
 
-  data.entries.invalidate(token, true);
+  data.entries.recover(token, true);
   assert.equal(reads.selectedEntry(), ownerEntry);
-  data.entries.invalidate(token, false);
+  data.entries.recover(token, false);
   assert.equal(reads.selectedEntry(), null);
   const pending = select("a");
   await Promise.resolve();
-  data.entries.invalidate(token, true);
+  data.entries.recover(token, true);
   details[1].resolve(entry("a", "before unconfirmed save"));
   assert.equal(await pending, null);
   assert.equal(reads.selectedEntry(), null);
