@@ -130,7 +130,7 @@ data-browser-state="expanded|drawer"
 - **手动保存**由本次会话负责。完整编辑校验所有必填字段，局部编辑只校验本区。校验未通过时定位第一个缺失字段，无改动时直接结束编辑。校验通过且需要写入时，按钮、快捷键、确认框和离开检查共用同一份请求和结果。只锁定提交的表单，禁止修改、重排和取消。词条菜单临时禁用删除。慢请求在表单外显示“正在保存词条”，列表、搜索和导航仍可用。
 - **保存期间离开**只接受第一个离开目标。即使离开设置为“放弃”，也要等已发出的写入完成。成功时更新词典摘要、标签、详情及相关缓存，创建来源还要更新原词条。只有本次编辑仍有效时才能关闭表单和定位。已有离开目标时优先跳转，跳过默认选词和滚动。重开同一词条或覆盖导入同 ID 词典都会结束旧编辑。
 - **保存失败**中断离开，解除锁定，保留草稿和撤销记录。窄屏先收起抽屉，恢复页面滚动位置。没有限制焦点范围的浮层时，恢复原控件的焦点和选区。快速录入、确认框等模态浮层打开时，焦点留在顶层浮层。明确拒绝后可以修正重试。
-- **结果未确认**包括发送后失联、等待超过 30 秒或未收到有效的词条回执。按保存失败保留现场，刷新列表供核对，不根据同名词条判断写入结果。以后再离开时必须询问，直接重试创建也要确认重复新建的风险。放弃本地草稿后使相关缓存失效，按需重读。
+- **结果未确认**包括发送后失联、等待超过 30 秒、5xx 或未收到有效的词条回执。只有 4xx 算明确拒绝，5xx 可能发生在事务提交之后。按保存失败保留现场，刷新列表供核对，不根据同名词条判断写入结果。以后再离开时必须询问，直接重试创建也要确认重复新建的风险。放弃本地草稿后使相关缓存失效，按需重读。留在词条页时，立即重新查询当前模式的列表。切到其他页面或打开新筛选时不提前查询，由下一次完整渲染启动。
 - **配置表单**涵盖其他设置、自动 IPA、形态函数及词典资料（含新建）。有改动时离开要询问保存、放弃或取消。在词典管理页改选词典、新建、启用另一词典或导入时也要检查。重新打开本页或再点当前词典的“配置”时，有修改、正在保存或结果未确认的表单保持原样。
   - 校验通过后，按钮、保存快捷键和离开检查只提交一次。暂时锁定本表单，等待超过 200 毫秒在表单外显示进度。单独保存成功仍留在本页。已有跳转时仅第一个目标等待结果，失败中断跳转，保留原控件、输入和撤销记录，恢复滚动位置、焦点和选区。模态浮层或 IPA 沙盒正在接收输入时保留其焦点。
   - 其他设置只回填本表单、更新导航。关闭自动保存时，等写入确认后再取消文档或语料的定时任务。形态函数校验引用后写回整个形态模块。自动 IPA 只修改规则和键盘。批量生成前若有修改，先询问是否保存。试算期间离开或修改了配置就丢弃试算。实际重写单独确认，执行期间锁定 IPA 表单并让跳转等待结果。
@@ -197,7 +197,7 @@ app.js            壳层的启动与接线、导航、词典切换、词条选�
 | `page-registry.ts` | `appPages`（5.4），以及页面描述对象的类型 `PageDescriptor`、`Dictionary`、`RenderOptions` |
 | `overlays.ts` | `appOverlays`（5.5），以及 `LayerOptions`、`Layer`、`ShortcutKind`、`ShortcutRule` |
 | `dialogs.js` | `appConfirm`、`appTextPrompt`、`appEditSwitchPrompt`、`appInfoDialog`、`showToast`、`showSideDrawer`、`hideSideDrawer`、`initDialogs` |
-| `api.ts` | `request`、`prepareRequest`、`api`、`apiErrorToastMessage`、`showApiErrorToast`、`searchNormalizationValidationMessage` |
+| `api.ts` | `request`、`prepareRequest`、`api`、`writeRefused`（4xx 才算明确拒绝，各保存会话共用）、`apiErrorToastMessage`、`showApiErrorToast`、`searchNormalizationValidationMessage` |
 | `context-menu.js` | `showContextMenu`、`closeContextMenu` |
 
 需要 DOM 的三项由 `app.js` 在组装完 `elements` 后立即初始化：`initDialogs({ tooltip, hideTooltip })` 查询对话框和 toast 的节点（app tooltip 的显示条件读导航状态，属于壳层，由参数传入，抽屉打开时与 toast 一起移入）；`initEdgeFades()` 创建尺寸观察器并在捕获阶段监听滚动；`initAutoHeightTextareas()` 给带 `data-auto-height` 的文本框建共用的尺寸观察器（只在宽度变化时重算高度），并在 `document` 上委托它们的输入。文本框渲染后由渲染方调用 `observeAutoHeightTextareas(root)`。`showContextMenu()` 在页面滚动时关闭，菜单所在的列表由调用方用 `scrollContainers` 给出。测量粘性高度的 `measureStickySidebarHeights()`、`measureStickyViewHeader()` 读工作区和移动端外壳，属于壳层布局，留在 `app.js`。
@@ -267,7 +267,7 @@ export default (() => {
 - **离开检查**由 `leaveActiveView()` 统一执行。`showView()` 和从分析页、质量检查页、形态表格页打开词条筛选的 `activateFilter()` 都调用它。先记住滚动位置，再调用当前页面的 `confirmLeave`。通过后由 `closePendingEditsForPageSwitch()` 转给编辑页的 `commands.closePendingEdits()`，按[未保存检查](#未保存检查)处理本次编辑。词典管理的检查不看有没有当前词典。`showView()` 在离开检查后用 `ensureWorkspace()` 重试导入或删除后失败的读取。其余页面的 `confirmLeave` 和 `formIsDirty` 在没有当前词典时放行、视为没有改动。钩子的结果原样返回，只有没登记钩子的页面直接放行。
 - **`onOtherPageShown`** 由 `announcePageShown()` 对目标以外的所有页面调用，`showView()` 和 `activateFilter()` 都会调用。不用只在旧页面上触发的 `onLeave`：标签页的 `commands.open()` 先设置高亮再切页，切页被取消后高亮仍在，要由下一次 `showView()` 清除，而那时旧页面不是标签页。
 - **保存快捷键**由当前页面的 `handleSaveShortcut` 处理 `Ctrl`/`Cmd` + `S`。返回 `true` 表示已拦下浏览器默认行为。词条编辑、配置表单和形态表格在按键重复或保存期间只拦截。词条表单锁定后焦点可能回到页面，此时 `Ctrl`/`Cmd` + `Enter` 不打开快速录入，`Esc` 不取消编辑。配置表单可编辑时用 `requestSubmit()` 保留原生校验。
-- **退出提示**遍历所有页面的 `hasUnsavedChangesOnExit`，不限当前页面。快速录入有内容、正在提交或结果未确认时也要提示，即使提交后已把全部字段清空。配置表单和词条编辑有改动时不提示。
+- **退出提示**遍历所有页面的 `hasUnsavedChangesOnExit`，不限当前页面。快速录入有内容、正在提交或结果未确认时也要提示，即使提交后已把全部字段清空。完整编辑、局部编辑和四个配置表单在有改动、正在保存或结果未确认时提示，不自动补发。没有当前词典时照样检查，新建第一部词典的表单也受保护。切页时放弃的配置改动会留在隐藏的控件里，直到下次打开该页才重新填充，所以配置表单只在所在页面可见时检查。导入或删除已成功、只等重新加载时，锁定的词典资料表单不提示。应用内的文件下载用带 `download` 的链接触发，不给 `window.location` 赋值，否则也会触发退出提示。
 - **页面隐藏与恢复**由壳层调用当前词典各页的 `exitAutosave` 和 `resumeAutosave`，详见[文档和语料的退出保护](#文档和语料的退出保护)。
 - **删除回执**到达时若已离开词条页且原实例仍为当前词典，调用当前页的 `onEntryDeleted()`。管理页只改卡片计数，另行核对新建结果的列表保留原快照。标签页重读用量，语料页刷新连接和列表，形态表格页更新统计与试算结果。分析和质量检查页按新版本加载当前报告。其他页面保留原状。
 - **标签用量**：`renderAfterTagUsageLoad()` 先执行 `renderPartFilter()`，再调用当前页面的 `onTagUsageLoaded()`。
@@ -337,7 +337,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 ### 5.7 测试与文件形态检查
 
-- `scripts/check-entry-edit.js` 直接驱动手动编辑、快速录入和词典写回，检查重开、替换、交错回执和未确认状态。浏览器中检查词条保存和离开见 `e2e/editor.spec.js`、`e2e/unsaved-changes.spec.js`，覆盖导入和交错写入见 `e2e/manager.spec.js`、`e2e/quick-entry.spec.js`。`e2e/support/app.js` 的 `holdRequests()` 可在写入前暂停，也可通过 `route.fetch()` 完成写入后暂缓或丢弃回执。检查请求次数、落库内容、跳转目标和失败后的草稿。
+- `scripts/check-entry-edit.js` 直接驱动手动编辑、快速录入和词典写回，检查重开、替换、交错回执和未确认状态。浏览器中检查词条保存和离开见 `e2e/editor.spec.js`、`e2e/unsaved-changes.spec.js`，覆盖导入和交错写入见 `e2e/manager.spec.js`、`e2e/quick-entry.spec.js`。`e2e/support/app.js` 的 `holdRequests()` 可在写入前暂停，也可通过 `route.fetch()` 完成写入后暂缓或丢弃回执。模拟明确拒绝用 `refuse()`（400），`fail()` 返回 500，写入结果按未确认处理。检查请求次数、落库内容、跳转目标和失败后的草稿。
 - `scripts/check-dictionaries.js` 检查索引切换、加载失败、同 ID 替换、各类写入的失效范围和交错写入后回读的字段。
 - `scripts/check-entry-reads.js` 联合检查词典写回、选中详情与关系缓存，覆盖请求复用、失败、淘汰、版本变化和同 ID 重导。`e2e/entry-reads.spec.js` 控制响应顺序，核对旧内容过渡、取消新建、目标不存在、写回、来源补全和词汇网络焦点。
 - `e2e/writebacks.spec.js` 分别延迟写入和回执，覆盖删除后切页、切换词典、交错写入、标签页等待期间追加保存，以及同 ID 覆盖导入后词条、语料和形态表格的草稿保护。删除后切页还检查用量失败与重试、显示名失焦保存、词典卡片、语料连接、试算和报告。

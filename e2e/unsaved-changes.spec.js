@@ -2,7 +2,7 @@
 // "未保存检查"): the dictionary setting saves, discards or asks "保存 / 放弃更改 / 取消", and
 // cancelling stops the navigation with the draft intact.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, holdRequests, openView, putSettings, reloadApp } = require("./support/app");
+const { api, exitPrompt, getEntry, holdRequests, openView, putSettings, reloadApp } = require("./support/app");
 
 const confirmDialog = (page) => page.getByRole("dialog", { name: "确认操作" });
 const entryCards = (page) => page.locator("#entryList .entry-card");
@@ -364,12 +364,12 @@ test.describe("cancelling a full edit", () => {
 
 // A save that the server refuses never closes the edit or lets the navigation through.
 test.describe("a refused save", () => {
-  test.use({ allowedConsoleErrors: [/HTTP 500 PUT \/api\/dictionaries\/[^/]+\/entries\/|test refusal/] });
+  test.use({ allowedConsoleErrors: [/HTTP 400 PUT \/api\/dictionaries\/[^/]+\/entries\/|test refusal/] });
 
   async function refuseEntrySaves(page) {
     await page.route((url) => /\/entries\/[^/]+$/.test(url.pathname), (route) => (
       route.request().method() === "PUT"
-        ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "test_refusal", message: "test refusal" } }) })
+        ? route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: { code: "test_refusal", message: "test refusal" } }) })
         : route.continue()
     ));
   }
@@ -396,7 +396,7 @@ test.describe("a refused save", () => {
         await page.keyboard.press("Escape");
         await expect(confirmDialog(page)).toBeVisible();
       }
-      await writes.route(0).fulfill({ status: 500, json: { error: { message: "test refusal" } } });
+      await writes.refuse(0);
       await expect(page.locator("#toast")).toContainText("保存失败");
       if (!full) {
         await expect(confirmDialog(page).getByRole("button", { name: "保存", exact: true })).toBeFocused();
@@ -442,7 +442,7 @@ test.describe("a refused save", () => {
       await openView(page, "editor");
       await openView(page, "tags");
       await page.evaluate(() => window.scrollTo(0, window.scrollY ? 0 : document.body.scrollHeight));
-      await writes.route(0).fulfill({ status: 500, json: { error: { message: "test refusal" } } });
+      await writes.refuse(0);
 
       await expect(input).toBeFocused();
       await expect(page.locator("#editorView")).toHaveClass(/\bactive\b/);
@@ -551,4 +551,157 @@ test("a new entry started with nothing shown leaves nothing shown when discarded
   await expect(page.locator("#lemmaInput")).toBeHidden();
   await expect(page.locator("#entryList .entry-card")).toHaveCount(0);
   await expect(page.locator("#entryDisplay")).toBeHidden();
+});
+
+test.describe("closing the browser during an entry edit", () => {
+  test("a full edit prompts while it has changes, not once they are undone or discarded", async ({ page }) => {
+    await page.getByRole("button", { name: "编辑词条" }).click();
+    const notes = page.locator("#notesInput");
+    const saved = await notes.inputValue();
+    expect(await exitPrompt(page)).toBe(false);
+    await notes.fill("unsaved notes");
+    expect(await exitPrompt(page)).toBe(true);
+    await notes.fill(saved);
+    expect(await exitPrompt(page)).toBe(false);
+    await notes.fill("unsaved notes");
+    await page.locator("#cancelEditButton").click();
+    await expect(notes).toBeHidden();
+    expect(await exitPrompt(page)).toBe(false);
+  });
+
+  test("a local edit prompts through its save", async ({ page }) => {
+    const writes = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
+    await editLemmaInPlace(page, "localdraft");
+    expect(await exitPrompt(page)).toBe(true);
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    expect(await exitPrompt(page)).toBe(true);
+    await writes.pass(0);
+    await expect(detailLemma(page)).toHaveText("localdraft");
+    expect(await exitPrompt(page)).toBe(false);
+  });
+
+  test("a page switch that discards the edit leaves nothing to prompt for", async ({ page, app }) => {
+    await putSettings(app, { fullEditPageSwitchAction: "discard" });
+    await reloadApp(page);
+    await page.keyboard.press("Control+Shift+Enter");
+    await page.locator("#lemmaInput").fill("abandoned");
+    expect(await exitPrompt(page)).toBe(true);
+    await openView(page, "tags");
+    await expect(page.locator("#tagsView")).toHaveClass(/\bactive\b/);
+    expect(await exitPrompt(page)).toBe(false);
+  });
+});
+
+test.describe("discarding an unconfirmed save on the way to another entry", () => {
+  test.use({ entryCount: 700, allowedConsoleErrors: [/^HTTP 500 (POST|PUT) .*\/entries(\/[^/]+)?$|Test failure/] });
+
+  const edits = [
+    ["a new entry", "POST", async (page) => {
+      await page.keyboard.press("Control+Shift+Enter");
+      await page.locator("#lemmaInput").fill("uncertain");
+    }],
+    ["a full edit", "PUT", async (page) => {
+      await page.getByRole("button", { name: "编辑词条" }).click();
+      await page.locator("#notesInput").fill("uncertain");
+    }],
+    ["a local edit", "PUT", (page) => editLemmaInPlace(page, "uncertain")],
+  ];
+  for (const rootMode of [false, true]) {
+    for (const [label, method, edit] of edits) {
+      test(`${label} keeps the ${rootMode ? "root" : "entry"} list loading to its end`, async ({ page, app }) => {
+        const list = page.locator("#entryList");
+        const queryPath = rootMode ? /\/root-groups$/ : /\/entries$/;
+        const queries = [];
+        page.on("requestfinished", (request) => {
+          if (request.method() === "GET" && queryPath.test(new URL(request.url()).pathname)) queries.push(request.url());
+        });
+        if (rootMode) {
+          await page.locator("#rootModeToggleButton").click();
+          await expect.poll(() => queries.length).toBeGreaterThan(0);
+        }
+        const writes = await holdRequests(page, method, /\/entries(\/[^/]+)?$/);
+        await edit(page);
+        await page.keyboard.press("Control+s");
+        await writes.reach(1);
+        const beforeFailure = queries.length;
+        await writes.fail(0);
+        await expect(page.locator("#toast")).toContainText("保存结果未确认");
+        await expect.poll(() => queries.length).toBeGreaterThan(beforeFailure);
+
+        const target = list.locator("[data-entry-id]:not(.active)").nth(1);
+        const id = await target.getAttribute("data-entry-id");
+        const { lemma } = await getEntry(app, id);
+        await target.click();
+        await confirmDialog(page).getByRole("button", { name: "放弃更改" }).click();
+        await expect(detailLemma(page)).toHaveText(lemma);
+        await expect(list.locator(".active[data-entry-id]")).toHaveAttribute("data-entry-id", id);
+        await page.waitForLoadState("networkidle");
+
+        const beforeLocale = queries.length;
+        await page.locator("#languageToggleButton").click();
+        await expect(page.locator("html")).toHaveAttribute("lang", "en");
+        await expect(list.locator("[data-entry-id]").first()).toBeVisible();
+        await page.waitForLoadState("networkidle");
+        expect(queries.length).toBe(beforeLocale);
+
+        // Windows that never load leave only placeholders at the end.
+        await expect(async () => {
+          await list.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+          expect(await list.evaluate((node) => {
+            const { bottom } = node.getBoundingClientRect();
+            return node.scrollTop + node.clientHeight >= node.scrollHeight - 2
+              && [...node.querySelectorAll("[data-entry-id]")].some((card) => {
+                const box = card.getBoundingClientRect();
+                return box.top < bottom && box.bottom > bottom - 60;
+              });
+          })).toBe(true);
+        }).toPass({ timeout: 10000 });
+        expect(queries.length).toBeGreaterThan(beforeLocale);
+      });
+    }
+  }
+});
+
+test.describe("discarding an unconfirmed save on the way to another page", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 50\d (GET|PUT) |Test failure/] });
+
+  for (const rootMode of [false, true]) {
+    test(`the ${rootMode ? "root" : "entry"} list is queried on return, not from the other page`, async ({ page }) => {
+      const list = page.locator("#entryList");
+      const queryPath = rootMode ? /\/root-groups$/ : /\/entries$/;
+      let queries = 0;
+      let unavailable = false;
+      await page.route((url) => queryPath.test(url.pathname), (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        queries += 1;
+        return unavailable ? route.fulfill({ status: 503, json: { error: { message: "Test failure" } } }) : route.continue();
+      });
+      if (rootMode) {
+        await page.locator("#rootModeToggleButton").click();
+        await expect.poll(() => queries).toBe(1);
+      }
+      const writes = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
+      await editLemmaInPlace(page, "uncertain");
+      await page.keyboard.press("Control+s");
+      await writes.reach(1);
+      const beforeFailure = queries;
+      await writes.fail(0);
+      await expect.poll(() => queries).toBe(beforeFailure + 1);
+      await page.waitForLoadState("networkidle");
+
+      unavailable = true;
+      await openView(page, "tags");
+      await confirmDialog(page).getByRole("button", { name: "放弃更改" }).click();
+      await expect(page.locator("#tagsView")).toHaveClass(/\bactive\b/);
+      await page.waitForLoadState("networkidle");
+      expect(queries).toBe(beforeFailure + 1);
+
+      unavailable = false;
+      await openView(page, "editor");
+      await expect.poll(() => queries).toBe(beforeFailure + 2);
+      await expect(list.locator("[data-entry-id]").first()).toBeVisible();
+      await expect(list).not.toContainText("无法加载");
+    });
+  }
 });

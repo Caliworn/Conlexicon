@@ -1,7 +1,7 @@
 // Hold both sides of a real configuration write. A pending form owns one
 // request, one result and at most one navigation target.
 const { test, expect } = require("./support/fixtures");
-const { api, holdRequests, openView, putSettings, reloadApp } = require("./support/app");
+const { api, exitPrompt, holdRequests, openView, putSettings, reloadApp } = require("./support/app");
 
 const dialog = (page) => page.locator("#confirmDialog");
 const toast = (page) => page.locator("#toast");
@@ -31,6 +31,44 @@ const forms = [
     change: (page) => page.locator("#dictionaryNameInput").fill("Updated dictionary"),
   },
 ];
+
+for (const spec of forms) {
+  test(spec.label + " prompts on exit until its changes are saved or discarded", async ({ page }) => {
+    await openView(page, spec.page);
+    expect(await exitPrompt(page)).toBe(false);
+    await spec.change(page);
+    expect(await exitPrompt(page)).toBe(true);
+    await openView(page, "tags");
+    await dialog(page).getByRole("button", { name: "放弃更改" }).click();
+    await expect(viewId(page)).toHaveId("tagsView");
+    // The hidden controls still hold what was discarded.
+    expect(await exitPrompt(page)).toBe(false);
+
+    await openView(page, spec.page);
+    expect(await exitPrompt(page)).toBe(false);
+    await spec.change(page);
+    const writes = await holdRequests(page, "PUT", spec.url);
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    expect(await exitPrompt(page)).toBe(true);
+    await writes.pass(0);
+    await expect(page.locator(spec.form)).toHaveJSProperty("inert", false);
+    expect(await exitPrompt(page)).toBe(false);
+  });
+}
+
+test("the first dictionary's form prompts on exit without an active dictionary", async ({ page }) => {
+  await openView(page, "manager");
+  await page.locator("#deleteDictionaryButton").click();
+  await dialog(page).getByRole("button", { name: "确认" }).click();
+  await expect(page.locator("#dictionaryMode")).toHaveText("新建");
+  expect(await exitPrompt(page)).toBe(false);
+  await page.locator("#dictionaryNameInput").fill("First");
+  expect(await exitPrompt(page)).toBe(true);
+  await page.keyboard.press("Control+s");
+  await expect(page.locator("#dictionaryMode")).toHaveText("配置");
+  expect(await exitPrompt(page)).toBe(false);
+});
 
 async function submitAgain(page, form) {
   await page.keyboard.press("Control+s");
@@ -332,13 +370,11 @@ test("a late document receipt does not supersede a save of the open dictionary p
   const metadataReply = await profiles.route(0).fetch();
   await openView(page, "tags");
   await docs.route(0).fulfill({ response: documentReply });
-  await expect.poll(() => page.evaluate(() => {
-    const event = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(event);
-    return event.defaultPrevented;
-  })).toBe(false);
+  // Confirming the document does not settle the profile, which still protects itself.
+  expect(await exitPrompt(page)).toBe(true);
   await profiles.route(0).fulfill({ response: metadataReply });
   await expect(page.locator("#tagsView [data-active-dictionary-name]")).toHaveText("Current profile");
+  expect(await exitPrompt(page)).toBe(false);
   const saved = await dictionary(app);
   expect(saved.name).toBe("Current profile");
   expect(saved.docs.markdown).toBe("sent first");

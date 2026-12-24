@@ -77,8 +77,19 @@ async function holdRequests(page, method, pattern) {
     route: (index) => held[index],
     body: (index) => held[index].request().postDataJSON(),
     pass: (index) => held[index].continue(),
+    // The server refused before writing. fail() answers 500, which can also follow a commit.
+    refuse: (index) => held[index].fulfill({ status: 400, json: { error: { code: "test_refusal", message: "test refusal" } } }),
     fail: (index) => held[index].fulfill({ status: 500, json: { error: { code: "test_failure", message: "Test failure" } } }),
   };
 }
 
-module.exports = { api, expectAppearance, getEntry, holdRequests, loadedCorpusCards, openView, putPreferences, putSettings, reloadApp };
+// A cancelled beforeunload asks the browser to prompt.
+function exitPrompt(page) {
+  return page.evaluate(() => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+}
+
+module.exports = { api, exitPrompt, expectAppearance, getEntry, holdRequests, loadedCorpusCards, openView, putPreferences, putSettings, reloadApp };

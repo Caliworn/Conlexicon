@@ -15,6 +15,8 @@ export default (() => {
   let listReview = null;
   let changingDictionary = false;
   let pendingRefresh = "";
+  // From a confirmed import or deletion until the workspace has reloaded.
+  let awaitingReload = false;
 
   function changingWorkspace() {
     return changingDictionary || Boolean(pendingRefresh);
@@ -37,9 +39,11 @@ export default (() => {
   // An import can replace a dictionary without changing its ID. Until a
   // fresh read succeeds, even a correctly addressed write may undo it.
   async function refreshAfterChange(action) {
+    awaitingReload = true;
     try {
       await shell.refreshState();
       pendingRefresh = "";
+      awaitingReload = false;
       showToast(t(action === "import" ? "imported" : "dictionaryDeleted"));
       return true;
     } catch (error) {
@@ -252,7 +256,11 @@ export default (() => {
       showToast(t("createDictionaryFirstToast"));
       return;
     }
-    window.location.href = `/api/export?dictionaryId=${encodeURIComponent(dictionaryId)}`;
+    // Navigating to the file would fire beforeunload and ask about an unsaved form.
+    const link = document.createElement("a");
+    link.href = `/api/export?dictionaryId=${encodeURIComponent(dictionaryId)}`;
+    link.download = "";
+    link.click();
   }
 
   function isDictionaryImportPayload(payload) {
@@ -375,6 +383,8 @@ export default (() => {
     },
     formIsDirty: () => changingWorkspace() || config.dirty(),
     confirmLeave: () => changingWorkspace() || config.leave(),
+    // The locked form still shows the values from before the import or deletion.
+    hasUnsavedChangesOnExit: () => !awaitingReload && config.protectExit(),
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.form, event),
   };
 })();

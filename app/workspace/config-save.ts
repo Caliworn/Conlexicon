@@ -1,5 +1,7 @@
 // One manual configuration form. Only the first destination can continue
 // after a save. Other commands can observe the pending write, not start one.
+import { writeRefused } from "../core/api.ts";
+
 interface Receipt {
   id: string;
   updatedAt: string;
@@ -79,9 +81,7 @@ export function createConfigSave<T extends Receipt>(form: Configuration<T>) {
           console.error("Configuration save failed after changing dictionaries", error);
           return false;
         }
-        const refused = error instanceof Error && "status" in error && typeof error.status === "number"
-          && error.status >= 400 && error.status < 500;
-        if (!refused) uncertain = target;
+        if (!writeRefused(error)) uncertain = target;
         form.failed(error, unconfirmed());
         return false;
       }

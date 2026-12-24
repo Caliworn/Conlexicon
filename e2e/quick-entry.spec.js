@@ -1,7 +1,7 @@
 // Quick entry and the lexical network, beyond the keys covered in overlays.spec.js: creating
 // entries in a row, handing a draft to the full editor, and moving through related entries.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, holdRequests, openView, putSettings, reloadApp } = require("./support/app");
+const { api, exitPrompt, getEntry, holdRequests, openView, putSettings, reloadApp } = require("./support/app");
 
 const quickEntry = (page) => page.getByRole("dialog", { name: "快速录入" });
 const field = (page, name) => quickEntry(page).getByRole("textbox", { name, exact: true });
@@ -24,11 +24,6 @@ async function openQuickEntry(page) {
 const recentSession = (page) => page.locator('[data-quick-entry-recent-section="session"] [data-quick-entry-open]');
 const recentEarlier = (page) => page.locator('[data-quick-entry-recent-section="earlier"] [data-quick-entry-open]');
 const submit = (page) => page.locator("#quickEntrySubmitButton");
-const exitPrompt = (page) => page.evaluate(() => {
-  const event = new Event("beforeunload", { cancelable: true });
-  window.dispatchEvent(event);
-  return event.defaultPrevented;
-});
 
 async function replaceText(input, value) {
   await input.focus();
@@ -375,7 +370,7 @@ test.describe("continued typing in quick entry", () => {
 });
 
 test.describe("transferring quick entry while the underlying editor saves", () => {
-  test.use({ allowedConsoleErrors: [/^HTTP 500 PUT .*\/entries\/|Test failure/] });
+  test.use({ allowedConsoleErrors: [/^HTTP 400 PUT .*\/entries\/|test refusal/] });
 
   for (const failed of [false, true]) {
     test(failed ? "a failed save returns to the live quick entry field" : "full edit receives the latest draft after the save", async ({ page, app }) => {
@@ -400,7 +395,7 @@ test.describe("transferring quick entry while the underlying editor saves", () =
         await page.keyboard.press("Control+s");
         await page.keyboard.press("Escape");
         await expect(confirmDialog(page)).toBeHidden();
-        await updates.fail(0);
+        await updates.refuse(0);
         await expect(page.locator("#toast")).toContainText("保存失败");
         await expect(page.locator("#notesInput")).toHaveValue("earlier");
         await expect(lemma).toHaveValue("later");

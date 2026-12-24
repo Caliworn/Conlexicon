@@ -2,7 +2,7 @@
 // started while they load must survive their arrival: the results only update the list
 // (CHANGELOG 2026-12-10, "修复").
 const { test, expect } = require("./support/fixtures");
-const { openView } = require("./support/app");
+const { getEntry, holdRequests, openView } = require("./support/app");
 
 const entryCards = (page) => page.locator("#entryList .entry-card");
 
@@ -28,7 +28,9 @@ async function openNounFilterFromTags(page) {
 }
 
 test("an edit started while filter results load stays open", async ({ page }) => {
-  const shownLemma = (await page.locator("#entryDisplay h3").first().textContent()).trim();
+  // The heading says that the detail is loading until it arrives.
+  const shownLemma = (await page.locator("#entryList .entry-card.active strong").first().textContent()).trim();
+  await expect(page.locator("#entryDisplay h3").first()).toHaveText(shownLemma);
   const results = await holdFilterResults(page);
   await openNounFilterFromTags(page);
 
@@ -56,6 +58,38 @@ test("a new entry started while filter results load stays open", async ({ page }
   await expect(entryCards(page)).toHaveCount(8);
   await expect(page.locator("#lemmaInput")).toBeVisible();
   await expect(page.locator("#lemmaInput")).toHaveValue("newwhileloading");
+});
+
+test.describe("choosing another entry while filter results load", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 500 PUT .*\/entries\/|Test failure/] });
+
+  for (const discarded of [false, true]) {
+    test(`the chosen entry stays selected${discarded ? " after discarding an unconfirmed save" : ""}`, async ({ page, app }) => {
+      const results = await holdFilterResults(page);
+      await openNounFilterFromTags(page);
+      if (discarded) {
+        const writes = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
+        await page.getByRole("button", { name: "编辑词条" }).click();
+        await page.locator("#notesInput").fill("uncertain");
+        await page.keyboard.press("Control+s");
+        await writes.reach(1);
+        await writes.fail(0);
+        await expect(page.locator("#toast")).toContainText("保存结果未确认");
+      }
+      // An overlay covers the waiting list, but its cards still take the keyboard.
+      const target = page.locator("#entryList .entry-card:not(.active)").nth(4);
+      const id = await target.getAttribute("data-entry-id");
+      const { lemma } = await getEntry(app, id);
+      await target.press("Enter");
+      if (discarded) await page.getByRole("button", { name: "放弃更改" }).click();
+      await expect(page.locator("#entryDisplay h3").first()).toHaveText(lemma);
+      results.release();
+      await expect(entryCards(page)).toHaveCount(8);
+      expect(await entryCards(page).first().getAttribute("data-entry-id")).not.toBe(id);
+      await page.waitForLoadState("networkidle");
+      await expect(page.locator("#entryDisplay h3").first()).toHaveText(lemma);
+    });
+  }
 });
 
 test("without an edit, the filter shows its first result", async ({ page }) => {

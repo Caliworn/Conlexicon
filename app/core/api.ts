@@ -79,6 +79,13 @@ async function readResponse(response: Response): Promise<unknown> {
   return response.json();
 }
 
+// Only a 4xx to a single write proves that nothing was stored. A 5xx can follow
+// the commit, when reading the saved row or building the response fails.
+export function writeRefused(error: unknown): boolean {
+  return error instanceof Error && "status" in error && typeof error.status === "number"
+    && error.status >= 400 && error.status < 500;
+}
+
 function errorCode(error: unknown): string {
   return isPlainRecord(error) && typeof error.code === "string" ? error.code : "";
 }

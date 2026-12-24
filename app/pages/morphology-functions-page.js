@@ -76,6 +76,7 @@ export default (() => {
     render: (dictionary) => fillMorphologyFunctionsForm(dictionary),
     formIsDirty: () => config.dirty(),
     confirmLeave: () => config.leave(),
+    hasUnsavedChangesOnExit: () => config.protectExit(),
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.form, event),
   };
 })();

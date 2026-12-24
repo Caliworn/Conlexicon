@@ -314,6 +314,7 @@ export default (() => {
     },
     formIsDirty: () => config.dirty(),
     confirmLeave: () => config.leave(),
+    hasUnsavedChangesOnExit: () => config.protectExit(),
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.ipaForm, event),
   };
 })();

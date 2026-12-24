@@ -5345,6 +5345,8 @@ async function switchToEntry(entryId, options = {}) {
     return false;
   }
 
+  // Filter results that are still loading must not replace this choice.
+  if (activeFilter) activeFilter.selectFirstOnLoad = false;
   const previousEntryId = state.selectedEntryId;
   const previousRootNavigationContextId = rootNavigationContextId;
   state.selectedEntryId = entryId;
@@ -5668,8 +5670,8 @@ function editorCommands() {
 }
 
 // Navigation away from the entry resolves an open partial or full edit first.
-function closePendingEditsForPageSwitch() {
-  return editorCommands().closePendingEdits();
+function closePendingEditsForPageSwitch(options) {
+  return editorCommands().closePendingEdits(options);
 }
 
 // Whether a full or partial edit is open. Renders that only change the list keep it in place
@@ -5916,7 +5918,7 @@ async function activateFilter(action) {
 
   // A filter opened from another page leaves it like any other page switch.
   const ready = state.activeView === "editor"
-    ? await closePendingEditsForPageSwitch()
+    ? await closePendingEditsForPageSwitch({ resumeList: false })
     : await leaveActiveView();
   if (!ready) {
     return false;
@@ -6833,7 +6835,10 @@ function bindConfigForm(form, {
     event.preventDefault();
     if (!form.closest("[inert]")) config.submit().catch((error) => console.error(error));
   });
-  return config;
+  // Discarding on the way to another page leaves the old values in the hidden controls
+  // until that page is rendered again. They are no longer a draft.
+  const protectExit = () => Boolean(form.closest(".view.active")) && config.dirty();
+  return Object.assign(config, { protectExit });
 }
 
 function bindModuleForm(form, { module, dirty, fill, ...options }) {
@@ -7176,7 +7181,7 @@ async function leaveActiveView() {
   if (page.confirmLeave && !(await page.confirmLeave())) {
     return false;
   }
-  return closePendingEditsForPageSwitch();
+  return closePendingEditsForPageSwitch({ resumeList: false });
 }
 
 function announcePageShown(view) {
@@ -7187,12 +7192,10 @@ function announcePageShown(view) {
   });
 }
 
-// Every page is asked, not only the visible one: a draft outlives switching away from its page.
+// Every page is asked, not only the visible one: a draft can outlive switching away from its
+// page. A first dictionary can be typed in while there is no active one.
 function hasUnsavedChangesOnExit() {
   const dictionary = activeDictionary();
-  if (!dictionary) {
-    return false;
-  }
   return QuickEntry.hasDraft() || appPages.all().some((page) => page.hasUnsavedChangesOnExit?.(dictionary));
 }
 

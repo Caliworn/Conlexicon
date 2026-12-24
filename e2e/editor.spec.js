@@ -2,7 +2,7 @@
 // (docs/APP_SHELL_SPEC.md, "词条区"). Saved values are read back through the API. Leaving
 // an edit is covered in unsaved-changes.spec.js.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, holdRequests, putSettings, reloadApp } = require("./support/app");
+const { api, exitPrompt, getEntry, holdRequests, putSettings, reloadApp } = require("./support/app");
 
 const entryCards = (page) => page.locator("#entryList .entry-card");
 const detailLemma = (page) => page.locator("#displayLemma");
@@ -174,6 +174,32 @@ test.describe("saving a new entry", () => {
       expect(saved.definitions.map((definition) => definition.meaning)).toEqual(withMeaning ? ["new meaning"] : []);
     });
   }
+});
+
+test.describe("a new entry whose save failed on the server", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 500 POST .*\/entries$|Test failure/] });
+
+  test("a 500 after commit asks before creating the entry again", async ({ page, app }) => {
+    const total = (await listEntries(app)).length;
+    const writes = await holdRequests(page, "POST", /\/entries$/);
+    await page.keyboard.press("Control+Shift+Enter");
+    const lemma = page.locator("#lemmaInput");
+    await lemma.fill("uncertain");
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    expect((await writes.route(0).fetch()).status()).toBe(201);
+    await writes.fail(0);
+    await expect(page.locator("#toast")).toContainText("保存结果未确认");
+    await expect(lemma).toBeFocused();
+    expect(await exitPrompt(page)).toBe(true);
+    await page.keyboard.press("Control+s");
+    await expect(confirmDialog(page)).toContainText("重复创建词条");
+    await page.keyboard.press("Escape");
+    await expect(lemma).toBeFocused();
+    await expect(lemma).toHaveValue("uncertain");
+    expect(writes.count()).toBe(1);
+    expect((await listEntries(app)).length).toBe(total + 1);
+  });
 });
 
 test.describe("full edit", () => {
@@ -414,7 +440,9 @@ test.describe("deleting an entry", () => {
 
   test("another entry deleted from its menu keeps the shown entry", async ({ page, app }) => {
     const shownId = await selectedEntryId(page);
-    const shownLemma = await detailLemma(page).textContent();
+    // The heading says that the detail is loading until it arrives.
+    const { lemma: shownLemma } = await getEntry(app, shownId);
+    await expect(detailLemma(page)).toHaveText(shownLemma);
     const otherCard = entryCards(page).nth(3);
     const otherId = await otherCard.getAttribute("data-entry-id");
 

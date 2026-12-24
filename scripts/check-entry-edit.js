@@ -395,6 +395,24 @@ async function checkUnknown() {
   assert.deepEqual(data.events.at(-2), ["invalidate", "dict", false]);
 }
 
+async function checkRefusals() {
+  // Reading the row back can fail after COMMIT, so only a 4xx permits a
+  // second creation without asking.
+  for (const [status, kind] of [[400, "rejected"], [409, "rejected"], [500, "unconfirmed"], [503, "unconfirmed"]]) {
+    const { open } = workspace();
+    const view = open({ section: "full", draft: { lemma: "new" } });
+    let asked = 0;
+    view.retry = async () => { asked++; return false; };
+    const save = view.edit.submit();
+    (await nextRequest()).resolve(Response.json({}, { status }));
+    assert.equal((await save).kind, kind, String(status));
+    const again = view.edit.submit();
+    if (kind === "rejected") (await nextRequest()).resolve(Response.json(receipt("new")));
+    assert.equal((await again).kind, kind === "rejected" ? "saved" : "cancelled", String(status));
+    assert.equal(asked, kind === "rejected" ? 0 : 1, String(status));
+  }
+}
+
 async function checkDecisions() {
   const { open } = workspace();
   const clean = open();
@@ -430,6 +448,7 @@ async function main() {
     await checkReplacement();
     await checkConcurrentWrites();
     await checkUnknown();
+    await checkRefusals();
     await checkDecisions();
     assert.equal(calls.length, 0, "unexpected extra save");
   } finally {

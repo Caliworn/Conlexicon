@@ -237,9 +237,16 @@ export default (() => {
     return currentEdit?.session.dirty() ?? false;
   }
 
-  async function closePendingEditsForPageSwitch() {
+  // Discarding an unconfirmed save drops the list query. Staying on this page
+  // only redraws the selection, so the query has to start again here. Another
+  // page or filter passes resumeList: false. The next full render starts it.
+  async function closePendingEditsForPageSwitch({ resumeList = true } = {}) {
+    const edit = currentEdit;
+    if (!edit) return true;
     try {
-      return currentEdit ? await currentEdit.session.leave() : true;
+      const left = await edit.session.leave();
+      if (left && resumeList && edit.session.unconfirmed) shell.renderEntries();
+      return left;
     } catch (error) {
       console.error(error);
       return false;
@@ -1191,6 +1198,7 @@ export default (() => {
     },
     handleSaveShortcut,
     formIsDirty: entryFormIsDirty,
+    hasUnsavedChangesOnExit: entryFormIsDirty,
     commands: {
       refreshDetail: renderDetail,
       waitForDetailFocus,

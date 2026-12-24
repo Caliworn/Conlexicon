@@ -1,6 +1,7 @@
 // Language docs and the selected corpus item keep editing during a write.
 // A queue belongs to one draft. Its page owns both the controls and the
 // last confirmed fields (including any group rename).
+import { writeRefused } from "../core/api.ts";
 import type {
   AutosaveResponse, CorpusSaveResponse, CorpusText, DocsSaveResponse,
 } from "../../lib/api-contract.mts";
@@ -95,8 +96,7 @@ function createQueue<T, Receipt>(draft: Draft<T, Receipt>, writer: Writer<T, Rec
       } catch (error) {
         // A combined error may follow the commit of its first fragment.
         // Even a single save can fail when reading the row after COMMIT.
-        const refused = !combined && error instanceof Error && "status" in error
-          && typeof error.status === "number" && error.status >= 400 && error.status < 500;
+        const refused = !combined && writeRefused(error);
         return fail({ kind: refused ? "rejected" : "unconfirmed", error });
       }
       pending = null;

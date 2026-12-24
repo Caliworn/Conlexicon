@@ -1,6 +1,7 @@
 // A quick entry overlay can create many entries in the same dictionary.
 // Its controls stay live. Each submission takes a fresh snapshot, and a
 // second command never joins the first one to consume its receipt twice.
+import { writeRefused } from "../core/api.ts";
 import type { EntryDetail } from "../../lib/api-contract.mts";
 import {
   entrySaveRequirements, quickEntryDraft, type EntryRequirement, type QuickEntryFields,
@@ -43,8 +44,7 @@ export function openQuickEntrySession(workspace: Workspace, read: () => QuickEnt
       if (!saved?.entry?.id) throw new Error("Missing entry in quick entry response");
     } catch (error) {
       // A refused retry does not settle a previous ambiguous creation.
-      const refused = error instanceof Error && "status" in error && typeof error.status === "number"
-        && error.status >= 400 && error.status < 500;
+      const refused = writeRefused(error);
       if (!refused) {
         unconfirmed = true;
         writes.invalidate(dictionary, true);

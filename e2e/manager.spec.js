@@ -3,7 +3,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test, expect } = require("./support/fixtures");
-const { api, holdRequests, openView } = require("./support/app");
+const { api, exitPrompt, holdRequests, openView } = require("./support/app");
 
 const confirmDialog = (page) => page.getByRole("dialog", { name: "确认操作" });
 const toast = (page, text) => page.locator(".toast").filter({ hasText: text });
@@ -94,6 +94,22 @@ test("a dictionary is deleted after confirming", async ({ page, app }) => {
   await expect(toast(page, "词典已删除")).toBeVisible();
   await expect(cardFor(page, "Doomed Dictionary")).toHaveCount(0);
   expect((await state(app)).dictionaries.map((item) => item.id)).not.toContain(created.id);
+});
+
+test("exporting with unsaved configuration downloads without an exit prompt", async ({ page }) => {
+  const prompts = [];
+  page.on("dialog", async (prompt) => {
+    prompts.push(prompt.type());
+    await prompt.accept();
+  });
+  await openView(page, "manager");
+  await page.locator("#dictionaryNameInput").fill("Unsaved name");
+  expect(await exitPrompt(page)).toBe(true);
+  const downloading = page.waitForEvent("download");
+  await cards(page).first().getByRole("button", { name: "导出 JSON" }).click();
+  await downloading;
+  expect(prompts).toEqual([]);
+  await expect(page.locator("#dictionaryNameInput")).toHaveValue("Unsaved name");
 });
 
 test("an exported dictionary imports as a new one or over the old one", async ({ page, app }, testInfo) => {
@@ -228,6 +244,53 @@ test("a save receipt from before an overwrite cannot unlock or navigate away fro
   await expect(page.locator("#displayEntryNotes")).toHaveText("new draft");
   await expect(selected).toHaveAttribute("data-entry-id", entryId);
   expect(updates.count()).toBe(2);
+});
+
+test.describe("reloading after a confirmed deletion or import", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 500 GET \/api\/state$|Test failure/] });
+
+  for (const deletion of [true, false]) {
+    test(`the old form is not protected after ${deletion ? "a deletion" : "an import"}, even if the reload fails`, async ({ page, app }) => {
+      const exported = await api(app, "GET", `/api/export?dictionaryId=${app.dictionaryId}`);
+      const changes = deletion
+        ? await holdRequests(page, "DELETE", /\/api\/dictionaries\/[^/]+$/)
+        : await holdRequests(page, "POST", /\/api\/import$/);
+      const reads = await holdRequests(page, "GET", /\/api\/state$/);
+      const name = page.locator("#dictionaryNameInput");
+      await openView(page, "manager");
+      await name.fill("Unsaved name");
+      if (deletion) {
+        await page.locator("#deleteDictionaryButton").click();
+        await confirmDialog(page).getByRole("button", { name: "确认" }).click();
+      } else {
+        await page.locator("#importInput").setInputFiles({
+          name: "same.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(exported)),
+        });
+        await confirmDialog(page).getByRole("button", { name: "放弃更改" }).click();
+        await page.getByRole("button", { name: "导入并覆盖" }).click();
+      }
+      await changes.reach(1);
+      expect(await exitPrompt(page)).toBe(true);
+
+      await changes.pass(0);
+      await reads.reach(1);
+      await expect(name).toHaveValue("Unsaved name");
+      expect(await exitPrompt(page)).toBe(false);
+      await reads.fail(0);
+      await expect(page.locator("#toast")).toBeVisible();
+      expect(await exitPrompt(page)).toBe(false);
+      // Any navigation retries the reload first.
+      await openView(page, "tags");
+      await reads.reach(2);
+      expect(await exitPrompt(page)).toBe(false);
+      await reads.pass(1);
+      await expect(page.locator("#tagsView")).toHaveClass(/\bactive\b/);
+
+      await openView(page, "manager");
+      await name.fill("Another name");
+      expect(await exitPrompt(page)).toBe(true);
+    });
+  }
 });
 
 test("leaving an edited configuration asks first", async ({ page, app }) => {

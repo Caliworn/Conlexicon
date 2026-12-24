@@ -1,5 +1,6 @@
 // One manual edit, from opening a new or existing entry through its first
 // successful submission or discard. Controls remain the live draft.
+import { writeRefused } from "../core/api.ts";
 import type { CreateSourceResponse, EntryDetail, EntryWriteResponse, SourceBinding } from "../../lib/api-contract.mts";
 import type { DictionarySettings } from "../../lib/dictionary-data-model.mts";
 import {
@@ -88,7 +89,7 @@ export function openEntryEdit(workspace: Workspace, opening: Opening, form: Entr
       saved = await send();
       if (!saved?.entry?.id) throw new Error("Missing entry in save response");
     } catch (error) {
-      const rejected = error instanceof Error && "status" in error && Boolean(error.status);
+      const rejected = writeRefused(error);
       if (!rejected) writes.invalidate(dictionary, true);
       if (!current()) {
         console.error("Save failed after the entry edit ended", error);
