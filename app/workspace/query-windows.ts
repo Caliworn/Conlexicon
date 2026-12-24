@@ -22,6 +22,21 @@ export function loadedItems<Item>(windows: readonly QueryWindow<Item>[]): Item[]
   return windows.flatMap((window) => window.items);
 }
 
+// The windows in view that are not loaded, then their neighbours if they were
+// never read. The server answers one query at a time, so what is in view goes first.
+export function windowsToRead<Item>(windows: readonly QueryWindow<Item>[], visible: ReadonlySet<number>) {
+  const inView = windows.filter(({ index, status }) => visible.has(index) && (status === "unloaded" || status === "evicted"));
+  const beside = windows.filter(({ index, status }) => (
+    !visible.has(index) && status === "unloaded" && (visible.has(index - 1) || visible.has(index + 1))
+  ));
+  return [...inView, ...beside];
+}
+
+// The dictionary was written to since the first window was read.
+export function cursorExpired(error: unknown) {
+  return error instanceof Error && "code" in error && error.code === "query_cursor_stale";
+}
+
 /* Drops the loaded windows farthest from `near`, those in view, until few
    enough are left. A window in view or with a kept item stays. */
 export function evictDistantWindows<Item>(

@@ -2,7 +2,7 @@
 // again reads the current state, and a write that ends after its page was left still brings
 // the list back.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, holdRequests, openView } = require("./support/app");
+const { api, getEntry, holdRequests, openView, reloadApp } = require("./support/app");
 
 const list = (page) => page.locator("#entryList");
 const cards = (page) => list(page).locator("[data-entry-id]");
@@ -119,44 +119,61 @@ const typeSearch = (page, text) => page.locator("#searchInput").evaluate((input,
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }, text);
 
-test("a search that had to wait its turn is sent as it was typed", async ({ page }) => {
-  await page.waitForLoadState("networkidle");
-  const queries = await holdRequests(page, "GET", /\/entries$/);
-  const text = (index) => new URL(queries.route(index).request().url()).searchParams.get("q");
-  await typeSearch(page, "a");
-  await queries.reach(1);
-  await typeSearch(page, "an");
-  await expect(page.locator("#entryListUpdateFrame")).toHaveAttribute("aria-busy", "true");
-  await page.waitForTimeout(300);
-  // The first answer lets the second search go while the next key's delay still runs.
-  await typeSearch(page, "ang");
-  await queries.pass(0);
-  await queries.reach(2);
-  expect(text(1)).toBe("an");
-  await queries.pass(1);
-  await queries.reach(3);
-  expect(text(2)).toBe("ang");
-  await queries.pass(2);
-  await expect(page.locator("#entryListUpdateFrame")).toHaveAttribute("aria-busy", "false");
-});
+for (const rootMode of [false, true]) {
+  const name = rootMode ? "root" : "entry";
+  const path = rootMode ? /\/root-groups$/ : /\/entries$/;
+  const count = (page) => page.locator("#entryListStatusCount");
 
-test("results that arrive while the search is being changed count when it is changed back", async ({ page }) => {
-  await page.waitForLoadState("networkidle");
-  const queries = await holdRequests(page, "GET", /\/entries$/);
-  await typeSearch(page, "a");
-  await queries.reach(1);
-  const answered = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/entries"));
-  await typeSearch(page, "ab");
-  await queries.pass(0);
-  await answered;
-  await frame(page);
-  await typeSearch(page, "a");
-  await expect(page.locator("#entryListStatusCount")).toContainText("条结果");
-  await expect(page.locator("#entryListStatusCount")).not.toHaveAttribute("data-stale");
-  await expect(page.locator("#entryListUpdateFrame")).toHaveAttribute("aria-busy", "false");
-  await page.waitForTimeout(300);
-  expect(queries.count()).toBe(1);
-});
+  test(`a search of the ${name} list that had to wait its turn is sent as it was typed`, async ({ page }) => {
+    await page.waitForLoadState("networkidle");
+    if (rootMode) await toggleRootMode(page);
+    const queries = await holdRequests(page, "GET", path);
+    const text = (index) => new URL(queries.route(index).request().url()).searchParams.get("q");
+    await typeSearch(page, "a");
+    await queries.reach(1);
+    await typeSearch(page, "an");
+    await expect(page.locator("#entryListUpdateFrame")).toHaveAttribute("aria-busy", "true");
+    await page.waitForTimeout(300);
+    // The first answer lets the second search go while the next key's delay still runs.
+    await typeSearch(page, "zzzz");
+    await queries.pass(0);
+    await queries.reach(2);
+    expect(text(1)).toBe("an");
+    const answered = page.waitForResponse((response) => new URL(response.url()).searchParams.get("q") === "an");
+    await queries.pass(1);
+    const { total } = (await (await answered).json()).pageInfo;
+    expect(total).toBeGreaterThan(0);
+    await queries.reach(3);
+    expect(text(2)).toBe("zzzz");
+    await queries.pass(2);
+    await expect(count(page)).toHaveText(rootMode ? "命中 0 个词根组" : "0 条结果");
+
+    // The answer that nobody saw is there for its own search, and only for that.
+    await typeSearch(page, "an");
+    await expect(count(page)).toHaveText(rootMode ? `命中 ${total} 个词根组` : `${total} 条结果`);
+    await expect(page.locator("#entryListUpdateFrame")).toHaveAttribute("aria-busy", "false");
+    expect(queries.count()).toBe(3);
+  });
+
+  test(`results of the ${name} list that arrive while the search is being changed count when it is changed back`, async ({ page }) => {
+    await page.waitForLoadState("networkidle");
+    if (rootMode) await toggleRootMode(page);
+    const queries = await holdRequests(page, "GET", path);
+    await typeSearch(page, "a");
+    await queries.reach(1);
+    const answered = page.waitForResponse((response) => path.test(new URL(response.url()).pathname));
+    await typeSearch(page, "ab");
+    await queries.pass(0);
+    await answered;
+    await frame(page);
+    await typeSearch(page, "a");
+    await expect(page.locator("#entryListUpdateFrame")).toHaveAttribute("aria-busy", "false");
+    await expect(count(page)).toContainText(rootMode ? /^命中 [1-9]\d* 个词根组$/ : /^[1-9]\d* 条结果$/);
+    await expect(count(page)).not.toHaveAttribute("data-stale");
+    await page.waitForTimeout(300);
+    expect(queries.count()).toBe(1);
+  });
+}
 
 test.describe("an entry that is gone", () => {
   test.use({ allowedConsoleErrors: [/^HTTP 404 GET |gone/] });
@@ -346,8 +363,9 @@ test.describe("an entry that is still being located", () => {
     });
   }
 
-  test("does not take the rows away once another one on screen is chosen", async ({ page }) => {
+  for (const rootMode of [false, true]) test(`does not take the ${rootMode ? "root" : "entry"} rows away once another one on screen is chosen`, async ({ page }) => {
     await sortDescending(page);
+    if (rootMode) await toggleRootMode(page);
     await scrollThrough(page, [0.05, 0.15, 0.25, 0.35, 0.02]);
     const locations = await holdRequests(page, "GET", /\/location$/);
     await page.locator("#focusEntryListButton").click();
@@ -355,7 +373,7 @@ test.describe("an entry that is still being located", () => {
     const chosen = await chooseVisibleCard(page);
     await expect(activeCard(page)).toHaveAttribute("data-entry-id", chosen);
     await page.waitForLoadState("networkidle");
-    const reads = countReads(page, /\/entries$/);
+    const reads = countReads(page, /\/(entries|root-groups)$/);
     const answered = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/location"));
     await locations.pass(0);
     await answered;
@@ -370,14 +388,18 @@ test.describe("an entry that is still being located", () => {
 test.describe("an entry located after another tab added one", () => {
   test.use({ entryCount: 600 });
 
-  test("is found in the new results", async ({ page, app }) => {
+  for (const rootMode of [false, true]) test(`is found in the new results of the ${rootMode ? "root" : "entry"} list`, async ({ page, app }) => {
     const id = await activeCard(page).getAttribute("data-entry-id");
     await sortDescending(page);
+    if (rootMode) {
+      await toggleRootMode(page);
+      await page.waitForLoadState("networkidle");
+    }
     await expect(activeCard(page)).toHaveCount(0);
     await api(app, "POST", `/api/dictionaries/${app.dictionaryId}/entries`, {
       entry: { lemma: "ʒʒʒ", pronunciation: "", tags: [], definitions: [] },
     });
-    const reads = countReads(page, /\/entries$/);
+    const reads = countReads(page, rootMode ? /\/root-groups$/ : /\/entries$/);
     await page.locator("#focusEntryListButton").click();
     await expect(activeCard(page)).toBeInViewport();
     await expect(activeCard(page)).toHaveAttribute("data-entry-id", id);
@@ -385,6 +407,437 @@ test.describe("an entry located after another tab added one", () => {
     await scrollThrough(page, [0]);
     await expect(cards(page).first()).toContainText("ʒʒʒ");
   });
+});
+
+test.describe("the entries of a root group", () => {
+  const entriesPath = /\/root-groups\/[^/]+\/entries$/;
+  const derivedRows = (page) => list(page).locator(".derived-entry-row");
+  const toggle = (page) => list(page).locator(".root-toggle-button").first();
+  const toggleById = (page, rootId) => list(page).locator(`.root-entry-group[data-root-id="${rootId}"] .root-toggle-button`);
+
+  // Opens the first group that has any, and returns its root.
+  async function openGroup(page) {
+    const rootId = await list(page).locator(".root-entry-group", { has: page.locator(".root-toggle-button") }).first()
+      .getAttribute("data-root-id");
+    await toggle(page).click();
+    await expect(toggleById(page, rootId)).toHaveAttribute("aria-expanded", "true");
+    return rootId;
+  }
+
+  test("stay away when they arrive after the group was closed", async ({ page }) => {
+    await toggleRootMode(page);
+    const entries = await holdRequests(page, "GET", entriesPath);
+    const rootId = await openGroup(page);
+    await entries.reach(1);
+    await toggleById(page, rootId).click();
+    const answered = page.waitForResponse((response) => entriesPath.test(new URL(response.url()).pathname));
+    await entries.pass(0);
+    await answered;
+    await frame(page);
+    await frame(page);
+    await expect(derivedRows(page)).toHaveCount(0);
+    await expect(toggleById(page, rootId)).toHaveAttribute("aria-expanded", "false");
+    // Opened again they are there at once.
+    await toggleById(page, rootId).click();
+    await expect(derivedRows(page).first()).toBeVisible();
+    expect(entries.count()).toBe(1);
+  });
+
+  test("belong to the query the group was opened in", async ({ page }) => {
+    await toggleRootMode(page);
+    const entries = await holdRequests(page, "GET", entriesPath);
+    const rootId = await openGroup(page);
+    await entries.reach(1);
+    await page.locator("#entrySortButton").click();
+    await page.getByRole("menuitemradio", { name: "Z → A" }).click();
+    await expect(page.locator("#entryListUpdateFrame")).toHaveAttribute("aria-busy", "false");
+    await entries.pass(0);
+    await frame(page);
+    await list(page).evaluate((node) => { node.scrollTop = node.scrollHeight; });
+    await expect(toggleById(page, rootId)).toHaveAttribute("aria-expanded", "true");
+    await entries.reach(2);
+    const sort = (index) => new URL(entries.route(index).request().url()).searchParams.get("sort");
+    expect([sort(0), sort(1)]).toEqual(["lemmaAsc", "lemmaDesc"]);
+    await entries.pass(1);
+    await expect(derivedRows(page).first()).toBeVisible();
+  });
+
+  test("are shown when they arrive while the search is being changed and it is changed back", async ({ page }) => {
+    await toggleRootMode(page);
+    const entries = await holdRequests(page, "GET", entriesPath);
+    await openGroup(page);
+    await entries.reach(1);
+    const answered = page.waitForResponse((response) => entriesPath.test(new URL(response.url()).pathname));
+    // Within one search delay, which a slow test machine could otherwise outlast.
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 1000);
+    await typeSearch(page, "x");
+    await entries.pass(0);
+    await answered;
+    await page.waitForTimeout(100);
+    await typeSearch(page, "");
+    await page.clock.resume();
+    await expect(derivedRows(page).first()).toBeVisible();
+    expect(entries.count()).toBe(1);
+  });
+
+  test("are read again after a write, in the group that stayed open", async ({ page, app }) => {
+    await toggleRootMode(page);
+    await openGroup(page);
+    await derivedRows(page).first().click();
+    const id = await derivedRows(page).first().getAttribute("data-entry-id");
+    await expect(page.locator("#entryDetailPanel")).toHaveAttribute("aria-busy", "false");
+    await page.getByRole("button", { name: "编辑词条" }).click();
+    await page.locator("#lemmaInput").fill("derivedrenamed");
+    const read = page.waitForResponse((response) => entriesPath.test(new URL(response.url()).pathname));
+    await page.keyboard.press("Control+s");
+    await read;
+    await expect(derivedRows(page).filter({ hasText: "derivedrenamed" })).toBeInViewport();
+    await expect(activeCard(page)).toHaveAttribute("data-entry-id", id);
+    expect((await getEntry(app, id)).lemma).toBe("derivedrenamed");
+  });
+
+  test("leave the plain list alone when they arrive in it, and are there on return", async ({ page }) => {
+    await toggleRootMode(page);
+    const entries = await holdRequests(page, "GET", entriesPath);
+    await openGroup(page);
+    await entries.reach(1);
+    await page.locator("#rootModeToggleButton").click();
+    await expect(list(page).locator(".root-entry-group")).toHaveCount(0);
+    const answered = page.waitForResponse((response) => entriesPath.test(new URL(response.url()).pathname));
+    await entries.pass(0);
+    await answered;
+    await frame(page);
+    await frame(page);
+    await expect(derivedRows(page)).toHaveCount(0);
+    await expect(cards(page).first()).toBeVisible();
+    await page.locator("#rootModeToggleButton").click();
+    await expect(derivedRows(page).first()).toBeVisible();
+    expect(entries.count()).toBe(1);
+  });
+
+  test.describe("that cannot be read", () => {
+    test.use({ allowedConsoleErrors: [/^HTTP 500 GET |Test failure/] });
+
+    test("are asked for again by opening the group, not by drawing it", async ({ page }) => {
+      await toggleRootMode(page);
+      const entries = await holdRequests(page, "GET", entriesPath);
+      const rootId = await openGroup(page);
+      await entries.reach(1);
+      await entries.fail(0);
+      await expect(list(page)).toContainText("无法加载衍生词条");
+      await redraw(page);
+      await expect(list(page)).toContainText("无法加载衍生词条");
+      expect(entries.count()).toBe(1);
+      await toggleById(page, rootId).click();
+      await toggleById(page, rootId).click();
+      await entries.reach(2);
+      await entries.pass(1);
+      await expect(derivedRows(page).first()).toBeVisible();
+    });
+  });
+});
+
+test.describe("a derived entry far down the root list", () => {
+  test.use({ entryCount: 2000 });
+
+  // A derived entry with several roots, which come in the order of the root list.
+  async function derivedEntry(app) {
+    const base = `/api/dictionaries/${app.dictionaryId}`;
+    const { entries } = await api(app, "GET", `/api/export?dictionaryId=${app.dictionaryId}`);
+    const linked = ({ etymology }) => etymology.sources.filter(({ entryId }) => entryId);
+    const rootIds = new Set(entries.filter((entry) => !linked(entry).length).map((entry) => entry.id));
+    const entry = entries.find((item) => linked(item).length > 1 && linked(item).every(({ entryId }) => rootIds.has(entryId)));
+    const roots = await Promise.all(linked(entry).map(async ({ entryId }) => (
+      await api(app, "GET", `${base}/root-groups/location?entryId=${entry.id}&preferredRootId=${entryId}`)).location));
+    return { id: entry.id, lemma: entry.lemma, roots: roots.sort((left, right) => left.groupIndex - right.groupIndex) };
+  }
+
+  test("is found in the group nearest to the view, which opens", async ({ page, app }) => {
+    const { id, lemma, roots } = await derivedEntry(app);
+    expect(roots.length).toBeGreaterThan(1);
+    // A hit shows its group open; the entry stays selected when the search is cleared.
+    await toggleRootMode(page);
+    await typeSearch(page, lemma);
+    await list(page).locator(`.derived-entry-row[data-entry-id="${id}"]`).first().click();
+    await expect(page.locator("#displayLemma")).toHaveText(lemma);
+    for (const [share, nearest] of [[0, roots[0]], [1, roots.at(-1)]]) {
+      // From the plain list the root list starts over, with every group closed.
+      await page.locator("#rootModeToggleButton").click();
+      await typeSearch(page, "");
+      await expect(page.locator("#entryListStatus")).toBeHidden();
+      await page.locator("#rootModeToggleButton").click();
+      await expect(list(page).locator(".root-entry-group").first()).toBeVisible();
+      await page.locator("#collapseAllRootsButton").evaluate((button) => button.click());
+      await scrollThrough(page, [share]);
+      await page.locator("#focusEntryListButton").click();
+      const row = list(page).locator(`[data-root-id="${nearest.rootId}"] .derived-entry-row[data-entry-id="${id}"]`);
+      await expect(row).toBeInViewport();
+      await expect(list(page).locator(`.root-entry-group[data-root-id="${nearest.rootId}"]`)).toHaveClass(/expanded/);
+      await expect(list(page).locator(`.derived-entry-row[data-entry-id="${id}"]`)).toHaveCount(1);
+    }
+  });
+});
+
+test.describe("a list with a segment for each letter", () => {
+  // 300 roots under each letter from b to e, and the entries derived from some of them.
+  // A segment is long enough that the next one is not loaded beside it.
+  async function importLetters(page, app, derived = []) {
+    const roots = [..."bcde"].flatMap((letter) => (
+      Array.from({ length: 300 }, (_, index) => `${letter}${String(index).padStart(3, "0")}`)));
+    await api(app, "POST", "/api/import?overwrite=true", {
+      id: app.dictionaryId,
+      name: "Letters",
+      entries: [
+        ...roots.map((lemma) => ({ id: `r-${lemma}`, lemma })),
+        ...derived.map(({ lemma, from }) => ({
+          id: `x-${lemma}`, lemma, etymology: { sources: from.map((text) => ({ entryId: `r-${text}`, text })) },
+        })),
+      ],
+    });
+    await reloadApp(page);
+  }
+
+  async function jumpTo(page, letter) {
+    await page.locator(".list-navigator").hover();
+    // The rail takes the press, the label only shows where.
+    const label = page.locator(".list-navigator-label", { hasText: new RegExp(`^${letter}$`, "i") });
+    await expect(label).toBeVisible();
+    const box = await label.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  }
+
+  // Once the list has come to rest, the card is in the upper half of the view. A jump can stop
+  // a few short cards early (A74), while a wrong segment position is hundreds of cards off.
+  async function expectNearTop(page, lemma) {
+    await page.waitForLoadState("networkidle");
+    for (let count = 0; count < 10; count += 1) await frame(page);
+    await expect.poll(() => list(page).evaluate((node, id) => {
+      const { top, height } = node.getBoundingClientRect();
+      const shown = [...node.querySelectorAll("[data-entry-id]")]
+        .map((card) => [card.dataset.entryId, (card.getBoundingClientRect().top - top) / height])
+        .filter(([, place]) => place >= 0 && place <= 0.5);
+      return shown.some(([entryId]) => entryId === id) ? id : shown.map(([entryId]) => entryId).join(" ");
+    }, `r-${lemma}`)).toBe(`r-${lemma}`);
+  }
+
+  // The first window is loaded before the entry is located, the fourth is not.
+  for (const [parent, next] of [["b010", "c"], ["c010", "d"]]) {
+    test(`places them after the group that locating an entry opened in ${parent}`, async ({ page, app }) => {
+      await importLetters(page, app, Array.from({ length: 520 }, (_, index) => (
+        { lemma: `x${String(index).padStart(3, "0")}`, from: [parent] })));
+      await typeSearch(page, "x300");
+      await list(page).locator('[data-entry-id="x-x300"]').click();
+      await expect(page.locator("#displayLemma")).toHaveText("x300");
+      await typeSearch(page, "");
+      await expect(page.locator("#entryListStatus")).toBeHidden();
+      await toggleRootMode(page);
+      await page.waitForLoadState("networkidle");
+      await page.locator("#focusEntryListButton").click();
+      await expect(list(page).locator('.derived-entry-row[data-entry-id="x-x300"]')).toBeInViewport();
+      await jumpTo(page, next);
+      await expectNearTop(page, `${next}000`);
+    });
+  }
+
+  // The answer comes when the list has another mode, and the user has gone on from there.
+  for (const change of ["from root mode", "to root mode"]) {
+    test(`forgets an entry that was being located when the mode changes ${change}`, async ({ page, app }) => {
+      await importLetters(page, app);
+      await list(page).locator('[data-entry-id="r-b000"]').click();
+      await expect(page.locator("#displayLemma")).toHaveText("b000");
+      await sortDescending(page);
+      if (change !== "to root mode") await toggleRootMode(page);
+      await page.waitForLoadState("networkidle");
+      const locations = await holdRequests(page, "GET", change === "to root mode" ? /(?<!root-groups)\/location$/ : /\/root-groups\/location$/);
+      const reads = countReads(page, /\/location$/);
+      await page.locator("#focusEntryListButton").click();
+      await locations.reach(1);
+      await page.locator("#rootModeToggleButton").click();
+      await expect(list(page).locator(".root-entry-group").first()).toBeVisible({ visible: change === "to root mode" });
+      const answered = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/location"));
+      await locations.pass(0);
+      await answered;
+      await expectNearTop(page, "e299");
+      await jumpTo(page, "c");
+      await expectNearTop(page, "c299");
+      expect(reads).toHaveLength(1);
+    });
+  }
+
+  test.describe("when another client adds an entry and the query expires", () => {
+    test.use({ allowedConsoleErrors: [/^HTTP 409 GET /] });
+
+    const entriesPath = /\/dictionaries\/[^/]+\/entries$/;
+    const groupsPath = /\/root-groups$/;
+    const toggle = (page, lemma) => list(page).locator(`.root-entry-group[data-root-id="r-${lemma}"] .root-toggle-button`);
+    const scrollTop = (page) => list(page).evaluate((node) => node.scrollTop);
+    const addFirst = (app) => api(app, "POST", `/api/dictionaries/${app.dictionaryId}/entries`, {
+      entry: { lemma: "a000", pronunciation: "", tags: [], definitions: [] },
+    });
+
+    async function setOpen(page, lemma, open) {
+      await toggle(page, lemma).click();
+      await expect(toggle(page, lemma)).toHaveAttribute("aria-expanded", String(open));
+    }
+
+    async function settle(page) {
+      await page.waitForLoadState("networkidle");
+      for (let count = 0; count < 5; count += 1) await frame(page);
+    }
+
+    // Scrolls to where nothing is loaded, and returns the reads for it, held. Later ones pass.
+    async function holdNextWindows(page, path, share) {
+      const held = [];
+      let holding = true;
+      await page.route((url) => path.test(url.pathname), (route) => (holding ? held.push(route) : route.fallback()));
+      await list(page).evaluate((node, value) => { node.scrollTop = node.scrollHeight * value; }, share);
+      await expect.poll(() => held.length).toBeGreaterThan(0);
+      await frame(page);
+      holding = false;
+      return held;
+    }
+
+    // The server only answers now, after the write.
+    async function expire(page, windows, path) {
+      const expired = page.waitForResponse((response) => path.test(new URL(response.url()).pathname));
+      for (const route of windows) await route.continue();
+      expect((await expired).status()).toBe(409);
+    }
+
+    test("the entry list leaves root mode as the user has it, and is read again on return", async ({ page, app }) => {
+      await importLetters(page, app, [{ lemma: "x0", from: ["b013"] }, { lemma: "x1", from: ["b015"] }]);
+      await list(page).locator('[data-entry-id="r-b000"]').click();
+      await expect(page.locator("#displayLemma")).toHaveText("b000");
+      await page.waitForLoadState("networkidle");
+      const windows = await holdNextWindows(page, entriesPath, 0.25);
+      await addFirst(app);
+      await toggleRootMode(page);
+      await list(page).evaluate((node) => { node.scrollTop = 700; });
+      await setOpen(page, "b013", true);
+      await setOpen(page, "b013", false);
+      await settle(page);
+      const place = await scrollTop(page);
+      const reads = countReads(page, /\/(root-groups|location)$/);
+      await expire(page, windows, entriesPath);
+      await settle(page);
+      await expect(toggle(page, "b013")).toHaveAttribute("aria-expanded", "false");
+      expect(await scrollTop(page)).toBe(place);
+      await setOpen(page, "b015", true);
+      await settle(page);
+      await expect(toggle(page, "b013")).toHaveAttribute("aria-expanded", "false");
+      expect(reads).toEqual([]);
+      await page.locator("#rootModeToggleButton").click();
+      await scrollThrough(page, [0]);
+      await expect(cards(page).first()).toContainText("a000");
+    });
+
+    test("the root list leaves the entry list where the user has it, and is read again on return", async ({ page, app }) => {
+      await importLetters(page, app);
+      await list(page).locator('[data-entry-id="r-b000"]').click();
+      await expect(page.locator("#displayLemma")).toHaveText("b000");
+      await toggleRootMode(page);
+      await page.waitForLoadState("networkidle");
+      const windows = await holdNextWindows(page, groupsPath, 0.5);
+      await addFirst(app);
+      await page.locator("#rootModeToggleButton").click();
+      await expect(list(page).locator(".root-entry-group")).toHaveCount(0);
+      await list(page).evaluate((node) => { node.scrollTop = 700; });
+      await settle(page);
+      const place = await scrollTop(page);
+      const reads = countReads(page, /\/(entries|location)$/);
+      await expire(page, windows, groupsPath);
+      await settle(page);
+      expect(await scrollTop(page)).toBe(place);
+      expect(reads).toEqual([]);
+      await toggleRootMode(page);
+      await scrollThrough(page, [0]);
+      await expect(cards(page).first()).toContainText("a000");
+    });
+
+    test("the root list returns to the selected entry, not into the group toggled last", async ({ page, app }) => {
+      await importLetters(page, app, [{ lemma: "x0", from: ["b003"] }, { lemma: "x1", from: ["b005"] }]);
+      await list(page).locator('[data-entry-id="r-b000"]').click();
+      await expect(page.locator("#displayLemma")).toHaveText("b000");
+      await toggleRootMode(page);
+      await setOpen(page, "b003", true);
+      await setOpen(page, "b003", false);
+      await page.waitForLoadState("networkidle");
+      const windows = await holdNextWindows(page, groupsPath, 0.5);
+      await addFirst(app);
+      await expire(page, windows, groupsPath);
+      await expect(activeCard(page)).toBeInViewport();
+      await settle(page);
+      await expect(toggle(page, "b003")).toHaveAttribute("aria-expanded", "false");
+      await setOpen(page, "b005", true);
+      await settle(page);
+      await expect(toggle(page, "b003")).toHaveAttribute("aria-expanded", "false");
+    });
+
+    test("the root list returns to the group the derived entry was chosen in", async ({ page, app }) => {
+      await importLetters(page, app, [{ lemma: "x0", from: ["b010", "d010"] }, { lemma: "x1", from: ["d005"] }]);
+      await toggleRootMode(page);
+      await list(page).evaluate((node) => { node.scrollTop = 500; });
+      await setOpen(page, "b010", true);
+      const chosen = list(page).locator('.root-derived-list[data-root-id="r-b010"] [data-entry-id="x-x0"]');
+      await chosen.click();
+      await expect(page.locator("#displayLemma")).toHaveText("x0");
+      await settle(page);
+      await jumpTo(page, "d");
+      await settle(page);
+      await setOpen(page, "d005", true);
+      await settle(page);
+      const windows = await holdNextWindows(page, groupsPath, 1);
+      await addFirst(app);
+      await expire(page, windows, groupsPath);
+      await expect(chosen).toBeInViewport();
+      await settle(page);
+      await jumpTo(page, "d");
+      await settle(page);
+      await expect(toggle(page, "d005")).toHaveAttribute("aria-expanded", "true");
+      await expect(toggle(page, "d010")).toHaveAttribute("aria-expanded", "false");
+    });
+
+    test("the root list finds the selected entry in the group the other client moved it to", async ({ page, app }) => {
+      await importLetters(page, app, [{ lemma: "x0", from: ["b010"] }, { lemma: "x1", from: ["b010"] }]);
+      await toggleRootMode(page);
+      await list(page).evaluate((node) => { node.scrollTop = 500; });
+      await setOpen(page, "b010", true);
+      await list(page).locator('[data-entry-id="x-x0"]').click();
+      await expect(page.locator("#displayLemma")).toHaveText("x0");
+      await setOpen(page, "b010", false);
+      await settle(page);
+      const windows = await holdNextWindows(page, groupsPath, 1);
+      const entry = await getEntry(app, "x-x0");
+      await api(app, "PUT", `/api/dictionaries/${app.dictionaryId}/entries/x-x0`, {
+        entry: { ...entry, etymology: { ...entry.etymology, sources: [{ entryId: "r-d010", text: "d010" }] } },
+        baseUpdatedAt: entry.updatedAt,
+      });
+      await expire(page, windows, groupsPath);
+      await expect(list(page).locator('.root-derived-list[data-root-id="r-d010"] [data-entry-id="x-x0"]')).toBeInViewport();
+      await list(page).evaluate((node) => { node.scrollTop = 500; });
+      await expect(toggle(page, "b010")).toHaveAttribute("aria-expanded", "false");
+    });
+  });
+});
+
+test("the root list is read again when an import replaces the dictionary under the same version", async ({ page, app }) => {
+  await toggleRootMode(page);
+  await page.waitForLoadState("networkidle");
+  const replacement = await api(app, "GET", `/api/export?dictionaryId=${app.dictionaryId}`);
+  const { updatedAt } = await api(app, "GET", `/api/dictionaries/${app.dictionaryId}`);
+  const first = await list(page).locator(".root-entry-group").first().getAttribute("data-root-id");
+  replacement.entries.find(({ id }) => id === first).lemma = "aaaimported";
+  await openView(page, "manager");
+  await page.locator("#importInput").setInputFiles({
+    name: "same.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(replacement)),
+  });
+  const written = page.waitForResponse((response) => response.request().method() === "POST" && response.url().includes("/api/import"));
+  await page.locator(".app-dialog, dialog, [role=alertdialog], [role=dialog]").getByRole("button", { name: /覆盖/ }).click();
+  await written;
+  await openView(page, "editor");
+  await expect(list(page).locator(`.root-entry-group[data-root-id="${first}"]`)).toContainText("aaaimported");
+  expect((await api(app, "GET", `/api/dictionaries/${app.dictionaryId}`)).updatedAt).toBe(updatedAt);
 });
 
 test.describe("filter facts that cannot be read", () => {

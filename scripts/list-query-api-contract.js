@@ -7,6 +7,9 @@ const { createEntryFilters } = require("../app/workspace/entry-filters.ts");
 const {
   ENTRY_WINDOW_SIZE, QUALITY_SOURCE, readEntryLocation, readEntryWindow, readFilterFacts,
 } = require("../app/workspace/entry-query-api.ts");
+const {
+  ROOT_GROUP_WINDOW_SIZE, readRootGroupEntries, readRootGroupLocation, readRootGroupWindow,
+} = require("../app/workspace/root-group-query-api.ts");
 const { normalizeEntryFilter } = require("../lib/entry-query-model.mts");
 
 const TOTAL = 450;
@@ -111,4 +114,58 @@ async function checkListQueryApi() {
   await assert.rejects(readEntryWindow(id, query(), { cursor: first.cursor, offset: 200 }), { status: 409, code: "query_cursor_stale" });
 }
 
-module.exports = { checkListQueryApi };
+// 250 roots. The first and the last but one share a derived entry.
+async function checkRootGroupQueryApi() {
+  const id = "dict-root-query";
+  const lemma = (index) => `r${String(index).padStart(3, "0")}`;
+  const derived = (name, ...roots) => ({
+    id: `d/${name}`, lemma: `derived ${name}`, etymology: { sources: roots.map((index) => ({ entryId: `r/${index}`, text: lemma(index) })) },
+  });
+  await api("/api/import", {
+    method: "POST",
+    body: JSON.stringify({
+      id,
+      entries: [
+        ...Array.from({ length: 250 }, (_, index) => ({ id: `r/${index}`, lemma: lemma(index) })),
+        derived("both", 0, 248), derived("one", 0),
+      ],
+    }),
+  });
+  const dictionary = await api(`/api/dictionaries/${id}`);
+  const conditions = createEntryConditions(() => dictionary);
+  const query = () => ({ filter: null, search: conditions.search(), sort: conditions.sort() });
+
+  const first = await readRootGroupWindow(id, query(), start);
+  assert.deepEqual([first.items.length, first.total, first.searchSummary], [ROOT_GROUP_WINDOW_SIZE, 250, null]);
+  assert.deepEqual(first.metrics.map(({ groupCount, derivedGroupCount, derivedCount }) => [groupCount, derivedGroupCount, derivedCount]),
+    [[100, 1, 2], [100, 0, 0], [50, 1, 1]]);
+  const { root, ...counts } = first.items[0];
+  assert.equal(root.lemma, lemma(0));
+  assert.deepEqual(counts, { derivedCount: 2, matchedDerivedCount: 2, rootMatches: true });
+  const last = await readRootGroupWindow(id, query(), { cursor: first.cursor, offset: 200 });
+  assert.deepEqual([last.cursor, last.items.length, last.metrics], [first.cursor, 50, []]);
+
+  // Any group of the entry, or the one asked for.
+  const locate = (target) => readRootGroupLocation(id, query(), { entryId: "d/both", rootId: "", near: 0, ...target });
+  assert.partialDeepStrictEqual((await locate({})).location, { found: true, rootId: "r/0", groupIndex: 0, windowIndex: 0, windowOffset: 0 });
+  const far = await locate({ near: 240 });
+  assert.partialDeepStrictEqual(far.location, { found: true, rootId: "r/248", groupIndex: 248, windowIndex: 2, windowOffset: 200 });
+  assert.deepEqual([far.cursor, far.items[48].root.id, far.metrics.length], [first.cursor, "r/248", 3]);
+  assert.equal((await locate({ rootId: "r/248" })).location.rootId, "r/248");
+
+  const entries = await readRootGroupEntries(id, query(), "r/0");
+  assert.deepEqual(entries.map((entry) => entry.id), ["d/both", "d/one"]);
+  conditions.setText("derived one");
+  const searched = await readRootGroupWindow(id, query(), start);
+  assert.deepEqual([searched.total, searched.items[0].matchedDerivedCount, searched.items[0].rootMatches], [1, 1, false]);
+  const matching = await readRootGroupEntries(id, query(), "r/0");
+  assert.deepEqual(matching.filter((entry) => entry.rootGroupMatch).map((entry) => entry.id), ["d/one"]);
+  assert.equal((await locate({})).location.found, false);
+  conditions.setText("");
+
+  await api(`/api/dictionaries/${id}/entries`, { method: "POST", body: JSON.stringify({ lemma: "new" }) });
+  assert.notEqual((await locate({})).cursor, first.cursor);
+  await assert.rejects(readRootGroupWindow(id, query(), { cursor: first.cursor, offset: 200 }), { status: 409, code: "query_cursor_stale" });
+}
+
+module.exports = { checkListQueryApi, checkRootGroupQueryApi };

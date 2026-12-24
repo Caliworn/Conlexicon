@@ -8,7 +8,10 @@ import {
   ENTRY_WINDOW_SIZE, readEntryLocation, readEntryWindow,
   type EntryListQuery, type EntryWindow, type ListEntry,
 } from "./entry-query-api.ts";
-import { addRemainingWindows, createLatestRequestGate, createQueryWindow, evictDistantWindows, type QueryWindow } from "./query-windows.ts";
+import {
+  addRemainingWindows, createLatestRequestGate, createQueryWindow, cursorExpired, evictDistantWindows,
+  windowsToRead, type QueryWindow,
+} from "./query-windows.ts";
 
 type Dictionary = Pick<DictionaryIndexRow, "id" | "updatedAt">;
 
@@ -35,10 +38,6 @@ interface Query extends EntryListQuery {
   total: number;
   cursor: string;
   searchSummary: SearchSummary | null;
-}
-
-function cursorExpired(error: unknown) {
-  return error instanceof Error && "code" in error && error.code === "query_cursor_stale";
 }
 
 export function createEntryQuery(
@@ -157,12 +156,7 @@ export function createEntryQuery(
     if (query?.status !== "success") return;
     query.visible = visible;
     if (!wanted) return;
-    // The server answers one query at a time, so ask for what is in view first.
-    const inView = query.windows.filter(({ index }) => visible.has(index));
-    const beside = query.windows.filter(({ index }) => !visible.has(index) && (visible.has(index - 1) || visible.has(index + 1)));
-    for (const window of [...inView, ...beside]) {
-      if (window.status === "unloaded" || (window.status === "evicted" && visible.has(window.index))) void load(query, window);
-    }
+    for (const window of windowsToRead(query.windows, visible)) void load(query, window);
   }
 
   // Loads the window with this entry. Nothing is reported if it is loaded, or

@@ -8,6 +8,8 @@
    while a search expands the groups whose derived entries match. `toggled` says
    the user changed this one group against the mode: expanded it by hand, or
    collapsed it under "expand all". */
+import type { RootWindowMetric } from "./api-contract.mts";
+
 // A derived entry is one fixed-height line (styles.css .derived-entry-row). An
 // expanded root sits 4px above its panel instead of the usual 12px gap, and
 // the panel ends with its border and that 12px gap.
@@ -23,15 +25,6 @@ export interface RootGroup {
 export interface RootExpansionState {
   expandAll: boolean;
   search: boolean;
-}
-
-// A window's totals (pageInfo.windowMetrics).
-export interface RootWindowMetric {
-  groupCount: number;
-  derivedGroupCount: number;
-  derivedCount: number;
-  matchedGroupCount: number;
-  matchedGroupDerivedCount: number;
 }
 
 export interface RootSegment extends Omit<RootWindowMetric, "groupCount"> {

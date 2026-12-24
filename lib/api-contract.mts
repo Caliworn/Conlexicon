@@ -267,6 +267,8 @@ export type EntryListParams = {
   fuzzyFields?: string;
   sort?: EntryQuerySort;
 };
+// Root mode has no filter.
+type RootGroupParams = Omit<EntryListParams, "filter">;
 type WindowParams = { limit?: string; cursor?: string; windowOffset?: string };
 type WindowPage = { limit: number; cursor?: string; windowOffset?: number };
 
@@ -288,7 +290,29 @@ export interface WindowResponse<Item> {
 }
 
 export type EntryLocation = { found: true; windowIndex: number; windowOffset: number } | { found: false };
-type Located<Response> = Response & { location: EntryLocation };
+type Located<Response, Location = EntryLocation> = Response & { location: Location };
+
+// Root mode's list. Its windows hold root groups, and the first one tells what
+// every window adds up to.
+export interface RootGroup {
+  root: ListedEntry;
+  derivedCount: number;
+  matchedDerivedCount: number;
+  rootMatches: boolean;
+}
+export interface RootWindowMetric {
+  groupCount: number;
+  derivedGroupCount: number;
+  derivedCount: number;
+  matchedGroupCount: number;
+  matchedGroupDerivedCount: number;
+}
+export type RootGroupWindow = WindowResponse<RootGroup> & { pageInfo: { windowMetrics: RootWindowMetric[] } };
+// The group the entry was found in: an entry can derive from several roots.
+export type RootGroupLocation =
+  | { found: true; rootId: string; groupIndex: number; windowIndex: number; windowOffset: number }
+  | { found: false };
+export type DerivedEntry = ListedEntry & { rootGroupMatch: boolean };
 
 type EntryCount<Key extends string> = Record<Key, string> & { entryCount: number };
 type Bucket = { value: string | number; occurrenceCount: number; entryCount: number };
@@ -409,6 +433,18 @@ export interface ApiEndpoints {
   "GET /api/dictionaries/:id/entries/:entryId/location": {
     query: EntryListParams & { limit?: string };
     response: Located<WindowResponse<ListedEntry>>;
+  };
+  "GET /api/dictionaries/:id/root-groups": {
+    query: RootGroupParams & WindowParams;
+    response: RootGroupWindow;
+  };
+  "GET /api/dictionaries/:id/root-groups/location": {
+    query: RootGroupParams & { entryId: string; limit?: string; preferredRootId?: string; nearGroupIndex?: string };
+    response: Located<RootGroupWindow, RootGroupLocation>;
+  };
+  "GET /api/dictionaries/:id/root-groups/:rootId/entries": {
+    query: RootGroupParams;
+    response: { items: DerivedEntry[] };
   };
   "POST /api/dictionaries/:id/entries/filter-facts": {
     body: { filters: { id: string; filter: EntryFilter }[] };

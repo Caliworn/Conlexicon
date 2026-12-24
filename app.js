@@ -21,9 +21,9 @@ import { createEntryConditions } from "./app/workspace/entry-conditions.ts";
 import { createEntryFilters, qualitySelectorEntryCount } from "./app/workspace/entry-filters.ts";
 import { ENTRY_WINDOW_SIZE, QUALITY_SOURCE, entryListParams } from "./app/workspace/entry-query-api.ts";
 import { createEntryQuery } from "./app/workspace/entry-query.ts";
-import {
-  addRemainingWindows, createLatestRequestGate, createQueryWindow, evictDistantWindows, loadedItems,
-} from "./app/workspace/query-windows.ts";
+import { loadedItems } from "./app/workspace/query-windows.ts";
+import { ROOT_GROUP_WINDOW_SIZE } from "./app/workspace/root-group-query-api.ts";
+import { createRootGroupQuery } from "./app/workspace/root-group-query.ts";
 import { createEntryReads } from "./app/workspace/entry-reads.ts";
 import { openEntryEdit } from "./app/workspace/entry-edit.ts";
 import { createDictionaries } from "./app/workspace/dictionaries.ts";
@@ -94,7 +94,6 @@ let entrySearchConfigOpen = false;
 let entryFilterMenuOpen = false;
 let skinPickerOpen = false;
 const ENTRY_SEARCH_DEBOUNCE_MS = 250;
-const ROOT_GROUP_QUERY_WINDOW_PAGE_SIZE = 100;
 let entrySearchDebounceTimer = 0;
 let currentTheme = "light";
 let themeChangePending = false;
@@ -137,6 +136,7 @@ const {
   normalizeUiSkin,
   normalizeUiTheme,
 } = dictionaryDataModel;
+// Root mode's results and the tag usage share this one.
 const queryPageCache = new QueryPageCache({
   maxEntries: 4,
   maxBytes: 16 * 1024 * 1024,
@@ -153,8 +153,9 @@ let rootExpansionMode = "manual";
 // Root groups the user toggled against the mode: expanded by hand, or collapsed
 // under "expand all". A value records where the group sits in the query it was
 // last loaded in (null until then), so a window that is no longer loaded can
-// still be sized (recordRootToggledGroups).
+// still be sized (recordToggledRootGroups).
 const rootToggledGroups = new Map();
+// The group in which an entry was last chosen or located.
 let rootNavigationContextId = "";
 // A filter was just opened or changed and its first result is to be selected.
 let selectFirstFilterResult = false;
@@ -173,8 +174,25 @@ const entryQuery = createEntryQuery({
     renderEntries();
   },
   located: entryLocated,
-  expired: restartEntryQueryAfterStale,
+  expired: () => restartListAfterStale(false),
 }, entryConditions, entryFilters);
+const rootGroupQuery = createRootGroupQuery({
+  dictionary: activeDictionary,
+  keep: (rootId) => rootId === rootNavigationContextId || rootId === state.selectedEntryId,
+  started: () => beginStaleContentUpdate("list", entryListHasSettledContent),
+  stored: recordToggledRootGroups,
+  arrived: rootGroupsArrived,
+  entriesArrived() {
+    renderEntries();
+    flushPendingEntryCardScroll();
+  },
+  failed() {
+    renderPartFilter();
+    renderEntries();
+  },
+  located: rootGroupLocated,
+  expired: () => restartListAfterStale(true),
+}, entryConditions, queryPageCache);
 // The registry with usage counts. The filter menu's parts and the tag manager
 // read the same rows.
 let tagUsageState = {
@@ -183,20 +201,6 @@ let tagUsageState = {
   rows: [],
   requestId: 0,
 };
-let rootGroupsQueryState = {
-  key: "",
-  status: "idle",
-  groups: [],
-  total: 0,
-  searchSummary: null,
-  error: null,
-  requestId: 0,
-  pages: [],
-  visiblePageIndexes: new Set(),
-  windowCursor: "",
-  updateToken: 0,
-};
-const rootGroupDerivedStates = new Map();
 const entryReads = createEntryReads({
   dictionary: activeDictionary,
   selectedId: () => state.selectedEntryId,
@@ -208,11 +212,11 @@ const entryReads = createEntryReads({
 const { selectedEntry, relationState } = entryReads;
 const dictionaries = createDictionaries({
   activeId: () => state.activeDictionaryId,
-  lists: [entryQuery, entryFilters, queryPageCache],
+  lists: [entryQuery, entryFilters, rootGroupQuery, queryPageCache],
   entryReads,
   resetEntries: entryQuery.reset,
   resetTags: resetTagUsageState,
-  resetRoots: resetRootGroupsQueryState,
+  resetRoots: rootGroupQuery.reset,
   resumeEntries: refreshEditorReads,
   loadedTagUsageRows: () => loadedTagUsageRows(activeDictionary()),
   setTagUsageRows,
@@ -1990,7 +1994,7 @@ async function applyEntryFilterDraft() {
   const part = elements.partFilter.value || "";
   if (!part) {
     entryFilters.clear();
-    rootMode = false;
+    setRootMode(false);
     setEntryFilterMenuOpen(false);
     entryQuery.reset();
     resumeEntryList();
@@ -2006,8 +2010,7 @@ async function applyEntryFilterDraft() {
 // What the list shows or waits for. Null when the conditions have changed since
 // it was asked for.
 function currentListQuery() {
-  if (!rootMode) return entryQuery.current();
-  return rootGroupsQueryState.key && rootGroupsQueryState.key === rootGroupsQueryApiKey() ? rootGroupsQueryState : null;
+  return (rootMode ? rootGroupQuery : entryQuery).current();
 }
 
 function currentEntrySearchSummary() {
@@ -2194,7 +2197,7 @@ function renderRootModeControls() {
   const filtered = Boolean(entryFilters.current());
   const rootAvailable = rootMode && !filtered;
   const hasRootSearch = Boolean(entryConditions.normalizedText());
-  const rootGroupsReady = rootMode && rootGroupsQueryState.status === "success";
+  const rootGroupsReady = rootMode && rootGroupQuery.current()?.status === "success";
   if (filtered) {
     elements.rootModeToggleButton.setAttribute("aria-disabled", "true");
     elements.rootModeToggleButton.dataset.appTooltipLabel = `${t("rootMode")} · ${t("rootModeNeedsNoFilter")}`;
@@ -2718,7 +2721,7 @@ function entryListPositionText(index) {
   }
   const groupIndex = rootRowGroupIndex(entryVirtualList.items[low].value, (index - rows[low].start) / rows[low].count);
   const position = (groupIndex + 1).toLocaleString();
-  const groups = rootGroupsQueryState.total.toLocaleString();
+  const groups = (rootRowGroupIndex(entryVirtualList.items.at(-1).value, 1) + 1).toLocaleString();
   return aText(`${position} / ${groups} 组`, `${position} / ${groups} groups`);
 }
 
@@ -2753,7 +2756,7 @@ function requestEntryListOverview() {
     return;
   }
   entryListOverview = { key, status: "loading", data: null, labeled: null, signature: "" };
-  const params = rootMode ? rootGroupsQueryParams() : new URLSearchParams(entryListParams(entryQuery.current()));
+  const params = new URLSearchParams(entryListParams(currentListQuery()));
   params.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone);
   api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/${rootMode ? "root-group-overview" : "entry-overview"}?${params}`)
     .then((data) => {
@@ -3156,7 +3159,7 @@ function resumeEntryList() {
   entryFilters.loadFacts();
   startTagUsageCheck(dictionary);
   if (rootMode) {
-    startRootGroupsQuery(dictionary);
+    rootGroupQuery.start();
   } else {
     entryQuery.start();
     // The results may already be here, for a selection that was cleared since.
@@ -3186,17 +3189,18 @@ function renderEntryListContent() {
     return;
   }
 
-  if (rootMode) {
-    renderRootModeEntries();
-    return;
-  }
-
-  const query = entryQuery.current();
+  const query = currentListQuery();
   if (query?.status !== "success") {
-    renderEntryListWithoutResults(aText("无法加载词条列表", "Could not load entries"));
+    renderEntryListWithoutResults(rootMode
+      ? aText("无法加载词根模式", "Could not load root mode")
+      : aText("无法加载词条列表", "Could not load entries"));
     return;
   }
-  renderEntryRows(query);
+  if (rootMode) {
+    renderRootGroupRows(query);
+  } else {
+    renderEntryRows(query);
+  }
   finishStaleContentUpdate("list");
   entryListHasSettledContent = true;
 }
@@ -3302,111 +3306,42 @@ function renderQueryWindowPlaceholder(row) {
   return placeholder;
 }
 
-function renderRootModeEntries() {
-  const dictionary = activeDictionary();
-  if (currentListQuery()?.status !== "success") {
-    renderEntryListWithoutResults(aText("无法加载词根模式", "Could not load root mode"));
-    return;
-  }
-  renderRootModeGroups(rootGroupsQueryState.groups, {
-    requestId: rootGroupsQueryState.requestId,
-    windowPages: rootGroupsQueryState.pages,
-    onRangeChange: (range) => handleRootGroupsWindowRange(dictionary, range),
-  });
-  finishStaleContentUpdate("list");
-  entryListHasSettledContent = true;
-}
-
-function renderRootModeGroups(groups = [], options = {}) {
-  const windowPages = Array.isArray(options.windowPages) ? options.windowPages : null;
-  if (!groups.length && !windowPages?.some((page) => page.status !== "success" || page.items.length)) {
+function renderRootGroupRows({ id, total, windows, metrics, entries }) {
+  if (!total) {
     renderVirtualListEmpty(elements.entryList, entryVirtualList, entryListEmptyState());
     return;
   }
 
-  const rows = [];
-  const dictionary = activeDictionary();
   const cardHeight = entryVirtualList.estimatedItemHeight;
+  // What a window that is not loaded comes to, from its totals and the groups in
+  // it the user toggled; the rows that replace it add up to the same.
   const toggledByWindow = rootToggledGroupsByWindow();
-  // `weight` is a row's estimate before its window's scale; the navigator
-  // positions by it (entryListNavigatorRows).
-  // `groupIndex` is the group's place in the whole result, which the
-  // navigator's bubble and tick presses go by.
-  const appendGroupRows = (group, groupIndex, windowPageIndex = null, windowEstimateScale = 1) => {
-    const expanded = rootGroupIsExpanded(group);
-    rows.push({
-      kind: "root",
-      group,
-      groupIndex,
-      expanded,
-      windowPageIndex,
-      windowEstimateScale,
-      weight: rootGroupLayout.rootCardHeight(cardHeight, expanded),
-    });
-    if (expanded) {
-      const derivedState = rootGroupDerivedState(dictionary, group.root.id);
-      if (derivedState?.status === "success") {
-        derivedState.items.forEach((entry, index) => rows.push({
-          kind: "derived",
-          entry,
-          rootId: group.root.id,
-          groupIndex,
-          windowPageIndex,
-          windowEstimateScale,
-          first: index === 0,
-          last: index === derivedState.items.length - 1,
-          weight: rootGroupLayout.derivedRowHeight(index === derivedState.items.length - 1),
-        }));
-      } else {
-        const weight = rootGroupLayout.derivedPanelHeight(group.derivedCount);
-        rows.push({
-          kind: "derived-placeholder",
-          rootId: group.root.id,
-          groupIndex,
-          windowPageIndex,
-          status: derivedState?.status || "idle",
-          estimatedHeight: weight * windowEstimateScale,
-          weight,
-        });
-      }
+  const windowEstimate = ({ index }) => rootGroupLayout.windowHeight(
+    cardHeight, metrics[index], rootExpansionState(), toggledByWindow.get(index),
+  );
+  syncQueryWindowHeights(rootWindowHeights, id, windows, windowEstimate);
+  const rows = windows.flatMap((window) => {
+    if (window.status === "success") {
+      return window.items.flatMap((group, position) => rootGroupRows(group, entries.get(group.root.id), {
+        groupIndex: window.offset + position,
+        windowPageIndex: window.index,
+        windowEstimateScale: rootWindowHeights.scale(window.index),
+      }));
     }
-  };
-  if (windowPages) {
-    const windowEstimate = (page) => rootGroupWindowEstimate(page, toggledByWindow);
-    syncQueryWindowHeights(rootWindowHeights, options.requestId, windowPages, windowEstimate);
-    windowPages.forEach((page) => {
-      if (page.status === "success") {
-        const scale = rootWindowHeights.scale(page.index);
-        page.items.forEach((group, position) => appendGroupRows(group, page.offset + position, page.index, scale));
-      } else {
-        const weight = windowEstimate(page);
-        rows.push({
-          kind: "window-placeholder",
-          windowPageIndex: page.index,
-          groupStart: page.offset,
-          groupCount: page.windowMetric.groupCount,
-          status: page.status,
-          estimatedHeight: Math.max(rootWindowHeights.measured(page.index) || weight, cardHeight),
-          weight,
-        });
-      }
-    });
-  } else {
-    groups.forEach((group, index) => appendGroupRows(group, index));
-  }
-  if (!windowPages && options.pageInfo?.hasMore) {
-    rows.push({
-      kind: "truncation",
-      loaded: groups.length,
-      total: options.pageInfo.total,
-      messageKey: "rootGroupsTruncated",
-    });
-  }
+    const weight = windowEstimate(window);
+    return [{
+      kind: "window-placeholder",
+      windowPageIndex: window.index,
+      groupStart: window.offset,
+      groupCount: metrics[window.index].groupCount,
+      status: window.status,
+      estimatedHeight: Math.max(rootWindowHeights.measured(window.index) || weight, cardHeight),
+      weight,
+    }];
+  });
   const settingsSizeSignature = entryCardSettingsSizeSignature();
-  const sizeCacheKey = (row) => row.kind === "truncation"
-    ? `truncation:root-groups:${currentLanguage}:${row.loaded}:${row.total}`
-    : row.kind === "window-placeholder"
-      ? `window-placeholder:root-groups:${row.windowPageIndex}:${Math.round(row.estimatedHeight)}`
+  const sizeCacheKey = (row) => row.kind === "window-placeholder"
+    ? `window-placeholder:root-groups:${row.windowPageIndex}:${Math.round(row.estimatedHeight)}`
     : row.kind === "derived-placeholder"
       ? `derived-status:${currentLanguage}:${row.rootId}:${row.status}:${Math.round(row.estimatedHeight)}`
     : row.kind === "root"
@@ -3421,40 +3356,80 @@ function renderRootModeGroups(groups = [], options = {}) {
       rootId: row.rootId,
       settingsSizeSignature,
     });
-  if (windowPages) {
-    settleQueryWindowScales(rootWindowHeights, rows, {
-      naturalHeight: (row) => row.weight,
-      // A placeholder for derived entries is as tall as it is told to be.
-      sizeCacheKey: (row) => (row.kind === "derived-placeholder" ? "" : sizeCacheKey(row)),
-    });
-  }
+  settleQueryWindowScales(rootWindowHeights, rows, {
+    naturalHeight: (row) => row.weight,
+    // A placeholder for derived entries is as tall as it is told to be.
+    sizeCacheKey: (row) => (row.kind === "derived-placeholder" ? "" : sizeCacheKey(row)),
+  });
   setEntryListNavigatorActive(true);
   renderVirtualList(elements.entryList, entryVirtualList, rows, {
     resetToken: entryVirtualResetToken(),
-    getKey: (row) => row.kind === "truncation"
-      ? `truncation:${row.truncationScope || "root-groups"}:${row.loaded}:${row.total}`
-      : row.kind === "window-placeholder"
-        ? `window-placeholder:root-groups:${row.windowPageIndex}`
+    getKey: (row) => row.kind === "window-placeholder"
+      ? `window-placeholder:root-groups:${row.windowPageIndex}`
       : row.kind === "derived-placeholder"
         ? `derived-status:${row.rootId}:${row.status}`
       : row.kind === "root"
         ? `root:${row.group.root.id}`
         : `derived:${row.rootId}:${row.entry.id}`,
-    getEstimatedHeight: (row) => row.kind === "window-placeholder"
+    getEstimatedHeight: (row) => row.kind === "window-placeholder" || row.kind === "derived-placeholder"
       ? row.estimatedHeight
-      : row.kind === "derived-placeholder"
-        ? row.estimatedHeight
-      : row.kind === "truncation"
-        ? 44
-        : row.weight * (row.windowEstimateScale || 1),
+      : row.weight * row.windowEstimateScale,
     getSizeCacheKey: sizeCacheKey,
     updateItem: updateRootModeRow,
     renderItem: (row) => row.kind === "window-placeholder"
       ? renderQueryWindowPlaceholder(row)
       : renderRootModeRow(row),
-    onRangeChange: options.onRangeChange,
+    // A navigator drag loads windows and entries only once the pointer pauses.
+    onRangeChange: (range) => rootGroupQuery.show(windowsInRange(range), {
+      load: !entryListNavigatorHoldsLoads,
+      open: openRootGroupsInRange(range),
+    }),
   });
   alignEntryListJump();
+}
+
+// The card of a group and, when it is open, its derived entries. `weight` is a
+// row's estimate before its window's scale; the navigator positions by it
+// (entryListNavigatorRows). `place` has the group's index in the whole result,
+// which the navigator's bubble and tick presses go by.
+function rootGroupRows(group, derived, place) {
+  const rootId = group.root.id;
+  const expanded = rootGroupIsExpanded(group);
+  const card = {
+    kind: "root",
+    group,
+    expanded,
+    ...place,
+    weight: rootGroupLayout.rootCardHeight(entryVirtualList.estimatedItemHeight, expanded),
+  };
+  if (!expanded) return [card];
+  if (derived?.status === "success") {
+    const lastIndex = derived.items.length - 1;
+    return [card, ...derived.items.map((entry, index) => ({
+      kind: "derived",
+      entry,
+      rootId,
+      ...place,
+      first: index === 0,
+      last: index === lastIndex,
+      weight: rootGroupLayout.derivedRowHeight(index === lastIndex),
+    }))];
+  }
+  const weight = rootGroupLayout.derivedPanelHeight(group.derivedCount);
+  return [card, {
+    kind: "derived-placeholder",
+    rootId,
+    ...place,
+    status: derived?.status || "idle",
+    estimatedHeight: weight * place.windowEstimateScale,
+    weight,
+  }];
+}
+
+function openRootGroupsInRange(range) {
+  return range.items
+    .filter((row) => (row.kind === "root" && row.expanded) || row.kind === "derived-placeholder")
+    .map((row) => row.rootId ?? row.group.root.id);
 }
 
 // The list starts at the top again when this changes.
@@ -3529,29 +3504,12 @@ function entryCardSizeCacheKey(entry, options = {}) {
   ].map(virtualListSignaturePart).join("|");
 }
 
-function rootGroupsQueryApiKey(dictionary = activeDictionary()) {
-  if (!dictionary) {
-    return "";
-  }
-  return [
-    dictionary.id,
-    dictionary.updatedAt || "",
-    entryConditions.key(),
-  ].join("|");
-}
-
 function queryPageCacheKey(kind, key) {
   return `${kind}\u0000${key}`;
 }
 
-const sendRootGroupsFirstWindow = createLatestRequestGate();
-
 function rootSearchExpandsGroups() {
   return Boolean(entryConditions.normalizedText());
-}
-
-function rootGroupMatchedDerivedCount(group) {
-  return group.matchedDerivedCount;
 }
 
 function rootExpansionState() {
@@ -3568,71 +3526,46 @@ function expandRootGroup(rootId) {
     rootToggledGroups.delete(rootId);
   } else if (!rootToggledGroups.has(rootId)) {
     rootToggledGroups.set(rootId, null);
+    recordLoadedRootGroups();
   }
+}
+
+// A group toggled in a loaded window has a known place at once. The navigator's
+// segments count its derived entries only from then on.
+function recordLoadedRootGroups() {
+  const query = rootGroupQuery.current();
+  query?.windows.forEach((window) => recordToggledRootGroups(window, query.key));
 }
 
 // A group index holds only for the query it was read in: after the search or the
 // sort changes, a toggled group counts again once its window has loaded.
-function recordRootToggledGroups() {
-  if (!rootToggledGroups.size) {
-    return;
-  }
-  rootGroupsQueryState.pages.forEach((page) => {
-    if (page.status !== "success") {
-      return;
+function recordToggledRootGroups(window, queryKey) {
+  window.items.forEach(({ root, derivedCount, matchedDerivedCount }, position) => {
+    if (rootToggledGroups.has(root.id)) {
+      rootToggledGroups.set(root.id, { queryKey, groupIndex: window.offset + position, derivedCount, matchedDerivedCount });
     }
-    page.items.forEach((group, position) => {
-      if (rootToggledGroups.has(group.root.id)) {
-        rootToggledGroups.set(group.root.id, {
-          queryKey: rootGroupsQueryState.key,
-          groupIndex: page.offset + position,
-          derivedCount: group.derivedCount,
-          matchedDerivedCount: group.matchedDerivedCount,
-        });
-      }
-    });
   });
 }
 
 // The toggled groups whose place in the current query is known.
 function rootToggledGroupRecords() {
-  return [...rootToggledGroups.values()].filter((record) => record?.queryKey === rootGroupsQueryState.key);
+  const key = rootGroupQuery.current()?.key;
+  return [...rootToggledGroups.values()].filter((record) => record && record.queryKey === key);
 }
 
 function rootToggledGroupsByWindow() {
   const byWindow = new Map();
   rootToggledGroupRecords().forEach((record) => {
-    const index = Math.floor(record.groupIndex / ROOT_GROUP_QUERY_WINDOW_PAGE_SIZE);
+    const index = Math.floor(record.groupIndex / ROOT_GROUP_WINDOW_SIZE);
     byWindow.set(index, [...(byWindow.get(index) || []), record]);
   });
   return byWindow;
 }
 
-// What a window that is not loaded comes to, from its totals and the groups in
-// it the user toggled; the rows that replace it add up to the same.
-function rootGroupWindowEstimate(page, toggledByWindow) {
-  return rootGroupLayout.windowHeight(
-    entryVirtualList.estimatedItemHeight,
-    page.windowMetric,
-    rootExpansionState(),
-    toggledByWindow.get(page.index),
-  );
-}
-
-function applyRootGroupWindowMetrics(state, pageInfo = null) {
-  const metrics = pageInfo?.windowMetrics || [];
-  metrics.forEach((metric, index) => {
-    const page = state.pages[index];
-    if (page) {
-      page.windowMetric = metric;
-    }
-  });
-}
-
 function resetRootExpansionState() {
   rootExpansionMode = "manual";
   rootToggledGroups.clear();
-  rootGroupDerivedStates.clear();
+  rootGroupQuery.dropEntries();
   rootWindowHeights.reset();
 }
 
@@ -3682,313 +3615,6 @@ function shownQueryWindowHeight(windowIndex) {
   ), 0);
 }
 
-function compactRootGroupsQueryResult(result) {
-  return {
-    groups: result.items.map(({ root, derivedCount, matchedDerivedCount, rootMatches }) => ({
-      root,
-      derivedCount,
-      matchedDerivedCount,
-      rootMatches,
-    })),
-    searchSummary: result.searchSummary,
-    pageInfo: result.pageInfo,
-  };
-}
-
-function resetRootGroupsQueryState() {
-  rootGroupsQueryState = {
-    key: "",
-    status: "idle",
-    groups: [],
-    total: 0,
-    searchSummary: null,
-    error: null,
-    requestId: rootGroupsQueryState.requestId + 1,
-    pages: [],
-    visiblePageIndexes: new Set(),
-    windowCursor: "",
-    updateToken: 0,
-  };
-  rootGroupDerivedStates.clear();
-}
-
-function rootGroupsQueryParams() {
-  return new URLSearchParams(entryListParams({
-    filter: null, search: entryConditions.search(), sort: entryConditions.sort(),
-  }));
-}
-
-function rootGroupsQueryUrl(dictionary, options = {}) {
-  const params = rootGroupsQueryParams();
-  params.set("limit", String(ROOT_GROUP_QUERY_WINDOW_PAGE_SIZE));
-  Object.entries(options).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== "") {
-      params.set(key, String(value));
-    }
-  });
-  return `/api/dictionaries/${encodeURIComponent(dictionary.id)}/root-groups?${params}`;
-}
-
-function rootGroupsLocationUrl(dictionary, entryId, options = {}) {
-  const params = rootGroupsQueryParams();
-  params.set("entryId", entryId);
-  params.set("limit", String(ROOT_GROUP_QUERY_WINDOW_PAGE_SIZE));
-  Object.entries(options).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && value !== "") {
-      params.set(key, String(value));
-    }
-  });
-  return `/api/dictionaries/${encodeURIComponent(dictionary.id)}/root-groups/location?${params}`;
-}
-
-function rootGroupDerivedStateKey(dictionary, rootId) {
-  return `${rootGroupsQueryApiKey(dictionary)}\u0000${rootId}`;
-}
-
-function rootGroupDerivedUrl(dictionary, rootId) {
-  const params = rootGroupsQueryParams();
-  return `/api/dictionaries/${encodeURIComponent(dictionary.id)}/root-groups/${encodeURIComponent(rootId)}/entries?${params}`;
-}
-
-function rootGroupDerivedState(dictionary, rootId) {
-  return rootGroupDerivedStates.get(rootGroupDerivedStateKey(dictionary, rootId)) || null;
-}
-
-function startRootGroupDerivedLoad(dictionary, rootId) {
-  // A navigator drag passes many expanded groups; only those in view once the
-  // pointer pauses are worth a request (handleRootGroupsWindowRange).
-  if (entryListNavigatorHoldsLoads) {
-    return;
-  }
-  const key = rootGroupDerivedStateKey(dictionary, rootId);
-  const current = rootGroupDerivedStates.get(key);
-  if (current && ["loading", "success", "error"].includes(current.status)) {
-    return;
-  }
-  const requestId = (current?.requestId || 0) + 1;
-  rootGroupDerivedStates.set(key, {
-    status: "loading",
-    items: [],
-    error: null,
-    requestId,
-  });
-  queryPageCache.load({
-    key: queryPageCacheKey("root-group-entries", key),
-    dictionaryId: dictionary.id,
-    load: () => api(rootGroupDerivedUrl(dictionary, rootId)),
-    transform: (result) => ({ items: result.items }),
-  })
-    .then((result) => {
-      const active = rootGroupDerivedStates.get(key);
-      if (
-        active?.requestId !== requestId
-        || rootGroupsQueryApiKey(activeDictionary()) !== rootGroupsQueryApiKey(dictionary)
-      ) {
-        return;
-      }
-      rootGroupDerivedStates.set(key, {
-        status: "success",
-        items: result.items,
-        error: null,
-        requestId,
-      });
-      renderEntries();
-      flushPendingEntryCardScroll();
-    })
-    .catch((error) => {
-      const active = rootGroupDerivedStates.get(key);
-      if (active?.requestId !== requestId) {
-        return;
-      }
-      rootGroupDerivedStates.set(key, {
-        status: "error",
-        items: [],
-        error,
-        requestId,
-      });
-      console.error(error);
-      renderEntries();
-    });
-}
-
-function syncRootGroupsQueryWindowState() {
-  rootGroupsQueryState.groups = loadedItems(rootGroupsQueryState.pages);
-  recordRootToggledGroups();
-}
-
-// The entries of a group go with its window.
-function evictDistantRootWindows(near, keptIds) {
-  const dictionary = activeDictionary();
-  evictDistantWindows(rootGroupsQueryState.pages, near, {
-    keep: (group) => keptIds.includes(group.root.id),
-    evicted: (groups) => groups.forEach((group) => {
-      rootGroupDerivedStates.delete(rootGroupDerivedStateKey(dictionary, group.root.id));
-    }),
-  });
-}
-
-function rootGroupsPageCacheKey(key, cursor = "") {
-  return queryPageCacheKey("root-groups", `${key}\u0000${cursor}`);
-}
-
-function invalidateQueryPageCacheAfterCursorStale(dictionary) {
-  if (dictionary?.id) {
-    queryPageCache.invalidateDictionary(dictionary.id);
-  }
-}
-
-function restartRootGroupsWindowAfterStale() {
-  const selectedEntryId = state.selectedEntryId;
-  const rootId = rootNavigationContextId;
-  resetRootGroupsQueryState();
-  refreshEntryList();
-  if (selectedEntryId) {
-    scheduleEntryCardScroll(selectedEntryId, rootId ? { rootId } : {});
-  }
-}
-
-function loadRootGroupsWindowPage(dictionary, page) {
-  const key = rootGroupsQueryState.key;
-  const requestId = rootGroupsQueryState.requestId;
-  const updateToken = rootGroupsQueryState.updateToken;
-  page.status = "loading";
-  return queryPageCache.load({
-    key: rootGroupsPageCacheKey(key, `${rootGroupsQueryState.windowCursor}\u0000${page.offset}`),
-    dictionaryId: dictionary.id,
-    load: () => api(rootGroupsQueryUrl(dictionary, {
-      cursor: rootGroupsQueryState.windowCursor,
-      windowOffset: rootGroupsQueryState.windowCursor ? page.offset : "",
-      limit: ROOT_GROUP_QUERY_WINDOW_PAGE_SIZE,
-    })),
-    transform: compactRootGroupsQueryResult,
-  })
-    .then((result) => {
-      if (
-        rootGroupsQueryState.requestId !== requestId
-        || rootGroupsQueryState.key !== key
-        || rootGroupsQueryApiKey(activeDictionary()) !== key
-        || !rootGroupsQueryState.pages.includes(page)
-      ) {
-        return;
-      }
-      page.status = "success";
-      page.items = result.groups;
-      rootGroupsQueryState.total = result.pageInfo.total;
-      rootGroupsQueryState.windowCursor = result.pageInfo.windowCursor;
-      rootGroupsQueryState.searchSummary = result.searchSummary;
-      addRemainingWindows(rootGroupsQueryState.pages, result.pageInfo.total, ROOT_GROUP_QUERY_WINDOW_PAGE_SIZE);
-      applyRootGroupWindowMetrics(rootGroupsQueryState, result.pageInfo);
-      rootGroupsQueryState.status = "success";
-      rootGroupsQueryState.error = null;
-      if (page.index === 0) {
-        rootGroupsQueryState.updateToken = 0;
-        finishStaleContentUpdate("list", updateToken);
-      }
-      syncRootGroupsQueryWindowState();
-      evictDistantRootWindows(rootGroupsQueryState.visiblePageIndexes, [rootNavigationContextId, state.selectedEntryId]);
-      syncRootGroupsQueryWindowState();
-      renderPartFilter();
-      renderEntrySearchConfig();
-      renderEntries();
-      flushPendingEntryCardScroll();
-    })
-    .catch((error) => {
-      if (rootGroupsQueryState.requestId !== requestId || rootGroupsQueryState.key !== key) {
-        return;
-      }
-      if (error?.code === "query_cursor_stale") {
-        invalidateQueryPageCacheAfterCursorStale(dictionary);
-        restartRootGroupsWindowAfterStale();
-        return;
-      }
-      rootGroupsQueryState = {
-        key,
-        status: "error",
-        groups: [],
-        total: 0,
-        searchSummary: null,
-        error,
-        requestId,
-        pages: [],
-        visiblePageIndexes: new Set(),
-        windowCursor: "",
-        updateToken: 0,
-      };
-      if (page.index === 0) {
-        finishStaleContentUpdate("list", updateToken);
-      }
-      console.error(error);
-      renderPartFilter();
-      renderEntries();
-    });
-}
-
-function handleRootGroupsWindowRange(dictionary, range) {
-  if (rootGroupsQueryState.key !== rootGroupsQueryApiKey(dictionary) || rootGroupsQueryState.status !== "success") {
-    return;
-  }
-  const visiblePageIndexes = windowsInRange(range);
-  rootGroupsQueryState.visiblePageIndexes = visiblePageIndexes;
-  // A navigator drag loads windows only once the pointer pauses.
-  if (entryListNavigatorHoldsLoads) {
-    return;
-  }
-  // Groups rendered during the drag did not ask for their derived entries.
-  range.items.forEach((row) => {
-    if (row?.kind === "derived-placeholder" && row.status === "idle") {
-      startRootGroupDerivedLoad(dictionary, row.rootId);
-    }
-  });
-  visiblePageIndexes.forEach((index) => {
-    const page = rootGroupsQueryState.pages.find((candidate) => candidate.index === index);
-    if (!page) {
-      return;
-    }
-    if (["unloaded", "evicted"].includes(page.status)) {
-      loadRootGroupsWindowPage(dictionary, page);
-    }
-  });
-  const adjacentPageIndexes = new Set(
-    [...visiblePageIndexes].flatMap((index) => [index - 1, index + 1]).filter((index) => index >= 0),
-  );
-  adjacentPageIndexes.forEach((index) => {
-    const page = rootGroupsQueryState.pages.find((candidate) => candidate.index === index);
-    if (page?.status === "unloaded") {
-      loadRootGroupsWindowPage(dictionary, page);
-    }
-  });
-}
-
-function startRootGroupsQuery(dictionary) {
-  const key = rootGroupsQueryApiKey(dictionary);
-  if (rootGroupsQueryState.key === key) {
-    return;
-  }
-  if (rootGroupsQueryState.key && rootGroupsQueryState.key !== key) {
-    rootGroupDerivedStates.clear();
-  }
-
-  const requestId = rootGroupsQueryState.requestId + 1;
-  const updateToken = beginStaleContentUpdate("list", entryListHasSettledContent);
-  const firstPage = createQueryWindow();
-  rootGroupsQueryState = {
-    key,
-    status: "loading",
-    groups: [],
-    total: 0,
-    searchSummary: null,
-    error: null,
-    requestId,
-    pages: [firstPage],
-    visiblePageIndexes: new Set([0]),
-    windowCursor: "",
-    updateToken,
-  };
-  sendRootGroupsFirstWindow(() => (
-    rootGroupsQueryState.requestId === requestId ? loadRootGroupsWindowPage(dictionary, firstPage) : null
-  ));
-}
-
 // With nothing selected, the editor shows the first entry of the plain list. A filter opened
 // from elsewhere selects its first result, once. This runs when the first window arrives and
 // when the list resumes with its results in place. An edit started while the query was pending
@@ -4019,16 +3645,29 @@ function entryResultsArrived(first) {
   flushPendingEntryCardScroll();
 }
 
+function rootGroupsArrived(first) {
+  if (first) renderPartFilter();
+  renderEntrySearchConfig();
+  renderEntries();
+  flushPendingEntryCardScroll();
+}
+
 // A chosen or just edited entry stays selected when pending filter results arrive.
 function keepSelectedEntry() {
   if (state.selectedEntryId) selectFirstFilterResult = false;
 }
 
-function restartEntryQueryAfterStale() {
-  invalidateQueryPageCacheAfterCursorStale(activeDictionary());
+// The query of either mode can expire. Only the one on screen starts the list again: the
+// other is read anew when its mode is back.
+function restartListAfterStale(inRootMode) {
+  queryPageCache.invalidateDictionary(state.activeDictionaryId);
+  if (rootMode !== inRootMode) return;
+  // The entry may have other roots now, so the group it was in only says where to look.
+  const group = entryVirtualList.items[entryVirtualList.indexByKey.get(`root:${rootNavigationContextId}`)];
+  const nearGroupIndex = group?.value.groupIndex;
   refreshEntryList();
   // An entry that was being located is looked for in the new results.
-  if (!pendingEntryCardScroll) scheduleEntryCardScroll(state.selectedEntryId);
+  if (!pendingEntryCardScroll) scheduleEntryCardScroll(state.selectedEntryId, { nearGroupIndex });
 }
 
 function tagUsageApiKey(dictionary = activeDictionary()) {
@@ -4132,14 +3771,11 @@ function updateRootModeRow(wrapper, row) {
   const toggle = wrapper.querySelector(".root-toggle-button");
   if (Boolean(toggle) !== Boolean(row.group.derivedCount)) return false;
   const { group, expanded } = row;
-  if (expanded && !rootGroupDerivedState(activeDictionary(), group.root.id)) {
-    startRootGroupDerivedLoad(activeDictionary(), group.root.id);
-  }
   // Keep the disclosure node and its Q3 resource; the card is replaced only when it changed.
   reconcileVirtualCard(wrapper.firstElementChild, createEntryCard(group.root, { root: true, rootId: group.root.id }));
   wrapper.classList.toggle("expanded", expanded);
   if (toggle) {
-    toggle.disabled = rootSearchExpandsGroups() && rootGroupMatchedDerivedCount(group) > 0;
+    toggle.disabled = rootSearchExpandsGroups() && group.matchedDerivedCount > 0;
     toggle.classList.toggle("expanded", expanded);
     toggle.setAttribute("aria-label", rootToggleLabel(group, expanded));
     toggle.setAttribute("aria-expanded", String(expanded));
@@ -4157,13 +3793,7 @@ function rootToggleLabel(group, expanded) {
 }
 
 function renderRootModeRow(row) {
-  if (row.kind === "truncation") {
-    return renderEntryQueryTruncationNotice(row);
-  }
   if (row.kind === "derived-placeholder") {
-    if (row.status === "idle") {
-      startRootGroupDerivedLoad(activeDictionary(), row.rootId);
-    }
     const placeholder = document.createElement("div");
     placeholder.className = "entry-list-truncation-notice root-derived-placeholder";
     placeholder.style.height = `${Math.max(32, row.estimatedHeight - 12)}px`;
@@ -4181,16 +3811,13 @@ function renderRootModeRow(row) {
     return wrapper;
   }
   const { group, expanded } = row;
-  if (expanded && !rootGroupDerivedState(activeDictionary(), group.root.id)) {
-    startRootGroupDerivedLoad(activeDictionary(), group.root.id);
-  }
   const wrapper = document.createElement("article");
   wrapper.className = `root-entry-group${expanded ? " expanded" : ""}`;
   wrapper.dataset.rootId = group.root.id;
   wrapper.append(createEntryCard(group.root, { root: true, rootId: group.root.id }));
   if (group.derivedCount) {
     const toggle = document.createElement("button");
-    const searchAutoExpanded = rootSearchExpandsGroups() && rootGroupMatchedDerivedCount(group) > 0;
+    const searchAutoExpanded = rootSearchExpandsGroups() && group.matchedDerivedCount > 0;
     toggle.type = "button";
     toggle.className = `content-disclosure-button root-toggle-button${expanded ? " expanded" : ""}`;
     toggle.disabled = searchAutoExpanded;
@@ -4203,35 +3830,22 @@ function renderRootModeRow(row) {
     toggle.querySelector(".root-toggle-count").textContent = group.derivedCount.toLocaleString();
     toggle.addEventListener("click", (event) => {
       event.stopPropagation();
-      rootNavigationContextId = group.root.id;
-      const derivedKey = rootGroupDerivedStateKey(activeDictionary(), group.root.id);
       // Collapsing drops the derived entries; expanding retries a failed load.
-      if (rootGroupIsExpanded(group) || rootGroupDerivedStates.get(derivedKey)?.status === "error") {
-        rootGroupDerivedStates.delete(derivedKey);
+      if (rootGroupIsExpanded(group) || rootGroupQuery.current()?.entries.get(group.root.id)?.status === "error") {
+        rootGroupQuery.dropEntries(group.root.id);
       }
       if (rootToggledGroups.has(group.root.id)) {
         rootToggledGroups.delete(group.root.id);
       } else {
         rootToggledGroups.set(group.root.id, null);
       }
-      recordRootToggledGroups();
+      recordLoadedRootGroups();
       renderPartFilter();
       renderEntries();
     });
     wrapper.append(toggle);
   }
   return wrapper;
-}
-
-function renderEntryQueryTruncationNotice(row) {
-  const notice = document.createElement("div");
-  notice.className = "entry-list-truncation-notice";
-  notice.setAttribute("role", "status");
-  notice.textContent = formatText(row.messageKey, {
-    loaded: row.loaded,
-    total: row.total,
-  });
-  return notice;
 }
 
 function createEntryCard(entry, options = {}) {
@@ -4609,11 +4223,8 @@ function prepareRootModeEntryNavigation(entryId, options = {}) {
 
   let rootId = String(options.rootId || "");
   if (!rootId) {
-    const loadedRoot = rootGroupsQueryState.pages
-      .filter((page) => page.status === "success")
-      .flatMap((page) => page.items)
-      .find((group) => group.root.id === entryId);
-    rootId = loadedRoot?.root?.id || "";
+    const groups = loadedItems(rootGroupQuery.current()?.windows || []);
+    rootId = groups.some(({ root }) => root.id === entryId) ? entryId : "";
   }
   // A derived entry may belong to several groups, and only the backend knows
   // them all: the scroll asks it for the group nearest the viewport.
@@ -4636,7 +4247,6 @@ function scheduleEntryCardScroll(entryId, options = {}) {
   pendingEntryCardScroll = {
     entryId,
     options: { ...options },
-    locationRequestKey: "",
   };
   flushPendingEntryCardScroll();
 }
@@ -4646,6 +4256,14 @@ function abandonEntryCardScroll() {
   pendingEntryCardScroll = null;
   entryCardScrollRequestId += 1;
   entryQuery.abandonLocation();
+  rootGroupQuery.abandonLocation();
+}
+
+// An entry that was being located in one mode must not move the list of the other.
+function setRootMode(value) {
+  if (rootMode === value) return;
+  rootMode = value;
+  abandonEntryCardScroll();
 }
 
 function entryLocated(entryId, outcome) {
@@ -4658,144 +4276,33 @@ function entryLocated(entryId, outcome) {
   }
 }
 
-function markPendingEntryLocationRequest(entryId, requestKey) {
-  if (!pendingEntryCardScroll || pendingEntryCardScroll.entryId !== entryId) {
-    return false;
-  }
-  if (pendingEntryCardScroll.locationRequestKey === requestKey) {
-    return false;
-  }
-  pendingEntryCardScroll.locationRequestKey = requestKey;
-  return true;
-}
-
-function clearPendingEntryLocationRequest(entryId, requestKey) {
-  if (
-    pendingEntryCardScroll?.entryId === entryId
-    && pendingEntryCardScroll.locationRequestKey === requestKey
-  ) {
-    pendingEntryCardScroll.locationRequestKey = "";
-  }
-}
-
-function startRootGroupQueryLocation(dictionary, entryId, options = {}) {
-  const key = rootGroupsQueryState.key;
-  const requestId = rootGroupsQueryState.requestId;
-  const preferredRootId = String(options.rootId || "");
-  const nearGroupIndex = preferredRootId ? "" : String(options.nearGroupIndex ?? "");
-  const target = `${key}\u0000${entryId}\u0000${preferredRootId}\u0000${nearGroupIndex}`;
-  const requestKey = `root-location\u0000${target}`;
-  if (!markPendingEntryLocationRequest(entryId, requestKey)) {
-    return;
-  }
-  queryPageCache.load({
-    key: queryPageCacheKey("root-group-location", target),
-    dictionaryId: dictionary.id,
-    load: () => api(rootGroupsLocationUrl(dictionary, entryId, { preferredRootId, nearGroupIndex })),
-    transform: (result) => ({
-      ...compactRootGroupsQueryResult(result),
-      location: result?.location || null,
-    }),
-  })
-    .then((result) => {
-      if (
-        rootGroupsQueryState.requestId !== requestId
-        || rootGroupsQueryState.key !== key
-        || rootGroupsQueryApiKey(activeDictionary()) !== key
-        || pendingEntryCardScroll?.entryId !== entryId
-      ) {
-        return;
-      }
-      rootGroupsQueryState.searchSummary = result.searchSummary;
-      renderEntrySearchConfig();
-      if (!result.location?.found) {
-        if (pendingEntryCardScroll?.options?.reportMissing) {
-          showToast(t("currentEntryNotInList"));
-        }
-        pendingEntryCardScroll = null;
-        return;
-      }
-      const rootId = result.location.rootId;
-      const page = rootGroupsQueryState.pages.find((candidate) => candidate.index === result.location.windowIndex);
-      if (!page || !rootId) {
-        return;
-      }
-      rootNavigationContextId = rootId;
-      if (rootId !== entryId) {
-        expandRootGroup(rootId);
-      }
-      pendingEntryCardScroll.options = {
-        ...pendingEntryCardScroll.options,
-        rootId,
-      };
-      // The nearest group is often in a window already on screen; that window
-      // is kept as it is, measured heights and all.
-      if (page.status !== "success") {
-        page.offset = result.location.windowOffset;
-        page.status = "success";
-        page.items = result.groups;
-        rootGroupsQueryState.windowCursor = result.pageInfo?.windowCursor || rootGroupsQueryState.windowCursor;
-        applyRootGroupWindowMetrics(rootGroupsQueryState, result.pageInfo);
-        syncRootGroupsQueryWindowState();
-        evictDistantRootWindows(new Set([page.index]), [rootId, entryId]);
-        syncRootGroupsQueryWindowState();
-      }
-      renderEntries();
-      if (rootId !== entryId && !rootGroupDerivedState(dictionary, rootId)) {
-        startRootGroupDerivedLoad(dictionary, rootId);
-      }
-      flushPendingEntryCardScroll();
-    })
-    .catch((error) => {
-      if (error?.code === "query_cursor_stale") {
-        invalidateQueryPageCacheAfterCursorStale(dictionary);
-        restartRootGroupsWindowAfterStale();
-        return;
-      }
-      console.error(error);
-      if (pendingEntryCardScroll?.entryId === entryId) {
-        pendingEntryCardScroll = null;
-      }
-    })
-    .finally(() => clearPendingEntryLocationRequest(entryId, requestKey));
-}
-
-function ensureQueryWindowForEntryScroll(entryId, options = {}) {
-  const dictionary = activeDictionary();
-  if (!dictionary) {
-    return;
-  }
+function ensureQueryWindowForEntryScroll(entryId, options) {
   if (!rootMode) {
     entryQuery.locate(entryId);
     return;
   }
-  if (rootGroupsQueryState.status !== "success") {
-    return;
-  }
-  let rootId = String(options.rootId || "");
-  const loadedGroups = rootGroupsQueryState.pages
-    .filter((page) => page.status === "success")
-    .flatMap((page) => page.items);
-  if (!rootId && loadedGroups.some((group) => group.root.id === entryId)) {
-    rootId = entryId;
-  }
-  const loadedGroup = rootId ? loadedGroups.find((group) => group.root.id === rootId) : null;
-  if (!loadedGroup) {
-    // A derived entry may belong to several groups, loaded or not; the backend
-    // picks the one nearest the viewport, measured once per scroll request.
-    if (!rootId) {
-      options.nearGroupIndex ??= rootViewportGroupIndex();
-    }
-    startRootGroupQueryLocation(dictionary, entryId, options);
-    return;
-  }
+  const rootId = rootGroupQuery.locate(entryId, {
+    rootId: options.rootId,
+    // Measured once per scroll request.
+    near: () => (options.nearGroupIndex ??= rootViewportGroupIndex()),
+  });
+  if (rootId) openLocatedRootGroup(entryId, rootId);
+}
+
+function openLocatedRootGroup(entryId, rootId) {
   rootNavigationContextId = rootId;
-  if (rootId !== entryId) {
-    expandRootGroup(rootId);
-    if (!rootGroupDerivedState(dictionary, rootId)) {
-      startRootGroupDerivedLoad(dictionary, rootId);
-    }
+  if (rootId !== entryId) expandRootGroup(rootId);
+}
+
+// An entry chosen while a typed search waits for its delay is not located yet,
+// so the answer can still be for the one before it.
+function rootGroupLocated(entryId, outcome, rootId) {
+  if (pendingEntryCardScroll?.entryId !== entryId) return;
+  if (outcome === "loaded") {
+    openLocatedRootGroup(entryId, rootId);
+    pendingEntryCardScroll.options.rootId = rootId;
   }
+  entryLocated(entryId, outcome);
 }
 
 
@@ -4830,7 +4337,7 @@ async function activateFilter(action) {
   }
 
   entryFilters.open(action.variants);
-  rootMode = false;
+  setRootMode(false);
   const { initialSearchText } = entryFilters.current();
   if (initialSearchText) {
     entryConditions.setText(initialSearchText);
@@ -5879,7 +5386,6 @@ function forgetDeletedDictionary(dictionaryId) {
 function resetAfterImport(dictionaryId, overwrite) {
   if (overwrite) {
     forgetDictionaryViewStates(dictionaryId);
-    resetRootGroupsQueryState();
     resetRootExpansionState();
   }
   state.selectedEntryId = "";
@@ -5901,9 +5407,9 @@ async function activateDictionary(dictionaryId) {
     entryReads.resetDetail();
     editorCommands().closeEditor();
     entryFilters.clear();
-    rootMode = false;
+    setRootMode(false);
     rootNavigationContextId = "";
-    pendingEntryCardScroll = null;
+    abandonEntryCardScroll();
     entryConditions.setText("");
     elements.searchInput.value = "";
     setPartFilterDraft("");
@@ -6167,7 +5673,7 @@ elements.rootModeToggleButton.addEventListener("click", () => {
   if (entryFilters.current()) {
     return;
   }
-  rootMode = !rootMode;
+  setRootMode(!rootMode);
   setEntryFilterMenuOpen(false);
   rootNavigationContextId = "";
   resumeEntryList();
@@ -6179,7 +5685,7 @@ elements.expandAllRootsButton.addEventListener("click", () => {
   if (
     !rootMode
     || entryConditions.normalizedText()
-    || rootGroupsQueryState.status !== "success"
+    || rootGroupQuery.current()?.status !== "success"
   ) {
     return;
   }
