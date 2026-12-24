@@ -34,17 +34,21 @@ export function createEntryWrites(data: EntryData) {
     data.resetReads(dictionary.id);
   }
 
-  // Re-read the shared counts and tags. Null means that the read failed or a
-  // later write, read or import has already replaced what it would update.
+  // Re-read the shared counts and tags. Null means that the read failed, or
+  // that a newer read, a later entry write or an import has taken over.
   async function readLatest(dictionary: DictionaryInstance, signal = AbortSignal.timeout(30_000)) {
     const { id } = dictionary;
-    const current = data.snapshot(id);
     const refresh = Symbol();
     latestRefresh.set(dictionary, refresh);
     try {
-      const metadata = await data.readMetadata(id, signal);
-      return latestRefresh.get(dictionary) === refresh && data.loaded(dictionary) && current === data.snapshot(id)
-        ? metadata : null;
+      for (;;) {
+        const current = data.snapshot(id);
+        const metadata = await data.readMetadata(id, signal);
+        if (latestRefresh.get(dictionary) !== refresh || !data.loaded(dictionary)) return null;
+        if (current === data.snapshot(id)) return metadata;
+        // Another module was saved. Its reply has no counts, and its version
+        // or tags may be newer than this result, so read once more.
+      }
     } catch (error) {
       // The result of the write itself is already settled. Do not retry it.
       console.error("Could not refresh dictionary counts after a write", error);
@@ -67,11 +71,11 @@ export function createEntryWrites(data: EntryData) {
   function beginChange(dictionary: DictionaryInstance, signal?: AbortSignal) {
     const { id } = dictionary;
     const before = data.snapshot(id);
+    const refresh = latestRefresh.get(dictionary);
     return async (change: EntryMetadata, details: readonly EntryDetail[] = []) => {
       if (!data.loaded(dictionary)) return;
-      const current = data.snapshot(id);
-      if (current !== before) {
-        // Another write landed. Response order alone cannot determine which
+      if (data.snapshot(id) !== before || latestRefresh.get(dictionary) !== refresh) {
+        // Another write landed, or one without a receipt may have. Response order alone cannot determine which
         // summary or detail is newer. Re-read shared counts and tags, and
         // let the next detail request load the authoritative links.
         invalidate(dictionary, false);
@@ -80,6 +84,8 @@ export function createEntryWrites(data: EntryData) {
         if (!metadata) return;
         data.merge(dictionary, metadata);
       } else {
+        // This write began after any pending read, so its counts are newer.
+        latestRefresh.delete(dictionary);
         data.merge(dictionary, change);
         for (const entry of details) data.cacheDetail(id, entry);
       }

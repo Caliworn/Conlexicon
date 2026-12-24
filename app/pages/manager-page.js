@@ -4,7 +4,7 @@
 // workspace stay in the shell (docs/APP_SHELL_SPEC.md 5.3).
 import { formatText, t } from "../core/i18n.js";
 import { escapeHtml, submitFormFromSaveShortcut } from "../core/dom.js";
-import { appConfirm, showToast } from "../core/dialogs.js";
+import { appConfirm, refreshConfirmMessage, showToast } from "../core/dialogs.js";
 import { api, showApiErrorToast } from "../core/api.ts";
 
 export default (() => {
@@ -162,6 +162,8 @@ export default (() => {
   }
 
   function renderCounts(dictionary) {
+    // The deletion prompt can already be open.
+    refreshConfirmMessage();
     // The separate list for reviewing a missing creation receipt is a
     // snapshot. Do not mix it with the local index or refill the form.
     if (listReview) return;
@@ -247,7 +249,9 @@ export default (() => {
       return;
     }
 
-    const confirmed = await appConfirm(`${t("deleteConfirmDictionary")} “${dictionary.name}” ${t("andItsEntries")} ${shell.dictionaryEntryCount(dictionary)} ${t("entries")}?`, { danger: true });
+    const confirmed = await appConfirm(() => (
+      `${t("deleteConfirmDictionary")} “${dictionary.name}” ${t("andItsEntries")} ${shell.dictionaryEntryCount(selectedDictionaryConfig())} ${t("entries")}?`
+    ), { danger: true });
     if (!confirmed) {
       return;
     }

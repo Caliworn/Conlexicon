@@ -6,6 +6,7 @@ import { appOverlays } from "./overlays.ts";
 
 export const {
   appConfirm,
+  refreshConfirmMessage,
   appTextPrompt,
   appEditSwitchPrompt,
   appInfoDialog,
@@ -25,6 +26,8 @@ export const {
   let infoDialogLayer = null;
   let infoDialogReturnFocus = null;
   let confirmDialogResults = { cancel: false, alternate: false, accept: true };
+  // Set while the open confirmation describes values that can change.
+  let describeConfirm = null;
   // Set while the confirmation shows a text field (appTextPrompt).
   let confirmDialogPrompt = null;
 
@@ -34,6 +37,7 @@ export const {
     }
     nodes.confirmDialog.hidden = true;
     nodes.confirmAlternateButton.hidden = true;
+    describeConfirm = null;
     if (confirmDialogPrompt) {
       confirmDialogPrompt = null;
       nodes.confirmDialogInput.hidden = true;
@@ -110,14 +114,17 @@ export const {
     nodes.closeInfoDialogButton.focus();
   }
 
+  // Pass a function for a message with values that can change while the dialog
+  // is open, and call refreshConfirmMessage() when they do.
   function appConfirm(message, options = {}) {
     return new Promise((resolve) => {
       if (confirmDialogResolver) {
         closeConfirmDialog(false);
       }
       confirmDialogResolver = resolve;
+      describeConfirm = typeof message === "function" ? message : () => message;
       nodes.confirmDialogTitle.textContent = options.title || t("confirmTitle");
-      nodes.confirmDialogMessage.textContent = message;
+      refreshConfirmMessage();
       nodes.confirmCancelButton.textContent = options.cancelText || t("cancel");
       nodes.confirmAlternateButton.hidden = true;
       nodes.confirmAcceptButton.textContent = options.confirmText || t("confirm");
@@ -128,6 +135,10 @@ export const {
       showConfirmDialog();
       nodes.confirmAcceptButton.focus();
     });
+  }
+
+  function refreshConfirmMessage() {
+    if (describeConfirm) nodes.confirmDialogMessage.textContent = describeConfirm();
   }
 
   // A confirmation with a one-line text field. describe(value) gives the note
@@ -309,6 +320,7 @@ export const {
 
   return {
     appConfirm,
+    refreshConfirmMessage,
     appTextPrompt,
     appEditSwitchPrompt,
     appInfoDialog,

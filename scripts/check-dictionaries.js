@@ -253,6 +253,36 @@ async function checkUnconfirmed() {
   await settled();
   assert.deepEqual(data.get(A).summary, saved.summary, "a confirmed write is newer than the read");
 
+  // A settings reply replaces the snapshot without any counts.
+  const reads = [Promise.withResolvers(), Promise.withResolvers()];
+  let read = 0;
+  state.read = () => reads[read++].promise;
+  data.entries.recover(token, false);
+  data.moduleSaved(token, { id: A, updatedAt: "settings", settings: { searchHighlight: false } });
+  reads[0].resolve(fresh);
+  await settled();
+  assert.equal(read, 2, "the counts still have to be recovered");
+  assert.deepEqual(data.get(A).summary, saved.summary);
+  reads[1].resolve(fresh);
+  await settled();
+  assert.deepEqual(data.get(A).summary, summary);
+  assert.equal(data.get(A).updatedAt, "settings");
+
+  // The server may have counted this deletion before the unconfirmed write.
+  const deletion = data.entries.beginChange(token);
+  const recovered = Promise.withResolvers();
+  state.read = () => recovered.promise;
+  data.entries.recover(token, false);
+  const latest = { ...fresh, updatedAt: "both", summary: { entryCount: 4, rootCount: 2 } };
+  state.read = () => latest;
+  await deletion({ updatedAt: "deleted", summary: { entryCount: 2, rootCount: 1 } });
+  recovered.resolve(fresh);
+  await settled();
+  assert.deepEqual(data.get(A).summary, latest.summary);
+  assert.equal(data.get(A).updatedAt, "both");
+  await data.entries.begin(token)(saved);
+  const counted = state.counted.length;
+
   const report = console.error;
   const errors = [];
   console.error = (...args) => errors.push(args);
@@ -265,7 +295,7 @@ async function checkUnconfirmed() {
   }
   assert.equal(errors.length, 1);
   assert.deepEqual(data.get(A).summary, saved.summary);
-  assert.equal(state.counted.length, 1);
+  assert.equal(state.counted.length, counted);
 }
 
 async function main() {

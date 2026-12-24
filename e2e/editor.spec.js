@@ -273,6 +273,59 @@ test.describe("an unconfirmed save that reached the server", () => {
     await page.keyboard.press("Escape");
     expect((await listEntries(app)).length).toBe(summary.entryCount + 1);
   });
+
+  // Fail a creation after its commit and hold the reads that would recount.
+  async function createWithoutReceipt(page) {
+    const release = Promise.withResolvers();
+    await page.route((url) => /^\/api\/dictionaries\/[^/]+$/.test(url.pathname), async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      await release.promise;
+      await route.fulfill({ response });
+    });
+    const writes = await holdRequests(page, "POST", /\/entries$/);
+    await page.keyboard.press("Control+Shift+Enter");
+    await page.locator("#lemmaInput").fill("uncertain");
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    expect((await writes.route(0).fetch()).status()).toBe(201);
+    await writes.fail(0);
+    await expect(page.locator("#toast")).toContainText("保存结果未确认");
+    return release;
+  }
+
+  test("a settings save during the recount does not lose the new counts", async ({ page, app }) => {
+    const { summary } = (await api(app, "GET", "/api/state")).dictionaries[0];
+    const release = await createWithoutReceipt(page);
+    await openView(page, "settings");
+    await confirmDialog(page).getByRole("button", { name: "放弃更改" }).click();
+    const settings = page.locator("#settingsForm");
+    await expect(settings).toBeVisible();
+    await settings.locator("input[type=checkbox]").first().evaluate((input) => input.click());
+    const saved = page.waitForResponse((response) => response.request().method() === "PUT" && /\/settings$/.test(response.url()));
+    await page.keyboard.press("Control+s");
+    expect((await saved).status()).toBe(200);
+    await expect(settings).toHaveJSProperty("inert", false);
+    release.resolve();
+    await openView(page, "manager");
+    await expect(page.locator(".dictionary-manager-card.selected small")).toHaveText(`${summary.entryCount + 1} 个词条 · ${summary.rootCount + 1} 个词根`);
+    await openView(page, "editor");
+    await expect(page.locator("#dictionaryMeta")).toContainText(`${summary.entryCount + 1} 个词条`);
+  });
+
+  test("an open deletion prompt follows the recount", async ({ page, app }) => {
+    const { summary } = (await api(app, "GET", "/api/state")).dictionaries[0];
+    const release = await createWithoutReceipt(page);
+    await openView(page, "manager");
+    await confirmDialog(page).getByRole("button", { name: "放弃更改" }).click();
+    await page.locator("#deleteDictionaryButton").click();
+    await expect(confirmDialog(page)).toContainText(`${summary.entryCount} 个词条`);
+    release.resolve();
+    await expect(confirmDialog(page)).toContainText(`${summary.entryCount + 1} 个词条`);
+    await expect(confirmDialog(page).getByRole("button", { name: "确认" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(confirmDialog(page)).toBeHidden();
+  });
 });
 
 test.describe("full edit", () => {

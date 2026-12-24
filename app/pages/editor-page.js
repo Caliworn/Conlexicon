@@ -445,9 +445,11 @@ export default (() => {
       dom.displayDefinitions.append(item);
     });
 
-    // The same write drops the relations. Keep the sections already on screen.
-    if (shell.selectedEntry()) {
-      renderEntryRelationSections(entry, showEmptySections, shell.relationState(entry.id));
+    // A write under a partial edit drops the relations, even if the detail is
+    // still valid. Keep the sections on screen until the edit closes.
+    const relations = shell.relationState(entry.id);
+    if (!currentEdit || relations.status !== "idle") {
+      renderEntryRelationSections(entry, showEmptySections, relations);
     }
     renderMorphologyDisplay(entry, showEmptySections);
     dom.displayEntryNotesSection.hidden = !entry.notes && !showEmptySections;
@@ -1005,6 +1007,8 @@ export default (() => {
     shell.keepSelectedEntry();
     if (!navigating) {
       if (refresh) shell.refreshAfterEntryChange();
+      // Read relations dropped during the edit. Cached ones are reused.
+      else if (shell.selectedEntry()) void shell.loadSelectedDetail();
       void focusClosedPartialEditHost(host);
     }
   }

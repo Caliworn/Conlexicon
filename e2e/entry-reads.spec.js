@@ -390,6 +390,66 @@ for (const section of ["etymology", "morphology", "notes"]) {
   });
 }
 
+for (const cause of ["an unconfirmed quick entry", "a late deletion"]) {
+  test.describe("relations dropped under a partial edit", () => {
+    test.use({ allowedConsoleErrors: [/^HTTP 500 POST .*\/entries$|Test failure/] });
+
+    test(`${cause} leaves the derived entries on screen`, async ({ page, app }) => {
+      const parent = await getEntry(app, await selected(page).getAttribute("data-entry-id"));
+      await api(app, "POST", `/api/dictionaries/${app.dictionaryId}/entries`, {
+        lemma: "zzderived", etymology: { sources: [{ entryId: parent.id, text: parent.lemma }] },
+      });
+      await putSettings(app, { showEmptyEntrySections: true });
+      await reloadApp(page);
+      const derived = page.locator("#displayDerived");
+      await expect(derived).toContainText("zzderived");
+      const relations = [];
+      page.on("request", (request) => {
+        if (request.url().endsWith(`/entry-relations/${parent.id}`)) relations.push(request.url());
+      });
+
+      const deletions = await holdRequests(page, "DELETE", /\/entries\/[^/]+$/);
+      if (cause === "a late deletion") {
+        await cards(page).nth(3).click({ button: "right" });
+        await page.getByRole("menu", { name: "词条操作" }).getByRole("menuitem", { name: "删除" }).click();
+        await page.getByRole("button", { name: "确认", exact: true }).click();
+        await deletions.reach(1);
+      }
+      const host = page.locator('#entryDisplay [data-edit-section="notes"]');
+      await host.click({ button: "right" });
+      const notes = host.locator("textarea");
+      await notes.fill("unsaved notes");
+      if (cause === "a late deletion") {
+        await deletions.pass(0);
+        await expect(page.locator("#toast")).toContainText("已删除");
+      } else {
+        const writes = await holdRequests(page, "POST", /\/entries$/);
+        await page.getByRole("button", { name: "快速录入", exact: true }).click();
+        const quick = page.locator("#quickEntryPanel");
+        await quick.getByRole("textbox", { name: "词形", exact: true }).fill("zzuncertain");
+        await page.keyboard.press("Control+Enter");
+        await writes.reach(1);
+        await writes.route(0).fetch();
+        await writes.fail(0);
+        await expect(page.locator("#quickEntryMessage")).toContainText("保存结果未确认");
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: "放弃更改" }).click();
+        await expect(quick).toBeHidden();
+      }
+
+      await page.locator("#languageToggleButton").click();
+      await expect(host.locator(".partial-edit-status")).toHaveText("Editing");
+      await expect(notes).toHaveValue("unsaved notes");
+      await expect(derived).toContainText("zzderived");
+      expect(relations).toHaveLength(0);
+      await host.getByRole("button", { name: "Cancel" }).click();
+      await expect(notes).toHaveCount(0);
+      await expect.poll(() => relations.length).toBe(1);
+      await expect(derived).toContainText("zzderived");
+    });
+  });
+}
+
 for (const target of ["neighbour", "selected"]) {
   test(`a late deletion reads the relations again for the network's ${target} entry`, async ({ page, app }) => {
     const parent = await getEntry(app, await selected(page).getAttribute("data-entry-id"));
