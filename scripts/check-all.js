@@ -25,6 +25,7 @@ const CHECK_GROUPS = [
       "check-overlay-stack.js",
       "check-prompts.js",
       "check-preferences.js",
+      "check-inline-edits.js",
       "check-app-modules.js",
       "check-gloss-model.js",
       "check-quality-model.js",

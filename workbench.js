@@ -1,5 +1,6 @@
 // Existing editing, query, persistence and layout controllers. Vue owns the view tree
 // and supplies application state and the lifetime for these effects.
+import { firstSlotPast } from "./app/core/ordering.ts";
 import { QueryPageCache } from "./lib/query-page-cache.mts";
 import { aText, currentLanguage, formatText, t } from "./app/core/i18n.js";
 import { initAutoHeightTextareas, initEdgeFades, isSaveShortcutEvent, scheduleEdgeFade, syncEdgeFades } from "./app/core/dom.js";
@@ -2970,21 +2971,6 @@ async function openTagEntries(tag) {
   }
 }
 
-// Slots run in list order, so the first one past the pointer can be searched for.
-function firstSlotPast(slots, isPastPointer) {
-  let low = 0;
-  let high = slots.length;
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    if (isPastPointer(slots[middle])) {
-      high = middle;
-    } else {
-      low = middle + 1;
-    }
-  }
-  return low;
-}
-
 // Corpus item paths and labels; the entry editor's example search and the quality page use
 // them as well as the corpus page.
 function corpusApiPath(dictionary, suffix = "") {
@@ -3594,13 +3580,12 @@ function handleAppShortcut(event) {
     });
     appPages.get("tags").init({
       table: views.tags,
-      afterUpdate: views.afterUpdate,
+      activeView: () => state.activeView,
       activeDictionary,
       activeDictionaryInstance,
       isDictionaryLoaded: dictionaries.loaded,
       dictionarySettings,
       normalize,
-      stableJson,
       tagUsage: () => tagUsageState,
       startTagUsageCheck,
       retryTagUsage() {
@@ -3611,7 +3596,6 @@ function handleAppShortcut(event) {
       tagPreferencesSaved: dictionaries.tagPreferencesSaved,
       showView,
       openTagEntries,
-      firstSlotPast,
     });
     appPages.get("analysis").init({
       activeDictionary,

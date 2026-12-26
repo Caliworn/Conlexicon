@@ -1,9 +1,26 @@
 <script setup lang="ts">
+import { ref, useTemplateRef } from "vue";
+import TagDisplay from "../TagDisplay.vue";
+import { useTagDrag } from "../tag-drag.ts";
 import TagZone from "../TagZone.vue";
 import { formatText } from "../../app/core/i18n.js";
 import { useWorkbench } from "../application.ts";
 
-const { actions, tr, state, screen, views: { tags } } = useWorkbench();
+const { actions, tr, state, screen, views: { tags: page } } = useWorkbench();
+const { ui: tags } = page;
+const drag = useTagDrag(page);
+const options = useTemplateRef("options");
+const trigger = useTemplateRef<HTMLButtonElement>("trigger");
+const opened = ref(false);
+function openOptions() {
+  if (!options.value || options.value.wide) return;
+  options.value.open();
+  opened.value = true;
+}
+function closeOptions() {
+  opened.value = false;
+  trigger.value?.focus({ preventScroll: true });
+}
 </script>
 
 <template>
@@ -19,14 +36,17 @@ const { actions, tr, state, screen, views: { tags } } = useWorkbench();
       <div class="top-actions tag-manager-actions">
         <div class="tag-manager-search">
           <div class="tag-manager-search-surface" aria-hidden="true"></div>
-          <input id="tagManagerSearchInput" type="search" :placeholder="tr('tagManagerSearch')" :aria-label="tr('tagManagerSearch')">
+          <input id="tagManagerSearchInput" type="search" v-model="tags.query" :disabled="!screen.hasDictionary" :placeholder="tr('tagManagerSearch')" :aria-label="tr('tagManagerSearch')">
         </div>
         <div class="segmented-control" id="tagManagerViewControl" role="radiogroup" :aria-label="tr('tagManagerViewLabel')">
-          <button class="active" data-control-tone="neutral" data-control-selection role="radio" aria-checked="true" tabindex="0" type="button" data-tag-view="list" data-app-tooltip="always" :aria-label="tr('tagManagerViewList')"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"></path></svg></button>
-          <button data-control-tone="neutral" data-control-selection role="radio" aria-checked="false" tabindex="-1" type="button" data-tag-view="compact" data-app-tooltip="always" :aria-label="tr('tagManagerViewCompact')"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="8" height="5" rx="2.5"></rect><rect x="14" y="5" width="7" height="5" rx="2.5"></rect><rect x="3" y="14" width="5" height="5" rx="2.5"></rect><rect x="11" y="14" width="10" height="5" rx="2.5"></rect></svg></button>
+          <button :class="{ active: !tags.compact }" data-control-tone="neutral" data-control-selection role="radio"
+            :disabled="!screen.hasDictionary" :aria-checked="!tags.compact" :tabindex="tags.compact ? -1 : 0" @click="tags.compact = false" type="button" data-tag-view="list" data-app-tooltip="always" :aria-label="tr('tagManagerViewList')"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"></path></svg></button>
+          <button :class="{ active: tags.compact }" data-control-tone="neutral" data-control-selection role="radio"
+            :disabled="!screen.hasDictionary" :aria-checked="tags.compact" :tabindex="tags.compact ? 0 : -1" @click="tags.compact = true" type="button" data-tag-view="compact" data-app-tooltip="always" :aria-label="tr('tagManagerViewCompact')"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="8" height="5" rx="2.5"></rect><rect x="14" y="5" width="7" height="5" rx="2.5"></rect><rect x="3" y="14" width="5" height="5" rx="2.5"></rect><rect x="11" y="14" width="10" height="5" rx="2.5"></rect></svg></button>
         </div>
-        <button class="secondary-button tag-manager-display-toggle" id="tagManagerDisplayToggle" data-control-tone="neutral" data-control-disclosure type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="tagDisplayDrawer">{{ tr('tagManagerDisplayOptions') }}</button>
-        <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="tagManagerAddButton" type="button">{{ tr('tagManagerAdd') }}</button>
+        <button class="secondary-button tag-manager-display-toggle" id="tagManagerDisplayToggle" data-control-tone="neutral" data-control-disclosure type="button" aria-haspopup="dialog" ref="trigger" @click="openOptions"
+          :aria-expanded="opened" :disabled="!screen.hasDictionary" :aria-controls="options?.wide ? 'tagDisplayDock' : 'tagDisplayDrawer'">{{ tr('tagManagerDisplayOptions') }}</button>
+        <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="tagManagerAddButton" :disabled="!screen.hasDictionary" @click="page.showAdd" type="button">{{ tr('tagManagerAdd') }}</button>
       </div>
     </section>
 
@@ -36,76 +56,18 @@ const { actions, tr, state, screen, views: { tags } } = useWorkbench();
     </section>
 
     <section class="editor-panel tag-manager-layout tool-config-panel" id="tagsPanel" :hidden="!screen.online || !screen.hasDictionary">
-      <div class="tag-manager-main" id="tagManagerZones">
+      <div class="tag-manager-main" id="tagManagerZones" :ref="page.zones"
+        @dragstart="drag.start" @dragover="drag.over" @drop="drag.drop" @dragend="drag.finish">
         <div v-if="tags.error" class="tag-zone-error">
           <p class="muted-text">{{ tr("tagManagerLoadFailed") }}</p>
-          <button class="secondary-button" type="button" data-control-tone="neutral" data-tag-retry>{{ tr("sourceCandidatesRetry") }}</button>
+          <button class="secondary-button" type="button" data-control-tone="neutral" data-tag-retry @click="page.retry">{{ tr("sourceCandidatesRetry") }}</button>
         </div>
-        <template v-if="tags.rows" :key="tags.generation">
+        <template v-if="tags.rows" :key="tags.identity">
           <TagZone :part="true" />
           <TagZone :part="false" />
         </template>
       </div>
-      <aside class="settings-section tag-display-panel" data-surface="content-shell" id="tagManagerDisplayPanel" :aria-label="tr('tagManagerDisplay')">
-        <div class="form-heading compact-heading">
-          <div>
-            <h3>{{ tr('tagManagerDisplay') }}</h3>
-          </div>
-          <button class="secondary-button tag-display-close" id="tagDisplayCloseButton" data-control-tone="neutral" type="button">{{ tr('close') }}</button>
-        </div>
-        <div class="tag-display-group">
-          <h4>{{ tr('tagDisplayGroupInput') }}</h4>
-          <label>
-            <span>{{ tr('tagListSeparator') }}</span>
-            <select id="tagListSeparatorStyleInput" data-tag-pref="tagListSeparatorStyle">
-              <option value="commaSpace">{{ tr('tagListSeparatorCommaSpace') }}</option>
-              <option value="fullwidthComma">{{ tr('tagListSeparatorFullwidthComma') }}</option>
-              <option value="ideographicComma">{{ tr('tagListSeparatorIdeographicComma') }}</option>
-            </select>
-            <small class="field-help">{{ tr('tagListSeparatorHelp') }}</small>
-          </label>
-        </div>
-        <div class="tag-display-group">
-          <h4>{{ tr('tagDisplayGroupList') }}</h4>
-          <label>
-            <span>{{ tr('tagDisplayLimit') }}</span>
-            <input id="entryListTagDisplayLimitInput" data-tag-pref="entryListTagDisplayLimit" type="text" inputmode="numeric" placeholder="3">
-            <small class="field-help">{{ tr('entryListTagDisplayLimitHelp') }}</small>
-            <small class="tag-display-hint" id="entryListTagDisplayLimitHint" role="status" hidden>{{ tr('entryListTagDisplayLimitInvalid') }}</small>
-          </label>
-          <label class="toggle-row">
-            <span>{{ tr('tagDisplayIncludeParts') }}</span>
-            <input class="switch" type="checkbox" role="switch" data-tag-pref="entryListTagsIncludeParts">
-          </label>
-          <label class="toggle-row">
-            <span>{{ tr('tagDisplayFiltering') }}</span>
-            <input class="switch" type="checkbox" role="switch" data-tag-pref="entryListTagFiltering">
-          </label>
-          <label class="toggle-row">
-            <span>{{ tr('tagDisplayRawTags') }}</span>
-            <input class="switch" type="checkbox" role="switch" data-tag-pref="entryListRawTagDisplay">
-          </label>
-          <label class="toggle-row">
-            <span>{{ tr('tagDisplayRawParts') }}</span>
-            <input class="switch" type="checkbox" role="switch" data-tag-pref="entryListRawPartDisplay">
-          </label>
-        </div>
-        <div class="tag-display-group">
-          <h4>{{ tr('tagDisplayGroupFilter') }}</h4>
-          <label class="toggle-row">
-            <span>{{ tr('tagDisplayRaw') }}</span>
-            <input class="switch" type="checkbox" role="switch" data-tag-pref="filterMenuRawTagDisplay">
-          </label>
-        </div>
-        <div class="tag-display-group">
-          <h4>{{ tr('tagDisplayGroupHover') }}</h4>
-          <label class="toggle-row">
-            <span>{{ tr('tagDisplayRaw') }}</span>
-            <input class="switch" type="checkbox" role="switch" data-tag-pref="entryHoverCardRawTagDisplay">
-          </label>
-        </div>
-      </aside>
-      <dialog class="side-drawer" id="tagDisplayDrawer" :aria-label="tr('tagManagerDisplay')"></dialog>
+      <TagDisplay :key="tags.identity" ref="options" @close="closeOptions" />
     </section>
   </section>
 </template>

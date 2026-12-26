@@ -1,823 +1,148 @@
-// The "Tags" page: the tag registry with usage counts, one row per tag in a part-of-speech zone
-// and a general zone, every change saved at once, and the tag display preferences. The usage
-// counts are shared with the entry filter menu and stay in the shell
-// (docs/APP_SHELL_SPEC.md 5.3).
-import { formatText, t } from "../core/i18n.js";
-import { appConfirm, hideSideDrawer, showSideDrawer } from "../core/dialogs.ts";
+// Tag commands share one queue per loaded page. The view owns controls,
+// drafts and focus. Dictionary methods own the saved snapshots and counts.
 import { request, showApiErrorToast } from "../core/api.ts";
-import { showContextMenu } from "../core/context-menu.ts";
 import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
 import type { Dictionaries } from "../workspace/dictionaries.ts";
 import type { DictionaryInstance } from "../workspace/entry-writes.ts";
-import * as tagModel from "../../lib/tag-model.mts";
-import type {
-  TagMove,
-  TagRegistryChange,
-  TagUsageRow,
-} from "../../lib/api-contract.mts";
+import type { TagRegistryChange, TagUsageRow } from "../../lib/api-contract.mts";
+import type { DictionarySettings } from "../../lib/dictionary-data-model.mts";
 
-// Where a tag goes: a move request without its op.
-type TagPlacement = Omit<TagMove, "op">;
+export type SwitchName = "entryListTagsIncludeParts" | "entryListTagFiltering"
+  | "entryListRawTagDisplay" | "entryListRawPartDisplay" | "filterMenuRawTagDisplay"
+  | "entryHoverCardRawTagDisplay";
+export type TagPreferences = Pick<DictionarySettings, SwitchName | "tagListSeparatorStyle" | "entryListTagDisplayLimit">;
 
-// The preferences on the display panel, by their data-tag-pref names.
-interface TagDisplaySettings {
-  tagListSeparatorStyle: string;
-  entryListTagDisplayLimit: number;
-  entryListTagsIncludeParts: boolean;
-  entryListTagFiltering: boolean;
-  entryListRawTagDisplay: boolean;
-  entryListRawPartDisplay: boolean;
-  filterMenuRawTagDisplay: boolean;
-  entryHoverCardRawTagDisplay: boolean;
-}
-type TagPreference = keyof TagDisplaySettings;
-
-interface TagUsage {
+export interface TagUsage {
   status: "idle" | "loading" | "success" | "error";
   rows: TagUsageRow[];
 }
-
-interface DropSlot {
-  top: number;
-  bottom: number;
-  middleX: number;
-  middleY: number;
-}
-
-interface DropTarget {
-  zone: HTMLElement;
-  partOfSpeech: boolean;
-  index: number;
-  beforeRow: HTMLElement | null;
-}
-
-export interface TagTable {
-  rows: TagUsageRow[] | null;
-  visible: TagUsageRow[];
-  active: { part: string; general: string };
-  compact: boolean;
-  searching: boolean;
-  adding: boolean;
-  addError: string;
-  highlighted: ReadonlySet<string>;
-  error: boolean;
-  generation: number;
+type Plan = (rows: readonly TagUsageRow[]) => TagRegistryChange | null;
+export interface TagActions {
+  registry(change: TagRegistryChange | Plan): Promise<boolean>;
+  preference<K extends keyof TagPreferences>(field: K, value: TagPreferences[K]): Promise<boolean>;
+  retry(): void;
+  entries(tag: string): void;
+  normalize(text: string): string;
 }
 
 interface TagsShell {
-  activeDictionary: () => Dictionary | null;
-  activeDictionaryInstance: () => DictionaryInstance | undefined;
-  isDictionaryLoaded: (instance: DictionaryInstance) => boolean;
-  dictionarySettings: (dictionary?: Dictionary | null) => TagDisplaySettings;
-  normalize: (value: string) => string;
-  table: TagTable;
-  afterUpdate: (callback: () => void) => void;
-  tagUsage: () => TagUsage;
-  startTagUsageCheck: (dictionary: Dictionary | null) => void;
-  retryTagUsage: () => void;
+  activeView(): string;
+  activeDictionary(): Dictionary | null;
+  activeDictionaryInstance(): DictionaryInstance | undefined;
+  isDictionaryLoaded(instance: DictionaryInstance): boolean;
+  dictionarySettings(dictionary: Dictionary | null): TagPreferences;
+  normalize(value: string): string;
+  table: {
+    init(actions: TagActions): void;
+    present(owner: DictionaryInstance | undefined, usage: TagUsage, settings: TagPreferences): void;
+    focusOut(): void;
+    leave(): void;
+    highlight(tags: string[]): void;
+    rows(): readonly TagUsageRow[];
+  };
+  tagUsage(): TagUsage;
+  startTagUsageCheck(dictionary: Dictionary | null): void;
+  retryTagUsage(): void;
   tagsChanged: Dictionaries["tagsChanged"];
   tagPreferencesSaved: Dictionaries["tagPreferencesSaved"];
-  showView: (view: string) => Promise<unknown>;
-  openTagEntries: (tag: string) => void;
-  firstSlotPast: (slots: DropSlot[], isPastPointer: (slot: DropSlot) => boolean) => number;
-}
-
-// A node the page's markup provides; a missing or different node is a broken page.
-function requiredElement<T extends Element>(selector: string, type: { new (): T; prototype: T }): T {
-  const node = document.querySelector(selector);
-  if (!(node instanceof type)) throw new Error(`${selector} is not a ${type.name}`);
-  return node;
-}
-
-function queryDom() {
-  return {
-    zones: requiredElement("#tagManagerZones", HTMLElement),
-    searchInput: requiredElement("#tagManagerSearchInput", HTMLInputElement),
-    viewControl: requiredElement("#tagManagerViewControl", HTMLElement),
-    addButton: requiredElement("#tagManagerAddButton", HTMLButtonElement),
-    displayToggle: requiredElement("#tagManagerDisplayToggle", HTMLButtonElement),
-    displayPanel: requiredElement("#tagManagerDisplayPanel", HTMLElement),
-    displayDrawer: requiredElement("#tagDisplayDrawer", HTMLDialogElement),
-    displayCloseButton: requiredElement("#tagDisplayCloseButton", HTMLButtonElement),
-    limitHint: requiredElement("#entryListTagDisplayLimitHint", HTMLElement),
-  };
-}
-
-// The listeners are on the page's own elements, and the events they handle start at an element.
-function eventElement(event: Event): HTMLElement {
-  return event.target as HTMLElement;
-}
-
-// The row or tile a control sits in; every control in the zones is inside one.
-function rowOf(node: Element): HTMLElement {
-  return node.closest<HTMLElement>("[data-tag]")!;
-}
-
-function tagOf(node: Element): string {
-  return rowOf(node).dataset.tag!;
+  showView(view: string): Promise<unknown>;
+  openTagEntries(tag: string): void;
 }
 
 export default (() => {
   let shell: TagsShell;
-  let dom: ReturnType<typeof queryDom>;
-  const tagManagerState = {
-    query: "",
-    adding: false,
-    addError: "",
-    focusAdd: false,
-    activeTags: { part: "", general: "" },
-    highlighted: new Set<string>(),
-    pendingReveal: "",
-    view: "list" as "list" | "compact",
-  };
-  let owner: DictionaryInstance | undefined;
-  // Keep the rows behind the visible controls during a usage refresh. A
-  // blur or menu action still belongs to these rows until the result arrives.
-  let displayedRows: TagUsageRow[] | null = null;
-  // Registry changes and display options run one at a time. Leaving the
-  // page waits for the queue. Saves report their own errors.
-  let tagSaveQueue: Promise<unknown> = Promise.resolve();
-  let tagDragState: {
-    tag: string;
-    target: DropTarget | null;
-    zones: Map<Element, { rows: HTMLElement[]; slots: DropSlot[] }>;
-    marked?: HTMLElement | null;
-    markedClass?: string;
-  } | null = null;
-  let addRevision = 0;
-  let submittingRevision = -1;
+  let queue: Promise<boolean> = Promise.resolve(true);
+  let leaving = false;
 
-  function init(shellApi: TagsShell) {
-    shell = shellApi;
-    dom = queryDom();
-    const dockedMediaQuery = window.matchMedia("(min-width: 1025px)");
-    dom.searchInput.addEventListener("input", () => {
-      tagManagerState.query = dom.searchInput.value;
-      renderTagManagerZones();
-    });
-    dom.viewControl.addEventListener("click", (event) => {
-      const button = eventElement(event).closest<HTMLElement>("[data-tag-view]");
-      if (!button) {
-        return;
-      }
-      tagManagerState.view = button.dataset.tagView === "compact" ? "compact" : "list";
-      renderTagManagerViewControl();
-      renderTagManagerZones();
-    });
-    dom.addButton.addEventListener("click", openTagAddRow);
-    dom.displayToggle.addEventListener("click", () => {
-      openTagDisplayDrawer();
-    });
-    dom.displayCloseButton.addEventListener("click", closeTagDisplayDrawer);
-    dom.displayDrawer.addEventListener("click", (event) => {
-      if (event.target === dom.displayDrawer) {
-        closeTagDisplayDrawer();
-      }
-    });
-    dom.displayDrawer.addEventListener("cancel", (event) => {
-      event.preventDefault();
-      closeTagDisplayDrawer();
-    });
-    dockedMediaQuery.addEventListener("change", () => {
-      if (dockedMediaQuery.matches && dom.displayDrawer.open) {
-        const focused = document.activeElement as HTMLElement;
-        closeTagDisplayDrawer();
-        // The toggle is hidden here, so a field keeps the focus it had.
-        focused.focus({ preventScroll: true });
-      }
-    });
-    // The panel holds a select and inputs, each with a data-tag-pref.
-    dom.displayPanel.addEventListener("change", (event) => {
-      const input = event.target as HTMLInputElement | HTMLSelectElement;
-      const field = input.dataset.tagPref as TagPreference | undefined;
-      if (field === "entryListTagDisplayLimit") {
-        commitTagDisplayLimit(input);
-      } else if (field) {
-        saveTagPreference(field, input instanceof HTMLInputElement && input.type === "checkbox" ? input.checked : input.value);
-      }
-    });
-    dom.displayPanel.addEventListener("keydown", (event) => {
-      const input = event.target as HTMLInputElement;
-      if (event.key === "Enter" && input.dataset.tagPref === "entryListTagDisplayLimit") {
-        event.preventDefault();
-        commitTagDisplayLimit(input);
-      }
-    });
-    dom.zones.addEventListener("click", (event) => {
-      const target = eventElement(event);
-      if (target.closest("[data-tag-retry]")) {
-        shell.retryTagUsage();
-        renderTagManagerZones();
-        return;
-      }
-      const control = target.closest<HTMLElement>("[data-tag-control]");
-      if (!control) {
-        return;
-      }
-      const tag = tagOf(control);
-      if (control.dataset.tagControl === "count") {
-        shell.openTagEntries(tag);
-      } else if (control.dataset.tagControl === "more") {
-        const rect = control.getBoundingClientRect();
-        openTagRowMenu(control, { clientX: rect.left, clientY: rect.bottom + 4 });
-      } else if (control.dataset.tagControl === "conflict") {
-        revealTagRow(control.dataset.tagTarget!);
-      }
-    });
-    // The display name input keeps the browser's own menu, for paste and input methods.
-    dom.zones.addEventListener("contextmenu", (event) => {
-      const target = eventElement(event);
-      const row = target.closest<HTMLElement>("[data-tag]");
-      if (row && !target.matches('[data-tag-control="label"]')) {
-        event.preventDefault();
-        openTagRowMenu(row, event);
-      }
-    });
-    // The color switch, the display name and the add row are inputs.
-    dom.zones.addEventListener("change", (event) => {
-      const input = event.target as HTMLInputElement;
-      if (input.dataset.tagControl === "color") {
-        changeTagRegistry({ op: "update", tag: tagOf(input), color: input.checked ? "red" : "" });
-      }
-    });
-    dom.zones.addEventListener("focusin", (event) => {
-      const row = eventElement(event).closest<HTMLElement>("[data-tag]");
-      if (row) {
-        setActiveTagRow(row);
-      }
-    });
-    dom.zones.addEventListener("input", (event) => {
-      if (eventElement(event).matches("[data-tag-add]")) addRevision++;
-    });
-    dom.zones.addEventListener("focusout", (event) => {
-      const target = eventElement(event);
-      if (target.dataset.tagControl === "label") {
-        commitTagLabel(target as HTMLInputElement);
-      } else if (target.matches("[data-tag-add]") && !(target as HTMLInputElement).value.trim()) {
-        closeTagAddRow();
-      }
-    });
-    dom.zones.addEventListener("keydown", handleTagZoneKeydown);
-    // A drag event always carries its data transfer.
-    dom.zones.addEventListener("dragstart", (event) => {
-      const handle = eventElement(event).closest(".tag-drag-handle, .tag-tile");
-      if (!handle || handle.getAttribute("aria-disabled") === "true") {
-        event.preventDefault();
-        return;
-      }
-      const row = rowOf(handle);
-      const tag = row.dataset.tag!;
-      tagDragState = { tag, target: null, zones: tagDragZones(tag) };
-      row.classList.add("dragging");
-      event.dataTransfer!.effectAllowed = "move";
-      event.dataTransfer!.setData("application/x-conlexicon-tag", tag);
-    });
-    dom.zones.addEventListener("dragover", (event) => {
-      if (!tagDragState) {
-        return;
-      }
-      const target = tagDropTarget(event);
-      if (!target) {
-        setTagDropMarker(null);
-        return;
-      }
-      event.preventDefault();
-      event.dataTransfer!.dropEffect = "move";
-      const previous = tagDragState.target;
-      if (previous?.zone !== target.zone || previous.index !== target.index) {
-        setTagDropMarker(target);
-      }
-    });
-    dom.zones.addEventListener("drop", (event) => {
-      if (!tagDragState?.target) {
-        return;
-      }
-      event.preventDefault();
-      const { tag, target } = tagDragState;
-      finishTagDrag();
-      moveTagRow(tagModel.tagMoveToIndex(tagManagerRows(), tag, target.partOfSpeech, target.index));
-    });
-    dom.zones.addEventListener("dragend", finishTagDrag);
+  function present() {
+    shell.table.present(shell.activeDictionaryInstance(), shell.tagUsage(), shell.dictionarySettings(shell.activeDictionary()));
   }
 
-  // Tag manager: one row per registry tag, every change saved at once. Row
-  // rendering and the moves it asks for stay apart: tagModel.tagMoveToIndex and
-  // tagMoveStep work on tag order alone, whatever the rows look like.
-  function tagManagerRows(): TagUsageRow[] {
-    return displayedRows ?? [];
-  }
-
-  function tagManagerVisibleRows(rows = tagManagerRows()): TagUsageRow[] {
-    const query = shell.normalize(tagManagerState.query);
-    if (!query) {
-      return rows;
-    }
-    return rows.filter((row) => (
-      shell.normalize(row.tag).includes(query) || shell.normalize(row.displayLabel).includes(query)
-    ));
-  }
-
-  function tagRowElement(tag: string): HTMLElement | null {
-    return [...dom.zones.querySelectorAll<HTMLElement>("[data-tag]")].find((row) => row.dataset.tag === tag) || null;
-  }
-
-  function renderTagManagerZones() {
-    const usage = shell.tagUsage();
-    const instance = shell.activeDictionaryInstance();
-    const table = shell.table;
-    if (owner !== instance) {
-      owner = instance;
-      table.generation++;
-      displayedRows = null;
-      tagManagerState.activeTags = { part: "", general: "" };
-      tagManagerState.adding = false;
-      tagManagerState.addError = "";
-      addRevision++;
-    }
-    if (usage.status === "success") displayedRows = usage.rows;
-    table.rows = displayedRows;
-    table.visible = tagManagerVisibleRows();
-    table.active = { ...tagManagerState.activeTags };
-    table.error = usage.status === "error";
-    table.compact = tagManagerState.view === "compact";
-    table.searching = Boolean(tagManagerState.query);
-    table.highlighted = tagManagerState.highlighted;
-    table.adding = tagManagerState.adding;
-    table.addError = tagManagerState.addError;
-    if (!displayedRows || !(tagManagerState.pendingReveal || tagManagerState.focusAdd)) return;
-    shell.afterUpdate(() => {
-      if (instance !== shell.activeDictionaryInstance() || !displayedRows) return;
-      if (tagManagerState.pendingReveal) {
-        const row = tagRowElement(tagManagerState.pendingReveal);
-        if (row) {
-          tagManagerState.pendingReveal = "";
-          row.scrollIntoView({ block: "center" });
-        }
-      }
-      if (tagManagerState.adding && tagManagerState.focusAdd) {
-        tagManagerState.focusAdd = false;
-        dom.zones.querySelector<HTMLInputElement>("[data-tag-add]")?.focus();
-      }
-    });
-  }
-
-  function fillTagDisplayPanel(dictionary: Dictionary | null) {
-    const settings = shell.dictionarySettings(dictionary);
-    dom.displayPanel.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-tag-pref]").forEach((input) => {
-      const value = settings[input.dataset.tagPref as TagPreference];
-      if (input instanceof HTMLInputElement && input.type === "checkbox") {
-        input.checked = Boolean(value);
-      } else if (document.activeElement !== input) {
-        input.value = String(value);
-      }
-    });
-    dom.limitHint.hidden = true;
-  }
-
-  // On narrow layouts the display panel opens in a drawer; the panel itself moves, so its
-  // controls stay the same in both places.
-  function openTagDisplayDrawer() {
-    const drawer = dom.displayDrawer;
-    dom.displayPanel.removeAttribute("data-surface");
-    drawer.append(dom.displayPanel);
-    dom.displayToggle.setAttribute("aria-expanded", "true");
-    showSideDrawer(drawer);
-    // The scrolling panel itself would take the focus otherwise.
-    dom.displayCloseButton.focus();
-  }
-
-  function closeTagDisplayDrawer() {
-    const drawer = dom.displayDrawer;
-    const panel = dom.displayPanel;
-    // A field being edited saves when it loses focus.
-    if (document.activeElement instanceof HTMLElement && panel.contains(document.activeElement)) {
-      document.activeElement.blur();
-    }
-    hideSideDrawer(drawer);
-    panel.dataset.surface = "content-shell";
-    drawer.before(panel);
-    dom.displayToggle.setAttribute("aria-expanded", "false");
-    dom.displayToggle.focus({ preventScroll: true });
-  }
-
-  function renderTagManagerViewControl() {
-    dom.viewControl.querySelectorAll<HTMLElement>("[data-tag-view]").forEach((button) => {
-      const selected = button.dataset.tagView === tagManagerState.view;
-      button.classList.toggle("active", selected);
-      button.setAttribute("aria-checked", String(selected));
-      button.tabIndex = selected ? 0 : -1;
-    });
-  }
-
-  // The shell hides the panel without a dictionary, but the header stays, so its
-  // controls are turned off here. Without the server there is no dictionary either.
-  function renderTagManagerHeaderControls(available: boolean) {
-    dom.searchInput.disabled = !available;
-    dom.viewControl.querySelectorAll("button").forEach((button) => {
-      button.disabled = !available;
-    });
-    dom.addButton.disabled = !available;
-    dom.displayToggle.disabled = !available;
-  }
-
-  function renderTagManager(dictionary: Dictionary | null) {
-    renderTagManagerHeaderControls(Boolean(dictionary));
+  function render(dictionary: Dictionary | null) {
     shell.startTagUsageCheck(dictionary);
-    fillTagDisplayPanel(dictionary);
-    renderTagManagerViewControl();
-    renderTagManagerZones();
+    present();
   }
 
-  function queueTagSave(save: (instance: DictionaryInstance) => Promise<boolean>) {
-    const instance = shell.activeDictionaryInstance();
-    const result = tagSaveQueue.then(() => instance && shell.isDictionaryLoaded(instance) ? save(instance) : false);
-    tagSaveQueue = result;
-    return result;
-  }
-
-  function commitFocusedTagControl() {
-    const focused = document.activeElement;
-    if (focused instanceof HTMLElement && (dom.zones.contains(focused) || dom.displayPanel.contains(focused))) {
-      focused.blur();
-    }
-  }
-
-  // A second field can be edited while the first save is pending. Wait
-  // through the last blur, including any saves it appends to the queue.
-  async function confirmLeaveTagManager() {
-    const instance = shell.activeDictionaryInstance();
-    commitFocusedTagControl();
-    for (;;) {
-      const pending = tagSaveQueue;
-      await pending;
-      if (shell.activeDictionaryInstance() !== instance) return false;
-      if (pending !== tagSaveQueue) continue;
-      commitFocusedTagControl();
-      if (pending === tagSaveQueue) return true;
-    }
-  }
-
-  // Changes run one at a time, so a quick second drag moves from the first one's
-  // result, not from the order it started with.
-  function changeTagRegistry(change: TagRegistryChange): Promise<boolean> {
-    return queueTagSave(async (dictionary) => {
+  function enqueue(save: (instance: DictionaryInstance) => Promise<Dictionary | null | undefined>) {
+    const owner = shell.activeDictionaryInstance();
+    queue = queue.then(async () => {
+      if (!owner || !shell.isDictionaryLoaded(owner)) return false;
       try {
-        const saved = await request("POST /api/dictionaries/:id/tag-registry/changes", {
-          params: { id: dictionary.id },
-          body: change,
-        });
-        const updated = shell.tagsChanged(dictionary, saved);
-        if (!updated || shell.activeDictionaryInstance() !== dictionary) return false;
-        renderTagManager(updated);
+        const updated = await save(owner);
+        if (!updated || shell.activeDictionaryInstance() !== owner) return false;
+        render(updated);
         return true;
       } catch (error) {
-        showApiErrorToast(error, "saveFailed");
-        renderTagManagerZones();
+        if (shell.activeDictionaryInstance() === owner) showApiErrorToast(error, "saveFailed");
         return false;
       }
     });
+    return queue;
   }
 
-  async function moveTagRow(change: TagPlacement) {
-    const row = tagManagerRows().find((item) => item.tag === change.tag)!;
-    const zone = tagManagerRows().filter((item) => item.partOfSpeech === change.partOfSpeech);
-    const next = zone[zone.indexOf(row) + 1]?.tag ?? null;
-    if (row.partOfSpeech === change.partOfSpeech && next === change.before) {
-      return;
-    }
-    const owner = shell.activeDictionaryInstance();
-    const focused = document.activeElement === tagRowElement(change.tag);
-    const moved = await changeTagRegistry({ op: "move", ...change });
-    if (moved && owner === shell.activeDictionaryInstance()) {
-      tagManagerState.activeTags[change.partOfSpeech ? "part" : "general"] = change.tag;
-      renderTagManagerZones();
-      // A keyed move can detach the active row. Do not steal focus from a
-      // different control or dialog the user visited during the write.
-      if (focused) shell.afterUpdate(() => {
-        if (owner === shell.activeDictionaryInstance() && document.activeElement === document.body
-          && dom.zones.getClientRects().length) focusTagRow(change.tag);
+  function registry(intent: TagRegistryChange | Plan) {
+    return enqueue(async owner => {
+      // Rank moves use the previous queued write's accepted order.
+      const body = typeof intent === "function" ? intent(shell.table.rows()) : intent;
+      if (!body) return;
+      const saved = await request("POST /api/dictionaries/:id/tag-registry/changes", {
+        params: { id: owner.id }, body,
       });
-    }
-  }
-
-  // Rows sit in a zone, whose data-tag-zone is "part" or "general".
-  function setActiveTagRow(row: HTMLElement) {
-    const zone = row.closest<HTMLElement>("[data-tag-zone]")!;
-    const zoneKey = zone.dataset.tagZone as "part" | "general";
-    if (tagManagerState.activeTags[zoneKey] === row.dataset.tag) {
-      return;
-    }
-    tagManagerState.activeTags[zoneKey] = row.dataset.tag!;
-    shell.table.active = { ...tagManagerState.activeTags };
-  }
-
-  function focusTagRow(tag: string) {
-    const row = tagRowElement(tag);
-    if (row) {
-      setActiveTagRow(row);
-      row.focus({ preventScroll: true });
-    }
-  }
-
-  function revealTagRow(tag: string) {
-    tagRowElement(tag)?.scrollIntoView({ block: "nearest" });
-    focusTagRow(tag);
-  }
-
-  // Opened by the ⋯ button, a click on a tile, or a right click at `position`.
-  function openTagRowMenu(trigger: HTMLElement, position: { clientX: number; clientY: number }) {
-    const tag = tagOf(trigger);
-    const row = tagManagerRows().find((item) => item.tag === tag)!;
-    const moves: [string, TagPlacement][] = [
-      ["tagManagerMoveTop", tagModel.tagMoveToIndex(tagManagerRows(), tag, row.partOfSpeech, 0)],
-      ["tagManagerMoveBottom", tagModel.tagMoveToIndex(tagManagerRows(), tag, row.partOfSpeech, Number.POSITIVE_INFINITY)],
-      [
-        row.partOfSpeech ? "tagManagerMoveOutOfParts" : "tagManagerMoveToParts",
-        tagModel.tagMoveToIndex(tagManagerRows(), tag, !row.partOfSpeech, Number.POSITIVE_INFINITY),
-      ],
-    ];
-    // The compact view has no count button, so the way to the entries moves here.
-    const entries = tagManagerState.view === "compact" && row.entryCount
-      ? [{
-        key: "entries",
-        label: formatText("tagManagerViewEntries", { count: row.entryCount }),
-        handler: () => shell.openTagEntries(tag),
-      }]
-      : [];
-    showContextMenu(position, formatText("tagManagerMoreFor", { tag }), [
-      ...entries,
-      ...moves.map(([key, change]) => ({
-        key,
-        label: t(key),
-        handler: async () => {
-          await moveTagRow(change);
-          focusTagRow(tag);
-        },
-      })),
-      {
-        key: "delete",
-        label: t("delete"),
-        danger: true,
-        disabledReason: row.entryCount ? t("tagManagerDeleteInUse") : "",
-        handler: () => deleteTagRow(tag),
-      },
-    ], { returnFocus: trigger });
-  }
-
-  async function deleteTagRow(tag: string) {
-    const confirmed = await appConfirm(formatText("tagManagerDeleteConfirm", { tag }), {
-      title: t("tagManagerDeleteTitle"),
-      danger: true,
-      confirmText: t("delete"),
+      return shell.tagsChanged(owner, saved);
     });
-    if (confirmed) {
-      await changeTagRegistry({ op: "delete", tag });
-    }
   }
 
-  function commitTagLabel(input: HTMLInputElement) {
-    const tag = tagOf(input);
-    const row = tagManagerRows().find((item) => item.tag === tag);
-    const displayLabel = input.value.trim();
-    if (row && displayLabel !== row.displayLabel) {
-      changeTagRegistry({ op: "update", tag, displayLabel });
-    }
+  function preference<K extends keyof TagPreferences>(field: K, value: TagPreferences[K]) {
+    return enqueue(async owner => {
+      const body: Partial<TagPreferences> = {};
+      body[field] = value;
+      const saved = await request("PUT /api/dictionaries/:id/settings", { params: { id: owner.id }, body });
+      return shell.tagPreferencesSaved(owner, saved);
+    });
   }
 
-  function openTagAddRow() {
-    tagManagerState.adding = true;
-    tagManagerState.addError = "";
-    tagManagerState.focusAdd = true;
-    tagManagerState.query = "";
-    dom.searchInput.value = "";
-    renderTagManagerZones();
-  }
-
-  function closeTagAddRow() {
-    addRevision++;
-    tagManagerState.adding = false;
-    tagManagerState.addError = "";
-    renderTagManagerZones();
-  }
-
-  async function commitTagAdd(input: HTMLInputElement) {
-    const tag = input.value.trim();
-    if (!tag) {
-      closeTagAddRow();
-      return;
-    }
-    if (tagModel.tagHasSeparator(tag)) {
-      tagManagerState.addError = t("tagManagerAddSeparator");
-      tagManagerState.focusAdd = true;
-      renderTagManagerZones();
-      return;
-    }
-    if (tagManagerRows().some((row) => row.tag === tag)) {
-      closeTagAddRow();
-      revealTagRow(tag);
-      return;
-    }
-    tagManagerState.addError = "";
-    const submitted = addRevision;
-    if (submittingRevision === submitted) return;
-    submittingRevision = submitted;
+  async function confirmLeave() {
+    if (leaving) return false;
+    leaving = true;
     try {
-      const added = await changeTagRegistry({ op: "add", tag, partOfSpeech: false });
-      if (added && addRevision === submitted && input.isConnected && input.value.trim() === tag) {
-        input.value = "";
-        addRevision++;
+      const owner = shell.activeDictionaryInstance();
+      shell.table.focusOut();
+      for (;;) {
+        const pending = queue;
+        await pending;
+        if (shell.activeDictionaryInstance() !== owner) return false;
+        if (pending !== queue) continue;
+        // A second field may have been edited during the wait.
+        shell.table.focusOut();
+        if (pending === queue) return true;
       }
     } finally {
-      if (submittingRevision === submitted) submittingRevision = -1;
-    }
-  }
-
-  // Called with a saved preference: other settings are not sent, and the server
-  // keeps them.
-  function saveTagPreference(field: TagPreference, value: string | number | boolean) {
-    return queueTagSave(async (dictionary) => {
-      try {
-        const saved = await request("PUT /api/dictionaries/:id/settings", {
-          params: { id: dictionary.id }, body: { [field]: value },
-        });
-        const updated = shell.tagPreferencesSaved(dictionary, saved);
-        if (!updated || shell.activeDictionaryInstance() !== dictionary) return false;
-        renderTagManager(updated);
-        return true;
-      } catch (error) {
-        showApiErrorToast(error, "saveFailed");
-        fillTagDisplayPanel(shell.activeDictionary());
-        return false;
-      }
-    });
-  }
-
-  function commitTagDisplayLimit(input: HTMLInputElement | HTMLSelectElement) {
-    const raw = input.value.trim();
-    const value = Number.parseInt(raw, 10);
-    const valid = /^\d+$/.test(raw)
-      && value >= tagModel.MIN_ENTRY_LIST_TAG_DISPLAY_LIMIT
-      && value <= tagModel.MAX_ENTRY_LIST_TAG_DISPLAY_LIMIT;
-    const saved = shell.dictionarySettings().entryListTagDisplayLimit;
-    input.value = String(valid ? value : saved);
-    dom.limitHint.hidden = valid;
-    if (valid && value !== saved) {
-      saveTagPreference("entryListTagDisplayLimit", value);
-    }
-  }
-
-  async function openTagManager(tags: string[]) {
-    tagManagerState.highlighted = new Set(tags);
-    tagManagerState.pendingReveal = tags[0] || "";
-    tagManagerState.query = "";
-    dom.searchInput.value = "";
-    await shell.showView("tags");
-  }
-
-  // Row positions are read once when a drag starts. Nothing moves during the drag,
-  // so each dragover only compares numbers and touches the page when the target
-  // changes. Offsets are from the zone's corner, which stays right if the page scrolls.
-  function tagDragZones(tag: string) {
-    return new Map([...dom.zones.querySelectorAll("[data-tag-zone]")].map((zone) => {
-      const origin = zone.getBoundingClientRect();
-      const rows = [...zone.querySelectorAll<HTMLElement>("[data-tag]")].filter((row) => row.dataset.tag !== tag);
-      const slots = rows.map((row) => {
-        const rect = row.getBoundingClientRect();
-        return {
-          top: rect.top - origin.top,
-          bottom: rect.bottom - origin.top,
-          middleX: rect.left + rect.width / 2 - origin.left,
-          middleY: rect.top + rect.height / 2 - origin.top,
-        };
-      });
-      return [zone, { rows, slots }] as const;
-    }));
-  }
-
-  // Tiles wrap: one is past the pointer if its line is lower, or if it is further
-  // along the pointer's line. Past a line's end is the start of the next line.
-  function tagDropIndex(slots: DropSlot[], x: number, y: number): number {
-    return shell.firstSlotPast(slots, tagManagerState.view === "compact"
-      ? (slot) => y < slot.top || (y < slot.bottom && x < slot.middleX)
-      : (slot) => y < slot.middleY);
-  }
-
-  // Called while a drag is on, over a zone measured when it started.
-  function tagDropTarget(event: DragEvent): DropTarget | null {
-    const zone = eventElement(event).closest<HTMLElement>("[data-tag-zone]");
-    if (!zone) {
-      return null;
-    }
-    const { rows, slots } = tagDragState!.zones.get(zone)!;
-    const origin = zone.getBoundingClientRect();
-    const index = tagDropIndex(slots, event.clientX - origin.left, event.clientY - origin.top);
-    return {
-      zone,
-      partOfSpeech: zone.dataset.tagZone === "part",
-      index,
-      beforeRow: rows[index] || null,
-    };
-  }
-
-  function setTagDropMarker(target: DropTarget | null) {
-    const state = tagDragState!;
-    const { marked, markedClass } = state;
-    if (markedClass) marked?.classList.remove(markedClass);
-    const next = target?.beforeRow || target?.zone || null;
-    const nextClass = target?.beforeRow ? "drop-before" : "drop-end";
-    next?.classList.add(nextClass);
-    state.marked = next;
-    state.markedClass = nextClass;
-    state.target = target;
-  }
-
-  function finishTagDrag() {
-    if (!tagDragState) {
-      return;
-    }
-    setTagDropMarker(null);
-    dom.zones.querySelector("[data-tag].dragging")?.classList.remove("dragging");
-    tagDragState = null;
-  }
-
-  function handleTagZoneKeydown(event: KeyboardEvent) {
-    const target = eventElement(event);
-    const row = target.closest<HTMLElement>("[data-tag]");
-    if (target instanceof HTMLInputElement && target.matches("[data-tag-add]")) {
-      if (event.isComposing) {
-        return;
-      }
-      if (event.key === "Enter") {
-        event.preventDefault();
-        commitTagAdd(target);
-      } else if (event.key === "Escape") {
-        closeTagAddRow();
-      }
-      return;
-    }
-    if (!row) {
-      return;
-    }
-    if (target instanceof HTMLInputElement && target.matches('[data-tag-control="label"]')) {
-      if (event.isComposing) {
-        return;
-      }
-      if (event.key === "Enter") {
-        event.preventDefault();
-        commitTagLabel(target);
-      } else if (event.key === "Escape") {
-        const saved = tagManagerRows().find((item) => item.tag === row.dataset.tag)!;
-        target.value = saved.displayLabel;
-      }
-      return;
-    }
-    // Tiles wrap in tag order, so both axes step through that order.
-    const key = (tagManagerState.view === "compact"
-      && ({ ArrowLeft: "ArrowUp", ArrowRight: "ArrowDown" } as Record<string, string>)[event.key]) || event.key;
-    if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(key)) {
-      return;
-    }
-    if (event.altKey && ["ArrowUp", "ArrowDown"].includes(key)) {
-      event.preventDefault();
-      const change: TagPlacement | null = tagModel.tagMoveStep(tagManagerRows(), row.dataset.tag!, key === "ArrowUp" ? -1 : 1);
-      if (change) {
-        moveTagRow(change);
-      }
-      return;
-    }
-    if (target !== row) {
-      return;
-    }
-    event.preventDefault();
-    const rows = [...row.closest("[data-tag-zone]")!.querySelectorAll<HTMLElement>("[data-tag]")];
-    const index = rows.indexOf(row);
-    const next: HTMLElement | undefined = {
-      ArrowUp: rows[index - 1],
-      ArrowDown: rows[index + 1],
-      Home: rows[0],
-      End: rows.at(-1),
-    }[key];
-    if (next) {
-      revealTagRow(next.dataset.tag!);
+      leaving = false;
     }
   }
 
   return {
     id: "tags",
-    init,
-    render: (dictionary) => renderTagManager(dictionary),
-    confirmLeave: confirmLeaveTagManager,
-    renderLocale: () => renderTagManagerZones(),
-    onEntryDeleted: (dictionary) => shell.startTagUsageCheck(dictionary),
-    onTagUsageLoaded: () => renderTagManagerZones(),
-    // open() sets the highlight before switching; any later switch elsewhere clears it.
-    onOtherPageShown() {
-      displayedRows = null;
-      tagManagerState.highlighted = new Set();
+    init(api: TagsShell) {
+      shell = api;
+      shell.table.init({
+        registry, preference, normalize: shell.normalize, entries: shell.openTagEntries,
+        retry() { shell.retryTagUsage(); present(); },
+      });
     },
+    render, confirmLeave,
+    renderLocale: present,
+    onEntryDeleted: dictionary => shell.startTagUsageCheck(dictionary),
+    onTagUsageLoaded: present,
+    onOtherPageShown() { shell.table.leave(); },
     commands: {
-      // Opens the page with these tags highlighted and the first one scrolled to.
-      open: openTagManager,
+      async open(tags: string[]) {
+        const owner = shell.activeDictionaryInstance();
+        await shell.showView("tags");
+        if (owner && owner === shell.activeDictionaryInstance() && shell.activeView() === "tags") {
+          shell.table.highlight(tags);
+        }
+      },
     },
   } satisfies PageDescriptor;
 })();

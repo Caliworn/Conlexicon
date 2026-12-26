@@ -5390,7 +5390,12 @@ span.pending-source {
   overscroll-behavior: contain;
 }
 
-.tag-manager-layout > .tag-display-panel .tag-display-close {
+.tag-display-dock[open] {
+  display: contents;
+  color: inherit;
+}
+
+.tag-display-dock .tag-display-close {
   display: none;
 }
 
@@ -9102,10 +9107,6 @@ body:has(> :is(.modal-overlay, .network-overlay):not([hidden])) .app-nav {
 
   .tag-manager-layout {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .tag-manager-layout > .tag-display-panel {
-    display: none;
   }
 }
 

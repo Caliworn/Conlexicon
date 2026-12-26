@@ -13,7 +13,7 @@ import { createQuickEntry } from "./quick-entry.ts";
 import { createEditor } from "./editor.ts";
 import { createSettingsDraft } from "./settings.ts";
 import { createIpaDraft } from "./ipa.ts";
-import type { TagTable } from "../app/pages/tags-page.ts";
+import { createTags } from "./tags.ts";
 import type { AnalysisReport } from "../app/pages/analysis-page.ts";
 import type { QualityReport } from "../app/pages/quality-page.ts";
 import { shallowRef, nextTick, reactive, inject, shallowReactive, type InjectionKey } from "vue";
@@ -65,10 +65,7 @@ export function createApplication() {
     message: "", title: "",
     draft: reactive({ id: "", name: "", language: "", description: "" }),
   });
-  const tags = shallowReactive<TagTable>({
-    rows: null, visible: [], active: { part: "", general: "" }, compact: false,
-    searching: false, adding: false, addError: "", highlighted: new Set(), error: false, generation: 0,
-  });
+  const tags = createTags();
   const functions = reactive({ leftV: "", rightV: "" });
   const docs = shallowReactive({ mode: "split", narrow: false, auto: false });
   const views = {
