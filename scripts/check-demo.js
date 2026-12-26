@@ -9,11 +9,16 @@ const { api } = require("../e2e/support/app");
 const { startServer } = require("../e2e/support/server");
 
 async function main() {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-check-demo-"));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-check-demo-"));
+  const temp = path.join(root, "demos");
+  // Node also uses the OS temporary directory for compiled modules.
+  // Keep the real cache enabled, outside the server cleanup assertion.
+  process.env.NODE_COMPILE_CACHE = path.join(root, "compiler");
   const unused = path.join(temp, "unused");
   process.env.TMP = process.env.TEMP = process.env.TMPDIR = temp;
   process.env.CONLEXICON_DATA_DIR = unused;
   try {
+    await fs.mkdir(temp);
     const server = await startServer({ entryCount: 60 });
     try {
       assert.equal(path.dirname(server.dataDir), temp);
@@ -42,7 +47,7 @@ async function main() {
     }
     assert.deepEqual(await fs.readdir(temp), []);
   } finally {
-    await fs.rm(temp, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   console.log("Generated demo, port isolation and cleanup checks passed.");
 }
