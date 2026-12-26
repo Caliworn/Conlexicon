@@ -27,13 +27,20 @@ function summarize(directory) {
     const { suite, kind, entryCount, action, mode, parent, busy } = row;
     const key = JSON.stringify({ suite, kind, entryCount, action, mode, parent, busy });
     if (!groups.has(key)) groups.set(key, []);
-    if (row.reads) row.windows = row.reads.length;
+    if (row.reads) {
+      // The collection probes also observe details, links and locations.
+      // Keep total reads separate from root, derived, entry and corpus pages.
+      row.listReads = row.reads.length;
+      row.windows = row.reads.filter(read =>
+        /^(entries|corpus\/items|root-groups(?:\/[^/]+\/entries)?)$/.test(read.endpoint ?? read.path)
+      ).length;
+    }
     if (row.requests instanceof Array) row.conflicts = row.requests.filter(r => r.status === 409).length;
     if (!row.overlap) delete row.overlapMs;
     groups.get(key).push(row);
   }
   const metrics = [
-    "ms", "nodeMs", "requests", "onWire", "totalBody", "transfer", "visible", "cards", "nodes", "windows",
+    "ms", "nodeMs", "requests", "onWire", "totalBody", "transfer", "visible", "cards", "nodes", "mounted", "windows", "listReads",
     "longTasks", "longestTask", "frameMedian", "frameP95", "frameMax", "blanks", "loadingFrames", "peakCards",
     "apiCalls", "elements", "jsEventListeners", "documentEvents", "windowEvents", "heap", "embedder",
     "workers", "surfaces", "mapped", "blobs", "raf", "animations", "overlaid", "detached",

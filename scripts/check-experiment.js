@@ -63,7 +63,29 @@ try {
   assert.equal(samples[0].detachedTargets.max, 1);
   assert.equal(samples[0].apiCalls.min, 3);
 
-  console.log("Experiment inventory and lifetime summary checks passed.");
+  // Reads picked up by a list observer include supporting lookups.
+  // Never count a locate, detail or link response as another page.
+  const mixed = [
+    { suite: "windows", mode: "entry", reads: [
+      { endpoint: "entries" }, { endpoint: "entries/:id" }, { endpoint: "entries/:id/location" },
+    ] },
+    { suite: "windows", mode: "corpus", reads: [
+      { endpoint: "corpus/items" }, { endpoint: "corpus/items" }, { endpoint: "corpus/items/test/links" },
+    ] },
+    { suite: "groups", reads: [
+      { path: "root-groups/location" }, { path: "root-groups" }, { path: "root-groups/r-b010/entries" },
+    ] },
+  ];
+  put("observations.jsonl", mixed.map(row => JSON.stringify({
+    ...row, kind: "vue", action: "first", ms: 10,
+  })).join("\n") + "\n");
+  const queries = run("summary", directory);
+  assert.equal(queries.status, 0, queries.stderr);
+  const pages = JSON.parse(queries.stdout).samples;
+  assert.deepEqual(pages.map(row => row.windows.median), [1, 2, 2]);
+  assert.deepEqual(pages.map(row => row.listReads.median), [3, 3, 3]);
+
+  console.log("Experiment inventory, list reads and lifetime summary checks passed.");
 } finally {
   fs.rmSync(directory, { recursive: true, force: true });
 }
