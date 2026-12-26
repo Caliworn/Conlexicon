@@ -16,13 +16,17 @@ import QuickEntry from "./QuickEntry.vue";
 import Overlays from "./Overlays.vue";
 import { useWorkbench } from "./application.ts";
 
-const { actions } = useWorkbench();
+const { actions, views: { shell } } = useWorkbench();
+const { ui } = shell;
 </script>
 
 <template>
-  <div class="app-shell" id="appShell" data-nav-state="expanded" data-browser-state="expanded" data-nav-drawer="closed" data-browser-drawer="closed" @transitionend="actions.onAppShellTransitionend">
+  <div class="app-shell" id="appShell" :data-nav-state="ui.nav"
+    :data-browser-state="ui.drawer === 'entries' ? 'drawer' : 'expanded'"
+    :data-nav-drawer="ui.drawer === 'nav' ? 'open' : 'closed'"
+    :data-browser-drawer="ui.drawer === 'entries' ? 'open' : 'closed'" @transitionend="actions.onAppShellTransitionend">
     <Navigation />
-    <main class="workspace" @scroll.passive="actions.onWorkspaceScroll">
+    <main class="workspace" :ref="shell.workspace" @scroll.passive="actions.onWorkspaceScroll">
       <EditorView />
       <DictionaryManagerView />
       <AnalysisView />

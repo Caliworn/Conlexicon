@@ -42,7 +42,7 @@ watch(report, () => {
 
     <section class="notice-panel" id="analysisNoDictionaryNotice" :hidden="!screen.online || screen.hasDictionary">
       <h3>{{ tr('noDictionary') }}</h3>
-      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="analysisOpenDictionaryManagerButton" type="button" @click="actions.onAnalysisOpenDictionaryManagerButtonClick">{{ tr('openDictionaryManager') }}</button>
+      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="analysisOpenDictionaryManagerButton" type="button" @click="actions.showView('manager')">{{ tr('openDictionaryManager') }}</button>
     </section>
 
     <section class="analysis-panel" id="analysisPanel" :hidden="!screen.online || !screen.hasDictionary">

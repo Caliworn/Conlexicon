@@ -28,7 +28,7 @@ const events = actions.template;
 
     <section class="notice-panel" id="morphologyTablesNoDictionaryNotice" :hidden="!screen.online || screen.hasDictionary">
       <h3>{{ tr('noDictionary') }}</h3>
-      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="morphologyTablesOpenDictionaryManagerButton" type="button" @click="actions.onMorphologyTablesOpenDictionaryManagerButtonClick">{{ tr('openDictionaryManager') }}</button>
+      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="morphologyTablesOpenDictionaryManagerButton" type="button" @click="actions.showView('manager')">{{ tr('openDictionaryManager') }}</button>
     </section>
 
     <section class="morphology-template-page" id="morphologyTablesPanel" :hidden="!screen.online || !screen.hasDictionary" :inert="saving"

@@ -73,17 +73,10 @@ PAGES.forEach((page) => appPages.register(page));
 export function createWorkbench(state, screen, views) {
 
 let backendAvailable = true;
-const { appearance, toolbar } = views;
+const { appearance, toolbar, shell } = views;
 const preferences = appearance.current;
-const shellState = {
-  navCollapsed: false,
-  wideNavCollapsed: false,
-  navDrawerOpen: false,
-  browserDrawerOpen: false,
-};
+const { mobile: mobileShellMode, close: closeMobileDrawers } = shell;
 const { hide: hideAppTooltip, sync: syncAppTooltipVisibility } = views.tooltips;
-const desktopNavMediaQuery = window.matchMedia("(min-width: 800px)");
-const wideNavMediaQuery = window.matchMedia("(min-width: 1280px)");
 // The "auto" density is compact in desktop windows up to 920px tall.
 const compactDensityMediaQuery = window.matchMedia("(min-width: 800px) and (max-height: 920px)");
 const glassReducedTransparencyMediaQuery = window.matchMedia("(prefers-reduced-transparency: reduce)");
@@ -387,23 +380,6 @@ function entrySectionLabel(section) {
   return labels[section] || section;
 }
 
-function toolNavLabel(view) {
-  const labels = {
-    editor: t("entryEditor"),
-    docs: t("languageDocs"),
-    corpus: t("corpus"),
-    analysis: t("analysis"),
-    quality: t("qualityCheck"),
-    ipa: t("ipaConfig"),
-    tags: t("tagManager"),
-    "morphology-functions": t("morphologyFunctions"),
-    "morphology-tables": t("morphologyTables"),
-    settings: t("otherSettings"),
-    manager: t("dictionaryManager"),
-  };
-  return labels[view] || view;
-}
-
 function parseTagListText(value) {
   return tagModel.parseTagListText(value);
 }
@@ -541,10 +517,9 @@ function render(options = {}) {
   }
   applyLocale();
   applyAppearance();
-  renderShellNav();
+  hideAppTooltip();
   renderAvailability();
-  renderShellEntryBrowser();
-  renderMobileAppBar();
+  shell.sync();
   renderHeader();
   renderToolNav();
   renderActiveView(options);
@@ -558,10 +533,9 @@ function renderLocaleChange() {
   applyLocale();
   applyAppearance();
   refreshEditableSurfaceLocale();
-  renderShellNav();
+  hideAppTooltip();
   renderAvailability();
-  renderShellEntryBrowser();
-  renderMobileAppBar();
+  shell.sync();
   renderHeader();
   renderToolNav();
   renderLocaleActiveView();
@@ -659,66 +633,6 @@ function applyAppearance() {
   liquidGlassOpticalEngine.setEnabled(preferences.uiSkin === "liquid-glass");
 }
 
-function mobileShellMode() {
-  return !desktopNavMediaQuery.matches;
-}
-
-function syncMobileDrawerBodyState() {
-  const drawerOpen = mobileShellMode() && (shellState.navDrawerOpen || shellState.browserDrawerOpen);
-  document.body.classList.toggle("mobile-drawer-open", drawerOpen);
-  elements.appShell.dataset.navDrawer = shellState.navDrawerOpen ? "open" : "closed";
-  elements.appShell.dataset.browserDrawer = shellState.browserDrawerOpen ? "open" : "closed";
-  elements.mobileDrawerBackdrop.hidden = !drawerOpen;
-}
-
-function closeMobileDrawers() {
-  if (!shellState.navDrawerOpen && !shellState.browserDrawerOpen) {
-    syncMobileDrawerBodyState();
-    return false;
-  }
-  shellState.navDrawerOpen = false;
-  shellState.browserDrawerOpen = false;
-  renderShellNav();
-  renderShellEntryBrowser();
-  renderMobileAppBar();
-  return true;
-}
-
-function openMobileNavDrawer() {
-  if (!mobileShellMode()) {
-    return;
-  }
-  shellState.navDrawerOpen = true;
-  shellState.browserDrawerOpen = false;
-  renderShellNav();
-  renderShellEntryBrowser();
-  renderMobileAppBar();
-}
-
-function openMobileEntryBrowserDrawer() {
-  if (!mobileShellMode() || state.activeView !== "editor" || !activeDictionary()) {
-    return;
-  }
-  shellState.browserDrawerOpen = true;
-  shellState.navDrawerOpen = false;
-  renderShellNav();
-  renderShellEntryBrowser();
-  renderMobileAppBar();
-  requestAnimationFrame(() => {
-    remeasureEntryVirtualList();
-    flushPendingEntryCardScroll();
-  });
-}
-
-function closeMobileEntryBrowserDrawer() {
-  if (!shellState.browserDrawerOpen) {
-    return;
-  }
-  shellState.browserDrawerOpen = false;
-  renderShellEntryBrowser();
-  renderMobileAppBar();
-}
-
 function entryBrowserCanScrollNow() {
   const container = entryVirtualList.container;
   return Boolean(
@@ -772,15 +686,7 @@ function flushPendingEntryCardScroll() {
 }
 
 function revealEntryBrowserForResults() {
-  if (!activeDictionary()) {
-    return;
-  }
-  if (mobileShellMode()) {
-    shellState.navDrawerOpen = false;
-    shellState.browserDrawerOpen = true;
-    return;
-  }
-  shellState.browserDrawerOpen = false;
+  shell.open("entries");
 }
 
 function focusCurrentEntryInBrowser() {
@@ -790,105 +696,14 @@ function focusCurrentEntryInBrowser() {
   }
   scheduleEntryCardScroll(entryId, { reportMissing: true });
   if (mobileShellMode()) {
-    openMobileEntryBrowserDrawer();
+    shell.open("entries");
     return;
   }
-  revealEntryBrowserForResults();
-  renderShellEntryBrowser();
   scheduleListSidebarLayoutRefresh();
   requestAnimationFrame(() => {
     remeasureEntryVirtualList();
     flushPendingEntryCardScroll();
   });
-}
-
-function renderMobileAppBar() {
-  const isMobile = mobileShellMode();
-  elements.mobileAppBar.hidden = !isMobile;
-  if (!isMobile) {
-    shellState.navDrawerOpen = false;
-    shellState.browserDrawerOpen = false;
-    syncMobileDrawerBodyState();
-    return;
-  }
-
-  const hasDictionary = Boolean(activeDictionary());
-  const canOpenEntryList = backendAvailable && hasDictionary && state.activeView === "editor";
-  const navLabel = t(shellState.navDrawerOpen ? "closeToolNavigation" : "openToolNavigation");
-  const listLabel = t(shellState.browserDrawerOpen ? "closeEntryList" : "openEntryList");
-  elements.mobileCurrentViewLabel.textContent = toolNavLabel(state.activeView);
-  elements.mobileNavButton.setAttribute("aria-expanded", String(shellState.navDrawerOpen));
-  elements.mobileNavButton.setAttribute("aria-label", navLabel);
-  elements.mobileEntryListButton.hidden = state.activeView !== "editor";
-  elements.mobileEntryListButton.disabled = !canOpenEntryList;
-  elements.mobileEntryListButton.setAttribute("aria-expanded", String(shellState.browserDrawerOpen));
-  elements.mobileEntryListButton.setAttribute("aria-label", listLabel);
-  elements.mobileNewEntryButton.hidden = state.activeView !== "editor";
-  elements.mobileNewEntryButton.disabled = !backendAvailable || !hasDictionary;
-  syncMobileDrawerBodyState();
-}
-
-function effectiveNavCollapsed() {
-  if (!desktopNavMediaQuery.matches) {
-    return false;
-  }
-  return wideNavMediaQuery.matches ? shellState.wideNavCollapsed : true;
-}
-
-function renderShellNav() {
-  hideAppTooltip();
-  if (mobileShellMode()) {
-    const navState = "drawer";
-    elements.appShell.dataset.navState = navState;
-    elements.appNav.dataset.navState = navState;
-    elements.appNav.hidden = !shellState.navDrawerOpen;
-    elements.navCollapseButton.hidden = true;
-    elements.mobileNavButton.setAttribute("aria-expanded", String(shellState.navDrawerOpen));
-    syncMobileDrawerBodyState();
-    return;
-  }
-  const collapsed = effectiveNavCollapsed();
-  shellState.navCollapsed = collapsed;
-  const navState = collapsed ? "rail" : "expanded";
-  elements.appShell.dataset.navState = navState;
-  elements.appNav.dataset.navState = navState;
-  elements.appNav.hidden = false;
-  shellState.navDrawerOpen = false;
-  elements.navCollapseButton.hidden = !wideNavMediaQuery.matches;
-  elements.navCollapseButton.setAttribute("aria-expanded", String(!collapsed));
-  const controlLabel = t(collapsed ? "expandNavigation" : "collapseNavigation");
-  elements.navCollapseButton.setAttribute("aria-label", controlLabel);
-  syncMobileDrawerBodyState();
-}
-
-function renderShellEntryBrowser() {
-  hideAppTooltip();
-  if (mobileShellMode()) {
-    const canOpenDrawer = backendAvailable && Boolean(activeDictionary()) && state.activeView === "editor";
-    if (!canOpenDrawer) {
-      shellState.browserDrawerOpen = false;
-    }
-    elements.appShell.dataset.browserState = shellState.browserDrawerOpen ? "drawer" : "expanded";
-    elements.contentGrid.dataset.browserState = "expanded";
-    elements.entryBrowser.hidden = !canOpenDrawer || !shellState.browserDrawerOpen;
-    if (elements.entryBrowser.hidden) toolbar.close();
-    elements.mobileEntryListButton.setAttribute("aria-expanded", String(shellState.browserDrawerOpen));
-    elements.mobileEntryListButton.setAttribute("aria-label", t(shellState.browserDrawerOpen ? "closeEntryList" : "openEntryList"));
-    syncMobileDrawerBodyState();
-    if (shellState.browserDrawerOpen) {
-      requestAnimationFrame(() => {
-        remeasureEntryVirtualList();
-        flushPendingEntryCardScroll();
-      });
-    }
-    return;
-  }
-  shellState.browserDrawerOpen = false;
-  elements.appShell.dataset.browserState = "expanded";
-  elements.contentGrid.dataset.browserState = "expanded";
-  elements.entryBrowser.hidden = false;
-  syncMobileDrawerBodyState();
-  scheduleListSidebarHeightUpdate();
 }
 
 // The slot's resting height keeps the sticky sidebar from lengthening its own scroll container.
@@ -943,7 +758,7 @@ const stickyViewHeaderObserver = new ResizeObserver((entries) => {
 function updateEntryBrowserHeight() {
   const browser = elements.entryBrowser;
   const slot = elements.entryBrowserSlot;
-  if (!browser || !slot || browser.hidden || state.activeView !== "editor" || !desktopNavMediaQuery.matches) {
+  if (!browser || !slot || browser.hidden || state.activeView !== "editor" || mobileShellMode()) {
     clearEntryBrowserLayoutVariables();
     return;
   }
@@ -2646,8 +2461,8 @@ async function switchToEntry(entryId, options = {}) {
   }
   if (scrollTicket === entryCardScrollRequestId && state.activeView === "editor") {
     scheduleEntryCardScroll(entryId, navigationOptions);
-    if (shellState.browserDrawerOpen) {
-      closeMobileEntryBrowserDrawer();
+    if (shell.ui.drawer === "entries") {
+      closeMobileDrawers();
       if (previousEntryId !== entryId) scrollPageTo(0);
     }
   }
@@ -3448,7 +3263,10 @@ function handleNewEntryShortcut(event) {
   if (event.isComposing || event.keyCode === 229 || !isNewEntryShortcutEvent(event)) {
     return false;
   }
-  if (appOverlays.blocksShortcut("newEntry", event)) {
+  if (appOverlays.blocksShortcut("newEntry", event)) return true;
+  if (shell.ui.drawer && !appOverlays.top()) {
+    event.preventDefault();
+    event.stopPropagation();
     return true;
   }
   event.preventDefault();
@@ -3480,7 +3298,7 @@ async function focusEntrySearch() {
     }
   }
   if (mobileShellMode()) {
-    openMobileEntryBrowserDrawer();
+    shell.open("entries");
   }
   await toolbar.focus();
 }
@@ -3519,27 +3337,19 @@ function handleAppShortcut(event) {
 
   const lifetime = new AbortController();
   function listen(target, event, handler, options) {
-    target.addEventListener(event, handler, { ...options, signal: lifetime.signal });
+    const settings = typeof options === "boolean" ? { capture: options } : options;
+    target.addEventListener(event, handler, { ...settings, signal: lifetime.signal });
   }
 
   function connect() {
     elements = {
-      appShell: document.querySelector("#appShell"),
-      workspace: document.querySelector(".workspace"),
-      mobileAppBar: document.querySelector("#mobileAppBar"),
-      mobileNavButton: document.querySelector("#mobileNavButton"),
-      mobileCurrentViewLabel: document.querySelector("#mobileCurrentViewLabel"),
-      mobileEntryListButton: document.querySelector("#mobileEntryListButton"),
-      mobileNewEntryButton: document.querySelector("#mobileNewEntryButton"),
-      mobileDrawerBackdrop: document.querySelector("#mobileDrawerBackdrop"),
-      appNav: document.querySelector("#appNav"),
-      navCollapseButton: document.querySelector("#navCollapseButton"),
+      workspace: shell.workspace.value,
       entryBrowserSlot: document.querySelector("#entryBrowserSlot"),
-      entryBrowser: document.querySelector("#entryBrowser"),
+      entryBrowser: shell.entries.value,
       entryListUpdateFrame: document.querySelector("#entryListUpdateFrame"),
       entryListUpdateOverlay: document.querySelector("#entryListUpdateOverlay"),
       entryList: document.querySelector("#entryList"),
-      entryDetailPanel: document.querySelector("#entryDetailPanel"),
+      entryDetailPanel: shell.detail.value,
       entryDetailUpdateOverlay: document.querySelector("#entryDetailUpdateOverlay"),
       entryDisplay: document.querySelector("#entryDisplay"),
       contentGrid: document.querySelector(".content-grid"),
@@ -3756,7 +3566,6 @@ function handleAppShortcut(event) {
       showView,
       renderToolNav,
       stableJson,
-      toolNavLabel,
       entrySectionLabel,
       cancelScheduledDocsSave: () => appPages.get("docs").commands.cancelScheduledSave(),
       cancelScheduledCorpusSave: () => appPages.get("corpus").commands.cancelScheduledSave(),
@@ -3940,9 +3749,7 @@ function handleAppShortcut(event) {
         return;
       }
 
-      if (event.key === "Escape" && closeMobileDrawers()) {
-        return;
-      }
+      if (shell.keydown(event)) return;
 
       if (event.key === "Escape" && editorCommands().handleEscape(event)) {
         return;
@@ -3977,22 +3784,20 @@ function handleAppShortcut(event) {
         resumeAutomaticModuleSaves();
       }
     });
-    listen(desktopNavMediaQuery, "change", () => {
-      renderShellNav();
-      renderShellEntryBrowser();
-      renderMobileAppBar();
-      scheduleListSidebarLayoutRefresh();
-    });
-    listen(wideNavMediaQuery, "change", () => {
-      renderShellNav();
-      renderMobileAppBar();
-      scheduleListSidebarLayoutRefresh();
-    });
-    // Like the navigation, "auto" follows both the media query and resize.
+    shell.init({
+      closeMenus() {
+        hideAppTooltip();
+        toolbar.close();
+        appearance.close();
+      },
+      layout: scheduleListSidebarLayoutRefresh,
+      revealEntries() {
+        remeasureEntryVirtualList();
+        flushPendingEntryCardScroll();
+      },
+    }, lifetime.signal);
     listen(compactDensityMediaQuery, "change", syncUiDensity);
     listen(window, "resize", () => {
-      renderShellNav();
-      renderMobileAppBar();
       syncUiDensity();
       scheduleListSidebarLayoutRefresh(120);
       views.network.scheduleLayout();
@@ -4084,37 +3889,7 @@ function handleAppShortcut(event) {
       updateEntryQualityIssueTooltipPlacement(issue);
     },
     onEntryListScroll: updateHoveredEntryQualityIssueTooltipPlacement,
-    onNavCollapseButtonClick: () => {
-      if (!wideNavMediaQuery.matches) {
-        return;
-      }
-      shellState.wideNavCollapsed = !shellState.wideNavCollapsed;
-      renderShellNav();
-      scheduleListSidebarLayoutRefresh();
-    },
-    onMobileNavButtonClick: () => {
-      if (shellState.navDrawerOpen) {
-        closeMobileDrawers();
-        return;
-      }
-      openMobileNavDrawer();
-    },
-    onMobileEntryListButtonClick: () => {
-      if (shellState.browserDrawerOpen) {
-        closeMobileEntryBrowserDrawer();
-        return;
-      }
-      openMobileEntryBrowserDrawer();
-    },
-    onMobileNewEntryButtonClick: handleNewEntryButtonClick,
-    onMobileDrawerBackdropClick: closeMobileDrawers,
-    onEmptyCreateDictionaryButtonClick: () => showView("manager"),
-    onAnalysisOpenDictionaryManagerButtonClick: () => showView("manager"),
-    onQualityOpenDictionaryManagerButtonClick: () => showView("manager"),
-    onCorpusOpenDictionaryManagerButtonClick: () => showView("manager"),
-    onMorphologyTablesOpenDictionaryManagerButtonClick: () => showView("manager"),
-    onTagsOpenDictionaryManagerButtonClick: () => showView("manager"),
-    onEntryListNewEntryButtonClick: handleNewEntryButtonClick,
+    newEntry: handleNewEntryButtonClick,
     onActiveFilterRefreshButtonClick: refreshActiveFilter,
     onActiveFilterCycleButtonClick: cycleActiveFilterVariant,
     onActiveFilterExitButtonClick: clearActiveFilter,

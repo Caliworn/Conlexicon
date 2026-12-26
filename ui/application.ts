@@ -1,3 +1,4 @@
+import { createShell } from "./shell.ts";
 import { createToolbar } from "./toolbar.ts";
 import { createAppearance } from "./appearance.ts";
 import { createTooltips } from "./tooltips.ts";
@@ -71,6 +72,7 @@ export function createApplication() {
   const functions = reactive({ leftV: "", rightV: "" });
   const docs = shallowReactive({ mode: "split", narrow: false, auto: false });
   const views = {
+    shell: createShell(() => state.activeView === "editor" && screen.online && screen.hasDictionary),
     appearance, toolbar: createToolbar(tr), tooltips: createTooltips(), sources: createSources(),
     morphology: createEntryMorphology(),
     tables: createTemplatePage(),

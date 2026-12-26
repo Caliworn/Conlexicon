@@ -20,7 +20,7 @@ const { actions, tr, state, screen, views: { corpus } } = useWorkbench();
 
     <section class="notice-panel" id="corpusNoDictionaryNotice" :hidden="!screen.online || screen.hasDictionary">
       <h3>{{ tr('noDictionary') }}</h3>
-      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="corpusOpenDictionaryManagerButton" type="button" @click="actions.onCorpusOpenDictionaryManagerButtonClick">{{ tr('openDictionaryManager') }}</button>
+      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="corpusOpenDictionaryManagerButton" type="button" @click="actions.showView('manager')">{{ tr('openDictionaryManager') }}</button>
     </section>
 
     <section class="corpus-panel" id="corpusPanel" :class="{ 'is-empty': corpus.view.listEmpty }" :hidden="!screen.online || !screen.hasDictionary">

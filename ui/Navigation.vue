@@ -1,42 +1,51 @@
 <script setup lang="ts">
-import { labels } from "./application.ts";
-import { useWorkbench } from "./application.ts";
+import { labels, useWorkbench } from "./application.ts";
 
-const { actions, tr, state, screen, views: { appearance } } = useWorkbench();
+const { actions, tr, state, screen, views: { appearance, shell } } = useWorkbench();
+const { ui } = shell;
 const { current, busy, pickerBusy, opened, label } = appearance;
 </script>
 
 <template>
-  <header class="mobile-app-bar" id="mobileAppBar">
-    <button class="mobile-app-bar-button" id="mobileNavButton" data-control-tone="neutral" data-control-disclosure type="button" aria-controls="appNav" aria-expanded="false" data-app-tooltip="always" :aria-label="tr('openToolNavigation')" @click="actions.onMobileNavButtonClick">
+  <header class="mobile-app-bar" id="mobileAppBar" :hidden="!ui.mobile" :ref="shell.bar">
+    <button class="mobile-app-bar-button" id="mobileNavButton" data-control-tone="neutral" data-control-disclosure type="button" aria-controls="appNav"
+      :aria-expanded="ui.drawer === 'nav'" data-app-tooltip="always" :ref="shell.navButton"
+      :aria-label="tr(ui.drawer === 'nav' ? 'closeToolNavigation' : 'openToolNavigation')" @click="shell.toggle('nav')">
       <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
         <path d="M4 7h16M4 12h16M4 17h16"></path>
       </svg>
     </button>
-    <span class="mobile-app-bar-title" id="mobileCurrentViewLabel">词条编辑</span>
+    <span class="mobile-app-bar-title" id="mobileCurrentViewLabel">{{ tr(labels[state.activeView]) }}</span>
     <div class="mobile-app-bar-actions">
-      <button class="mobile-app-bar-button" id="mobileEntryListButton" data-control-tone="neutral" data-control-disclosure type="button" aria-controls="entryBrowser" aria-expanded="false" data-app-tooltip="always" :aria-label="tr('openEntryList')" @click="actions.onMobileEntryListButtonClick">
+      <button class="mobile-app-bar-button" id="mobileEntryListButton" data-control-tone="neutral" data-control-disclosure type="button" aria-controls="entryBrowser"
+        :aria-expanded="ui.drawer === 'entries'" data-app-tooltip="always" :ref="shell.listButton"
+        :hidden="state.activeView !== 'editor'" :disabled="!screen.online || !screen.hasDictionary"
+        :aria-label="tr(ui.drawer === 'entries' ? 'closeEntryList' : 'openEntryList')" @click="shell.toggle('entries')">
         <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M8 6h12M8 12h12M8 18h12"></path>
           <path d="M4 6h.01M4 12h.01M4 18h.01"></path>
         </svg>
       </button>
-      <button class="mobile-app-bar-button mobile-new-entry-button" data-control-tone="accent" data-control-emphasis="outline" id="mobileNewEntryButton" type="button" data-app-tooltip="always" :aria-label="screen.newEntryLabel" :aria-description="screen.shiftHint"
-        :data-app-tooltip-label="screen.newEntryLabel + ' · ' + screen.shiftHint" data-app-tooltip-wrap="true" @click="actions.onMobileNewEntryButtonClick">
+      <button class="mobile-app-bar-button mobile-new-entry-button" data-control-tone="accent" data-control-emphasis="outline" id="mobileNewEntryButton"
+        :hidden="state.activeView !== 'editor'" :disabled="!screen.online || !screen.hasDictionary" type="button" data-app-tooltip="always" :aria-label="screen.newEntryLabel" :aria-description="screen.shiftHint"
+        :data-app-tooltip-label="screen.newEntryLabel + ' · ' + screen.shiftHint" data-app-tooltip-wrap="true" @click="actions.newEntry">
         <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 5v14M5 12h14"></path>
         </svg>
       </button>
     </div>
   </header>
-  <aside class="dictionary-panel app-nav" id="appNav" :aria-label="tr('toolNavigation')">
+  <aside class="dictionary-panel app-nav" id="appNav" :ref="shell.nav" :data-nav-state="ui.nav"
+    :hidden="ui.mobile && ui.drawer !== 'nav'" :aria-label="tr('toolNavigation')">
     <div class="brand-row">
       <div class="brand-copy">
         <p class="eyebrow" id="brandEyebrow" :hidden="screen.language === 'en'">Conlexicon</p>
         <h1>{{ screen.language === "en" ? "CONLEXICON" : tr("appTitle") }}</h1>
       </div>
       <div class="brand-actions">
-        <button class="icon-button nav-collapse-button" id="navCollapseButton" data-control-tone="neutral" data-control-disclosure type="button" aria-controls="appNav" aria-expanded="true" aria-label="收起工具导航" @click="actions.onNavCollapseButtonClick">
+        <button class="icon-button nav-collapse-button" id="navCollapseButton" data-control-tone="neutral" data-control-disclosure type="button" aria-controls="appNav" :hidden="!ui.wide"
+          :aria-expanded="ui.nav === 'expanded'" :aria-label="tr(ui.nav === 'rail' ? 'expandNavigation' : 'collapseNavigation')"
+          @click="shell.collapse">
           <svg class="nav-icon nav-collapse-icon" viewBox="0 0 24 24" aria-hidden="true">
             <rect x="3" y="4" width="18" height="16" rx="2"></rect>
             <path d="M9 4v16"></path>
@@ -90,5 +99,5 @@ const { current, busy, pickerBusy, opened, label } = appearance;
     </div>
   </aside>
 
-  <div class="mobile-drawer-backdrop" id="mobileDrawerBackdrop" hidden @click="actions.onMobileDrawerBackdropClick"></div>
+  <div class="mobile-drawer-backdrop" id="mobileDrawerBackdrop" :hidden="!ui.drawer" @click="shell.close(true)"></div>
 </template>

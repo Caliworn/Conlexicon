@@ -32,7 +32,7 @@ const { actions, tr, state, screen, views: { tags } } = useWorkbench();
 
     <section class="notice-panel" id="tagsNoDictionaryNotice" :hidden="!screen.online || screen.hasDictionary">
       <h3>{{ tr('noDictionary') }}</h3>
-      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="tagsOpenDictionaryManagerButton" type="button" @click="actions.onTagsOpenDictionaryManagerButtonClick">{{ tr('openDictionaryManager') }}</button>
+      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="tagsOpenDictionaryManagerButton" type="button" @click="actions.showView('manager')">{{ tr('openDictionaryManager') }}</button>
     </section>
 
     <section class="editor-panel tag-manager-layout tool-config-panel" id="tagsPanel" :hidden="!screen.online || !screen.hasDictionary">

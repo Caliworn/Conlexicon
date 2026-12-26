@@ -11,7 +11,7 @@ import DefinitionList from "../DefinitionList.vue";
 import IpaKeyboard from "../IpaKeyboard.vue";
 import { useWorkbench } from "../application.ts";
 
-const { actions, tr, state, screen, views: { morphology: { current }, editor, network } } = useWorkbench();
+const { actions, tr, state, screen, views: { shell, morphology: { current }, editor, network } } = useWorkbench();
 </script>
 
 <template>
@@ -33,23 +33,24 @@ const { actions, tr, state, screen, views: { morphology: { current }, editor, ne
 
     <section class="notice-panel" id="emptyDictionaryNotice" :hidden="!screen.online || screen.hasDictionary">
       <h3>{{ tr('noDictionary') }}</h3>
-      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="emptyCreateDictionaryButton" type="button" @click="actions.onEmptyCreateDictionaryButtonClick">{{ tr('openDictionaryManager') }}</button>
+      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="emptyCreateDictionaryButton" type="button" @click="actions.showView('manager')">{{ tr('openDictionaryManager') }}</button>
     </section>
 
     <section class="content-grid" id="editorContentGrid" data-browser-state="expanded" :hidden="!screen.online || !screen.hasDictionary">
       <div class="entry-browser-slot" id="entryBrowserSlot">
-        <section class="entry-browser view-browser" id="entryBrowser" :aria-label="tr('entryBrowser')">
+        <section class="entry-browser view-browser" id="entryBrowser" :ref="shell.entries"
+          :hidden="shell.ui.mobile && shell.ui.drawer !== 'entries'" :aria-label="tr('entryBrowser')">
           <EntryToolbar />
-        <div class="content-update-frame entry-list-update-frame" id="entryListUpdateFrame">
-          <div class="entry-list" id="entryList" data-edge-fade @pointerover="actions.onEntryListPointerover" @scroll.passive="actions.onEntryListScroll"><EntryRows /></div>
-          <div class="content-update-overlay entry-list-update-overlay" id="entryListUpdateOverlay" role="status" aria-live="polite" hidden>
-            <span class="content-update-indicator">{{ tr('contentUpdating') }}</span>
+          <div class="content-update-frame entry-list-update-frame" id="entryListUpdateFrame">
+            <div class="entry-list" id="entryList" data-edge-fade @pointerover="actions.onEntryListPointerover" @scroll.passive="actions.onEntryListScroll"><EntryRows /></div>
+            <div class="content-update-overlay entry-list-update-overlay" id="entryListUpdateOverlay" role="status" aria-live="polite" hidden>
+              <span class="content-update-indicator">{{ tr('contentUpdating') }}</span>
+            </div>
           </div>
-        </div>
         </section>
       </div>
 
-      <section class="entry-detail-panel" id="entryDetailPanel"
+      <section class="entry-detail-panel" id="entryDetailPanel" :ref="shell.detail"
         @focusin="actions.editor.rememberFocus" @click.capture="actions.editor.guardEdit"
         @keydown.capture="actions.editor.guardEdit" @dragstart.capture="actions.editor.guardEdit" @drop.capture="actions.editor.guardEdit" tabindex="-1" :aria-label="tr('entryDetail')">
         <article class="entry-display" data-surface="content-shell" id="entryDisplay" hidden @contextmenu="actions.editor.editSection">
