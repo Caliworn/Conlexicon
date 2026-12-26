@@ -207,6 +207,68 @@ async function checkTypeScriptStripping() {
   }
 }
 
+
+// Replace only a disposable build, while the same HTTP server keeps serving
+// its real temporary database. An interrupted or mixed build must be explicit.
+async function checkClientRefresh() {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-client-"));
+  const target = path.join(root, CLIENT_DIR);
+  const old = "client/main-12345678.js";
+  const main = "client/main-87654321.js";
+  const dependency = "client/models-Q_2-5p8b.js";
+  const page = name => '<script type="module" src="' + name + '"></script>';
+  const write = (name, body) => fs.writeFile(path.join(target, name), body);
+  const manifest = (...files) => write("client.json", JSON.stringify(files));
+  try {
+    await fs.mkdir(path.join(target, "client"), { recursive: true });
+    await withServer(undefined, async ({ port }) => {
+      async function broken(file = "/") {
+        const response = await request(port, file);
+        assert.equal(response.status, 503, "an incomplete release is unavailable");
+        assert.match(response.text, /npm run build/);
+        assert.ok(!response.text.includes(root));
+      }
+      await broken();
+      await manifest(old);
+      await broken();
+      await write("index.html", page(old));
+      await broken();
+      await write(old, "export const version = 1;");
+      assert.equal((await request(port, "/")).text, page(old));
+      await write("index.html", page(main));
+      await broken("/index.html");
+      await manifest(main, dependency);
+      await write(main, 'import "./models-Q_2-5p8b.js";');
+      await broken();
+      await broken("/" + dependency);
+      await write(dependency, "export {};");
+      const home = await request(port, "/");
+      assert.equal(home.text, page(main));
+      assert.equal(home.headers["cache-control"], "no-cache");
+      assert.equal((await request(port, "/" + old)).status, 404, "a previous file on disk is no longer public");
+      const loaded = await request(port, "/" + main);
+      assert.equal(loaded.status, 200);
+      assert.match(loaded.headers["cache-control"], /private.*immutable/);
+      assert.equal((await request(port, "/" + dependency)).status, 200);
+      for (const invalid of ["../server.js", "client/../main-12345678.js", "client/main-12345678.js.map", "client/sub/other-12345678.js",
+        "client\\\\main-12345678.js", "client/no-hash.js", "ui/main.ts", null, main, old]) {
+        await manifest(main, invalid);
+        await broken();
+      }
+      await manifest(dependency);
+      await broken();
+      await write("client.json", "[");
+      await broken();
+      assert.equal((await request(port, "/api/state")).status, 200, "API routing does not depend on the client build");
+      assert.equal((await request(port, "/other")).status, 404);
+      await manifest(main, dependency);
+      assert.equal((await request(port, "/")).text, page(main));
+    }, root);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
 async function checkPublicResourceContract() {
   // Pages load resources through HTML, generated links, Lab images, module imports and
   // workers. Scan every public text file for static-looking paths instead
@@ -289,6 +351,7 @@ async function main() {
   try {
     await checkPublicResourceContract();
     await checkTypeScriptStripping();
+    await checkClientRefresh();
     await withServer(undefined, async ({ port, server }) => {
       assert.equal(server.address().address, "127.0.0.1");
       await checkHosts(port);
