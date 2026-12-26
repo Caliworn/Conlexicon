@@ -1,14 +1,21 @@
 {
   "name": "conlexicon",
   "private": true,
-  "description": "Running Conlexicon needs no npm install; these dev dependencies are only for the type and browser checks.",
+  "description": "Conlexicon Vue 3 experiment with a same-origin Node and SQLite backend",
   "scripts": {
     "check:types": "node scripts/check-types.mjs",
-    "check:e2e": "npm run check:types && playwright test"
+    "check:e2e": "npm run check:types && playwright test",
+    "build": "vite build",
+    "dev": "vite build --watch",
+    "start": "node server.js"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
     "@types/node": "22.20.8",
-    "typescript": "6.0.3"
+    "@vitejs/plugin-vue": "6.1.2",
+    "typescript": "6.0.3",
+    "vite": "8.4.6",
+    "vue": "3.5.48",
+    "vue-tsc": "3.4.5"
   }
 }

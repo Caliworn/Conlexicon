@@ -8,3 +8,6 @@ Thumbs.db
 .agents/
 .claude/
 .tmp/
+
+# Vue experiment build output
+/dist/conlexicon/

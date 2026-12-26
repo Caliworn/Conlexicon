@@ -5,7 +5,7 @@ const { stripTypeScriptTypes } = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
 const { createHttpServer } = require("../lib/http-server");
-const { createStaticFileServer, PUBLIC_STATIC_FILES } = require("../lib/static-server");
+const { createStaticFileServer, PUBLIC_STATIC_FILES, CLIENT_DIR, clientScripts } = require("../lib/static-server");
 const { createTempSqliteRepository, requireSqliteRuntime } = require("./sqlite-check-utils");
 const { checkEntryApi } = require("./entry-api-contract");
 const { checkAutosaveApi } = require("./autosave-api-contract");
@@ -135,14 +135,17 @@ async function checkWrites(port) {
   assert.equal((await request(port, "/api/state", { origin: "http://evil.example", contentType: "text/plain" })).status, 200);
 }
 
+const resource = file => path.join(ROOT_DIR, file === "index.html" || file.startsWith("client/") ? CLIENT_DIR : "", file);
+
 async function checkStaticResources(port) {
+  const chunks = await clientScripts(ROOT_DIR);
   const expectedTypes = {
     ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8", ".jpg": "image/jpeg", ".png": "image/png", ".ttf": "font/ttf",
     ".ts": "text/javascript; charset=utf-8", ".mts": "text/javascript; charset=utf-8",
   };
-  for (const file of PUBLIC_STATIC_FILES) {
-    const source = await fs.readFile(path.join(ROOT_DIR, file));
+  for (const file of [...PUBLIC_STATIC_FILES, ...chunks]) {
+    const source = await fs.readFile(resource(file));
     const content = isTypeScript(file) ? strip(source.toString("utf8")) : source;
     if (isTypeScript(file)) {
       assert.equal(content.toString("utf8").split("\n").length, source.toString("utf8").split("\n").length, `${file}: stripping keeps the lines`);
@@ -157,30 +160,32 @@ async function checkStaticResources(port) {
     assert.equal(Number(head.headers["content-length"]), content.length, file);
     assert.equal(head.buffer.length, 0, "HEAD must not include a response body");
   }
-  assert.equal((await request(port, "/")).text, await fs.readFile(path.join(ROOT_DIR, "index.html"), "utf8"));
+  assert.equal((await request(port, "/")).text, await fs.readFile(resource("index.html"), "utf8"));
   for (const pathname of [
     "/.git/config", "/data/index.json", "/DATA/index.json", "/server.js",
     "/lib/sqlite-dictionary-repository.js", "/APP.JS", "/%2e%2e/package.json", "/lib/../server.js",
-    "/%61pp.js", "/lib%2ftag-model.js", "/%", "/assets/liquid-glass-lab/not-public.jpg",
+    "/app.js", "/ui/main.ts", "/client/not-built-12345678.js", "/client.json", "/dist/conlexicon/index.html",
+    "/app/core/page-registry.ts", "/node_modules/vue/package.json", "/.env", "/%61pp.js", "/lib%2ftag-model.js", "/%", "/assets/liquid-glass-lab/not-public.jpg",
   ]) {
     assert.equal((await request(port, pathname)).status, 404, `${pathname} is outside the public resource boundary`);
   }
   assert.equal((await request(port, "/index.html", { method: "POST" })).status, 405);
-  assert.equal((await request(port, "/app.js?version=test")).status, 200);
+  assert.equal((await request(port, `/${chunks[0]}?version=test`)).status, 200);
 }
 
 // A TypeScript file is stripped again when it changes, and one that does not strip is a 500 that
 // the next request after the fix recovers from, with the same server.
 async function checkTypeScriptStripping() {
-  const file = "app/core/page-registry.ts";
+  const file = "boot.ts";
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-strip-"));
   try {
     const target = path.join(rootDir, file);
     await fs.mkdir(path.dirname(target), { recursive: true });
-    const original = await fs.readFile(path.join(ROOT_DIR, file), "utf8");
+    const original = await fs.readFile(resource(file), "utf8");
     await fs.writeFile(target, original);
     await withServer(undefined, async ({ port }) => {
       const get = () => request(port, `/${file}`);
+      assert.equal((await request(port, "/")).status, 503);
       assert.deepEqual((await get()).buffer, strip(original));
       const changed = `${original}export const added: number = 1;\n`;
       await fs.writeFile(target, changed);
@@ -204,7 +209,7 @@ async function checkPublicResourceContract() {
   // workers. Scan every public text file for static-looking paths instead
   // of enumerating loaders: each referenced path must be public, and each public
   // file must be referenced by another public file or be an entry page.
-  const files = new Set(PUBLIC_STATIC_FILES);
+  const files = new Set([...PUBLIC_STATIC_FILES, ...await clientScripts(ROOT_DIR)]);
   const entryPages = new Set([
     "index.html",
     "liquid-glass-lab.html",
@@ -213,17 +218,18 @@ async function checkPublicResourceContract() {
   ]);
   const staticPath = /["'`(]((?:\.{1,2}\/)*(?:[\w-]+\/)*[\w.-]+\.(?:m?ts|js|css|html|png|jpe?g|svg|json|ttf))["'`)]/g;
   const referenced = new Set();
-  for (const file of PUBLIC_STATIC_FILES.filter((name) => /\.(?:html|js|m?ts|css)$/.test(name))) {
+  for (const file of [...files].filter((name) => /\.(?:html|js|m?ts|css)$/.test(name))) {
     // Scan the code the browser receives. Type-only imports, including import("...") in
     // a type expression, do not request a public resource.
-    const source = await fs.readFile(path.join(ROOT_DIR, file), "utf8");
-    const text = isTypeScript(file) ? stripTypeScriptTypes(source, { mode: "strip" }) : source;
+    const source = await fs.readFile(resource(file), "utf8");
+    const text = isTypeScript(file) ? stripTypeScriptTypes(source, { mode: "strip" })
+      : file.endsWith(".css") ? source.replace(/\/\*[\s\S]*?\*\//g, "") : source;
     // Page scripts resolve against the page root; a worker resolves against its own URL, and so
-    // does a module's import (app.js, app/, lib/*.mts and the helper pages' modules), while its
+    // does a module's import (client chunks, lib/*.mts and the helper pages' modules), while its
     // other paths resolve against the page.
     const ownBase = path.posix.dirname(file);
     const base = /-worker\.mts$/.test(file) ? ownBase : "";
-    const isModule = file === "app.js" || file.startsWith("app/") || file.endsWith(".mts")
+    const isModule = file.startsWith("client/") || file.endsWith(".mts")
       || ["liquid-glass-lab.ts", "control-gallery.ts", "layered-acrylic-lab.ts"].includes(file);
     for (const match of text.matchAll(staticPath)) {
       const reference = match[1];

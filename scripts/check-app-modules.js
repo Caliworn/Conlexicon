@@ -52,6 +52,7 @@ for (const [page, expected] of Object.entries(PAGE_SCRIPTS)) {
   assert.deepEqual(scripts, expected, `${page} loads its scripts in this order and format`);
   for (const script of scripts) {
     const file = script.split(" ")[1];
+    if (file === "app.js") continue;
     assert.ok(served.has(file), `${page}: ${file} is in the public static file list`);
   }
 }
@@ -62,13 +63,13 @@ assert.ok(html.indexOf('src="boot.ts"') < html.indexOf('id="appShell"'), "boot.t
 const classicScripts = PAGE_SCRIPTS["index.html"].filter((script) => script.startsWith("classic lib/")).map((script) => script.split(" ")[1]);
 
 // app/package.json marks app/ as modules for Node; the browser takes the type from the script tag.
-assert.ok(served.has("app.js"), "app.js is in the public static file list");
+assert(!served.has("app.js"), "the shell is only served from the Vite build");
 const files = appFiles("app").filter((file) => file !== "app/package.json");
 assert.deepEqual(JSON.parse(read("app/package.json")), { type: "module" }, "app/package.json only sets the module type");
 for (const file of files) {
   assert.ok(/\.(?:js|ts)$/.test(file), `${file}: app/ only holds modules, in JavaScript or TypeScript`);
   assert.match(file, /^app\/(?:core|workspace|components|pages)\/[^/]+$/, `${file} sits directly in its application layer`);
-  assert.ok(served.has(file), `${file} is in the public static file list`);
+  assert(!served.has(file), `${file} must stay private to the build`);
 }
 const components = files.filter((file) => file.startsWith("app/components/"));
 const pages = files.filter((file) => file.startsWith("app/pages/"));
