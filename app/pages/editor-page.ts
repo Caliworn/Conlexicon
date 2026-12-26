@@ -14,7 +14,7 @@ import type { EditFields, EntryDraft, EntryRequirement, NewEntryDraft } from "..
 import type { DictionaryInstance, EntryWrites } from "../workspace/entry-writes.ts";
 import type { EntryReads } from "../workspace/entry-reads.ts";
 import type { openEntryEdit } from "../workspace/entry-edit.ts";
-import type { deleteEntry } from "../workspace/entry-api.ts";
+import type { removeEntry } from "../workspace/entry-removal.ts";
 
 type Session = ReturnType<typeof openEntryEdit>;
 type Opening = Parameters<typeof openEntryEdit>[1];
@@ -68,7 +68,9 @@ interface Shell {
   applyTagFilter(entry: EntryDetail, tag: string): void;
   beginEntryDeletion: EntryWrites["beginDeletion"];
   notifyEntryDeleted(id: string): void;
-  deleteEntry: typeof deleteEntry;
+  removeEntry(owner: DictionaryInstance, entryId: string): ReturnType<typeof removeEntry>;
+  recoverEntries: EntryWrites["recover"];
+  scrollTicket(): number;
   closeMobileDrawers(): void;
   activeDictionaryInstance(): DictionaryInstance | undefined;
   openEntryEdit(owner: DictionaryInstance, opening: Opening, form: EntryForm): Session;
@@ -109,6 +111,8 @@ export default function createEditorPage() {
   let shell: Shell;
   let editor: EditorSurface;
   let currentEdit: Edit | null = null;
+  let removingEdit: { edit: Edit; pending: Promise<boolean>; leaving: boolean } | null = null;
+  const removals = new WeakMap<DictionaryInstance, Set<string>>();
   let partialEditHost: HTMLElement | null = null;
   let disposed = false;
 
@@ -123,7 +127,7 @@ export default function createEditorPage() {
 
   // Also guard synthetic actions and a drop from before the form went inert.
   function guardEdit(event: Event) {
-    if (currentEdit?.session.saving && event.target instanceof Node && currentEdit.form.contains(event.target)) {
+    if (currentEdit && (currentEdit.session.saving || removingEdit?.edit === currentEdit) && event.target instanceof Node && currentEdit.form.contains(event.target)) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }
@@ -194,6 +198,13 @@ export default function createEditorPage() {
   async function closePendingEditsForPageSwitch({ resumeList = true } = {}) {
     const edit = currentEdit;
     if (!edit) return true;
+    if (removingEdit?.edit === edit && edit.session.dirty()) {
+      // A refused delete keeps a dirty draft. Never submit that draft
+      // while the row may be disappearing. Only the first destination waits.
+      if (removingEdit.leaving) return false;
+      removingEdit.leaving = true;
+      return removingEdit.pending;
+    }
     try {
       const left = await edit.session.leave();
       if (left && resumeList && edit.session.unconfirmed) shell.refreshEntryList();
@@ -468,20 +479,21 @@ export default function createEditorPage() {
   }
 
   function cancelEntryEdit() {
-    currentEdit?.session.cancel();
+    if (!removingEdit) currentEdit?.session.cancel();
   }
 
   async function requestEditCancel() {
+    if (removingEdit) return;
     const full = editingFullEntry();
     if (await currentEdit?.session.leave("escape") && full) await shell.afterUpdate(editor.focusEditButton);
   }
 
   function saveEntry(event: Event) {
     event.preventDefault();
-    if (event.target === currentEdit?.form) currentEdit.session.submit().catch((error) => console.error(error));
+    if (!removingEdit && event.target === currentEdit?.form) currentEdit.session.submit().catch((error) => console.error(error));
   }
 
-  function lockEntryForm(edit: Edit) {
+  function lockEntryForm(edit: Edit, saving = true) {
     const { form, focus } = edit;
     // A cell menu is mounted on the body, outside the inert subtree.
     closeContextMenu();
@@ -490,7 +502,7 @@ export default function createEditorPage() {
       ? [focus.selectionStart, focus.selectionEnd, focus.selectionDirection ?? "none"]
       : null;
     form.setAttribute("aria-busy", "true");
-    edit.statusTimer = setTimeout(() => { if (edit === currentEdit) editor.saving = true; }, 200);
+    if (saving) edit.statusTimer = setTimeout(() => { if (edit === currentEdit) editor.saving = true; }, 200);
     form.inert = true;
   }
 
@@ -552,47 +564,74 @@ export default function createEditorPage() {
 
   async function deleteEntryById(entry: Destination | null) {
     const dictionary = shell.activeDictionaryInstance();
-    if (currentEdit?.session.saving || !dictionary || !entry?.id) {
-      return false;
-    }
-
+    if (!dictionary || !entry?.id || currentEdit?.session.saving || removingEdit) return false;
+    const pending = removals.get(dictionary) ?? new Set<string>();
+    if (pending.has(entry.id)) return false;
+    removals.set(dictionary, pending);
     const confirmed = await appConfirm(`${t("deleteConfirmEntry")} “${entry.lemma}”?`, { danger: true });
-    if (disposed || !confirmed || currentEdit?.session.saving || shell.activeDictionaryInstance() !== dictionary) {
-      return false;
-    }
+    if (disposed || !confirmed || currentEdit?.session.saving || shell.activeDictionaryInstance() !== dictionary) return false;
 
     const edit = currentEdit;
-    const selected = shell.selectedEntryId();
-    const replacement = selected === entry.id ? shell.adjacentLoadedEntryId(entry.id) : selected;
-    const record = shell.beginEntryDeletion(dictionary);
+    pending.add(entry.id);
+    // Register the operation before inert can synchronously blur the controls.
+    const result = Promise.resolve().then(() => finishDeletion(dictionary, entry.id, edit));
+    if (edit?.entry?.id === entry.id) {
+      removingEdit = { edit, pending: result, leaving: false };
+      lockEntryForm(edit, false);
+    }
     try {
-      const deleted = await shell.deleteEntry(dictionary.id, entry.id);
-      const detail = shell.activeDictionaryInstance() === dictionary && shell.selectedEntry();
-      await record(deleted, detail && detail.id !== entry.id ? [detail] : []);
-      if (disposed || shell.activeDictionaryInstance() !== dictionary) return true;
+      return await result;
+    } finally {
+      pending.delete(entry.id);
+      if (edit && removingEdit?.edit === edit) {
+        releaseDeletionLock(edit);
+        if (!disposed && edit === currentEdit && shell.activeView() === "editor") restoreEntryFocus(edit);
+      }
+    }
+  }
 
-      // Reconcile the list even if another edit opened. Only the original
-      // selection and editor can authorize closing or scrolling.
-      const visible = shell.activeView() === "editor";
-      const sameContext = visible && currentEdit === edit && shell.selectedEntryId() === selected;
-      if (shell.selectedEntryId() === entry.id && (!currentEdit || currentEdit === edit)) {
-        shell.setSelectedEntryId(sameContext ? replacement : "");
-        closeEditor();
-      }
-      // A new entry started from the deleted one no longer goes back to it.
-      if (currentEdit?.returnEntryId === entry.id) currentEdit.returnEntryId = "";
-      if (visible) {
-        shell.refreshAfterEntryChange();
-        if (sameContext && replacement) shell.scheduleEntryCardScroll(replacement);
-      } else {
-        shell.notifyEntryDeleted(entry.id);
-      }
-      showToast(t("deletedEntry"));
-      return true;
-    } catch (error) {
-      showApiErrorToast(error, "saveFailed");
+  function releaseDeletionLock(edit: Edit) {
+    removingEdit = null;
+    unlockEntryForm(edit);
+  }
+
+  async function finishDeletion(dictionary: DictionaryInstance, id: string, edit: Edit | null) {
+    const selected = shell.selectedEntryId();
+    const ticket = shell.scrollTicket();
+    const replacement = selected === id ? shell.adjacentLoadedEntryId(id) : selected;
+    const record = shell.beginEntryDeletion(dictionary);
+    const result = await shell.removeEntry(dictionary, id);
+    if (result.kind === "retired") return false;
+    if (result.kind === "refused") {
+      if (!disposed && shell.activeDictionaryInstance() === dictionary) showApiErrorToast(result.error, "saveFailed");
       return false;
     }
+    if (result.kind === "unconfirmed") {
+      shell.recoverEntries(dictionary, true);
+      if (!disposed && shell.activeDictionaryInstance() === dictionary) showToast(t("entryDeletionUnconfirmed"));
+      return false;
+    }
+    const detail = shell.activeDictionaryInstance() === dictionary && shell.selectedEntry();
+    await record(result.change, detail && detail.id !== id ? [detail] : []);
+    if (disposed || shell.activeDictionaryInstance() !== dictionary) return false;
+
+    // Reconcile the list even if another edit opened. Only the original
+    // selection and editor can authorize closing or scrolling.
+    const visible = shell.activeView() === "editor";
+    const sameContext = visible && currentEdit === edit && shell.selectedEntryId() === selected;
+    if (shell.selectedEntryId() === id && (!currentEdit || currentEdit === edit)) {
+      shell.setSelectedEntryId(sameContext ? replacement : "");
+      closeEditor();
+    }
+    if (currentEdit?.returnEntryId === id) currentEdit.returnEntryId = "";
+    if (visible) {
+      shell.refreshAfterEntryChange();
+      if (sameContext && selected === id && replacement && ticket === shell.scrollTicket()) shell.scheduleEntryCardScroll(replacement);
+    } else {
+      shell.notifyEntryDeleted(id);
+    }
+    showToast(t(result.kind === "deleted" ? "deletedEntry" : "entryDeletionAbsent"));
+    return result.kind === "deleted";
   }
 
   function entryEditFormAt(target: EventTarget | null) {
@@ -602,6 +641,7 @@ export default function createEditorPage() {
   // Back to the detail, without a draft or a partial form; the caller re-renders and moves focus.
   function closeEditor() {
     if (currentEdit?.morphologyTimer) clearTimeout(currentEdit.morphologyTimer);
+    if (removingEdit) releaseDeletionLock(removingEdit.edit);
     currentEdit?.session.close();
     editor.close();
     partialEditHost = null;
@@ -633,7 +673,7 @@ export default function createEditorPage() {
   function handleSaveShortcut(event: KeyboardEvent) {
     if (!currentEdit) return false;
     event.preventDefault();
-    if (!currentEdit.session.saving && !event.repeat) currentEdit.form.requestSubmit();
+    if (!removingEdit && !currentEdit.session.saving && !event.repeat) currentEdit.form.requestSubmit();
     return true;
   }
 

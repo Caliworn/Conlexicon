@@ -34,7 +34,8 @@ import {
   readCorpusItem, readCorpusLinks, readCorpusExpex, readCorpusPage,
 } from "./app/workspace/corpus-api.ts";
 import { changeDictionary, readDictionaryIndex, readDictionaryWorkspace } from "./app/workspace/dictionary-api.ts";
-import { deleteEntry, readEntry } from "./app/workspace/entry-api.ts";
+import { readEntry } from "./app/workspace/entry-api.ts";
+import { removeEntry } from "./app/workspace/entry-removal.ts";
 import { createEntryFilters, qualitySelectorEntryCount } from "./app/workspace/entry-filters.ts";
 import { ENTRY_WINDOW_SIZE, QUALITY_SOURCE } from "./app/workspace/entry-query-api.ts";
 import { createEntryQuery } from "./app/workspace/entry-query.ts";
@@ -1972,7 +1973,9 @@ function handleAppShortcut(event: KeyboardEvent) {
         const dictionary = activeDictionary();
         if (dictionary) appPages.get(state.activeView).onEntryDeleted?.(dictionary, entryId);
       },
-      deleteEntry,
+      removeEntry: (owner, id) => removeEntry(owner, id, dictionaries.loaded),
+      recoverEntries: dictionaries.entries.recover,
+      scrollTicket: () => entryCardScrollRequestId,
       closeMobileDrawers,
       activeDictionaryInstance,
       openEntryEdit: (dictionary, opening, form) => openEntryEdit({
