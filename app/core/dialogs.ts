@@ -1,7 +1,7 @@
 // One active prompt per app, with typed outcomes for confirm, save/discard
 // and text input. A closing layer loses permission before its promise resolves.
-import { t } from "./i18n.js";
-import { isSaveShortcutEvent } from "./dom.js";
+import { t } from "./i18n.ts";
+import { isSaveShortcutEvent } from "./dom.ts";
 import { appOverlays, type Layer } from "./overlays.ts";
 
 type Choice = "cancel" | "save" | "discard";

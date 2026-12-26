@@ -3,7 +3,7 @@ import CorpusEditor from "../CorpusEditor.vue";
 import CorpusRows from "../CorpusRows.vue";
 import { useWorkbench } from "../application.ts";
 
-const { actions, tr, state, screen, views: { corpus } } = useWorkbench();
+const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, corpus } } = useWorkbench();
 </script>
 
 <template>
@@ -38,7 +38,7 @@ const { actions, tr, state, screen, views: { corpus } } = useWorkbench();
                 </svg>
               </button>
             </div>
-            <div class="corpus-item-list" id="corpusItemList" data-edge-fade
+            <div class="corpus-item-list" id="corpusItemList" v-edge-fade data-edge-fade
               @dragstart="actions.corpus.dragStart" @dragover="actions.corpus.dragOver"
               @dragleave="actions.corpus.dragLeave" @drop="actions.corpus.drop"><CorpusRows /></div>
           </aside>

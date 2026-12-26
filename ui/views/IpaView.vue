@@ -2,13 +2,18 @@
 import { useSortable } from "../sortable.ts";
 import { useWorkbench } from "../application.ts";
 
-import { nextTick, ref } from "vue";
+import { nextTick, ref, onBeforeUnmount } from "vue";
 import { ruleFields } from "../ipa.ts";
 
-const { actions, tr, state, screen, views: { ipa } } = useWorkbench();
+const { actions, tr, state, screen, views: { measurements: { vSticky }, ipa } } = useWorkbench();
 const vSortable = useSortable(".ipa-rule-card", ".ipa-rule-drag-handle");
 const { fields, preview } = ipa;
 const list = ref<HTMLElement>();
+const media = matchMedia("(max-width: 980px)");
+const stacked = ref(media.matches);
+function resize() { stacked.value = media.matches; }
+media.addEventListener("change", resize);
+onBeforeUnmount(() => media.removeEventListener("change", resize));
 async function add() {
   ipa.add();
   await nextTick();
@@ -17,17 +22,54 @@ async function add() {
 </script>
 
 <template>
-  <section class="view" id="ipaView" :class="{ active: state.activeView === 'ipa' }" :aria-label="tr('ipaConfig')">
-    <section class="top-bar" id="ipaHeader">
-      <div>
-        <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name :hidden="!screen.hasDictionary">{{ screen.dictionaryName }}</p>
-        <h2>{{ tr('ipaConfig') }}</h2>
+  <section class="view" id="ipaView" :class="{ active: state.activeView === 'ipa', 'ipa-layout': !stacked && screen.hasDictionary }" :aria-label="tr('ipaConfig')">
+    <!-- A single textarea owns IME composition, selection and undo. At wide widths
+         its ancestors participate in the view grid without moving the node. -->
+    <section id="ipaHeader" :class="stacked ? 'top-bar' : 'ipa-contents'" v-sticky="stacked"
+      :data-sticky-header="stacked ? '' : undefined">
+      <div :class="stacked ? 'ipa-contents' : 'top-bar ipa-headline'">
+        <div>
+          <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name :hidden="!screen.hasDictionary">{{ screen.dictionaryName }}</p>
+          <h2>{{ tr('ipaConfig') }}</h2>
+        </div>
+        <div class="top-actions">
+          <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="batchIpaMissingButton" :disabled="!screen.online || !screen.hasDictionary || screen.changing" @click="actions.ipa.batchGenerateIpa('missing')" type="button">{{ tr('batchIpaMissing') }}</button>
+          <button class="danger-button" data-control-tone="danger" data-control-emphasis="solid" id="batchIpaAllButton" :disabled="!screen.online || !screen.hasDictionary || screen.changing" @click="actions.ipa.batchGenerateIpa('all')" type="button">{{ tr('batchIpaAll') }}</button>
+        </div>
       </div>
-      <div class="top-actions">
-        <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="batchIpaMissingButton" :disabled="!screen.online || !screen.hasDictionary || screen.changing" @click="actions.ipa.batchGenerateIpa('missing')" type="button">{{ tr('batchIpaMissing') }}</button>
-        <button class="danger-button" data-control-tone="danger" data-control-emphasis="solid" id="batchIpaAllButton" :disabled="!screen.online || !screen.hasDictionary || screen.changing" @click="actions.ipa.batchGenerateIpa('all')" type="button">{{ tr('batchIpaAll') }}</button>
+      <div class="view-header-tools">
+        <div :class="stacked ? 'view-header-row' : 'ipa-contents'" id="ipaSandboxRow" data-sticky-keep
+          :hidden="!screen.online || !screen.hasDictionary" :inert="screen.configLocked">
+          <aside class="settings-section ipa-sandbox-panel" id="ipaSandboxPanel" :data-surface="stacked ? undefined : 'content-shell'" :aria-label="tr('ipaSandbox')">
+            <div class="form-heading compact-heading">
+              <div>
+                <h3>{{ tr('ipaSandbox') }}</h3>
+              </div>
+            </div>
+            <label>
+              <span>{{ tr('ipaSandboxInput') }}</span>
+              <textarea class="ipa-single-line" id="ipaSandboxInput" :placeholder="stacked ? tr('ipaSandbox') : ''" v-model="fields.example" rows="1" maxlength="160"></textarea>
+            </label>
+            <div class="ipa-sandbox-steps" id="ipaSandboxSteps">
+              <div class="ipa-sandbox-output">
+                <span>{{ tr('ipaSandboxMapped') }}</span>
+                <output id="ipaSandboxMapped">{{ preview.mapped || "—" }}</output>
+              </div>
+              <div class="ipa-sandbox-output">
+                <span>{{ tr('ipaSandboxSyllables') }}</span>
+                <output id="ipaSandboxSyllables">{{ preview.syllables || "—" }}</output>
+              </div>
+            </div>
+            <div class="ipa-sandbox-output ipa-sandbox-final">
+              <span>{{ tr('ipaSandboxFinal') }}</span>
+              <output id="ipaSandboxFinal">{{ preview.final || "—" }}</output>
+            </div>
+            <button class="secondary-button ipa-sandbox-toggle" id="ipaSandboxToggle" @click="fields.expanded = !fields.expanded" data-control-tone="neutral" data-control-disclosure type="button" :aria-expanded="fields.expanded" aria-controls="ipaSandboxSteps" data-app-tooltip="always" :aria-label="tr('ipaSandboxStepsToggle')">
+              <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </button>
+          </aside>
+        </div>
       </div>
-      <div class="view-header-tools"><div class="view-header-row" id="ipaSandboxRow" data-sticky-keep :hidden="!screen.online || !screen.hasDictionary"></div></div>
     </section>
 
     <section class="notice-panel" id="ipaNoDictionaryNotice" :hidden="!screen.online || screen.hasDictionary">
@@ -35,7 +77,7 @@ async function add() {
       <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="ipaOpenDictionaryManagerButton" @click="actions.showView('manager')" type="button">{{ tr('openDictionaryManager') }}</button>
     </section>
 
-    <section class="editor-panel ipa-layout tool-config-panel" id="ipaPanel" :inert="screen.configLocked" :aria-busy="screen.configLocked || undefined" :hidden="!screen.online || !screen.hasDictionary">
+    <section class="editor-panel tool-config-panel" id="ipaPanel" :inert="screen.configLocked" :aria-busy="screen.configLocked || undefined" :hidden="!screen.online || !screen.hasDictionary">
       <div class="ipa-config-column">
         <form id="ipaForm" autocomplete="off" novalidate>
         <section class="settings-section" data-surface="content-shell">
@@ -137,34 +179,6 @@ async function add() {
         </div>
         </form>
       </div>
-      <aside class="settings-section ipa-sandbox-panel" id="ipaSandboxPanel" data-surface="content-shell" :aria-label="tr('ipaSandbox')">
-        <div class="form-heading compact-heading">
-          <div>
-            <h3>{{ tr('ipaSandbox') }}</h3>
-          </div>
-        </div>
-        <label>
-          <span>{{ tr('ipaSandboxInput') }}</span>
-          <textarea class="ipa-single-line" id="ipaSandboxInput" :placeholder="fields.stacked ? tr('ipaSandbox') : ''" v-model="fields.example" rows="1" maxlength="160"></textarea>
-        </label>
-        <div class="ipa-sandbox-steps" id="ipaSandboxSteps">
-          <div class="ipa-sandbox-output">
-            <span>{{ tr('ipaSandboxMapped') }}</span>
-            <output id="ipaSandboxMapped">{{ preview.mapped || "—" }}</output>
-          </div>
-          <div class="ipa-sandbox-output">
-            <span>{{ tr('ipaSandboxSyllables') }}</span>
-            <output id="ipaSandboxSyllables">{{ preview.syllables || "—" }}</output>
-          </div>
-        </div>
-        <div class="ipa-sandbox-output ipa-sandbox-final">
-          <span>{{ tr('ipaSandboxFinal') }}</span>
-          <output id="ipaSandboxFinal">{{ preview.final || "—" }}</output>
-        </div>
-        <button class="secondary-button ipa-sandbox-toggle" id="ipaSandboxToggle" @click="fields.expanded = !fields.expanded" data-control-tone="neutral" data-control-disclosure type="button" :aria-expanded="fields.expanded" aria-controls="ipaSandboxSteps" data-app-tooltip="always" :aria-label="tr('ipaSandboxStepsToggle')">
-          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
-        </button>
-      </aside>
     </section>
   </section>
 </template>

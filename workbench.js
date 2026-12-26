@@ -2,8 +2,8 @@
 // and supplies application state and the lifetime for these effects.
 import { firstSlotPast } from "./app/core/ordering.ts";
 import { QueryPageCache } from "./lib/query-page-cache.mts";
-import { aText, currentLanguage, formatText, t } from "./app/core/i18n.js";
-import { initAutoHeightTextareas, initEdgeFades, isSaveShortcutEvent, scheduleEdgeFade, syncEdgeFades } from "./app/core/dom.js";
+import { aText, currentLanguage, formatText, t } from "./app/core/i18n.ts";
+import { isSaveShortcutEvent } from "./app/core/dom.ts";
 import { handleSelectionKeydown } from "./app/core/selection.ts";
 import { createPageRegistry } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
@@ -83,7 +83,7 @@ const appPages = createPageRegistry([
 ]);
 
 let backendAvailable = true;
-const { appearance, toolbar, shell } = views;
+const { appearance, toolbar, shell, measurements: { scheduleEdgeFade } } = views;
 const preferences = appearance.current;
 const { mobile: mobileShellMode, close: closeMobileDrawers } = shell;
 const { hide: hideAppTooltip, sync: syncAppTooltipVisibility } = views.tooltips;
@@ -731,26 +731,6 @@ function measureStickySidebarHeights(anchor, stickyOffset, { minHeight = 0, minB
   return { height: heightAt(top), restingHeight: heightAt(top + scrollTop) };
 }
 
-// Sticky view headers (styles.css): when the controls wrap below the title, the title scrolls
-// away and only the controls stick. Publishes the stuck height for sidebars below the header.
-function measureStickyViewHeader(header) {
-  if (!header.getClientRects().length) return;
-  const top = header.getBoundingClientRect().top;
-  const title = header.firstElementChild.getBoundingClientRect();
-  // A view that renders its tools may not have rendered them yet.
-  const actions = header.querySelector(".top-actions");
-  // A row marked data-sticky-keep is all that stays; otherwise the wrapped controls do.
-  const kept = header.querySelector("[data-sticky-keep]");
-  let hidden = actions && actions.getBoundingClientRect().top >= title.bottom ? title.bottom - top : 0;
-  if (kept) {
-    hidden = kept.getClientRects().length
-      ? kept.getBoundingClientRect().top - Number.parseFloat(getComputedStyle(header).rowGap) - top
-      : 0;
-  }
-  header.style.setProperty("--sticky-header-offset", `${-hidden}px`);
-  header.parentElement.style.setProperty("--sticky-header-height", `${header.offsetHeight - hidden}px`);
-}
-
 // Classic scrollbars take this much width; overlay scrollbars take none (styles.css keeps some
 // pages' layout steady with it). Browser zoom changes it, and zooming fires resize.
 function measureScrollbarWidth() {
@@ -760,10 +740,6 @@ function measureScrollbarWidth() {
   document.documentElement.style.setProperty("--scrollbar-width", `${probe.offsetWidth - probe.clientWidth}px`);
   probe.remove();
 }
-
-const stickyViewHeaderObserver = new ResizeObserver((entries) => {
-  for (const { target } of entries) measureStickyViewHeader(target);
-});
 
 function updateEntryBrowserHeight() {
   const browser = elements.entryBrowser;
@@ -3349,8 +3325,6 @@ function handleAppShortcut(event) {
       entryDisplay: document.querySelector("#entryDisplay"),
       contentGrid: document.querySelector(".content-grid"),
     };
-    initEdgeFades();
-    initAutoHeightTextareas();
     views.sources.init({
       activeDictionaryInstance, entrySummaryHint,
       lastPointerPosition: () => lastPointerPosition,
@@ -3359,7 +3333,6 @@ function handleAppShortcut(event) {
     });
     measureScrollbarWidth();
     listen(window, "resize", measureScrollbarWidth);
-    document.querySelectorAll(".top-bar[data-sticky-header]").forEach((header) => stickyViewHeaderObserver.observe(header));
     listen(document, "keydown", handleSelectionKeydown);
     views.entries.init({
       entryConditions, dictionarySettings, activeDictionary, entryOwnPartText,
@@ -3436,7 +3409,6 @@ function handleAppShortcut(event) {
     ["wheel", "touchstart", "keydown"].forEach((type) => {
       listen(elements.entryList, type, cancelSegmentJump, { passive: true });
     });
-    syncEdgeFades();
     listen(document, "pointerdown", () => {
       document.body.dataset.inputModality = "pointer";
     }, { capture: true, passive: true });
@@ -3540,7 +3512,6 @@ function handleAppShortcut(event) {
     });
     ipaPage.init({
       draft: views.ipa,
-      signal: lifetime.signal,
       bindModuleForm,
       prepareSave: prepareIpaSave,
       prepareIpaBatch,
@@ -3550,7 +3521,6 @@ function handleAppShortcut(event) {
       activeDictionaryInstance,
       beginIpaBatch: dictionaries.beginIpaBatch,
       stableJson,
-      stickyViewHeaderObserver,
     });
     settingsPage.init({
       draft: views.settings,
@@ -3624,7 +3594,6 @@ function handleAppShortcut(event) {
         views.analysis.value = report;
         views.afterUpdate(() => {
           if (report !== views.analysis.value) return;
-          syncEdgeFades();
           liquidGlassOpticalEngine.syncMappedSurfaces();
         });
       },
@@ -3639,7 +3608,6 @@ function handleAppShortcut(event) {
         views.quality.value = report;
         views.afterUpdate(() => {
           if (report !== views.quality.value) return;
-          syncEdgeFades();
           liquidGlassOpticalEngine.syncMappedSurfaces();
         });
       },
@@ -3702,7 +3670,7 @@ function handleAppShortcut(event) {
       startTagUsageCheck,
       loadedTagUsageRows,
       measureStickySidebarHeights,
-      measureStickyViewHeader,
+      measureStickyViewHeader: views.measurements.measureStickyViewHeader,
       mobileShellMode,
       firstSlotPast,
       serializeTagList,
@@ -3811,8 +3779,8 @@ function handleAppShortcut(event) {
     views.network.dispose();
     appPages.dispose();
     forgetAnalysisQueries();
-    stickyViewHeaderObserver.disconnect();
     toolbar.dispose();
+    views.measurements.dispose();
     cancelAnimationFrame(listSidebarHeightFrame);
     cancelAnimationFrame(listSidebarLayoutRefreshFrame);
     liquidGlassOpticalEngine.setEnabled(false);

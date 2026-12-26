@@ -1726,7 +1726,7 @@ textarea {
   line-height: 1.55;
 }
 
-/* Grows with its content (see fitAutoHeight in app.js) between the min-height
+/* Grows with its content (v-auto-height in ui/measurements.ts) between the min-height
    and max-height set for each box, so dragging the size would be undone. */
 textarea[data-auto-height] {
   resize: none;
@@ -5439,11 +5439,31 @@ span.pending-source {
   color: var(--ui-danger);
 }
 
-.ipa-layout {
+/* Let the same sandbox sit beside the form on wide screens and form a
+   sticky row under the title on narrow ones. Moving it erases native undo. */
+.ipa-contents {
+  display: contents;
+}
+
+.view.active.ipa-layout {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
-  gap: 18px;
+  column-gap: 18px;
   align-items: start;
+}
+
+.ipa-layout .ipa-headline {
+  grid-column: 1 / -1;
+}
+
+.ipa-layout .ipa-sandbox-panel {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.ipa-layout #ipaPanel {
+  grid-column: 1;
+  grid-row: 2;
 }
 
 .ipa-config-column {
@@ -9055,8 +9075,7 @@ body:has(> :is(.modal-overlay, .network-overlay):not([hidden])) .app-nav {
 @media (max-width: 980px) {
   .manager-grid,
   .docs-panel,
-  .corpus-layout,
-  .ipa-layout {
+  .corpus-layout {
     grid-template-columns: 1fr;
   }
 

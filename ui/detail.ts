@@ -2,7 +2,7 @@ import type { EntryHint } from "./tooltips.ts";
 import type { Highlight } from "./highlights.ts";
 import type { EntryDetail, EntryRelations, EntrySummary } from "../lib/api-contract.mts";
 import * as tags from "../lib/tag-model.mts";
-import { formatText, t } from "../app/core/i18n.js";
+import { formatText, t } from "../app/core/i18n.ts";
 import type { createSources } from "./sources.ts";
 import type { DetailTag, Related } from "./editor.ts";
 

@@ -11,7 +11,7 @@ import DefinitionList from "../DefinitionList.vue";
 import IpaKeyboard from "../IpaKeyboard.vue";
 import { useWorkbench } from "../application.ts";
 
-const { actions, tr, state, screen, views: { shell, morphology: { current }, editor, network } } = useWorkbench();
+const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, shell, morphology: { current }, editor, network } } = useWorkbench();
 </script>
 
 <template>
@@ -42,7 +42,7 @@ const { actions, tr, state, screen, views: { shell, morphology: { current }, edi
           :hidden="shell.ui.mobile && shell.ui.drawer !== 'entries'" :aria-label="tr('entryBrowser')">
           <EntryToolbar />
           <div class="content-update-frame entry-list-update-frame" id="entryListUpdateFrame">
-            <div class="entry-list" id="entryList" data-edge-fade @pointerover="actions.onEntryListPointerover" @scroll.passive="actions.onEntryListScroll"><EntryRows /></div>
+            <div class="entry-list" id="entryList" v-edge-fade data-edge-fade @pointerover="actions.onEntryListPointerover" @scroll.passive="actions.onEntryListScroll"><EntryRows /></div>
             <div class="content-update-overlay entry-list-update-overlay" id="entryListUpdateOverlay" role="status" aria-live="polite" hidden>
               <span class="content-update-indicator">{{ tr('contentUpdating') }}</span>
             </div>

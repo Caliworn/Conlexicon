@@ -9,13 +9,13 @@ import TemplateTableList from "./TemplateTableList.vue";
 import MorphologyGrid from "./MorphologyGrid.vue";
 
 defineProps<{ grid: GridEditor; groups: DraftSlot[] }>();
-const { local } = useWorkbench();
+const { local, views: { measurements: { vEdgeFade } } } = useWorkbench();
 </script>
 
 <template>
   <div class="morphology-tables">
     <div class="morphology-table-list-slot">
-      <nav class="morphology-table-list" data-mtp-scroll="table-list" data-edge-fade :aria-label="local('表格列表', 'Tables')">
+      <nav class="morphology-table-list" data-mtp-scroll="table-list" v-edge-fade data-edge-fade :aria-label="local('表格列表', 'Tables')">
         <ul class="page-side-list">
           <template v-for="group of groups" :key="group.id">
             <li v-if="group.tables.length > 1" class="page-side-list-group">

@@ -1,5 +1,5 @@
 import { shallowReactive } from "vue";
-import { aText, t } from "../app/core/i18n.js";
+import { aText, t } from "../app/core/i18n.ts";
 import { appConfirm } from "../app/core/dialogs.ts";
 import { showContextMenu } from "../app/core/context-menu.ts";
 import type { DictionaryInstance } from "../app/workspace/entry-writes.ts";

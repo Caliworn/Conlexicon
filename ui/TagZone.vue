@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { vDraft } from "./native.ts";
 import { computed } from "vue";
-import { formatText } from "../app/core/i18n.js";
+import { formatText } from "../app/core/i18n.ts";
 import type { TagUsageRow } from "../lib/api-contract.mts";
 import { useWorkbench } from "./application.ts";
 

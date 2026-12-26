@@ -1,5 +1,5 @@
 import { computed, nextTick, ref, shallowReactive, shallowRef, type ObjectDirective } from "vue";
-import { formatText, t } from "../app/core/i18n.js";
+import { formatText, t } from "../app/core/i18n.ts";
 import { appOverlays, type Layer } from "../app/core/overlays.ts";
 import { appConfirm, showToast } from "../app/core/dialogs.ts";
 import { request, apiErrorToastMessage } from "../app/core/api.ts";

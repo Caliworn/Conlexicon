@@ -3,8 +3,7 @@
 // columns, cells, word-form trial). The controller owns transitions, persistence and keyboard/drag
 // operations. Vue owns both layouts, the preview, the confirmation and the input nodes.
 import { FilterActions } from "../components/filter-actions.ts";
-import { aText, t } from "../core/i18n.js";
-import { scheduleEdgeFade, syncEdgeFades } from "../core/dom.js";
+import { aText, t } from "../core/i18n.ts";
 import { appOverlays } from "../core/overlays.ts";
 import { appConfirm, hideSideDrawer, showSideDrawer, showToast } from "../core/dialogs.ts";
 import { api, showApiErrorToast } from "../core/api.ts";
@@ -217,7 +216,6 @@ export default function createMorphologyTemplatePage() {
     afterPageUpdate(page, () => {
       const current = panel.querySelector(".morphology-drawer");
       if (page.drawer && current && !current.open) showSideDrawer(current);
-      syncEdgeFades();
       observeMorphologyLayout();
       if (page.pendingFocus || (focus && document.activeElement === document.body)) morphologyRestoreFocus(panel, focus);
     });
@@ -237,10 +235,6 @@ export default function createMorphologyTemplatePage() {
       counts: structure ? morphologySummaryCounts(dictionary) : { status: "loading" },
       usage: structure ? morphologyTagUsage(dictionary) : null,
       serialize: shell.serializeTagList,
-    });
-    if (!structure) afterPageUpdate(page, () => {
-      const list = dom.panel.querySelector(".morphology-table-list");
-      if (list) scheduleEdgeFade(list);
     });
     if (morphologyDragState) morphologyDragState.positions = null;
   }

@@ -2,7 +2,7 @@
 import { useWorkbench } from "./application.ts";
 
 import { vQuickInput } from "./quick-entry.ts";
-import { formatText } from "../app/core/i18n.js";
+import { formatText } from "../app/core/i18n.ts";
 import QuickRecent from "./QuickRecent.vue";
 
 const { tr, views: { quick } } = useWorkbench();

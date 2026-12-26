@@ -1,7 +1,7 @@
 // The "IPA" page: the rules that turn a lemma into its pronunciation, a sandbox that runs the
 // rules being edited, and the batch generation of pronunciations (docs/APP_SHELL_SPEC.md 5.3).
-import { t } from "../core/i18n.js";
-import { submitFormFromSaveShortcut } from "../core/dom.js";
+import { t } from "../core/i18n.ts";
+import { submitFormFromSaveShortcut } from "../core/dom.ts";
 import { appConfirm, appInfoDialog, showToast } from "../core/dialogs.ts";
 import { showApiErrorToast } from "../core/api.ts";
 
@@ -9,21 +9,12 @@ export default function createIpaPage() {
   let shell;
   let config;
   let batch = null;
-  let stackedIpaMediaQuery;
   const dom = {};
 
   function init(shellApi) {
     shell = shellApi;
-    // Each node is kept under its element ID.
-    for (const id of [
-      "ipaPanel", "ipaHeader", "ipaSandboxRow", "ipaSandboxPanel", "ipaSandboxInput",
-      "ipaForm", "ipaMappingList", "ipaDefaultStressInput",
-    ]) {
-      dom[id] = document.querySelector(`#${id}`);
-    }
-    stackedIpaMediaQuery = window.matchMedia("(max-width: 980px)");
-    placeIpaSandbox();
-    stackedIpaMediaQuery.addEventListener("change", placeIpaSandbox, { signal: shell.signal });
+    dom.ipaForm = document.querySelector("#ipaForm");
+    dom.ipaDefaultStressInput = document.querySelector("#ipaDefaultStressInput");
     config = shell.bindModuleForm(dom.ipaForm, {
       module: "settings",
       promptKey: "unsavedIpaConfirm",
@@ -32,27 +23,6 @@ export default function createIpaPage() {
       prepare: prepareIpaSettings,
       fill: renderIpa,
     });
-  }
-
-  // The sandbox shows what the rules being edited produce. In one column it would come after every
-  // rule, so it becomes a row of the page header, which then sticks; the panel itself moves.
-  function placeIpaSandbox() {
-    const { ipaHeader: header, ipaSandboxPanel: sandbox } = dom;
-    const focused = sandbox.contains(document.activeElement) ? document.activeElement : null;
-    header.toggleAttribute("data-sticky-header", stackedIpaMediaQuery.matches);
-    shell.draft.fields.stacked = stackedIpaMediaQuery.matches;
-    if (stackedIpaMediaQuery.matches) {
-      sandbox.removeAttribute("data-surface");
-      dom.ipaSandboxRow.append(sandbox);
-      shell.stickyViewHeaderObserver.observe(header);
-    } else {
-      sandbox.dataset.surface = "content-shell";
-      dom.ipaPanel.append(sandbox);
-      shell.stickyViewHeaderObserver.unobserve(header);
-      header.style.removeProperty("--sticky-header-offset");
-      header.parentElement.style.removeProperty("--sticky-header-height");
-    }
-    focused?.focus({ preventScroll: true });
   }
 
   function renderIpa(dictionary) {

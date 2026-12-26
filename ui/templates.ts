@@ -1,6 +1,6 @@
 
 import { shallowRef } from "vue";
-import { aText } from "../app/core/i18n.js";
+import { aText } from "../app/core/i18n.ts";
 import { normalizeStructuralKey } from "../lib/search-normalization-model.mts";
 import * as draft from "../lib/morphology-draft-model.mts";
 import type { Morphology } from "../lib/morphology-model.mts";

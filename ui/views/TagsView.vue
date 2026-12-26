@@ -3,10 +3,10 @@ import { ref, useTemplateRef } from "vue";
 import TagDisplay from "../TagDisplay.vue";
 import { useTagDrag } from "../tag-drag.ts";
 import TagZone from "../TagZone.vue";
-import { formatText } from "../../app/core/i18n.js";
+import { formatText } from "../../app/core/i18n.ts";
 import { useWorkbench } from "../application.ts";
 
-const { actions, tr, state, screen, views: { tags: page } } = useWorkbench();
+const { actions, tr, state, screen, views: { measurements: { vSticky }, tags: page } } = useWorkbench();
 const { ui: tags } = page;
 const drag = useTagDrag(page);
 const options = useTemplateRef("options");
@@ -25,7 +25,7 @@ function closeOptions() {
 
 <template>
   <section class="view" id="tagsView" :class="{ active: state.activeView === 'tags' }" data-steady-scrollbar :aria-label="tr('tagManager')">
-    <section class="top-bar" data-sticky-header>
+    <section class="top-bar" v-sticky data-sticky-header>
       <div>
         <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name :hidden="!screen.hasDictionary">{{ screen.dictionaryName }}</p>
         <h2>{{ tr('tagManager') }}</h2>

@@ -1,6 +1,6 @@
 // The page owns controls, focus and scroll. The workspace owns each
 // manual edit and applies writes without selecting entries or navigating.
-import { aText, t } from "../core/i18n.js";
+import { aText, t } from "../core/i18n.ts";
 import { appConfirm, appEditSwitchPrompt, showToast } from "../core/dialogs.ts";
 import { appOverlays } from "../core/overlays.ts";
 import { closeContextMenu } from "../core/context-menu.ts";

@@ -1,6 +1,6 @@
 // Navigation and scroll belong to a dictionary. Query ownership (including
 // invalidation of the same ID on re-import) belongs to the workspace.
-import { aText } from "../core/i18n.js";
+import { aText } from "../core/i18n.ts";
 import { ReportView, type ChartAction, type ChartCard, type More, type ReportLabels } from "../components/report-view.ts";
 import type { FilterAction } from "../components/filter-actions.ts";
 import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";

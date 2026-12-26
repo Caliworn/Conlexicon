@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useWorkbench } from "./application.ts";
-import { formatText } from "../app/core/i18n.js";
+import { formatText } from "../app/core/i18n.ts";
 
 const { views: { editor }, tr } = useWorkbench();
 const emit = defineEmits<{ insert: [symbol: string] }>();

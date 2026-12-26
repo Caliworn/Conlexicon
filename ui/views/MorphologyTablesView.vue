@@ -5,14 +5,14 @@ import TemplateHeader from "../TemplateHeader.vue";
 import TemplateStructure from "../TemplateStructure.vue";
 import TemplateRemoval from "../TemplateRemoval.vue";
 
-const { actions, local, tr, state, screen, views: { tables } } = useWorkbench();
+const { actions, local, tr, state, screen, views: { measurements: { vSticky }, tables } } = useWorkbench();
 const { header, saving, rail, grid, removal } = tables;
 const events = actions.template;
 </script>
 
 <template>
   <section class="view" id="morphologyTablesView" :class="{ active: state.activeView === 'morphology-tables' }" data-steady-scrollbar :aria-label="tr('morphologyTables')">
-    <section class="top-bar" id="morphologyTablesHeader" data-sticky-header>
+    <section class="top-bar" id="morphologyTablesHeader" v-sticky data-sticky-header>
       <div>
         <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name :hidden="!screen.hasDictionary">{{ screen.dictionaryName }}</p>
         <div class="heading-line morphology-page-title">

@@ -1,16 +1,11 @@
 <script setup lang="ts">
-import { type ObjectDirective } from "vue";
 import { useWorkbench } from "./application.ts";
 import { vField } from "./editor.ts";
 import MeaningSummary from "./MeaningSummary.vue";
-import { observeAutoHeightTextareas } from "../app/core/dom.js";
 import { GlossView } from "../app/components/gloss-view.js";
 import { glossSourceStart } from "../lib/gloss-model.mts";
 
-const { actions: { corpus }, tr, views: { corpus: { view } } } = useWorkbench();
-const vFit: ObjectDirective<HTMLFormElement> = {
-  mounted(form) { observeAutoHeightTextareas(form); },
-};
+const { actions: { corpus }, tr, views: { measurements: { vAutoHeight }, corpus: { view } } } = useWorkbench();
 function format(command: string) {
   const box = view.fields?.content.input;
   if (box) GlossView.applyInlineMark(box, command);
@@ -30,7 +25,7 @@ function jump(event: MouseEvent) {
 }
 </script>
 <template>
-  <form v-if="view.fields" v-fit :key="view.fields.key" class="corpus-form" :data-corpus-item-id="view.id"
+  <form v-if="view.fields" :key="view.fields.key" class="corpus-form" :data-corpus-item-id="view.id"
     autocomplete="off" @submit.prevent="corpus.save" @input="corpus.edited">
     <div class="form-heading compact-heading">
       <div>
@@ -68,7 +63,7 @@ function jump(event: MouseEvent) {
         </div>
       </div>
       <textarea v-field="view.fields.content" id="corpusContentInput" data-field="content" data-gloss-format
-        data-auto-height rows="7" spellcheck="false"></textarea>
+        v-auto-height data-auto-height rows="7" spellcheck="false"></textarea>
     </div>
     <div class="form-actions" data-corpus-save-actions :hidden="view.autoSave">
       <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" type="button"

@@ -1,6 +1,6 @@
 // The page owns its selected category and scroll history, the workspace owns
 // the two read sessions, and Vue renders only the current projection.
-import { t, aText } from "../core/i18n.js";
+import { t, aText } from "../core/i18n.ts";
 import { appInfoDialog } from "../core/dialogs.ts";
 import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
 import type { QualitySummary, ResultSource } from "../../lib/api-contract.mts";

@@ -2,8 +2,8 @@
 // with its live Gloss preview, links to definitions, saving and auto-save. Item paths and labels
 // stay in the shell, because the entry editor's example search and the quality page use them too
 // (docs/APP_SHELL_SPEC.md 5.3).
-import { aText, formatText, t } from "../core/i18n.js";
-import { escapeHtml } from "../core/dom.js";
+import { aText, formatText, t } from "../core/i18n.ts";
+import { escapeHtml } from "../core/dom.ts";
 import { appConfirm, appInfoDialog, appTextPrompt, showToast } from "../core/dialogs.ts";
 import { api, showApiErrorToast } from "../core/api.ts";
 import { showContextMenu } from "../core/context-menu.ts";

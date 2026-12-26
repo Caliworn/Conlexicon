@@ -1,5 +1,5 @@
 
-import { aText } from "../app/core/i18n.js";
+import { aText } from "../app/core/i18n.ts";
 import type { EntryDetail } from "../lib/api-contract.mts";
 import * as draft from "../lib/morphology-draft-model.mts";
 import * as model from "../lib/morphology-model.mts";

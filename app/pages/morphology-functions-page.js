@@ -1,7 +1,7 @@
 // The "Morphology functions" page: the objects the leftV and rightV functions of morphology
 // rules recognize, saved with the dictionary's morphology (docs/APP_SHELL_SPEC.md 5.3).
-import { t } from "../core/i18n.js";
-import { submitFormFromSaveShortcut } from "../core/dom.js";
+import { t } from "../core/i18n.ts";
+import { submitFormFromSaveShortcut } from "../core/dom.ts";
 import { appConfirm, showToast } from "../core/dialogs.ts";
 import * as morphologyModel from "../../lib/morphology-model.mts";
 

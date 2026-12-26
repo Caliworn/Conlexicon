@@ -6,7 +6,7 @@ import type { DictionaryInstance } from "../app/workspace/entry-writes.ts";
 import { appConfirm } from "../app/core/dialogs.ts";
 import { appOverlays } from "../app/core/overlays.ts";
 import { showContextMenu } from "../app/core/context-menu.ts";
-import { t, formatText } from "../app/core/i18n.js";
+import { t, formatText } from "../app/core/i18n.ts";
 import { tagMoveStep, tagMoveToIndex, tagHasSeparator } from "../lib/tag-model.mts";
 import { normalizeDictionarySettings } from "../lib/dictionary-data-model.mts";
 

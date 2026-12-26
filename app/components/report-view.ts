@@ -1,6 +1,6 @@
 // Pure projection of one analytics response. The DOM never stores the
 // authority to activate a filter. Controls receive their own typed actions.
-import { aText, t } from "../core/i18n.js";
+import { aText, t } from "../core/i18n.ts";
 import { FilterActions, type FilterTitle, type FilterAction } from "./filter-actions.ts";
 import type { AnalysisResult, WidgetFilter } from "../workspace/analysis-api.ts";
 

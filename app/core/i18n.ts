@@ -1,16 +1,20 @@
 // Interface text in both languages and the lookups every layer uses. The shell sets the language
 // when the saved preference loads or the language toggle changes it.
-export let currentLanguage = "zh";
+export type Language = "zh" | "en";
+export let currentLanguage: Language = "zh";
 
 // An import is a read-only binding, so the shell sets the language through this; readers see the
 // new value through their own import.
-export function setCurrentLanguage(language) {
+export function setCurrentLanguage(language: Language) {
   currentLanguage = language;
 }
 
 export const { t, formatText, aText } = (() => {
-  const i18n = {
+  const i18n: Record<Language, Record<string, string>> = {
     zh: {
+      addExample: "添加例句",
+      addDefinitionNote: "添加释义备注",
+      createSourceEntry: "新建来源词条：{source}",
       appTitle: "构典",
       toolNavigation: "工具导航",
       collapseNavigation: "收起工具导航",
@@ -1385,22 +1389,18 @@ export const { t, formatText, aText } = (() => {
     },
   };
 
-  i18n.zh.addExample = "添加例句";
-  i18n.zh.addDefinitionNote = "添加释义备注";
-  i18n.zh.createSourceEntry = "新建来源词条：{source}";
-
-  function t(key, language = currentLanguage) {
+  function t(key: string, language = currentLanguage) {
     return i18n[language][key] || i18n.zh[key] || key;
   }
 
-  function formatText(key, values = {}) {
+  function formatText(key: string, values: Record<string, unknown> = {}) {
     return Object.entries(values).reduce(
       (text, [name, value]) => text.replaceAll(`{${name}}`, String(value)),
       t(key),
     );
   }
 
-  function aText(zh, en) {
+  function aText(zh: string, en: string) {
     return currentLanguage === "zh" ? zh : en;
   }
 

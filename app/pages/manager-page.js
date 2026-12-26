@@ -2,8 +2,8 @@
 // language and description, and creating, switching, exporting, importing and deleting
 // dictionaries. Switching and what creating, deleting or importing changes in the rest of the
 // workspace stay in the shell (docs/APP_SHELL_SPEC.md 5.3).
-import { formatText, t } from "../core/i18n.js";
-import { submitFormFromSaveShortcut } from "../core/dom.js";
+import { formatText, t } from "../core/i18n.ts";
+import { submitFormFromSaveShortcut } from "../core/dom.ts";
 import { appConfirm, refreshConfirmMessage, showToast } from "../core/dialogs.ts";
 import { api, showApiErrorToast } from "../core/api.ts";
 

@@ -4,7 +4,7 @@ import type { ListEntry } from "../app/workspace/entry-query-api.ts";
 import type { QualityIssue, RootGroup } from "../lib/api-contract.mts";
 import type { DictionarySettings } from "../lib/dictionary-data-model.mts";
 import { entrySearchValueRecords, textMatches, type SearchDictionary } from "../lib/entry-search-model.mts";
-import { aText, t } from "../app/core/i18n.js";
+import { aText, t } from "../app/core/i18n.ts";
 import { highlight, type Highlight } from "./highlights.ts";
 import { createViewport } from "./virtual.ts";
 

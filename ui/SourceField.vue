@@ -2,7 +2,7 @@
 import { vHint } from "./tooltips.ts";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useWorkbench } from "./application.ts";
-import { formatText } from "../app/core/i18n.js";
+import { formatText } from "../app/core/i18n.ts";
 import type { EntrySummary } from "../lib/api-contract.mts";
 
 const props = defineProps<{ mode: "full" | "partial" | "trial"; initial?: string }>();

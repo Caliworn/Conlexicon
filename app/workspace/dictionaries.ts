@@ -6,7 +6,7 @@ import type {
 } from "../../lib/api-contract.mts";
 import { ensureEntityId, normalizeDictionarySettings, normalizeDocs } from "../../lib/dictionary-data-model.mts";
 import { normalizeMorphology } from "../../lib/morphology-model.mts";
-import { t } from "../core/i18n.js";
+import { t } from "../core/i18n.ts";
 import { readDictionaryIndex, readDictionaryWorkspace } from "./dictionary-api.ts";
 import type { EntryReads } from "./entry-reads.ts";
 import { createEntryWrites, type DictionaryInstance } from "./entry-writes.ts";

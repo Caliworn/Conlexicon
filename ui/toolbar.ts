@@ -5,7 +5,7 @@ import type { EntryQuerySort } from "../lib/entry-query-model.mts";
 import type { SearchSummary } from "../lib/api-contract.mts";
 import type { DictionaryInstance } from "../app/workspace/entry-writes.ts";
 import { showToast } from "../app/core/dialogs.ts";
-import { formatText } from "../app/core/i18n.js";
+import { formatText } from "../app/core/i18n.ts";
 import { appOverlays } from "../app/core/overlays.ts";
 import type { TagHint } from "./tooltips.ts";
 

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, shallowRef } from "vue";
 import { api } from "../app/core/api.ts";
-import { observeAutoHeightTextareas } from "../app/core/dom.js";
 import { GlossView } from "../app/components/gloss-view.js";
 import { isPlainRecord } from "../lib/plain-record.mts";
 import type { CorpusText } from "../lib/api-contract.mts";
@@ -9,11 +8,10 @@ import { useWorkbench } from "./application.ts";
 import { exampleDraft, vField, type DefinitionDraft } from "./editor.ts";
 import { useSortable } from "./sortable.ts";
 
-const { actions, tr, state } = useWorkbench();
+const { actions, tr, state, views: { measurements: { vAutoHeight } } } = useWorkbench();
 const { row } = defineProps<{ row: DefinitionDraft }>();
 const emit = defineEmits<{ change: [] }>();
 const search = ref<HTMLInputElement>();
-const list = ref<HTMLOListElement>();
 const vSortable = useSortable(".definition-example", ".definition-example-handle");
 type Candidate = CorpusText & { id: string };
 const results = shallowRef<Candidate[]>();
@@ -87,7 +85,6 @@ async function add() {
   row.examples.push(item);
   emit("change");
   await nextTick();
-  if (list.value) observeAutoHeightTextareas(list.value);
   item.content.input?.focus();
 }
 function reorder(from: number, to: number) {
@@ -103,7 +100,7 @@ function remove(index: number) {
 <template>
   <div class="definition-examples" data-definition-examples>
     <span class="definition-examples-label">{{ tr("example") }}</span>
-    <ol ref="list" class="definition-example-list" v-sortable="reorder">
+    <ol class="definition-example-list" v-sortable="reorder">
       <li v-for="(item, index) in row.examples" :key="item.key" class="definition-example"
         :class="{ 'definition-example-new': !item.itemId }" data-definition-example
         :data-item-id="item.itemId" :data-example-content="item.itemId && item.content.initial">
@@ -113,7 +110,7 @@ function remove(index: number) {
         <!-- The gloss renderer escapes each text node and whitelists inline styles. -->
         <div v-if="item.itemId" class="definition-example-render"
           v-html="GlossView.exampleHtml(item.content.initial, actions.dictionarySettings())"></div>
-        <textarea v-else v-field="item.content" data-field="example-new" data-gloss-format data-auto-height rows="2"
+        <textarea v-else v-field="item.content" data-field="example-new" data-gloss-format v-auto-height data-auto-height rows="2"
           spellcheck="false" :placeholder="tr('newExamplePlaceholder')" :aria-label="tr('writeNewExample')"></textarea>
         <div class="definition-example-actions">
           <button v-if="item.itemId" class="secondary-button" data-control-tone="neutral" type="button"

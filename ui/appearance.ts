@@ -1,6 +1,6 @@
 import { computed, shallowReactive, ref, nextTick } from "vue";
 import { cachedAppearance, createPreferences, type Preferences } from "../app/workspace/preferences.ts";
-import { formatText, setCurrentLanguage, t } from "../app/core/i18n.js";
+import { formatText, setCurrentLanguage, t } from "../app/core/i18n.ts";
 import { showApiErrorToast } from "../app/core/api.ts";
 import { appOverlays } from "../app/core/overlays.ts";
 

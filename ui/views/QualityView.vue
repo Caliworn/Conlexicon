@@ -7,7 +7,7 @@ import ReportTagLink from "../ReportTagLink.vue";
 import QualityCount from "../QualityCount.vue";
 import { vMasonry } from "../masonry.ts";
 
-const { actions, tr, local, state, screen, views: { quality: report } } = useWorkbench();
+const { actions, tr, local, state, screen, views: { measurements: { vSticky, vEdgeFade }, quality: report } } = useWorkbench();
 const commands = actions.quality;
 function select(event: Event) {
   if (event.target instanceof HTMLSelectElement) commands.select(event.target.value);
@@ -16,7 +16,7 @@ function select(event: Event) {
 
 <template>
   <section class="view" id="qualityView" :class="{ active: state.activeView === 'quality' }" data-steady-scrollbar :aria-label="tr('qualityCheck')">
-    <section class="top-bar" data-sticky-header>
+    <section class="top-bar" v-sticky data-sticky-header>
       <div>
         <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name :hidden="!screen.hasDictionary">{{ screen.dictionaryName }}</p>
         <h2>{{ tr('qualityCheck') }}</h2>
@@ -53,7 +53,7 @@ function select(event: Event) {
 
     <section class="analysis-panel" id="qualityPanel" :hidden="!screen.online || !screen.hasDictionary">
       <div v-if="report" class="quality-layout">
-        <nav class="quality-category-rail" data-edge-fade :aria-label="local('分类', 'Categories')">
+        <nav class="quality-category-rail" v-edge-fade data-edge-fade :aria-label="local('分类', 'Categories')">
           <ul class="page-side-list">
             <li v-for="group of report.sections" :key="group.categories[0].key" class="page-side-list-group">
               <span>{{ group.label }}</span>

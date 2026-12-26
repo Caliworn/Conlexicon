@@ -3,8 +3,8 @@
 // preview where every item carries its source position, the parse hints, and the format
 // buttons, shortcuts and brace pairing of the boxes marked data-gloss-format. The parsing
 // itself is lib/gloss-model.mts.
-import { formatText, t } from "../core/i18n.js";
-import { escapeHtml } from "../core/dom.js";
+import { formatText, t } from "../core/i18n.ts";
+import { escapeHtml } from "../core/dom.ts";
 import * as glossModel from "../../lib/gloss-model.mts";
 
 export const GlossView = (() => {

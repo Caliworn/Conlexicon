@@ -1,3 +1,4 @@
+import { createMeasurements } from "./measurements.ts";
 import { createShell } from "./shell.ts";
 import { createToolbar } from "./toolbar.ts";
 import { createAppearance } from "./appearance.ts";
@@ -18,7 +19,7 @@ import type { AnalysisReport } from "../app/pages/analysis-page.ts";
 import type { QualityReport } from "../app/pages/quality-page.ts";
 import { shallowRef, nextTick, reactive, inject, shallowReactive, type InjectionKey } from "vue";
 import { createWorkbench } from "../workbench.js";
-import { formatText, t } from "../app/core/i18n.js";
+import { formatText, t } from "../app/core/i18n.ts";
 
 import { labels, type View } from "../app/core/page-registry.ts";
 
@@ -56,6 +57,7 @@ export function createApplication() {
   const functions = reactive({ leftV: "", rightV: "" });
   const docs = shallowReactive({ mode: "split", narrow: false, auto: false });
   const views = {
+    measurements: createMeasurements(),
     shell: createShell(() => state.activeView === "editor" && screen.online && screen.hasDictionary),
     appearance, toolbar: createToolbar(tr), tooltips: createTooltips(), sources: createSources(),
     morphology: createEntryMorphology(),

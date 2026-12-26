@@ -2,8 +2,8 @@
 // automatically per the dictionary settings (docs/APP_SHELL_SPEC.md 5.3). The view fits the
 // viewport and each visible pane scrolls on its own; in split mode the editor and the preview
 // follow each other by source line.
-import { t } from "../core/i18n.js";
-import { escapeHtml } from "../core/dom.js";
+import { t } from "../core/i18n.ts";
+import { escapeHtml } from "../core/dom.ts";
 import { showToast } from "../core/dialogs.ts";
 import { showApiErrorToast } from "../core/api.ts";
 
