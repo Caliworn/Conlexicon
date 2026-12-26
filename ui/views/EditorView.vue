@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SourceField from "../SourceField.vue";
 import EntryRows from "../EntryRows.vue";
 import EntryTags from "../EntryTags.vue";
 import EntrySections from "../EntrySections.vue";
@@ -179,11 +180,7 @@ const { actions, tr, state, screen, views: { editor, network } } = useWorkbench(
               <div class="section-heading">
                 <span data-i18n="etymology">{{ tr('etymology') }}</span>
               </div>
-              <div class="source-reference-field">
-                <label for="sourceEntryInput" data-i18n="sourceEntry">{{ tr('sourceEntry') }}</label>
-                <input id="sourceEntryInput" maxlength="220">
-                <div class="source-suggestions" id="sourceSuggestionBox" hidden></div>
-              </div>
+              <SourceField mode="full" />
               <label>
                 <span data-i18n="etymologyDescription">{{ tr('etymologyDescription') }}</span>
                 <textarea id="etymologyDescriptionInput" rows="3"></textarea>

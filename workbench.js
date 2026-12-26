@@ -30,7 +30,6 @@ import { openQuickEntrySession } from "./app/workspace/quick-entry.ts";
 import { closeContextMenu, showContextMenu } from "./app/core/context-menu.js";
 import { GlossView } from "./app/components/gloss-view.js";
 import { MorphologyView } from "./app/components/morphology-view.js";
-import { SourceEditor } from "./app/components/source-editor.js";
 import analysisPage from "./app/pages/analysis-page.js";
 import corpusPage from "./app/pages/corpus-page.js";
 import docsPage from "./app/pages/docs-page.js";
@@ -892,12 +891,6 @@ function applyLocale(root = document) {
   });
   root.querySelectorAll("[data-i18n-aria-label]").forEach((node) => {
     node.setAttribute("aria-label", t(node.dataset.i18nAriaLabel));
-  });
-  root.querySelectorAll("[data-source-reference-input]").forEach((node) => {
-    node.setAttribute("aria-description", t("sourceReferenceHint"));
-  });
-  root.querySelectorAll("[data-source-reference-remove-label]").forEach((node) => {
-    node.setAttribute("aria-label", `${t("removeSource")}: ${node.dataset.sourceReferenceRemoveLabel}`);
   });
   document.body.classList.toggle("english-locale", currentLanguage === "en");
   elements.brandEyebrow.hidden = currentLanguage === "en";
@@ -4372,14 +4365,6 @@ function featureResultActiveFilterAction(source, variants, activeCategory, activ
 }
 
 
-function applyEntrySummaryTooltip(element, summary, label) {
-  element.dataset.appTooltip = "always";
-  element.dataset.appTooltipWrap = "true";
-  element.dataset.appTooltipVariant = "rich";
-  element.dataset.appTooltipLabel = label;
-  element.dataset.appTooltipHtml = entrySummaryTooltipHtml(summary);
-}
-
 function stableJson(value) {
   if (Array.isArray(value)) {
     return `[${value.map(stableJson).join(",")}]`;
@@ -4908,14 +4893,11 @@ function handleAppShortcut(event) {
     initEdgeFades();
     initAutoHeightTextareas();
     MorphologyView.init({ activeDictionary });
-    SourceEditor.init({
-      activeDictionary,
-      applyEntrySummaryTooltip,
+    views.sources.init({
+      activeDictionaryInstance, entrySummaryTooltipHtml,
       lastPointerPosition: () => lastPointerPosition,
-      serializeTagList,
-      arrangedTags,
-      tagIdentityText,
-      activeTagDisplayIdentity,
+      parts: (summary) => serializeTagList(arrangedTags(summary.parts || [])
+        .map(part => tagIdentityText(activeTagDisplayIdentity(part)))),
     });
     measureScrollbarWidth();
     listen(window, "resize", measureScrollbarWidth);
@@ -4985,7 +4967,7 @@ function handleAppShortcut(event) {
       activeDictionary,
       activeTagDisplayIdentity,
       adjacentLoadedEntryId,
-      applyEntrySummaryTooltip,
+      sources: views.sources,
       applyTagFilter,
       arrangedTags,
       beginEntryDeletion: dictionaries.entries.beginDeletion,
@@ -5341,6 +5323,7 @@ function handleAppShortcut(event) {
       corpusGroupLabel,
     });
     appPages.get("morphology-tables").init({
+      trial: views.trial,
       activeDictionary,
       activeDictionaryInstance,
       readEntry,

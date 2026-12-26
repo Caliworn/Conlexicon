@@ -2,10 +2,11 @@ import type { Highlight } from "./highlights.ts";
 import type { EntryDetail, EntryRelations, EntrySummary } from "../lib/api-contract.mts";
 import * as tags from "../lib/tag-model.mts";
 import { formatText, t } from "../app/core/i18n.js";
-import { SourceEditor } from "../app/components/source-editor.js";
+import type { createSources } from "./sources.ts";
 import type { DetailTag, Related } from "./editor.ts";
 
 interface DetailContext {
+  sources: Pick<ReturnType<typeof createSources>, "homographDetail">;
   tagRegistry(): tags.TagRegistryEntry[];
   activeTagDisplayIdentity(tag: string): tags.DisplayIdentity;
   tagIdentityText(tag: tags.DisplayIdentity): string;
@@ -56,8 +57,8 @@ export function sourceLinks(entry: EntryDetail, relation: EntryRelations | undef
     const { matchedEntry: summary, matchedEntryId: id } = row;
     const lemma = row.matchedLemma || row.sourceText;
     const peers = relation.sources.filter(peer => peer !== row && peer.matchedLemma === row.matchedLemma)
-      .map(peer => peer.matchedEntry).filter(Boolean);
-    const detail = SourceEditor.homographDetail(summary, peers);
+      .map(peer => peer.matchedEntry).filter(summary => summary != null);
+    const detail = context.sources.homographDetail(summary, peers);
     return {
       id, lemma, detail: detail?.visible ?? "",
       label: id ? [lemma, detail?.spoken].filter(Boolean).join(" ") : formatText("createSourceEntry", { source: lemma }),

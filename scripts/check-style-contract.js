@@ -551,9 +551,8 @@ assert(!/--(?:material-)?control-(?:hover-|pressed-)?shadow/.test(
     // and carries no semantic recipe.
     ".source-reference-card",
   ]);
-  const removeButton = app.slice(app.indexOf('remove.className = "source-reference-remove";'),
-    app.indexOf("token.append(label, remove);"));
-  assert(removeButton && !removeButton.includes("controlTone"),
+  const removeButton = ui("SourceField.vue").match(/<button[^>]*class="source-reference-remove"[^>]*>/)?.[0];
+  assert(removeButton && !removeButton.includes("data-control-tone") && removeButton.includes(":aria-label"),
     "The source card's remove button must stay part of the card, without its own recipe");
   const engineOwners = liquidGlassEngineApi.SURFACE_ROLE_DEFINITIONS
     .filter(({ selector }) => !leafSurfaces.has(selector))

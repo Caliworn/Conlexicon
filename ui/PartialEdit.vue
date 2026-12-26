@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SourceField from "./SourceField.vue";
 import { useWorkbench } from "./application.ts";
 import { field, vField } from "./editor.ts";
 import DefinitionList from "./DefinitionList.vue";
@@ -49,11 +50,7 @@ const notes = field(entry.notes);
           data-control-emphasis="outline" data-action="add-partial-definition" @click="editor.add">{{ tr("addDefinition") }}</button>
       </template>
       <template v-else-if="section === 'etymology'">
-        <div class="source-reference-field">
-          <label for="partialSourceEntryInput">{{ tr("sourceEntry") }}</label>
-          <input id="partialSourceEntryInput" data-field="sources">
-          <div class="source-suggestions" data-source-suggestions hidden></div>
-        </div>
+        <SourceField mode="partial" />
         <label>
           <span>{{ tr("etymologyDescription") }}</span>
           <textarea v-field="description" data-field="description" rows="4"></textarea>

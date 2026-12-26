@@ -7,7 +7,6 @@ import { appOverlays } from "../core/overlays.ts";
 import { closeContextMenu } from "../core/context-menu.js";
 import { showApiErrorToast } from "../core/api.ts";
 import { MorphologyView } from "../components/morphology-view.js";
-import { SourceEditor } from "../components/source-editor.js";
 
 export default (() => {
   let shell;
@@ -26,7 +25,6 @@ export default (() => {
       entryDisplay: document.querySelector("#entryDisplay"),
       detailPanel: document.querySelector("#entryDetailPanel"),
       saveStatus: document.querySelector("#entrySaveStatus"),
-      sourceEntryInput: document.querySelector("#sourceEntryInput"),
       editEntryButton: document.querySelector("#editEntryButton"),
       lemmaInput: document.querySelector("#lemmaInput"),
       pronunciationInput: document.querySelector("#pronunciationInput"),
@@ -35,8 +33,6 @@ export default (() => {
       etymologyDescriptionInput: document.querySelector("#etymologyDescriptionInput"),
       entryMorphologyControls: document.querySelector("#entryMorphologyControls"),
     });
-
-    SourceEditor.bind(dom.sourceEntryInput);
   }
 
   function rememberFocus(event) {
@@ -140,7 +136,7 @@ export default (() => {
       shell.setEntryDetailHasSettledContent(false);
       dom.entryDisplay.hidden = true;
       dom.entryForm.hidden = true;
-      SourceEditor.stopCompletion(dom.sourceEntryInput);
+      shell.sources.full.reset();
       return;
     }
 
@@ -152,7 +148,7 @@ export default (() => {
 
     dom.entryForm.hidden = true;
     // Re-entering the editor refills the form, which resets the controller.
-    SourceEditor.stopCompletion(dom.sourceEntryInput);
+    shell.sources.full.reset();
     if (retainingStaleDetail) {
       dom.entryDisplay.hidden = false;
       return;
@@ -245,7 +241,7 @@ export default (() => {
     dom.tagsInput.value = shell.serializeTagList(shell.arrangedTags(formEntry.tags));
     dom.notesInput.value = formEntry.notes || "";
     const relations = shell.relationState(formEntry.id);
-    SourceEditor.setReferences(dom.sourceEntryInput, formEntry, options?.sourceSummaries ?? sourceSummaries(relations));
+    shell.sources.full.setReferences(formEntry, options?.sourceSummaries ?? sourceSummaries(relations));
     dom.etymologyDescriptionInput.value = formEntry.etymology?.description || "";
     openDefinitions(formEntry);
     MorphologyView.createEditor(dom.entryMorphologyControls, formEntry, fullEntryFormMorphologyPreview);
@@ -269,7 +265,7 @@ export default (() => {
       tags,
       definitions: collectDefinitions(),
       etymology: {
-        sources: SourceEditor.collectReferences(dom.sourceEntryInput),
+        sources: shell.sources.full.collect(),
         description: dom.etymologyDescriptionInput.value.trim(),
       },
       ...morphologyState,
@@ -358,9 +354,7 @@ export default (() => {
     partialEditHost = host;
     const body = partialEditBody();
     if (section === "etymology") {
-      const input = body.querySelector('[data-field="sources"]');
-      SourceEditor.setReferences(input, entry, sourceSummaries(shell.relationState(entry.id)));
-      SourceEditor.bind(input);
+      shell.sources.partial.setReferences(entry, sourceSummaries(shell.relationState(entry.id)));
     } else if (section === "morphology") {
       MorphologyView.createEditor(body.firstElementChild, entry, () => entry);
     }
@@ -385,7 +379,7 @@ export default (() => {
     if (section === "etymology") {
       return {
         etymology: {
-          sources: SourceEditor.collectReferences(body.querySelector('[data-field="sources"]')),
+          sources: shell.sources.partial.collect(),
           description: body.querySelector('[data-field="description"]').value.trim(),
         },
       };
@@ -407,8 +401,7 @@ export default (() => {
   }
 
   function removePartialEdit() {
-    const partialSourceInput = partialEditHost.querySelector("#partialSourceEntryInput");
-    if (partialSourceInput) SourceEditor.resetCompletion(partialSourceInput);
+    shell.sources.partial.reset();
     editor.partial = null;
     partialEditHost = null;
   }
@@ -646,12 +639,11 @@ export default (() => {
     const relations = shell.relationState(entry.id);
     if (editingFullEntry()) {
       renderDerivedEntries(relations);
-      SourceEditor.addSummaries(dom.sourceEntryInput, sourceSummaries(relations));
+      shell.sources.full.addSummaries(sourceSummaries(relations));
       return;
     }
     renderEntryRelationSections(entry, relations);
-    const input = partialEditHost?.querySelector("#partialSourceEntryInput");
-    if (input) SourceEditor.addSummaries(input, sourceSummaries(relations));
+    if (editor.partial?.section === "etymology") shell.sources.partial.addSummaries(sourceSummaries(relations));
   }
 
   // Escape in a partial form asks to cancel it. In the full editor it does too, also when focus

@@ -1,0 +1,94 @@
+const { test, expect } = require("./support/fixtures");
+const { api, getEntry, holdRequests, openView, reloadApp } = require("./support/app");
+
+const queryPath = /\/source-candidates\/query$/;
+const collection = app => "/api/dictionaries/" + app.dictionaryId + "/entries";
+async function origins(app) {
+  const values = [];
+  for (const lemma of ["xvfirst", "xvsecond"]) {
+    const { entry } = await api(app, "POST", collection(app), { lemma });
+    values.push(entry);
+  }
+  return values;
+}
+
+for (const mode of ["full", "partial"]) {
+  test(mode + " source completion ignores composition and stale choices and saves the reordered references", async ({ page, app }) => {
+    const [a, b] = await origins(app);
+    await reloadApp(page);
+    const id = await page.locator("#entryList .entry-card.active").getAttribute("data-entry-id");
+    if (mode === "full") await page.locator("#editEntryButton").click();
+    else await page.locator("#displayEtymologySection").click({ button: "right" });
+    const input = page.locator(mode === "full" ? "#sourceEntryInput" : "#partialSourceEntryInput");
+    const box = page.locator(mode === "full" ? "#sourceSuggestionBox" : ".inline-partial-edit-form .source-suggestions");
+    const cards = page.locator((mode === "full" ? "#entryForm" : ".inline-partial-edit-form") + " .source-reference-card");
+    await input.focus();
+    const before = await cards.count();
+    const candidates = await holdRequests(page, "POST", queryPath);
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 1000);
+    await input.dispatchEvent("compositionstart");
+    await page.keyboard.insertText("xv");
+    await page.clock.runFor(250);
+    expect(candidates.count()).toBe(0);
+    await input.dispatchEvent("compositionend");
+    await page.clock.runFor(120);
+    await candidates.reach(1);
+    expect(candidates.body(0)).toMatchObject({ q: "xv", ownerEntryId: id });
+    await candidates.pass(0);
+    await page.clock.resume();
+    const options = box.getByRole("option");
+    await expect(options.first()).toContainText(a.lemma);
+    await input.press("ArrowDown");
+    await expect(options.first()).toHaveAttribute("aria-selected", "true");
+    await input.fill(b.lemma);
+    await candidates.reach(2);
+    await expect(box).toHaveClass(/is-stale/);
+    await input.press("Enter");
+    await expect(cards).toHaveCount(before);
+    await expect(input).toHaveValue(b.lemma);
+    await candidates.pass(1);
+    await expect(options.first()).toContainText(b.lemma);
+    await input.press("ArrowDown");
+    await input.press("Enter");
+    await expect(cards.last()).toContainText(b.lemma);
+    await input.fill(a.lemma);
+    await candidates.reach(3);
+    expect(candidates.body(2).excludeEntryIds).toContain(b.id);
+    await candidates.pass(2);
+    await expect(options.first()).toContainText(a.lemma);
+    await options.first().click();
+    await expect(cards).toHaveCount(before + 2);
+    const moved = await cards.last().elementHandle();
+    await cards.last().press("Alt+ArrowLeft");
+    await expect(cards.nth(before)).toContainText(a.lemma);
+    expect(await moved.evaluate(item => item === document.activeElement)).toBe(true);
+    const written = page.waitForResponse(response => response.request().method() === "PUT"
+      && response.url().endsWith(collection(app) + "/" + id) && response.ok());
+    await page.keyboard.press("Control+s");
+    await written;
+    const saved = await getEntry(app, id);
+    expect(saved.etymology.sources.filter(row => row.entryId).slice(-2).map(row => row.entryId)).toEqual([a.id, b.id]);
+  });
+}
+
+test("a trial choice is read-only and Escape closes only its candidate list", async ({ page, app }) => {
+  const [a, b] = await origins(app);
+  await reloadApp(page);
+  await openView(page, "morphology-tables");
+  await page.getByRole("radio", { name: "选择词条" }).click();
+  const input = page.locator("#morphologyTrialEntryInput");
+  const writes = await holdRequests(page, "PUT", /\/morphology$/);
+  await input.fill(a.lemma);
+  await expect(input).toHaveAttribute("aria-expanded", "true");
+  await input.press("Escape");
+  await expect(input).toHaveAttribute("aria-expanded", "false");
+  await expect(input).toBeFocused();
+  await input.fill(b.lemma);
+  await expect(page.locator(".morphology-trial-entry [role=option]").first()).toContainText(b.lemma);
+  await input.press("ArrowDown");
+  await input.press("Enter");
+  await expect(page.locator(".morphology-trial-entry-name")).toHaveText(b.lemma);
+  await expect(page.locator("#morphologyTablesView").getByRole("button", { name: "放弃更改" })).toBeDisabled();
+  expect(writes.count()).toBe(0);
+});

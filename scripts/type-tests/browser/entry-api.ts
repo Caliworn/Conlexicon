@@ -11,6 +11,13 @@ export async function checkEntryEndpoints(id: string, entryId: string, sourceBin
   const update = "PUT /api/dictionaries/:id/entries/:entryId";
   const bind = "POST /api/dictionaries/:id/entries/create-source";
   const params = { id, entryId };
+  const lookup = "POST /api/dictionaries/:id/source-candidates/query";
+  const candidates = await request(lookup, { params: { id }, body: { q: "a", ownerEntryId: entryId } });
+  candidates.items[0].definitionPreviews[0].meaning.toUpperCase();
+  // @ts-expect-error a candidate is a summary, not an editable detail
+  candidates.items[0].definitions;
+  // @ts-expect-error exclusion IDs must be sent as an array
+  await request(lookup, { params: { id }, body: { q: "a", excludeEntryIds: entryId } });
   const entry = { lemma: "sample", definitions: [{ examples: [{ content: "new" }, { itemId: "linked" }] }] };
   const existing: EntryDetail = await readEntry(id, entryId);
   const relations = await readEntryRelations(id, entryId);

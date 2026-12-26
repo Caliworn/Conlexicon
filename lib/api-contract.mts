@@ -446,6 +446,10 @@ export interface ApiEndpoints {
     query: RootGroupParams;
     response: { items: DerivedEntry[] };
   };
+  "POST /api/dictionaries/:id/source-candidates/query": {
+    body: { q: string; ownerEntryId?: string; excludeEntryIds?: string[]; limit?: number };
+    response: { items: EntrySummary[]; total: number; limit: number };
+  };
   "POST /api/dictionaries/:id/entries/filter-facts": {
     body: { filters: { id: string; filter: EntryFilter }[] };
     response: { facts: Record<string, { available: boolean }> };

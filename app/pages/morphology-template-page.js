@@ -9,7 +9,6 @@ import { appConfirm, hideSideDrawer, showSideDrawer, showToast } from "../core/d
 import { api, showApiErrorToast } from "../core/api.ts";
 import { showContextMenu } from "../core/context-menu.js";
 import { MorphologyView } from "../components/morphology-view.js";
-import { SourceEditor } from "../components/source-editor.js";
 import * as draftModel from "../../lib/morphology-draft-model.mts";
 import * as morphologyModel from "../../lib/morphology-model.mts";
 import * as searchNormalizationModel from "../../lib/search-normalization-model.mts";
@@ -334,13 +333,10 @@ export default (() => {
     `;
     setMorphologyPageInert(page.saving);
     syncEdgeFades();
-    const entryPicker = panel.querySelector('[data-mtp-trial="entry"]');
-    if (entryPicker) {
-      SourceEditor.bind(entryPicker, {
-        label: aText("词条", "Entries"),
-        onPick: (summary) => void morphologyPickTrialEntry(summary),
-      });
-    }
+    const host = panel.querySelector("[data-trial-host]");
+    shell.trial.value = host ? {
+      host, key: Symbol(), initial: page.trial.entryQuery, pick: morphologyPickTrialEntry,
+    } : null;
     if (page.view === "structure" && page.drawer && morphologyStructureIsNarrow()) {
       showMorphologyDrawer(page);
     } else {
@@ -634,7 +630,7 @@ export default (() => {
       </div>
       ${trial.mode === "tags"
         ? `<label class="morphology-trial-input"><span class="visually-hidden">${escapeHtml(aText("试算标签", "Trial tags"))}</span><input data-mtp-trial="tags" data-mtp-focus="trial-tags" value="${escapeHtml(trial.tagsText)}" placeholder="${escapeHtml(aText("例如：n, 不规则", "For example: n, irregular"))}"></label>`
-        : `<div class="source-reference-field morphology-trial-entry"><label class="visually-hidden" for="morphologyTrialEntryInput">${escapeHtml(aText("搜索词条", "Search entries"))}</label><input id="morphologyTrialEntryInput" data-mtp-trial="entry" data-mtp-focus="trial-entry" value="${escapeHtml(trial.entryQuery)}" placeholder="${escapeHtml(aText("输入词形查找词条", "Type a lemma to find an entry"))}"><div class="source-suggestions" data-source-suggestions hidden></div></div>`}
+        : `<div data-trial-host style="display: contents"></div>`}
       <div class="morphology-trial-output" data-mtp-region="trial-output" aria-live="polite"></div>
       <div class="morphology-trial-report" data-mtp-scroll="trial-report">
         <details class="morphology-trial-details" hidden>

@@ -1,3 +1,5 @@
+import { createSources } from "./sources.ts";
+import type { EntrySummary } from "../lib/api-contract.mts";
 import { createCorpusEditor } from "./corpus.ts";
 import { createEntryList, type CorpusRow } from "./list-rows.ts";
 import { createViewport } from "./virtual.ts";
@@ -7,7 +9,7 @@ import { createEditor } from "./editor.ts";
 import { createSettingsDraft } from "./settings.ts";
 import { createIpaDraft } from "./ipa.ts";
 import type { TagTable } from "../app/pages/tags-page.ts";
-import { nextTick, reactive, inject, shallowReactive, type InjectionKey } from "vue";
+import { shallowRef, nextTick, reactive, inject, shallowReactive, type InjectionKey } from "vue";
 import { createWorkbench } from "../workbench.js";
 import { t } from "../app/core/i18n.js";
 
@@ -51,6 +53,8 @@ export function createApplication() {
   const functions = reactive({ leftV: "", rightV: "" });
   const docs = shallowReactive({ mode: "split", narrow: false, auto: false });
   const views = {
+    sources: createSources(),
+    trial: shallowRef<{ host: Element; key: symbol; initial: string; pick(entry: EntrySummary): void } | null>(null),
     entries: createEntryList(), corpusRows: createViewport<CorpusRow>(), corpus: createCorpusEditor(),
     network: createNetwork(), quick: createQuickEntry(tr), editor: createEditor(), settings: createSettingsDraft(), ipa: createIpaDraft(), manager, tags, functions, docs, afterUpdate: nextTick,
   };
