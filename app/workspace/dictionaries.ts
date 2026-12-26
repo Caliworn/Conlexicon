@@ -8,6 +8,7 @@ import { ensureEntityId, normalizeDictionarySettings, normalizeDocs } from "../.
 import { normalizeMorphology } from "../../lib/morphology-model.mts";
 import { t } from "../core/i18n.ts";
 import { readDictionaryIndex, readDictionaryWorkspace } from "./dictionary-api.ts";
+import type { TagPreferences } from "./tag-api.ts";
 import type { EntryReads } from "./entry-reads.ts";
 import { createEntryWrites, type DictionaryInstance } from "./entry-writes.ts";
 
@@ -187,6 +188,29 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace,
     return dictionary;
   }
 
+  // Refresh only the part that may have been written. A later receipt can
+  // replace our snapshot during this read, even for the same instance.
+  async function reconcileTags(token: DictionaryInstance, preference?: keyof TagPreferences) {
+    const signal = AbortSignal.timeout(30_000);
+    while (loaded(token)) {
+      const current = get(token.id);
+      if (!current || !("settings" in current)) return null;
+      const fresh = await read(token.id, signal);
+      if (!loaded(token)) return null;
+      if (get(token.id) !== current) continue;
+      if (preference && typeof fresh.settings[preference] !== typeof current.settings[preference]) {
+        throw new Error("Missing tag preference in dictionary workspace");
+      }
+      const changes = preference
+        ? { settings: { ...current.settings, [preference]: fresh.settings[preference] } }
+        : { tagRegistry: fresh.tagRegistry };
+      const dictionary = update(token, fresh, changes);
+      if (dictionary) changed(token.id, true);
+      return dictionary;
+    }
+    return null;
+  }
+
   function tagsChanged(token: DictionaryInstance, saved: TagRegistryChangeResponse) {
     const tagRegistry = saved.tagRegistry.map(({ entryCount: _count, ...row }) => row);
     const dictionary = update(token, saved, { tagRegistry });
@@ -244,7 +268,7 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace,
 
   return {
     list, get, instance, loaded, refresh, refreshCounts, adopt, retire, profileSaved,
-    entries, beginIpaBatch, moduleSaved, corpusChanged, tagsChanged, tagPreferencesSaved,
+    entries, beginIpaBatch, moduleSaved, corpusChanged, reconcileTags, tagsChanged, tagPreferencesSaved,
   };
 }
 

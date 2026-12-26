@@ -1,7 +1,9 @@
 // Existing editing, query, persistence and layout controllers. Vue owns the view tree
 // and supplies application state and the lifetime for these effects.
 import { VirtualList } from "./app/components/virtual-list.ts";
-import { QueryPageCache } from "./lib/query-page-cache.mts";
+import { createListCache } from "./app/workspace/list-cache.ts";
+import { saveTagChange, saveTagPreference } from "./app/workspace/tag-api.ts";
+import { createTagUsage } from "./app/workspace/tag-usage.ts";
 import { aText, currentLanguage, formatText, t } from "./app/core/i18n.ts";
 import { isSaveShortcutEvent } from "./app/core/dom.ts";
 import { handleSelectionKeydown } from "./app/core/selection.ts";
@@ -99,11 +101,7 @@ const glassReducedTransparencyMediaQuery = window.matchMedia("(prefers-reduced-t
 const glassForcedColorsMediaQuery = window.matchMedia("(forced-colors: active)");
 const NO_PART_FILTER_VALUE = "__conlexicon_no_part__";
 
-// Root mode's results and the tag usage share this one.
-const queryPageCache = new QueryPageCache({
-  maxEntries: 4,
-  maxBytes: 16 * 1024 * 1024,
-});
+const queryPageCache = createListCache();
 const liquidGlassOpticalEngine = createLiquidGlassEngine({
   workerUrl: "lib/liquid-glass-map-worker.mts",
   maxBytes: 32 * 1024 * 1024,
@@ -161,14 +159,15 @@ const rootGroupQuery = createRootGroupQuery({
   located: rootGroupLocated,
   expired: () => restartListAfterStale(true),
 }, entryConditions, queryPageCache);
-// The registry with usage counts. The filter menu's parts and the tag manager
-// read the same rows.
-let tagUsageState = {
-  key: "",
-  status: "idle",
-  rows: [],
-  requestId: 0,
-};
+const tagUsage = createTagUsage({
+  dictionary: activeDictionary,
+  instance: activeDictionaryInstance,
+  online: () => backendAvailable,
+  changed() {
+    renderPartFilter();
+    appPages.get(state.activeView).onTagUsageLoaded?.();
+  },
+}, queryPageCache);
 const entryReads = createEntryReads({
   dictionary: activeDictionary,
   selectedId: () => state.selectedEntryId,
@@ -183,11 +182,11 @@ const dictionaries = createDictionaries({
   lists: [entryQuery, entryFilters, rootGroupQuery, queryPageCache],
   entryReads,
   resetEntries: entryQuery.reset,
-  resetTags: resetTagUsageState,
+  resetTags: tagUsage.reset,
   resetRoots: rootGroupQuery.reset,
   resumeEntries: refreshEditorReads,
-  loadedTagUsageRows: () => loadedTagUsageRows(activeDictionary()),
-  setTagUsageRows,
+  loadedTagUsageRows: tagUsage.loaded,
+  setTagUsageRows: tagUsage.accept,
   renderCounts(dictionary) {
     if (dictionary.id === state.activeDictionaryId) renderHeader();
     appPages.get(state.activeView).renderCounts?.(dictionary);
@@ -700,7 +699,7 @@ function renderPartFilter() {
   const dictionary = activeDictionary();
   const current = currentEntryPartFilter();
   const pending = current && current !== NO_PART_FILTER_VALUE ? [current] : [];
-  const parts = tagUsagePartsForRender(dictionary) ?? pending;
+  const parts = tagUsage.parts(dictionary) ?? pending;
   const raw = dictionarySettings(dictionary).filterMenuRawTagDisplay;
   toolbar.configure({
     owner: activeDictionaryInstance(),
@@ -983,7 +982,7 @@ function resumeEntryList() {
     return;
   }
   entryFilters.loadFacts();
-  startTagUsageCheck(dictionary);
+  tagUsage.start(dictionary);
   if (rootMode) {
     rootGroupQuery.start();
   } else {
@@ -1311,10 +1310,6 @@ function entryCardSizeCacheKey(entry, options = {}) {
   ].map(virtualListSignaturePart).join("|");
 }
 
-function queryPageCacheKey(kind, key) {
-  return `${kind}\u0000${key}`;
-}
-
 function rootSearchExpandsGroups() {
   return Boolean(entryConditions.normalizedText());
 }
@@ -1474,93 +1469,6 @@ function restartListAfterStale(inRootMode) {
   refreshEntryList();
   // An entry that was being located is looked for in the new results.
   if (!pendingEntryCardScroll) scheduleEntryCardScroll(state.selectedEntryId, { nearGroupIndex });
-}
-
-function tagUsageApiKey(dictionary = activeDictionary()) {
-  return dictionary ? [dictionary.id, dictionary.updatedAt || ""].join("|") : "";
-}
-
-function compactTagUsageResult(result) {
-  return { rows: result.tags };
-}
-
-function resetTagUsageState() {
-  tagUsageState = { key: "", status: "idle", rows: [], requestId: tagUsageState.requestId + 1 };
-}
-
-function setTagUsageRows(dictionary, rows) {
-  tagUsageState = {
-    key: tagUsageApiKey(dictionary),
-    status: "success",
-    rows,
-    requestId: tagUsageState.requestId + 1,
-  };
-}
-
-// The loaded usage rows when they belong to this dictionary's current tags, otherwise null.
-function loadedTagUsageRows(dictionary) {
-  if (tagUsageState.status !== "success" || tagUsageState.key !== tagUsageApiKey(dictionary)) {
-    return null;
-  }
-  return tagUsageState.rows;
-}
-
-function tagUsagePartsForRender(dictionary) {
-  const rows = loadedTagUsageRows(dictionary);
-  if (!rows) {
-    return null;
-  }
-  return rows.filter((row) => row.partOfSpeech && row.entryCount > 0).map((row) => row.tag);
-}
-
-function renderAfterTagUsageLoad() {
-  renderPartFilter();
-  appPages.get(state.activeView).onTagUsageLoaded?.();
-}
-
-function startTagUsageCheck(dictionary) {
-  if (!backendAvailable || !dictionary) {
-    if (tagUsageState.status !== "idle") {
-      resetTagUsageState();
-    }
-    return;
-  }
-
-  const key = tagUsageApiKey(dictionary);
-  if (tagUsageState.key === key && ["loading", "success", "error"].includes(tagUsageState.status)) {
-    return;
-  }
-
-  const requestId = tagUsageState.requestId + 1;
-  const cacheKey = queryPageCacheKey("tag-usage", key);
-  const cached = queryPageCache.get(cacheKey);
-  if (cached) {
-    tagUsageState = { key, status: "success", rows: cached.rows, requestId };
-    return;
-  }
-  tagUsageState = { key, status: "loading", rows: [], requestId };
-
-  queryPageCache.load({
-    key: cacheKey,
-    dictionaryId: dictionary.id,
-    load: () => request("GET /api/dictionaries/:id/tag-registry", { params: { id: dictionary.id } }),
-    transform: compactTagUsageResult,
-  })
-    .then((result) => {
-      if (tagUsageState.requestId !== requestId || tagUsageApiKey(activeDictionary()) !== key) {
-        return;
-      }
-      tagUsageState = { key, status: "success", rows: result.rows, requestId };
-      renderAfterTagUsageLoad();
-    })
-    .catch((error) => {
-      if (tagUsageState.requestId !== requestId) {
-        return;
-      }
-      tagUsageState = { key, status: "error", rows: [], requestId };
-      console.error(error);
-      renderAfterTagUsageLoad();
-    });
 }
 
 function toggleRoot(group) {
@@ -2202,7 +2110,7 @@ async function refreshState(signal, selectedId = state.selectedDictionaryConfigI
     selectedDictionaryConfigId: selectedId || serverState.activeDictionaryId,
   }, signal);
   entryQuery.reset();
-  resetTagUsageState();
+  tagUsage.reset();
   resumeEditorView();
   render();
 }
@@ -2642,12 +2550,11 @@ function handleAppShortcut(event) {
       isDictionaryLoaded: dictionaries.loaded,
       dictionarySettings,
       normalize,
-      tagUsage: () => tagUsageState,
-      startTagUsageCheck,
-      retryTagUsage() {
-        resetTagUsageState();
-        startTagUsageCheck(activeDictionary());
-      },
+      tagUsage: tagUsage.state,
+      startTagUsageCheck: tagUsage.start,
+      retryTagUsage: tagUsage.retry,
+      saveTagChange, saveTagPreference,
+      reconcileTags: dictionaries.reconcileTags,
       tagsChanged: dictionaries.tagsChanged,
       tagPreferencesSaved: dictionaries.tagPreferencesSaved,
       showView,
@@ -2741,8 +2648,8 @@ function handleAppShortcut(event) {
       moduleSaved: dictionaries.moduleSaved,
       analysisQueryStateFor,
       loadAnalysisQuery,
-      startTagUsageCheck,
-      loadedTagUsageRows,
+      startTagUsageCheck: tagUsage.start,
+      loadedTagUsageRows: tagUsage.loaded,
       measureStickySidebarHeights,
       measureStickyViewHeader: views.measurements.measureStickyViewHeader,
       mobileShellMode,
@@ -2846,6 +2753,8 @@ function handleAppShortcut(event) {
   function dispose() {
     lifetime.abort();
     appearance.dispose();
+    tagUsage.reset();
+    queryPageCache.clear();
     reading.dispose();
     entryVirtualList.dispose();
     views.quick.dispose();

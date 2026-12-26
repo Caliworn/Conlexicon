@@ -359,7 +359,45 @@ async function checkExternalCounts() {
   assert.equal(state.counted.length, 1);
 }
 
+async function checkTagRecovery() {
+  const { state, data, token } = await setup();
+  const first = Promise.withResolvers();
+  state.read = () => first.promise;
+  const recovery = data.reconcileTags(token);
+  data.moduleSaved(token, { id: A, updatedAt: "docs", docs: { markdown: "updated" } });
+  const doc = data.get(A).docs;
+  const settings = data.get(A).settings;
+  const id = { id: A, updatedAt: "recovered" };
+  state.read = () => ({ ...workspace(A), ...id, tagRegistry: [tag] });
+  first.resolve({ ...workspace(A), tagRegistry: [] });
+  const accepted = await recovery;
+  assert.equal(accepted.updatedAt, "recovered");
+  assert.deepEqual(accepted.tagRegistry, [tag]);
+  assert.equal(accepted.docs, doc);
+  assert.equal(accepted.settings, settings);
+  assert.equal(state.reads.length, 3);
+
+  const changed = !settings.entryListTagFiltering;
+  state.read = () => ({ ...workspace(A), ...id, settings: { entryListTagFiltering: changed, searchHighlight: false } });
+  const pref = await data.reconcileTags(token, "entryListTagFiltering");
+  assert.deepEqual(pref.settings, { ...settings, entryListTagFiltering: changed });
+  assert.equal(pref.tagRegistry, accepted.tagRegistry);
+  assert.equal(pref.docs, doc);
+  state.read = () => ({ ...workspace(A), ...id, settings: {} });
+  await assert.rejects(data.reconcileTags(token, "entryListTagFiltering"), /Missing tag preference/);
+  assert.equal(data.get(A), pref);
+
+  const late = Promise.withResolvers();
+  state.read = () => late.promise;
+  const closing = data.reconcileTags(token);
+  data.adopt({ ...workspace(A), ...id });
+  late.resolve({ ...workspace(A), ...id, tagRegistry: [tag] });
+  assert.equal(await closing, null);
+  assert.deepEqual(data.get(A).tagRegistry, []);
+}
+
 async function main() {
+  await checkTagRecovery();
   await checkExternalCounts();
   await checkIndex();
   await checkWriteScopes();

@@ -2,7 +2,7 @@
 // entries of the open groups and where an entry is. The view decides which
 // groups are open, draws, scrolls, and says what is in view.
 import type { DerivedEntry, DictionaryIndexRow, RootGroup, RootWindowMetric, SearchSummary } from "../../lib/api-contract.mts";
-import type { QueryPageCache } from "../../lib/query-page-cache.mts";
+import type { ListCache } from "./list-cache.ts";
 import type { EntryConditions } from "./entry-conditions.ts";
 import {
   addRemainingWindows, createLatestRequestGate, createQueryWindow, cursorExpired, evictDistantWindows,
@@ -55,7 +55,7 @@ interface Query extends RootGroupListQuery {
 
 // The cache is shared with other reads, so its owner drops a dictionary's results from it.
 export function createRootGroupQuery(
-  env: Environment, conditions: EntryConditions, pages: QueryPageCache<Results>,
+  env: Environment, conditions: EntryConditions, pages: ListCache,
   api = { readRootGroupWindow, readRootGroupLocation, readRootGroupEntries },
 ) {
   const sendFirst = createLatestRequestGate();

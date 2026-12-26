@@ -1,7 +1,9 @@
 import { computed, nextTick, ref, shallowReactive } from "vue";
 import { createInlineEdits, type Edit } from "../app/workspace/inline-edits.ts";
-import type { TagActions, TagPreferences, TagUsage } from "../app/pages/tags-page.ts";
-import type { TagUsageRow, TagMove } from "../lib/api-contract.mts";
+import type { TagActions } from "../app/pages/tags-page.ts";
+import type { TagPreferences } from "../app/workspace/tag-api.ts";
+import type { TagUsage } from "../app/workspace/tag-usage.ts";
+import type { TagRegistryRow, TagUsageRow, TagMove } from "../lib/api-contract.mts";
 import type { DictionaryInstance } from "../app/workspace/entry-writes.ts";
 import { appConfirm } from "../app/core/dialogs.ts";
 import { appOverlays } from "../app/core/overlays.ts";
@@ -12,7 +14,7 @@ import { normalizeDictionarySettings } from "../lib/dictionary-data-model.mts";
 
 type Placement = Omit<TagMove, "op">;
 type Zone = "part" | "general";
-type Plan = (rows: readonly TagUsageRow[]) => Placement | null;
+type Plan = (rows: readonly TagRegistryRow[]) => Placement | null;
 const zone = (part: boolean): Zone => part ? "part" : "general";
 
 export function inlineEdits<K, V>() {
@@ -257,7 +259,7 @@ export function createTags() {
 
   return {
     ui, zones, display, visible, names, labels, colors, focusIn, focusOut, highlight, leave, present, reveal,
-    init(api: TagActions) { actions = api; }, rows: () => ui.rows ?? [],
+    init(api: TagActions) { actions = api; },
     retry: () => actions.retry(), entries: (tag: string) => actions.entries(tag),
     preference<K extends keyof TagPreferences>(field: K, value: TagPreferences[K]) { return actions.preference(field, value); },
     showAdd, closeAdd, addKey, addInput() { addRevision++; },

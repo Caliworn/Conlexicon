@@ -4,7 +4,7 @@ import { useWorkbench } from "./application.ts";
 import { inlineEdits } from "./tags.ts";
 import { vDraft } from "./native.ts";
 import { hideSideDrawer, showSideDrawer } from "../app/core/dialogs.ts";
-import type { SwitchName } from "../app/pages/tags-page.ts";
+import type { SwitchName } from "../app/workspace/tag-api.ts";
 import {
   MAX_ENTRY_LIST_TAG_DISPLAY_LIMIT, MIN_ENTRY_LIST_TAG_DISPLAY_LIMIT, normalizeTagListSeparatorStyle,
   type TagListSeparatorStyle,

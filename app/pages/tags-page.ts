@@ -1,22 +1,16 @@
 // Tag commands share one queue per loaded page. The view owns controls,
 // drafts and focus. Dictionary methods own the saved snapshots and counts.
-import { request, showApiErrorToast } from "../core/api.ts";
+import { showApiErrorToast, writeRefused } from "../core/api.ts";
+import { showToast } from "../core/dialogs.ts";
+import { t } from "../core/i18n.ts";
+import type { saveTagChange, saveTagPreference, TagPreferences } from "../workspace/tag-api.ts";
+import type { TagUsage } from "../workspace/tag-usage.ts";
 import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
 import type { Dictionaries } from "../workspace/dictionaries.ts";
 import type { DictionaryInstance } from "../workspace/entry-writes.ts";
-import type { TagRegistryChange, TagUsageRow } from "../../lib/api-contract.mts";
-import type { DictionarySettings } from "../../lib/dictionary-data-model.mts";
+import type { TagRegistryChange, TagRegistryRow } from "../../lib/api-contract.mts";
 
-export type SwitchName = "entryListTagsIncludeParts" | "entryListTagFiltering"
-  | "entryListRawTagDisplay" | "entryListRawPartDisplay" | "filterMenuRawTagDisplay"
-  | "entryHoverCardRawTagDisplay";
-export type TagPreferences = Pick<DictionarySettings, SwitchName | "tagListSeparatorStyle" | "entryListTagDisplayLimit">;
-
-export interface TagUsage {
-  status: "idle" | "loading" | "success" | "error";
-  rows: TagUsageRow[];
-}
-type Plan = (rows: readonly TagUsageRow[]) => TagRegistryChange | null;
+type Plan = (rows: readonly TagRegistryRow[]) => TagRegistryChange | null;
 export interface TagActions {
   registry(change: TagRegistryChange | Plan): Promise<boolean>;
   preference<K extends keyof TagPreferences>(field: K, value: TagPreferences[K]): Promise<boolean>;
@@ -38,11 +32,13 @@ interface TagsShell {
     focusOut(): void;
     leave(): void;
     highlight(tags: string[]): void;
-    rows(): readonly TagUsageRow[];
   };
   tagUsage(): TagUsage;
   startTagUsageCheck(dictionary: Dictionary | null): void;
   retryTagUsage(): void;
+  saveTagChange: typeof saveTagChange;
+  saveTagPreference: typeof saveTagPreference;
+  reconcileTags: Dictionaries["reconcileTags"];
   tagsChanged: Dictionaries["tagsChanged"];
   tagPreferencesSaved: Dictionaries["tagPreferencesSaved"];
   showView(view: string): Promise<unknown>;
@@ -63,19 +59,36 @@ export default function createTagsPage() {
     present();
   }
 
-  function enqueue(save: (instance: DictionaryInstance) => Promise<Dictionary | null | undefined>) {
+  function enqueue(
+    save: (instance: DictionaryInstance) => Promise<Dictionary | null | undefined>,
+    preference?: keyof TagPreferences,
+  ) {
     const owner = shell.activeDictionaryInstance();
     queue = queue.then(async () => {
       if (!owner || !shell.isDictionaryLoaded(owner)) return false;
+      let updated: Dictionary | null | undefined;
       try {
-        const updated = await save(owner);
-        if (!updated || shell.activeDictionaryInstance() !== owner) return false;
-        render(updated);
-        return true;
+        updated = await save(owner);
       } catch (error) {
-        if (shell.activeDictionaryInstance() === owner) showApiErrorToast(error, "saveFailed");
+        if (shell.activeDictionaryInstance() !== owner) return false;
+        if (writeRefused(error)) {
+          showApiErrorToast(error, "saveFailed");
+          return false;
+        }
+        // Never replay an uncertain write. Keep new input on top while
+        // the queue obtains the authoritative rows for the next command.
+        showToast(t("tagSaveUnconfirmed"));
+        try {
+          const fresh = await shell.reconcileTags(owner, preference);
+          if (fresh && shell.activeDictionaryInstance() === owner) render(fresh);
+        } catch (refreshError) {
+          if (shell.activeDictionaryInstance() === owner) showApiErrorToast(refreshError, "tagRefreshFailed");
+        }
         return false;
       }
+      if (!updated || shell.activeDictionaryInstance() !== owner) return false;
+      render(updated);
+      return true;
     });
     return queue;
   }
@@ -83,11 +96,15 @@ export default function createTagsPage() {
   function registry(intent: TagRegistryChange | Plan) {
     return enqueue(async owner => {
       // Rank moves use the previous queued write's accepted order.
-      const body = typeof intent === "function" ? intent(shell.table.rows()) : intent;
+      // Recovery can confirm the order before the separate usage read
+      // finishes. The table may be keeping stale rows for live input.
+      const current = shell.activeDictionary();
+      if (!current || owner !== shell.activeDictionaryInstance()) return;
+      const usage = shell.tagUsage();
+      const rows = usage.status === "success" ? usage.rows : current.tagRegistry;
+      const body = typeof intent === "function" ? intent(rows) : intent;
       if (!body) return;
-      const saved = await request("POST /api/dictionaries/:id/tag-registry/changes", {
-        params: { id: owner.id }, body,
-      });
+      const saved = await shell.saveTagChange(owner.id, body);
       return shell.tagsChanged(owner, saved);
     });
   }
@@ -96,9 +113,9 @@ export default function createTagsPage() {
     return enqueue(async owner => {
       const body: Partial<TagPreferences> = {};
       body[field] = value;
-      const saved = await request("PUT /api/dictionaries/:id/settings", { params: { id: owner.id }, body });
+      const saved = await shell.saveTagPreference(owner.id, body);
       return shell.tagPreferencesSaved(owner, saved);
-    });
+    }, field);
   }
 
   async function confirmLeave() {
