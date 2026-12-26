@@ -56,7 +56,7 @@ function paths(directory, kind) {
   return [main, ...assets.filter(asset => asset !== main)].map(asset => "/" + asset);
 }
 
-async function execute(browser, { directory, output, record, suite, kind, entryCount, round, assets }) {
+async function execute(browser, { directory, output, record, suite, kind, entryCount, round, assets, cycles }) {
   const app = await startServer({ entryCount, rootDir: directory });
   let page;
   const errors = [];
@@ -102,7 +102,7 @@ async function execute(browser, { directory, output, record, suite, kind, entryC
       assert.ok(assets.every(file => received.has(file)), "Unexpected production entry " + [...received].join(", "));
       if (kind === "vue") assert.ok(!received.has("/app.js"));
     };
-    await require("./" + suite)({ app, page, go, stable, settle, emit, entryCount, output, kind, assets, workers });
+    await require("./" + suite)({ app, page, go, stable, settle, emit, entryCount, output, kind, assets, workers, cycles });
     await Promise.all(conflicts);
     assert.deepEqual(errors, [], "Page, console and HTTP errors " + errors.join("\n"));
   } finally {
@@ -116,20 +116,24 @@ async function main() {
     name: { type: "string", default: String(Date.now()) },
     suite: { type: "string", default: "startup" },
     repeat: { type: "string", default: "3" },
+    cycles: { type: "string", default: "6" },
     sizes: { type: "string" }, help: { type: "boolean" },
   } });
   if (values.help) {
     console.log("npm run compare -- [--base ../original] [--candidate .] [--name run01] [--repeat 3]");
     console.log("--suite " + Object.keys(suites).join(",") + " [--sizes 60,3000,10000]");
+    console.log("--cycles 6 sets the number of visits within each lifetime run");
     return;
   }
   const tasks = values.suite.split(",");
   const repeat = Number(values.repeat);
+  const cycles = Number(values.cycles);
   const sizes = values.sizes?.split(",").map(Number);
   assert.ok(!sizes || sizes.every(size => Number.isSafeInteger(size) && size > 0));
   assert.ok(/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(values.name));
   assert.ok(tasks.every(task => Object.hasOwn(suites, task)));
   assert.ok(Number.isSafeInteger(repeat) && repeat > 0);
+  assert.ok(Number.isSafeInteger(cycles) && cycles > 0);
   assert.equal(new Set(tasks).size, tasks.length, "Duplicate suites");
   if (sizes) assert.equal(new Set(sizes).size, sizes.length, "Duplicate fixture sizes");
   if (tasks.includes("visual") && sizes) assert.equal(sizes.length, 1, "Use one visual fixture per output directory");
@@ -152,7 +156,7 @@ async function main() {
     const meta = {
       node: process.version, playwright: require("@playwright/test/package.json").version, engine: browser.version(),
       system: [os.platform(), os.release(), os.arch()], cpu: os.cpus()[0].model, cores: os.availableParallelism(),
-      targets: targets.map(({ kind, assets }) => ({ kind, assets })), tasks, repeat, sizes,
+      targets: targets.map(({ kind, assets }) => ({ kind, assets })), tasks, repeat, sizes, cycles: tasks.includes("lifetime") ? cycles : undefined,
       time: new Date().toISOString(),
     };
     fs.writeFileSync(path.join(output, "environment.json"), JSON.stringify(meta, null, 2) + "\n");
@@ -162,7 +166,7 @@ async function main() {
         for (let round = 1; round <= (["visual", "gallery"].includes(suite) ? 1 : repeat); round++) {
           const order = round % 2 ? targets : [...targets].reverse();
           for (const target of order) {
-            const sample = { ...target, output, record, suite, entryCount, round };
+            const sample = { ...target, output, record, suite, entryCount, round, cycles };
             try {
               await execute(browser, sample);
             } catch (error) {

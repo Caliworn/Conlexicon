@@ -51,6 +51,7 @@ const CHECK_GROUPS = [
       "check-liquid-glass-geometry.js",
       "check-http-request-limits.js",
       "check-style-contract.js",
+      "check-experiment.js",
     ],
   },
   {

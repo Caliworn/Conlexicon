@@ -18,7 +18,12 @@ function summarize(directory) {
     const row = JSON.parse(line);
     if (row.action === "error") errors.push(row);
     if (row.suite === "ordering" && row.action !== "error") ordering.push(row);
-    if (!Number.isFinite(row.ms)) continue;
+    if (row.suite === "lifetime" && row.action !== "error") {
+      row.apiCalls = Object.values(row.counts).reduce((sum, n) => sum + n, 0);
+      row.resizeTargets = row.observers.ResizeObserver.targets;
+      row.mutationTargets = row.observers.MutationObserver.targets;
+      row.detachedTargets = Object.values(row.observers).reduce((sum, observer) => sum + observer.detached, 0);
+    } else if (!Number.isFinite(row.ms)) continue;
     const { suite, kind, entryCount, action, mode, parent, busy } = row;
     const key = JSON.stringify({ suite, kind, entryCount, action, mode, parent, busy });
     if (!groups.has(key)) groups.set(key, []);
@@ -30,6 +35,9 @@ function summarize(directory) {
   const metrics = [
     "ms", "nodeMs", "requests", "onWire", "totalBody", "transfer", "visible", "cards", "nodes", "windows",
     "longTasks", "longestTask", "frameMedian", "frameP95", "frameMax", "blanks", "loadingFrames", "peakCards",
+    "apiCalls", "elements", "jsEventListeners", "documentEvents", "windowEvents", "heap", "embedder",
+    "workers", "surfaces", "mapped", "blobs", "raf", "animations", "overlaid", "detached",
+    "resizeTargets", "mutationTargets", "detachedTargets",
     "dispatchMs", "transportMs", "afterResponseMs", "destinationMs",
     "offset", "drift", "heightDrift", "written", "conflicts", "overlapMs",
   ];

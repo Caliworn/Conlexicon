@@ -26,7 +26,9 @@ function inventory(file) {
 function readRun(file, cases) {
   if (!file) return;
   for (const text of split(file)) {
-    const match = text.match(/^\s+([✓✘\-])\s+\d+\s+(?:e2e[\\/])?(.+\.spec\.js):(\d+):\d+ › (.+?)(?: \((?:[\d.]+[hms]+)\))?\s*$/);
+    // The Windows list reporter outside VS Code or Windows Terminal
+    // uses "ok" / "x" even when stdout is redirected to a file.
+    const match = text.match(/^\s+(ok|x|[✓✘-])\s+\d+\s+(?:e2e[\\/])?(.+\.spec\.js):(\d+):\d+ › (.+?)(?: \((?:[\d.]+[hms]+)\))?\s*$/);
     if (!match) continue;
     const [, mark, spec, line, title] = match;
     const key = spec + " › " + title;
@@ -34,7 +36,7 @@ function readRun(file, cases) {
     assert.ok(item, "Unknown result " + key);
     assert.equal(item.line, Number(line), "Different checkout " + key);
     assert.ok(!item.result, "Repeated result " + key);
-    item.result = mark === "✓" ? "passed" : mark === "✘" ? "failed" : "skipped";
+    item.result = mark === "-" ? "skipped" : mark === "✓" || mark === "ok" ? "passed" : "failed";
   }
   for (const item of cases.values()) item.result ??= "unreported";
 }

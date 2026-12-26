@@ -173,7 +173,7 @@ async function cycle(page, main, other) {
   await page.mouse.move(1, 1);
 }
 
-module.exports = async function lifetime({ app, page, go, settle, emit, kind }) {
+module.exports = async function lifetime({ app, page, go, settle, emit, kind, cycles }) {
   const other = await api(app, "POST", "/api/dictionaries", { name: "Lifetime comparison" });
   await api(app, "POST", "/api/dictionaries/" + app.dictionaryId + "/activate", {});
   const cdp = await page.context().newCDPSession(page);
@@ -188,14 +188,14 @@ module.exports = async function lifetime({ app, page, go, settle, emit, kind }) 
     const counts = {};
     for (const name of requests) counts[name] = (counts[name] || 0) + 1;
     requests.length = 0;
-    emit({ action, run, ...data, counts });
+    await emit({ action, run, ...data, counts });
     return { ...data, counts };
   }
   await page.addInitScript(instrument);
   try {
     await go();
     await measure("initial", 0);
-    for (let run = 1; run <= 6; run++) {
+    for (let run = 1; run <= cycles; run++) {
       await setSkin(page, "layered-glass");
       await cycle(page, app.dictionaryId, other.id);
       await measure("layered", run);
