@@ -1,12 +1,9 @@
-
 import { aText } from "../app/core/i18n.ts";
 import * as draft from "../lib/morphology-draft-model.mts";
 import * as model from "../lib/morphology-model.mts";
 import { axisLabel, readGrid, title } from "./morphology.ts";
-import { nameOf, type TemplateProblems } from "./template-trial.ts";
-
-export type PickTarget = { kind: "cell"; cursor: model.CellCoordinate } & model.CellCoordinate
-  | { kind: draft.MorphologyAxis; itemId: string; cursor: { itemId: string } };
+import type { PickTarget, TemplateProblems } from "../app/pages/morphology-template-page.ts";
+import { nameOf } from "./template-trial.ts";
 
 function banner(pick: PickTarget | null, shape: draft.DraftShape) {
   if (!pick) return "";

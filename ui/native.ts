@@ -27,3 +27,11 @@ export const vDraft: ObjectDirective<NonNullable<TextField["input"]>, string> = 
     if (value !== oldValue && input.value !== value) input.value = value;
   },
 };
+
+// Read the input while dispatch is synchronous. Keep event targets and
+// native text ownership out of the model's draft operations.
+export function inputValue(event: Event) {
+  const field = event.currentTarget;
+  if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement || field instanceof HTMLSelectElement) return field.value;
+  throw new TypeError("Expected a text control");
+}

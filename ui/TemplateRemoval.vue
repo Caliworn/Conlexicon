@@ -1,4 +1,3 @@
-
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, useTemplateRef } from "vue";
 import { appOverlays, type Layer } from "../app/core/overlays.ts";

@@ -12,23 +12,141 @@ import * as draftModel from "../../lib/morphology-draft-model.mts";
 import * as morphologyModel from "../../lib/morphology-model.mts";
 import * as searchNormalizationModel from "../../lib/search-normalization-model.mts";
 
+import type { Dictionary, PageDescriptor, View } from "../core/page-registry.ts";
+import type { DictionaryInstance } from "../workspace/entry-writes.ts";
+import type { Dictionaries } from "../workspace/dictionaries.ts";
+import type { createAnalysisQueries, AnalysisResult } from "../workspace/analysis-api.ts";
+import type { openTemplateSave, Removal, TemplateSave } from "../workspace/template-save.ts";
+import type { previewAssignment } from "../workspace/config-api.ts";
+import type { readEntry } from "../workspace/entry-api.ts";
+import type { MenuAction } from "../core/context-menu.ts";
+import type { FilterAction } from "../components/filter-actions.ts";
+import type { EntryDetail, EntrySummary } from "../../lib/api-contract.mts";
+import type { Morphology, MorphologyFunctions, MorphologyAxisItem, MorphologyShape, CellCoordinate } from "../../lib/morphology-model.mts";
+import type { DraftSlot, DraftTable, MorphologyAxis, MorphologyDraft } from "../../lib/morphology-draft-model.mts";
+import { TemplateDrag, type TemplateMove } from "../components/template-drag.ts";
+import { isPlainRecord } from "../../lib/plain-record.mts";
+
+type Queries = ReturnType<typeof createAnalysisQueries>;
+type MorphologyReport = Extract<AnalysisResult, { kind: "morphology" }>;
+type Counts = { status: "loading" | "error" } | { status: "ready"; response: MorphologyReport; counts: Map<string, number> };
+type FormFocus = { key: string; start?: number | null; end?: number | null };
+type Pane = "properties" | "trial";
+type TrialEntry = Pick<EntrySummary, "id" | "lemma">;
+type AxisTarget = { kind: MorphologyAxis; itemId: string };
+type CellTarget = { kind: "cell" } & CellCoordinate;
+export type PickTarget = (AxisTarget & { cursor: { itemId: string } }) | (CellTarget & { cursor: CellCoordinate });
+
+export interface AssignmentTrial {
+  mode: "tags" | "entry";
+  tagsText: string;
+  entryQuery: string;
+  entryStatus: "idle" | "loading" | "error" | "ready";
+  entry: EntryDetail | null;
+  contextKey: string;
+  detailsOpen?: boolean;
+}
+
+export interface TemplateProblems {
+  cycles: ReturnType<typeof draftModel.referenceCycles>;
+  ruleErrors: ReturnType<typeof draftModel.ruleRowErrors>;
+  cellErrors: Array<CellCoordinate & { tableId: string; message: string }>;
+}
+
+export interface Impact {
+  key: string;
+  open: boolean;
+  status: "idle" | "pending" | "loading" | "ready" | "rule_error" | "error";
+  result: (Awaited<ReturnType<typeof previewAssignment>> & { key: string }) | null;
+  timer: number;
+  controller: AbortController | null;
+}
+
+type Edit =
+  | { error: draftModel.DraftOperationError }
+  | ({ error?: undefined; morphology: MorphologyDraft; cellEdits?: draftModel.CellEdits; undo?: draftModel.DraftUndo | null }
+     & { lineage?: draftModel.AxisLineage; family?: readonly string[] });
+
+export interface TemplateSession {
+  readonly owner: DictionaryInstance;
+  readonly save: TemplateSave;
+  view: "tables" | "structure";
+  selectedTableId: string;
+  draft: MorphologyDraft;
+  saved: Morphology;
+  lineage: draftModel.AxisLineage;
+  trial: AssignmentTrial;
+  formTrial: { lemma: string; autoFilled: boolean };
+  impact: Impact;
+  drawer: { pane: Pane; returnFocus: string } | null;
+  pick: PickTarget | null;
+  parentPickerTableId: string;
+  pendingFocus?: string;
+  undo: { message: string; record: draftModel.DraftUndo } | null;
+}
+
+export interface TemplateInputs {
+  problems: TemplateProblems;
+  counts: Counts;
+  usage: Map<string, number> | null;
+  serialize(tags: string[]): string;
+}
+
+interface Elements { panel: HTMLElement; header: HTMLElement; tools: HTMLElement }
+interface Surface {
+  elements(): Elements;
+  resetRules(page: TemplateSession): void;
+  commitRules(page: TemplateSession): void;
+  removeRule(page: TemplateSession, index: number): void;
+  clear(): void;
+  title(table: { title: string }): string;
+  status(page: TemplateSession): void;
+  drawer(page: TemplateSession, compact: boolean): void;
+  publish(page: TemplateSession, inputs: TemplateInputs): void;
+  confirmRemoval(page: TemplateSession, info: Removal, cleared: number): Promise<{ confirmed: boolean; entryId?: string }>;
+  menuPosition(event: MouseEvent | null, anchor: HTMLElement): { clientX: number; clientY: number };
+  isMenuKey(event: KeyboardEvent): boolean;
+}
+
+interface Shell {
+  tables: Surface;
+  openTemplateSave: typeof openTemplateSave;
+  previewAssignment: typeof previewAssignment;
+  activeDictionary(): Dictionary | null;
+  activeDictionaryInstance(): DictionaryInstance | undefined;
+  moduleSaved: Dictionaries["moduleSaved"];
+  afterUpdate(task: () => void): void;
+  readEntry: typeof readEntry;
+  activeView(): View;
+  showView(view: View): Promise<unknown>;
+  confirmUnsavedChanges(message: string, actions: { save(): Promise<boolean>; discard(): Promise<boolean> }): Promise<boolean>;
+  activateFilter(action: FilterAction): Promise<boolean>;
+  navigateToEntryFromReport(id: string): Promise<unknown>;
+  analysisQueryStateFor: Queries["state"];
+  loadAnalysisQuery: Queries["load"];
+  loadedTagUsageRows(dictionary: Dictionary): { tag: string; entryCount: number }[] | null;
+  startTagUsageCheck(dictionary: Dictionary): void;
+  mobileShellMode(): boolean;
+  measureStickyViewHeader(header: HTMLElement): void;
+  measureStickySidebarHeights(slot: HTMLElement, offset: number, options: { minBottomGap: number }): { height: number; restingHeight: number };
+  serializeTagList(tags: string[]): string;
+}
+
 export default function createMorphologyTemplatePage() {
-  let shell;
-  // The page panel, its header and the header tools; set by init().
-  const dom = {};
-  const morphologyPageStates = new Map();
-  let morphologyDragState = null;
+  let shell: Shell;
+  let dom: Elements;
+  const morphologyPageStates = new Map<string, TemplateSession>();
+  const drag = TemplateDrag.create(morphologyCommitDrop);
   let morphologyTrialRequestId = 0;
-  let morphologyLayoutObserver;
-  let morphologyCompactTrial;
+  let morphologyLayoutObserver: ResizeObserver | null;
+  let morphologyCompactTrial: MediaQueryList;
 
   // ---- State ----------------------------------------------------------------------------------
 
-  function newMorphologyPageState(dictionary) {
-    const page = {
+  function newMorphologyPageState(dictionary: Dictionary, owner: DictionaryInstance) {
+    const page: TemplateSession = {
       get save() { return save; },
-      owner: shell.activeDictionaryInstance(),
-      dictionaryId: dictionary.id,
+      owner,
       view: "structure",
       selectedTableId: "",
       trial: { mode: "tags", tagsText: "", entryQuery: "", entry: null, entryStatus: "idle", contextKey: "merged" },
@@ -42,13 +160,14 @@ export default function createMorphologyTemplatePage() {
     return page;
   }
 
-  function morphologyPageBase(dictionary) {
-    const saved = structuredClone(dictionary.morphology);
+  // The workspace replaces a module on commit. Preserve that read-only
+  // snapshot by identity and edit a separate copy.
+  function morphologyPageBase(dictionary: Dictionary) {
+    const saved = dictionary.morphology;
     return {
       saved,
-      savedJson: shell.stableJson(saved),
       draft: structuredClone(saved),
-      lineage: new Map(),
+      lineage: new Map<string, Map<string, string>>(),
       parentPickerTableId: "",
       undo: null,
     };
@@ -56,12 +175,14 @@ export default function createMorphologyTemplatePage() {
 
   // The draft survives leaving and returning; it follows the saved module while it has no edits.
   function morphologyPageState(dictionary = shell.activeDictionary()) {
+    const owner = shell.activeDictionaryInstance();
+    if (!dictionary || owner?.id !== dictionary.id) throw new Error("Missing active morphology dictionary");
     let page = morphologyPageStates.get(dictionary.id);
-    if (!page || page.owner !== shell.activeDictionaryInstance()) {
+    if (!page || page.owner !== owner) {
       if (page) cancelMorphologyImpact(page);
-      page = newMorphologyPageState(dictionary);
+      page = newMorphologyPageState(dictionary, owner);
       morphologyPageStates.set(dictionary.id, page);
-    } else if (page.savedJson !== shell.stableJson(dictionary.morphology) && !page.save.dirty()) {
+    } else if (page.saved !== dictionary.morphology && !page.save.dirty()) {
       shell.tables.resetRules(page);
       Object.assign(page, morphologyPageBase(dictionary));
     }
@@ -76,9 +197,10 @@ export default function createMorphologyTemplatePage() {
     return Boolean(page && page.save.dirty());
   }
 
-  function discardMorphologyDraft(dictionary = shell.activeDictionary()) {
-    const page = morphologyPageStates.get(dictionary.id);
-    if (!page) return;
+  function discardMorphologyDraft() {
+    const dictionary = shell.activeDictionary();
+    const page = attachedPage;
+    if (!page || !dictionary || page.owner !== shell.activeDictionaryInstance()) return;
     shell.tables.resetRules(page);
     Object.assign(page, morphologyPageBase(dictionary), { pick: null });
     cancelMorphologyImpact(page);
@@ -86,11 +208,10 @@ export default function createMorphologyTemplatePage() {
 
   // Leaving the page clears the undo record once any unsaved check has passed.
   async function confirmLeaveMorphologyTemplates() {
-    const dictionary = shell.activeDictionary();
-    const page = morphologyPageStates.get(dictionary.id);
+    const page = attachedPage;
     if (!page) return true;
     if (!await page.save.leave() || attachedPage !== page || page.owner !== shell.activeDictionaryInstance()) return false;
-    morphologyFinishDrag();
+    drag.finish();
     if (page.trial.entryStatus === "loading") resetMorphologyTrialEntry(page);
     cancelMorphologyImpact(page);
     page.undo = null;
@@ -103,7 +224,7 @@ export default function createMorphologyTemplatePage() {
 
   // ---- Derived data ---------------------------------------------------------------------------
 
-  function morphologyRuleTextError(sourceText, functions) {
+  function morphologyRuleTextError(sourceText: string, functions: MorphologyFunctions) {
     const model = morphologyModel;
     for (const reference of model.extractMorphologyReferences(sourceText)) {
       if (reference.unterminated) return aText("缺少 }", "Missing }");
@@ -126,9 +247,9 @@ export default function createMorphologyTemplatePage() {
   }
 
   // Everything that blocks saving, located by table, rule row or cell.
-  function morphologyDraftProblems(page) {
+  function morphologyDraftProblems(page: TemplateSession): TemplateProblems {
     const functions = page.draft.functions;
-    const cellErrors = [];
+    const cellErrors: TemplateProblems["cellErrors"] = [];
     draftModel.allTables(page.draft).forEach((table) => table.cells.forEach((cell) => {
       if (cell.kind !== "rule") return;
       const message = morphologyRuleTextError(cell.sourceText, functions);
@@ -141,15 +262,15 @@ export default function createMorphologyTemplatePage() {
     };
   }
 
-  function morphologyTableLabel(morphology, tableId) {
+  function morphologyTableLabel(morphology: Morphology, tableId: string) {
     const table = draftModel.findTable(morphology, tableId);
     return table ? shell.tables.title(table) : tableId;
   }
 
-  function morphologySummaryCounts(dictionary) {
+  function morphologySummaryCounts(dictionary: Dictionary): Counts {
     const queryState = shell.analysisQueryStateFor("morphology", dictionary);
     if (queryState.status === "idle") void shell.loadAnalysisQuery("morphology", dictionary);
-    if (queryState.status !== "ready") return { status: queryState.status === "error" ? "error" : "loading" };
+    if (queryState.status !== "ready" || queryState.response?.kind !== "morphology") return { status: queryState.status === "error" ? "error" : "loading" };
     return {
       status: "ready",
       response: queryState.response,
@@ -157,7 +278,7 @@ export default function createMorphologyTemplatePage() {
     };
   }
 
-  function morphologyTagUsage(dictionary) {
+  function morphologyTagUsage(dictionary: Dictionary) {
     shell.startTagUsageCheck(dictionary);
     const rows = shell.loadedTagUsageRows(dictionary);
     if (!rows) return null;
@@ -168,9 +289,9 @@ export default function createMorphologyTemplatePage() {
   // Session changes publish a snapshot. Measurements and focus need the patched
   // controls, and lose permission if the user has left, switched or edited again.
   let layoutRequest = 0;
-  let attachedPage = null;
+  let attachedPage: TemplateSession | null = null;
 
-  function afterPageUpdate(page, task) {
+  function afterPageUpdate(page: TemplateSession, task: () => void) {
     const instance = shell.activeDictionaryInstance();
     const ticket = layoutRequest;
     shell.afterUpdate(() => {
@@ -181,7 +302,7 @@ export default function createMorphologyTemplatePage() {
 
   function releaseTemplateLayout() {
     layoutRequest++;
-    const drawer = dom.panel?.querySelector(".morphology-drawer[open]");
+    const drawer = dom.panel?.querySelector<HTMLDialogElement>(".morphology-drawer[open]");
     if (drawer) hideSideDrawer(drawer);
     morphologyLayoutObserver?.disconnect();
     morphologyLayoutObserver = null;
@@ -197,15 +318,15 @@ export default function createMorphologyTemplatePage() {
     if (attachedPage && attachedPage !== page) releaseTemplateLayout();
     attachedPage = page;
     layoutRequest++;
-    if (page.view === "tables" && !page.selectedTableId) page.selectedTableId = page.draft.slots[0]?.tables[0].id || "";
+    if (page.view === "tables" && !page.selectedTableId) page.selectedTableId = page.draft.slots[0]?.tables[0]?.id || "";
     const focus = morphologyFocusSnapshot(panel);
     if (page.view !== "structure" || !morphologyStructureIsNarrow()) page.drawer = null;
-    const drawer = panel.querySelector(".morphology-drawer[open]");
+    const drawer = panel.querySelector<HTMLDialogElement>(".morphology-drawer[open]");
     if (drawer && !page.drawer) hideSideDrawer(drawer);
-    morphologyFinishDrag();
+    drag.finish();
     renderMorphologyTemplateDerived(dictionary);
     afterPageUpdate(page, () => {
-      const current = panel.querySelector(".morphology-drawer");
+      const current = panel.querySelector<HTMLDialogElement>(".morphology-drawer");
       if (page.drawer && current && !current.open) showSideDrawer(current);
       observeMorphologyLayout();
       if (page.pendingFocus || (focus && document.activeElement === document.body)) morphologyRestoreFocus(panel, focus);
@@ -227,20 +348,21 @@ export default function createMorphologyTemplatePage() {
       usage: structure ? morphologyTagUsage(dictionary) : null,
       serialize: shell.serializeTagList,
     });
-    if (morphologyDragState) morphologyDragState.positions = null;
+    drag.invalidate();
   }
 
   function observeMorphologyLayout() {
     const panel = dom.panel;
     const header = dom.header;
-    const workspace = panel.closest(".workspace");
+    const workspace = panel.closest<HTMLElement>(".workspace");
+    if (!workspace) return;
     const update = () => {
       if (shell.activeView() !== "morphology-tables" || panel.hidden) return;
       // The rail and table list stick below the header, so measure it before sizing them.
       shell.measureStickyViewHeader(header);
       panel.style.setProperty("--morphology-workspace-height", shell.mobileShellMode() ? `${workspace.clientHeight}px` : "100dvh");
       updateMorphologyTableListHeight();
-      if (panel.querySelector(".morphology-drawer[open]") && !morphologyStructureIsNarrow()) {
+      if (panel.querySelector<HTMLDialogElement>(".morphology-drawer[open]") && !morphologyStructureIsNarrow()) {
         closeMorphologyDrawer({ docked: true });
       }
     };
@@ -252,44 +374,47 @@ export default function createMorphologyTemplatePage() {
   }
 
   function updateMorphologyTableListHeight() {
-    const slot = dom.panel.querySelector(".morphology-table-list-slot");
+    const slot = dom.panel.querySelector<HTMLElement>(".morphology-table-list-slot");
     if (!slot?.getClientRects().length) return;
     const list = slot.querySelector(".morphology-table-list");
+    if (!list) return;
     const stickyOffset = Number.parseFloat(getComputedStyle(list).insetBlockStart);
     const { height, restingHeight } = shell.measureStickySidebarHeights(slot, stickyOffset, { minBottomGap: 12 });
     slot.style.setProperty("--morphology-table-list-height", `${height}px`);
     slot.style.setProperty("--morphology-table-list-slot-min-height", `${restingHeight}px`);
   }
 
-  function morphologyFocusSnapshot(panel) {
+  function morphologyFocusSnapshot(panel: HTMLElement): FormFocus | null {
     const active = document.activeElement;
-    if (!(panel.contains(active) || dom.tools.contains(active)) || !active.dataset.mtpFocus) return null;
-    return { key: active.dataset.mtpFocus, start: active.selectionStart, end: active.selectionEnd };
+    if (!(active instanceof HTMLElement) || !(panel.contains(active) || dom.tools.contains(active)) || !active.dataset.mtpFocus) return null;
+    const key = active.dataset.mtpFocus;
+    return active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
+      ? { key, start: active.selectionStart, end: active.selectionEnd } : { key };
   }
 
-  function morphologyRestoreFocus(panel, snapshot, { preventScroll = false } = {}) {
+  function morphologyRestoreFocus(panel: HTMLElement, snapshot: FormFocus | null, { preventScroll = false } = {}) {
     const page = morphologyPageState();
     const key = page.pendingFocus || snapshot?.key;
     page.pendingFocus = "";
     if (!key) return;
-    const target = panel.querySelector(`[data-mtp-focus="${CSS.escape(key)}"]`)
-      || document.querySelector(`[data-mtp-focus="${CSS.escape(key)}"]`);
+    const target = panel.querySelector<HTMLElement>(`[data-mtp-focus="${CSS.escape(key)}"]`)
+      || document.querySelector<HTMLElement>(`[data-mtp-focus="${CSS.escape(key)}"]`);
     const layer = appOverlays.top();
     if (!target || (layer && !layer.element.contains(target))) return;
     target.focus({ preventScroll });
-    if (snapshot && snapshot.key === key && typeof snapshot.start === "number" && target.setSelectionRange) {
-      target.setSelectionRange(snapshot.start, snapshot.end);
+    if (snapshot && snapshot.key === key && typeof snapshot.start === "number" && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
+      target.setSelectionRange(snapshot.start, snapshot.end ?? snapshot.start);
     }
   }
 
-  function morphologyFocusAfterRender(key) {
+  function morphologyFocusAfterRender(key: string) {
     morphologyPageState().pendingFocus = key;
   }
 
-  function showMorphologyDrawer(page) {
+  function showMorphologyDrawer(page: TemplateSession) {
     shell.tables.drawer(page, morphologyCompactTrial.matches);
     afterPageUpdate(page, () => {
-      const dialog = dom.panel.querySelector(".morphology-drawer");
+      const dialog = dom.panel.querySelector<HTMLDialogElement>(".morphology-drawer");
       if (page.drawer && dialog && !dialog.open) showSideDrawer(dialog);
     });
   }
@@ -298,7 +423,7 @@ export default function createMorphologyTemplatePage() {
     const page = attachedPage;
     if (!page?.drawer) return;
     const { pane, returnFocus } = page.drawer;
-    const drawer = dom.panel.querySelector(".morphology-drawer[open]");
+    const drawer = dom.panel.querySelector<HTMLDialogElement>(".morphology-drawer[open]");
     const focus = morphologyFocusSnapshot(dom.panel);
     page.drawer = null;
     if (drawer) hideSideDrawer(drawer);
@@ -317,7 +442,7 @@ export default function createMorphologyTemplatePage() {
 
   // `select` names a table the change created. It is selected only once the new draft is in place:
   // reading the page state earlier would drop a selection the old draft does not contain.
-  function morphologyApply(result, { undoMessage = "", rerender = true, focus = "", select = "" } = {}) {
+  function morphologyApply(result: Edit, { undoMessage = "", rerender = true, focus = "", select = "" } = {}) {
     const page = morphologyPageState();
     if (result.error) {
       morphologyReportOperationError(page, result.error);
@@ -326,7 +451,7 @@ export default function createMorphologyTemplatePage() {
     page.draft = result.morphology;
     if (result.lineage) {
       page.lineage = result.lineage;
-      if (page.undo && !draftModel.undoSurvivesCoordinateChange(page.undo.record, result.family)) page.undo = null;
+      if (result.family && page.undo && !draftModel.undoSurvivesCoordinateChange(page.undo.record, result.family)) page.undo = null;
     }
     if (select) {
       page.selectedTableId = select;
@@ -349,7 +474,7 @@ export default function createMorphologyTemplatePage() {
     return true;
   }
 
-  function morphologyCreateTable(slotId = null) {
+  function morphologyCreateTable(slotId: string | null = null) {
     const page = morphologyPageState();
     const afterSlotId = !slotId && page.selectedTableId
       ? draftModel.locateTable(page.draft, page.selectedTableId)?.slot.id
@@ -358,7 +483,7 @@ export default function createMorphologyTemplatePage() {
     morphologyApply(result, { focus: "prop-title", select: result.tableId });
   }
 
-  function morphologyReportOperationError(page, error) {
+  function morphologyReportOperationError(page: TemplateSession, error: draftModel.DraftOperationError) {
     if (error.kind === "cycle") {
       const shape = error.shape || draftModel.rootTable(page.draft, error.tableId);
       showToast(aText(
@@ -370,7 +495,9 @@ export default function createMorphologyTemplatePage() {
     }
   }
 
-  function morphologySelectTable(tableId, { view, focus, openDrawer = false } = {}) {
+  function morphologySelectTable(tableId: string, { view, focus, openDrawer = false }: {
+    view?: TemplateSession["view"]; focus?: string; openDrawer?: boolean;
+  } = {}) {
     const page = morphologyPageState();
     page.selectedTableId = tableId;
     page.pick = null;
@@ -390,17 +517,18 @@ export default function createMorphologyTemplatePage() {
     return dom.panel.getBoundingClientRect().width < 760;
   }
 
-  function morphologyAxisName(axis, item, shape) {
+  function morphologyAxisName(axis: MorphologyAxis, item: MorphologyAxisItem, shape: MorphologyShape) {
     const index = shape[axis].findIndex(({ id }) => id === item.id);
     return item.label || String(index >= 0 ? index + 1 : "");
   }
 
-  function morphologyRemoveAxis(table, axis, itemId) {
+  function morphologyRemoveAxis(table: DraftTable, axis: MorphologyAxis, itemId: string) {
     const page = morphologyPageState();
     const shape = draftModel.rootTable(page.draft, table.id);
     const index = shape[axis].findIndex(({ id }) => id === itemId);
     const item = shape[axis][index];
     const result = draftModel.removeAxisItem(page.draft, shape.id, axis, itemId);
+    if (result.error) return morphologyReportOperationError(page, result.error);
     const name = morphologyAxisName(axis, item, shape);
     const parts = [axis === "rows" ? aText(`已删除“${name}”行`, `Deleted row “${name}”`) : aText(`已删除“${name}”列`, `Deleted column “${name}”`)];
     if (result.clearedRootReferenceCount) parts.push(aText(`另有 ${result.clearedRootReferenceCount} 格的引用变回未填写`, `${result.clearedRootReferenceCount} referring cells are now unfilled`));
@@ -412,15 +540,16 @@ export default function createMorphologyTemplatePage() {
     });
   }
 
-  function morphologyDeleteTable(tableId) {
+  function morphologyDeleteTable(tableId: string) {
     const page = morphologyPageState();
-    const table = draftModel.findTable(page.draft, tableId);
+    const location = draftModel.locateTable(page.draft, tableId);
+    if (!location) return;
+    const { table } = location;
     const result = draftModel.deleteTable(page.draft, tableId);
     if (result.error) {
       morphologyReportOperationError(page, result.error);
       return;
     }
-    const location = draftModel.locateTable(page.draft, tableId);
     const neighbour = location.slot.tables[location.index + 1] || location.slot.tables[location.index - 1]
       || page.draft.slots[location.slotIndex + 1]?.tables[0] || page.draft.slots[location.slotIndex - 1]?.tables[0];
     page.selectedTableId = neighbour?.id || "";
@@ -432,8 +561,9 @@ export default function createMorphologyTemplatePage() {
 
   function morphologyUndo() {
     const page = morphologyPageState();
+    if (!page.undo) return;
     const result = draftModel.applyUndo(page.draft, page.undo.record);
-    if (result.invalid) {
+    if ("invalid" in result && result.invalid) {
       page.undo = null;
       showToast(aText("这次操作已无法撤销", "This change can no longer be undone"));
       renderMorphologyTemplateDerived();
@@ -451,7 +581,7 @@ export default function createMorphologyTemplatePage() {
     renderMorphologyTemplatePage();
   }
 
-  function morphologyDetach(tableId) {
+  function morphologyDetach(tableId: string) {
     const page = morphologyPageState();
     const result = draftModel.detachTable(page.draft, tableId, page.lineage);
     morphologyApply(result, { focus: page.view === "structure" ? `card:${tableId}` : "table-title" });
@@ -459,24 +589,27 @@ export default function createMorphologyTemplatePage() {
 
   // ---- Menus -------------------------------------------------------------------------------------
 
-  function morphologyMoveSlotBy(slotId, delta) {
+  function morphologyMoveSlotBy(slotId: string, delta: number) {
     const page = morphologyPageState();
     const index = page.draft.slots.findIndex(({ id }) => id === slotId);
     if (index + delta < 0 || index + delta >= page.draft.slots.length) return;
     morphologyApply(draftModel.moveSlot(page.draft, slotId, index + delta), { focus: `slot-handle:${slotId}` });
   }
 
-  function morphologyMoveTableBy(tableId, delta) {
+  function morphologyMoveTableBy(tableId: string, delta: number) {
     const page = morphologyPageState();
-    const { slot, index } = draftModel.locateTable(page.draft, tableId);
+    const location = draftModel.locateTable(page.draft, tableId);
+    if (!location) return;
+    const { slot, index } = location;
     if (index + delta < 0 || index + delta >= slot.tables.length) return;
     morphologyApply(draftModel.moveTableInSlot(page.draft, tableId, index + delta), { focus: `card:${tableId}` });
   }
 
-  function openMorphologySlotMenu(slot, event) {
+  function openMorphologySlotMenu(slot: HTMLElement, event: MouseEvent | null) {
     const page = morphologyPageState();
     const { slotId } = slot.dataset;
-    const handle = slot.querySelector('[data-mtp-action="slot-menu"]');
+    const handle = slot.querySelector<HTMLElement>('[data-mtp-drag="slot"]');
+    if (!handle || !slotId) return;
     const index = page.draft.slots.findIndex(({ id }) => id === slotId);
     showContextMenu(shell.tables.menuPosition(event, handle), aText("槽位操作", "Slot actions"), [
       { key: "new-table", label: aText("在此槽位新建表格", "New table in this slot"), handler: () => morphologyCreateTable(slotId) },
@@ -485,14 +618,16 @@ export default function createMorphologyTemplatePage() {
     ], { returnFocus: handle });
   }
 
-  function openMorphologyCardMenu(card, event) {
+  function openMorphologyCardMenu(card: HTMLElement, event: MouseEvent | null) {
     const page = morphologyPageState();
     const tableId = card.dataset.tableId;
-    const table = draftModel.findTable(page.draft, tableId);
-    const { slot, index } = draftModel.locateTable(page.draft, tableId);
+    if (!tableId) return;
+    const location = draftModel.locateTable(page.draft, tableId);
+    if (!location) return;
+    const { table, slot, index } = location;
     const children = draftModel.childTableIds(page.draft, tableId);
     const otherSlots = page.draft.slots.filter(({ id }) => id !== slot.id);
-    const actions = [
+    const actions: MenuAction[] = [
       { key: "back", label: `${aText("前移", "Move back")}  Alt+←`, disabledReason: index === 0 ? aText("已在槽位最前", "Already first in the slot") : "", handler: () => morphologyMoveTableBy(tableId, -1) },
       { key: "forward", label: `${aText("后移", "Move forward")}  Alt+→`, disabledReason: index === slot.tables.length - 1 ? aText("已在槽位最后", "Already last in the slot") : "", handler: () => morphologyMoveTableBy(tableId, 1) },
       {
@@ -555,7 +690,7 @@ export default function createMorphologyTemplatePage() {
     showContextMenu(shell.tables.menuPosition(event, card), aText("表格操作", "Table actions"), actions, { returnFocus: card });
   }
 
-  function openMorphologySlotPicker(card, tableId, slots) {
+  function openMorphologySlotPicker(card: HTMLElement, tableId: string, slots: DraftSlot[]) {
     const page = morphologyPageState();
     showContextMenu(shell.tables.menuPosition(null, card), aText("移到槽位", "Move to slot"), slots.map((slot) => {
       const index = page.draft.slots.indexOf(slot);
@@ -568,7 +703,7 @@ export default function createMorphologyTemplatePage() {
     }), { returnFocus: card });
   }
 
-  function openMorphologyParentPicker(tableId) {
+  function openMorphologyParentPicker(tableId: string) {
     const page = morphologyPageState();
     page.selectedTableId = tableId;
     page.parentPickerTableId = tableId;
@@ -585,7 +720,7 @@ export default function createMorphologyTemplatePage() {
     renderMorphologyTemplatePage();
   }
 
-  async function morphologyChooseParent(parentId, choice) {
+  async function morphologyChooseParent(parentId: string, choice: draftModel.ParentChoice) {
     const page = morphologyPageState();
     const tableId = page.parentPickerTableId;
     const restoreChoiceFocus = () => {
@@ -593,6 +728,7 @@ export default function createMorphologyTemplatePage() {
         morphologyRestoreFocus(dom.panel, { key: `parent-choice:${parentId}` }, { preventScroll: true });
       }
     };
+    if (choice !== "same-chain" && choice !== "cross-chain") return;
     if (choice === "cross-chain") {
       const draft = page.draft;
       const source = morphologyTableLabel(draft, tableId);
@@ -601,6 +737,7 @@ export default function createMorphologyTemplatePage() {
         `“${source}”及其后代将采用“${target}”所在继承链的表头。行列按当前顺序对应，模板格和逐词覆写随坐标迁移。沿用父表的格会改用新父表的内容。`,
         `“${source}” and its descendants will use the headers from “${target}”’s chain. Cells and entry overrides move by the current row and column positions. Inherited cells will use the new parent’s contents.`,
       ), { title: aText("跨链设置父表", "Set a parent from another chain"), confirmText: aText("设置父表", "Set parent") });
+      if (attachedPage !== page || page.owner !== shell.activeDictionaryInstance()) return;
       if (!accepted || page.draft !== draft || page.parentPickerTableId !== tableId) {
         restoreChoiceFocus();
         return;
@@ -616,16 +753,18 @@ export default function createMorphologyTemplatePage() {
     morphologyApply(result, { focus: `card:${tableId}` });
   }
 
-  function openMorphologyAxisMenu(header, event) {
+  function openMorphologyAxisMenu(header: HTMLElement, event: MouseEvent | null) {
     const page = morphologyPageState();
     const table = draftModel.findTable(page.draft, page.selectedTableId);
+    if (!table) return;
     const shape = draftModel.rootTable(page.draft, table.id);
     const { axis, itemId } = header.dataset;
+    if (!itemId || (axis !== "rows" && axis !== "columns")) return;
     const rows = axis === "rows";
     const index = shape[axis].findIndex(({ id }) => id === itemId);
     const item = shape[axis][index];
     const name = morphologyAxisName(axis, item, shape);
-    const returnFocus = header.querySelector("[data-mtp-focus]");
+    const returnFocus = header.querySelector<HTMLElement>("[data-mtp-focus]");
     const fill = {
       key: "fill",
       label: rows ? aText("整行同…", "Whole row same as…") : aText("整列同…", "Whole column same as…"),
@@ -639,7 +778,7 @@ export default function createMorphologyTemplatePage() {
     }
     const descendants = draftModel.descendantTableIds(page.draft, table.id).length - 1;
     const affects = descendants ? aText(`（会同时影响 ${descendants} 张子表）`, ` (also affects ${descendants} child tables)`) : "";
-    const insert = (offset, label) => ({
+    const insert = (offset: number, label: string) => ({
       key: `insert-${offset}`,
       label: `${label}${affects}`,
       handler: () => {
@@ -647,7 +786,7 @@ export default function createMorphologyTemplatePage() {
         morphologyApply(result, { focus: `axis:${axis}:${result.itemId}` });
       },
     });
-    const move = (delta, label, keys) => ({
+    const move = (delta: number, label: string, keys: string) => ({
       key: `move-${delta}`,
       label: `${label}  ${keys}`,
       separatorBefore: delta < 0,
@@ -670,12 +809,13 @@ export default function createMorphologyTemplatePage() {
     ], { returnFocus });
   }
 
-  function openMorphologyCellMenu(cell, event) {
+  function openMorphologyCellMenu(cell: HTMLElement, event: MouseEvent | null) {
     const page = morphologyPageState();
     const table = draftModel.findTable(page.draft, page.selectedTableId);
     const { rowId, columnId } = cell.dataset;
+    if (!table || !rowId || !columnId) return;
     const record = draftModel.ownCell(table, rowId, columnId);
-    const returnFocus = cell.querySelector("[data-mtp-focus]");
+    const returnFocus = cell.querySelector<HTMLElement>("[data-mtp-focus]");
     const focus = `cell:${rowId}:${columnId}`;
     showContextMenu(shell.tables.menuPosition(event, cell), aText("格操作", "Cell actions"), [
       {
@@ -701,22 +841,22 @@ export default function createMorphologyTemplatePage() {
 
   // ---- Cell picking ------------------------------------------------------------------------------
 
-  function morphologyStartPick(pick) {
+  function morphologyStartPick(pick: CellTarget | AxisTarget) {
     const page = morphologyPageState();
-    const cursor = pick.kind === "cell"
-      ? { rowId: pick.rowId, columnId: pick.columnId }
-      : { itemId: pick.itemId };
-    page.pick = { ...pick, cursor };
+    page.pick = pick.kind === "cell"
+      ? { ...pick, cursor: { rowId: pick.rowId, columnId: pick.columnId } }
+      : { ...pick, cursor: { itemId: pick.itemId } };
     renderMorphologyTemplateDerived();
-    const grid = dom.panel.querySelector('[data-mtp-region="grid"]');
-    grid.focus();
+    dom.panel.querySelector<HTMLElement>('.morphology-grid-scroll')?.focus();
   }
 
-  function morphologyEndPick(confirm) {
+  function morphologyEndPick(confirm: boolean) {
     const page = morphologyPageState();
     const pick = page.pick;
+    if (!pick) return;
     page.pick = null;
     const table = draftModel.findTable(page.draft, page.selectedTableId);
+    if (!table) return;
     const shape = draftModel.rootTable(page.draft, table.id);
     const sourceFocus = pick.kind === "cell" ? `cell:${pick.rowId}:${pick.columnId}` : `axis:${pick.kind}:${pick.itemId}`;
     if (!confirm) {
@@ -741,7 +881,11 @@ export default function createMorphologyTemplatePage() {
       return;
     }
     const result = draftModel.fillAxisReferences(page.draft, table.id, pick.kind, pick.itemId, pick.cursor.itemId);
-    const name = (id) => morphologyAxisName(pick.kind, shape[pick.kind].find((item) => item.id === id), shape);
+    if (result.error) return morphologyReportOperationError(page, result.error);
+    const name = (id: string) => {
+      const match = shape[pick.kind].find(item => item.id === id);
+      return match ? morphologyAxisName(pick.kind, match, shape) : id;
+    };
     const message = pick.kind === "rows"
       ? aText(`已将“${name(pick.itemId)}”行设为同“${name(pick.cursor.itemId)}”（覆盖 ${result.overwrittenCount || 0} 格）`, `Row “${name(pick.itemId)}” now refers to “${name(pick.cursor.itemId)}” (${result.overwrittenCount || 0} cells replaced)`)
       : aText(`已将“${name(pick.itemId)}”列设为同“${name(pick.cursor.itemId)}”（覆盖 ${result.overwrittenCount || 0} 格）`, `Column “${name(pick.itemId)}” now refers to “${name(pick.cursor.itemId)}” (${result.overwrittenCount || 0} cells replaced)`);
@@ -749,17 +893,17 @@ export default function createMorphologyTemplatePage() {
     showToast(message);
   }
 
-  function handleMorphologyPickKeydown(event) {
+  function handleMorphologyPickKeydown(event: KeyboardEvent) {
     const page = morphologyPageState();
     if (!page.pick || event.isComposing) return false;
     const shape = draftModel.rootTable(page.draft, page.selectedTableId);
     const { pick } = page;
-    const step = (axis, id, delta) => {
+    const step = (axis: MorphologyAxis, id: string, delta: number) => {
       const items = shape[axis];
       const index = items.findIndex((item) => item.id === id);
       return items[Math.max(0, Math.min(items.length - 1, index + delta))].id;
     };
-    const moves = { ArrowUp: ["rows", -1], ArrowDown: ["rows", 1], ArrowLeft: ["columns", -1], ArrowRight: ["columns", 1] };
+    const moves: Record<string, [MorphologyAxis, number]> = { ArrowUp: ["rows", -1], ArrowDown: ["rows", 1], ArrowLeft: ["columns", -1], ArrowRight: ["columns", 1] };
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -792,100 +936,27 @@ export default function createMorphologyTemplatePage() {
 
   // ---- Drag and drop -----------------------------------------------------------------------------
 
-  function morphologyMeasureDragPositions(drag, origin) {
-    drag.width = origin.width;
-    drag.height = origin.height;
-    drag.positions = drag.items.map((item) => {
-      const rect = item.getBoundingClientRect();
-      return {
-        top: rect.top - origin.top,
-        bottom: rect.bottom - origin.top,
-        middleX: rect.left + rect.width / 2 - origin.left,
-        middleY: rect.top + rect.height / 2 - origin.top,
-      };
-    });
-  }
-
-  function morphologyStartDrag(source) {
-    const type = source.dataset.mtpDrag;
-    const item = source.closest(".morphology-table-card, .morphology-slot, .morphology-axis-header");
-    const axis = item.dataset.axis;
-    const container = axis ? item.closest(".morphology-grid") : item.parentElement;
-    const selector = axis
-      ? `.morphology-axis-header[data-axis="${axis}"]`
-      : type === "table" ? ".morphology-table-card" : ".morphology-slot";
-    const items = [...container.querySelectorAll(selector)];
-    const drag = {
-      type, axis, item, container, selector,
-      startIndex: items.indexOf(item),
-      items: items.filter((node) => node !== item),
-    };
-    morphologyMeasureDragPositions(drag, container.getBoundingClientRect());
-    item.dataset.mtpDragging = "";
-    return drag;
-  }
-
-  function morphologyDragTarget(drag, event) {
-    const { container, type, axis, items } = drag;
-    if (type === "table") {
-      const row = event.target.closest(".morphology-card-row");
-      if (!row) return null;
-      if (row !== container) return { slotId: row.closest("[data-slot-id]").dataset.slotId, element: row, side: "into" };
-    } else if (!container.contains(event.target) || (axis && !event.target.closest(drag.selector))) {
-      return null;
+  function morphologyCommitDrop(move: TemplateMove) {
+    const page = attachedPage;
+    if (!page || page.save.saving || page.pick || page.parentPickerTableId) return;
+    if (move.kind === "transfer") {
+      morphologyApply(draftModel.moveTableToSlot(page.draft, move.tableId, move.slotId), { focus: `card:${move.tableId}` });
+      return;
     }
-
-    // The container moves with its content when the workspace or grid scrolls.
-    const origin = container.getBoundingClientRect();
-    if (!drag.positions || origin.width !== drag.width || origin.height !== drag.height) {
-      morphologyMeasureDragPositions(drag, origin);
-    }
-    const x = event.clientX - origin.left;
-    const y = event.clientY - origin.top;
-    const index = shell.firstSlotPast(drag.positions, (position) => {
-      // Flex cards stretch to their line's height. A line's end is the next line's start.
-      if (type === "table") return y < position.top || (y < position.bottom && x < position.middleX);
-      return axis === "columns" ? x < position.middleX : y < position.middleY;
-    });
-    return { index, element: items[index] || items.at(-1), side: index < items.length ? "before" : "after" };
-  }
-
-  function morphologySetDropMarker(drag, target) {
-    const element = target?.element;
-    if (drag.marker === element && element?.dataset.mtpDrop === target?.side) return;
-    drag.marker?.removeAttribute("data-mtp-drop");
-    if (element) element.dataset.mtpDrop = target.side;
-    drag.marker = element;
-  }
-
-  function morphologyFinishDrag() {
-    const drag = morphologyDragState;
-    if (!drag) return;
-    morphologySetDropMarker(drag, null);
-    drag.item.removeAttribute("data-mtp-dragging");
-    morphologyDragState = null;
-  }
-
-  function morphologyCommitDrop(drag, target) {
-    const page = morphologyPageState();
-    if (drag.type === "table") {
-      const { tableId } = drag.item.dataset;
-      const result = target.slotId
-        ? draftModel.moveTableToSlot(page.draft, tableId, target.slotId)
-        : draftModel.moveTableInSlot(page.draft, tableId, target.index);
-      morphologyApply(result, { focus: `card:${tableId}` });
-    } else if (drag.type === "slot") {
-      const { slotId } = drag.item.dataset;
-      morphologyApply(draftModel.moveSlot(page.draft, slotId, target.index), { focus: `slot-handle:${slotId}` });
-    } else {
-      const { itemId } = drag.item.dataset;
-      morphologyApply(draftModel.moveAxisItem(page.draft, page.selectedTableId, drag.axis, itemId, target.index), { focus: `axis:${drag.axis}:${itemId}` });
+    const { from, index } = move;
+    if (from.kind === "table") {
+      morphologyApply(draftModel.moveTableInSlot(page.draft, from.id, index), { focus: `card:${from.id}` });
+    } else if (from.kind === "slot") {
+      morphologyApply(draftModel.moveSlot(page.draft, from.id, index), { focus: `slot-handle:${from.id}` });
+    } else if (from.kind === "axis") {
+      morphologyApply(draftModel.moveAxisItem(page.draft, page.selectedTableId, from.axis, from.id, index),
+        { focus: `axis:${from.axis}:${from.id}` });
     }
   }
 
   // ---- Save --------------------------------------------------------------------------------------
 
-  function morphologyLocateProblem(problems) {
+  function morphologyLocateProblem(problems: TemplateProblems) {
     const page = morphologyPageState();
     const rule = problems.ruleErrors[0];
     if (rule) {
@@ -899,13 +970,13 @@ export default function createMorphologyTemplatePage() {
       morphologySelectTable(cell.tableId, { view: "tables", focus: `cell:${cell.rowId}:${cell.columnId}` });
       showToast(problems.cycles[0]
         ? aText("引用形成了循环，未保存", "References form a loop; nothing was saved")
-        : `${aText("规则有误，未保存", "A rule has errors; nothing was saved")}：${cell.message}`);
+        : `${aText("规则有误，未保存", "A rule has errors; nothing was saved")}：${problems.cellErrors[0].message}`);
     }
   }
 
-  function bindTemplateSave(page) {
+  function bindTemplateSave(page: TemplateSession): TemplateSave {
     const { panel } = dom;
-    let focus = null;
+    let focus: FormFocus | null = null;
     let drawerFocus = false;
     let navigateTo = "";
     const current = () => shell.activeView() === "morphology-tables" && attachedPage === page && shell.activeDictionaryInstance() === page.owner;
@@ -929,7 +1000,7 @@ export default function createMorphologyTemplatePage() {
       },
       async confirm(info, cleared) {
         if (!current()) return false;
-        const drawer = panel.querySelector(".morphology-drawer[open]");
+        const drawer = panel.querySelector<HTMLDialogElement>(".morphology-drawer[open]");
         if (drawer) hideSideDrawer(drawer);
         const answer = await shell.tables.confirmRemoval(page, info, cleared);
         if (!current()) return false;
@@ -982,57 +1053,64 @@ export default function createMorphologyTemplatePage() {
     });
   }
 
-  async function revertTemplate(page) {
+  async function revertTemplate(page: TemplateSession) {
     if (!await page.save.revert() || page !== attachedPage || shell.activeDictionaryInstance() !== page.owner) return;
     discardMorphologyDraft();
     renderMorphologyTemplatePage();
   }
 
-  function morphologyReportSaveError(page, error) {
-    const details = error.details || {};
+  function morphologyReportSaveError(page: TemplateSession, error: unknown) {
+    if (!isPlainRecord(error)) return showApiErrorToast(error, "dictionarySaveFailed");
+    const details = isPlainRecord(error.details) ? error.details : {};
+    const tableId = typeof details.tableId === "string" ? details.tableId : "";
+    const table = draftModel.findTable(page.draft, tableId);
     if (error.code === "morphology_table_has_children") {
       showToast(aText("这张表仍被其他表继承，先解除它们的继承", "Other tables still inherit from this table; detach them first"));
-      if (details.childTableIds?.[0]) page.selectedTableId = details.childTableIds[0];
+      if (Array.isArray(details.childTableIds) && typeof details.childTableIds[0] === "string") {
+        page.selectedTableId = details.childTableIds[0];
+      }
       return;
     }
-    if (error.code === "invalid_morphology_match_rule" && details.tableId && details.row) {
-      const table = draftModel.findTable(page.draft, details.tableId);
+    if (error.code === "invalid_morphology_match_rule" && table && typeof details.row === "number") {
       const rows = draftModel.collectRuleRows(table).filter(({ empty }) => !empty);
       const row = rows[details.row - 1];
       page.view = "structure";
-      page.selectedTableId = details.tableId;
+      page.selectedTableId = tableId;
       if (row) morphologyFocusAfterRender(`rule:${row.index}:all`);
-    } else if (error.code === "invalid_morphology_cell" && details.tableId && details.rowId) {
+    } else if (error.code === "invalid_morphology_cell" && table && typeof details.rowId === "string" && typeof details.columnId === "string") {
       page.view = "tables";
-      page.selectedTableId = details.tableId;
+      page.selectedTableId = tableId;
       morphologyFocusAfterRender(`cell:${details.rowId}:${details.columnId}`);
-    } else if (details.tableId && draftModel.findTable(page.draft, details.tableId)) {
-      page.selectedTableId = details.tableId;
+    } else if (table) {
+      page.selectedTableId = tableId;
     }
     showApiErrorToast(error, "dictionarySaveFailed");
   }
 
   // ---- Counts and entry jumps -------------------------------------------------------------------
 
-  async function morphologyOpenTableEntries(tableId) {
+  async function morphologyOpenTableEntries(tableId: string) {
     const dictionary = shell.activeDictionary();
+    if (!dictionary) return;
     const counts = morphologySummaryCounts(dictionary);
     if (counts.status !== "ready") return;
     const page = morphologyPageState(dictionary);
-    const label = shell.tables.title(draftModel.findTable(page.saved, tableId));
+    const label = morphologyTableLabel(page.saved, tableId);
     const action = FilterActions.feature(counts.response.source, [{
       category: "table", value: tableId, titleDescriptor: FilterActions.value("activeFilterMorphologyTable", label),
       resultCount: counts.counts.get(tableId) || 0,
     }], "table", tableId);
-    await shell.activateFilter(action);
+    if (action) await shell.activateFilter(action);
   }
 
   // Opened from the analysis page: go through the unsaved checks, then show the table.
-  async function openMorphologyTemplateTable(tableId) {
+  async function openMorphologyTemplateTable(tableId: string) {
     const dictionary = shell.activeDictionary();
-    const page = morphologyPageState(dictionary);
+    if (!dictionary) return;
+    const owner = shell.activeDictionaryInstance();
     await shell.showView("morphology-tables");
-    if (shell.activeView() !== "morphology-tables") return;
+    const page = attachedPage;
+    if (!page || page.owner !== owner || shell.activeView() !== "morphology-tables") return;
     if (draftModel.findTable(page.draft, tableId)) {
       morphologySelectTable(tableId, { view: "structure", focus: `card:${tableId}` });
     }
@@ -1042,12 +1120,12 @@ export default function createMorphologyTemplatePage() {
 
   const MORPHOLOGY_IMPACT_DELAY = 400;
 
-  function newMorphologyImpactState(open = false) {
+  function newMorphologyImpactState(open = false): Impact {
     return { key: "", status: "idle", result: null, timer: 0, controller: null, open };
   }
 
   // Drops the pending and in-flight preview and its result; the next draft change starts over.
-  function cancelMorphologyImpact(page) {
+  function cancelMorphologyImpact(page: TemplateSession) {
     clearTimeout(page.impact.timer);
     page.impact.controller?.abort();
     page.impact = newMorphologyImpactState(page.impact.open);
@@ -1055,7 +1133,7 @@ export default function createMorphologyTemplatePage() {
 
   // Runs after every draft render. It previews only when the rules a save would submit change
   // which tables can apply, the same key the server uses to decide on reassignment.
-  function syncMorphologyImpact(page, dictionary, problems) {
+  function syncMorphologyImpact(page: TemplateSession, dictionary: Dictionary, problems: TemplateProblems) {
     const model = morphologyModel;
     const { impact } = page;
     if (problems.ruleErrors.length) {
@@ -1077,7 +1155,7 @@ export default function createMorphologyTemplatePage() {
     impact.timer = setTimeout(() => void requestMorphologyImpact(page, dictionary, draft, key), MORPHOLOGY_IMPACT_DELAY);
   }
 
-  async function requestMorphologyImpact(page, dictionary, draft, key) {
+  async function requestMorphologyImpact(page: TemplateSession, dictionary: Dictionary, draft: Morphology, key: string) {
     const controller = new AbortController();
     Object.assign(page.impact, { timer: 0, controller, status: "loading" });
     const instance = shell.activeDictionaryInstance();
@@ -1098,26 +1176,18 @@ export default function createMorphologyTemplatePage() {
     }
   }
 
-  // An example entry goes into the assignment trial, which explains it against the draft.
-  function morphologyTrialImpactSample(page, button) {
-    page.trial.mode = "entry";
-    page.trial.contextKey = "merged";
-    if (morphologyStructureIsNarrow()) page.drawer = { pane: "trial", returnFocus: button.dataset.mtpFocus };
-    renderMorphologyTemplatePage();
-    void morphologyPickTrialEntry({ id: button.dataset.entryId, lemma: button.dataset.lemma });
-  }
-
   // ---- Assignment trial entry picker -------------------------------------------------------------
 
-  function resetMorphologyTrialEntry(page) {
+  function resetMorphologyTrialEntry(page: TemplateSession) {
     morphologyTrialRequestId += 1;
     page.trial.entry = null;
     page.trial.entryStatus = "idle";
     page.trial.contextKey = "merged";
   }
 
-  async function morphologyPickTrialEntry(summary) {
+  async function morphologyPickTrialEntry(summary: TrialEntry) {
     const dictionary = shell.activeDictionary();
+    if (!dictionary) return;
     const page = morphologyPageState(dictionary);
     resetMorphologyTrialEntry(page);
     const instance = shell.activeDictionaryInstance();
@@ -1145,211 +1215,200 @@ export default function createMorphologyTemplatePage() {
 
   // ---- Events ------------------------------------------------------------------------------------
 
-  function handleMorphologyPageInput(event) {
-    const page = morphologyPageState();
-    const target = event.target;
-    if (target.dataset.mtpProp) {
-      morphologyApply(draftModel.updateTable(page.draft, page.selectedTableId, { [target.dataset.mtpProp]: target.value }), { rerender: false });
-      return;
-    }
-    if (target.hasAttribute("data-mtp-slot-name")) {
-      const slotId = target.closest("[data-slot-id]").dataset.slotId;
-      morphologyApply(draftModel.renameSlot(page.draft, slotId, target.value), { rerender: false });
-      return;
-    }
-    if (target.dataset.mtpRuleField) {
-      const index = Number(target.closest("[data-rule-index]").dataset.ruleIndex);
+  // Controls bind directly to these actions. Only positional gestures
+  // (context menus, drag, shortcuts and grid picking) inspect the live DOM.
+  function openMenu(target: Element, event: MouseEvent | null, wholeSlot = true) {
+    const page = attachedPage;
+    if (!page || page.pick || page.parentPickerTableId || page.save.saving) return false;
+    const cell = target.closest<HTMLElement>(".morphology-grid-cell");
+    const header = target.closest<HTMLElement>(".morphology-axis-header");
+    const card = target.closest<HTMLElement>(".morphology-table-card");
+    const slot = target.matches("[data-mtp-slot-name]") || (!wholeSlot && !target.matches('[data-mtp-drag="slot"]'))
+      ? null : target.closest<HTMLElement>("[data-slot-id]");
+    if (cell) openMorphologyCellMenu(cell, event);
+    else if (header) openMorphologyAxisMenu(header, event);
+    else if (card) openMorphologyCardMenu(card, event);
+    else if (slot) openMorphologySlotMenu(slot, event);
+    else return false;
+    return true;
+  }
+
+  const edits = {
+    property(key: "title" | "notes", value: string) {
+      const page = morphologyPageState();
+      morphologyApply(draftModel.updateTable(page.draft, page.selectedTableId, { [key]: value }), { rerender: false });
+    },
+    slot(slotId: string, value: string) {
+      morphologyApply(draftModel.renameSlot(morphologyPageState().draft, slotId, value), { rerender: false });
+    },
+    rule(index: number, field: "allText" | "noneText", value: string) {
+      const page = morphologyPageState();
       const table = draftModel.findTable(page.draft, page.selectedTableId);
-      const matchRules = table.matchRules.length ? structuredClone(table.matchRules) : [{ all: [], none: [] }];
-      matchRules[index] = { ...matchRules[index], [`${target.dataset.mtpRuleField}Text`]: target.value };
+      if (!table) return;
+      const matchRules: draftModel.DraftMatchRule[] = table.matchRules.length ? [...table.matchRules] : [{ all: [], none: [] }];
+      matchRules[index] = { ...matchRules[index], [field]: value };
       morphologyApply(draftModel.updateTable(page.draft, table.id, { matchRules }), { rerender: false });
-      return;
-    }
-    if (target.matches("[data-mtp-cell-rule]")) {
-      const cell = target.closest("[data-row-id]");
-      morphologyApply(draftModel.setRuleText(page.draft, page.selectedTableId, cell.dataset.rowId, cell.dataset.columnId, target.value), { rerender: false });
-      return;
-    }
-    if (target.matches("[data-mtp-axis-label]")) {
-      const header = target.closest("[data-axis]");
-      morphologyApply(draftModel.setAxisLabel(page.draft, page.selectedTableId, header.dataset.axis, header.dataset.itemId, target.value), { rerender: false });
-      return;
-    }
-    if (target.dataset.mtpTrial === "tags") {
-      page.trial.tagsText = target.value;
+    },
+    addRule() {
+      const page = morphologyPageState();
+      const table = draftModel.findTable(page.draft, page.selectedTableId);
+      if (!table) return;
+      const matchRules = [...(table.matchRules.length ? table.matchRules : [{ all: [], none: [] }]), { all: [], none: [] }];
+      morphologyApply(draftModel.updateTable(page.draft, table.id, { matchRules }), { focus: `rule:${matchRules.length - 1}:all` });
+    },
+    removeRule(index: number) {
+      const page = morphologyPageState();
+      const table = draftModel.findTable(page.draft, page.selectedTableId);
+      if (!table || !table.matchRules[index]) return;
+      const matchRules = table.matchRules.filter((_, ruleIndex) => ruleIndex !== index);
+      shell.tables.removeRule(page, index);
+      morphologyApply(draftModel.updateTable(page.draft, table.id, { matchRules }), { focus: `rule:${Math.max(0, index - 1)}:all` });
+    },
+    cell(rowId: string, columnId: string, value: string) {
+      const page = morphologyPageState();
+      morphologyApply(draftModel.setRuleText(page.draft, page.selectedTableId, rowId, columnId, value), { rerender: false });
+    },
+    axis(axis: MorphologyAxis, itemId: string, value: string) {
+      const page = morphologyPageState();
+      morphologyApply(draftModel.setAxisLabel(page.draft, page.selectedTableId, axis, itemId, value), { rerender: false });
+    },
+    append(axis: MorphologyAxis) {
+      const page = morphologyPageState();
+      const table = draftModel.findTable(page.draft, page.selectedTableId);
+      if (!table || !table[axis]) return;
+      const result = draftModel.insertAxisItem(page.draft, table.id, axis, table[axis].length);
+      morphologyApply(result, { focus: `axis:${axis}:${result.itemId}` });
+    },
+  };
+
+  const trial = {
+    tags(value: string) {
+      morphologyPageState().trial.tagsText = value;
       renderMorphologyTemplateDerived();
-      return;
-    }
-    if (target.dataset.mtpTrial === "entry") {
-      if (page.trial.entryQuery === target.value) return;
-      page.trial.entryQuery = target.value;
+    },
+    query(value: string) {
+      const page = morphologyPageState();
+      if (page.trial.entryQuery === value) return;
+      page.trial.entryQuery = value;
       if (page.trial.entryStatus !== "idle") {
         resetMorphologyTrialEntry(page);
         renderMorphologyTemplateDerived();
       }
-      return;
-    }
-    if (target.dataset.mtpField === "form-trial") {
-      page.formTrial = { lemma: target.value, autoFilled: false };
+    },
+    lemma(value: string) {
+      morphologyPageState().formTrial = { lemma: value, autoFilled: false };
       renderMorphologyTemplateDerived();
-    }
-  }
+    },
+    mode(next: AssignmentTrial["mode"]) {
+      const page = morphologyPageState();
+      page.trial.mode = next;
+      page.trial.contextKey = "merged";
+      morphologyFocusAfterRender(next === "tags" ? "trial-tags" : "trial-entry");
+      renderMorphologyTemplatePage();
+    },
+    context(key: string) {
+      morphologyPageState().trial.contextKey = key;
+      renderMorphologyTemplateDerived();
+    },
+    details(open: boolean) {
+      const page = morphologyPageState();
+      page.trial.detailsOpen = open;
+      shell.tables.drawer(page, morphologyCompactTrial.matches);
+    },
+    locate(error: { tableId: string; index: number } | undefined) {
+      if (error) morphologySelectTable(error.tableId, { focus: `rule:${error.index}:all`, openDrawer: true });
+    },
+    sample(entry: TrialEntry) {
+      const page = morphologyPageState();
+      page.trial.mode = "entry";
+      page.trial.contextKey = "merged";
+      if (morphologyStructureIsNarrow()) page.drawer = { pane: "trial", returnFocus: "impact-sample:" + entry.id };
+      renderMorphologyTemplatePage();
+      void morphologyPickTrialEntry(entry);
+    },
+    toggleImpact() {
+      const { impact } = morphologyPageState();
+      impact.open = !impact.open;
+      renderMorphologyTemplateDerived();
+    },
+    retryImpact() {
+      morphologyPageState().impact.key = "";
+      renderMorphologyTemplateDerived();
+    },
+    pick: morphologyPickTrialEntry,
+  };
 
-  function handleMorphologyPageClick(event) {
-    const page = morphologyPageState();
-    if (event.target.matches(".morphology-drawer")) {
-      closeMorphologyDrawer();
-      return;
-    }
-    if (page.pick) {
-      const cell = event.target.closest(".morphology-grid-cell, .morphology-axis-header");
-      if (cell && dom.panel.querySelector('[data-mtp-region="grid"]').contains(cell)) {
-        event.preventDefault();
-        const rowId = cell.dataset.rowId || (cell.dataset.axis === "rows" ? cell.dataset.itemId : "");
-        const columnId = cell.dataset.columnId || (cell.dataset.axis === "columns" ? cell.dataset.itemId : "");
-        if (page.pick.kind === "cell" && rowId && columnId) page.pick.cursor = { rowId, columnId };
-        else if (page.pick.kind === "rows" && rowId) page.pick.cursor = { itemId: rowId };
-        else if (page.pick.kind === "columns" && columnId) page.pick.cursor = { itemId: columnId };
-        else return;
-        morphologyEndPick(true);
-        return;
+  const actions = {
+    ...drag.events,
+    edits, trial,
+    keydown: handleMorphologyPageKeydown,
+    close: () => closeMorphologyDrawer(),
+    open(pane: Pane) {
+      const page = morphologyPageState();
+      page.drawer = { pane, returnFocus: "drawer:" + pane };
+      showMorphologyDrawer(page);
+    },
+    switchView(view: TemplateSession["view"]) {
+      const page = morphologyPageState();
+      page.view = view;
+      page.pick = null;
+      page.parentPickerTableId = "";
+      page.drawer = null;
+      morphologyFocusAfterRender("view:" + view);
+      renderMorphologyTemplatePage();
+    },
+    save() { return attachedPage?.save.submit(); },
+    discard() { if (attachedPage) return revertTemplate(attachedPage); },
+    undo: morphologyUndo,
+    create: () => morphologyCreateTable(),
+    cancelParent: closeMorphologyParentPicker,
+    parent(id: string, choice?: draftModel.ParentChoice) {
+      if (choice) return morphologyChooseParent(id, choice);
+    },
+    select(id: string, focus?: string) {
+      const page = morphologyPageState();
+      morphologySelectTable(id, { focus: focus ?? (page.view === "structure" ? `card:${id}` : "table-title") });
+    },
+    selectCard(event: MouseEvent, id: string) {
+      if (event.target instanceof Element && !event.target.closest("summary, button, a")) {
+        morphologySelectTable(id, { focus: `card:${id}`, openDrawer: true });
       }
-    }
-    const actionNode = event.target.closest("[data-mtp-action]");
-    const action = actionNode?.dataset.mtpAction;
-    if (!action) {
-      const card = event.target.closest(".morphology-table-card");
-      if (card && !event.target.closest("summary, button, a")) {
-        morphologySelectTable(card.dataset.tableId, { focus: `card:${card.dataset.tableId}`, openDrawer: true });
-      }
-      return;
-    }
-    const card = actionNode.closest(".morphology-table-card");
-    const tableId = actionNode.dataset.targetTableId || card?.dataset.tableId;
-    switch (action) {
-      case "view":
-        page.view = actionNode.dataset.viewName;
-        page.pick = null;
-        page.parentPickerTableId = "";
-        page.drawer = null;
-        morphologyFocusAfterRender(`view:${page.view}`);
-        renderMorphologyTemplatePage();
-        break;
-      case "save":
-        void page.save.submit();
-        break;
-      case "discard":
-        void revertTemplate(page);
-        break;
-      case "undo":
-        morphologyUndo();
-        break;
-      case "new-table":
-        morphologyCreateTable();
-        break;
-      case "card-menu":
-        openMorphologyCardMenu(card, event);
-        break;
-      case "choose-parent":
-        if (!actionNode.disabled) void morphologyChooseParent(tableId, actionNode.dataset.parentChoice);
-        break;
-      case "cancel-parent-picker":
-        closeMorphologyParentPicker();
-        break;
-      case "slot-menu":
-        openMorphologySlotMenu(actionNode.closest("[data-slot-id]"), event);
-        break;
-      case "axis-menu":
-        openMorphologyAxisMenu(actionNode.closest(".morphology-axis-header"), event);
-        break;
-      case "cell-menu":
-        openMorphologyCellMenu(actionNode.closest(".morphology-grid-cell"), event);
-        break;
-      case "select-table":
-        morphologySelectTable(tableId, { focus: page.view === "structure" ? `card:${tableId}` : "table-title" });
-        break;
-      case "impact-toggle":
-        page.impact.open = !page.impact.open;
-        renderMorphologyTemplateDerived();
-        break;
-      case "impact-retry":
-        page.impact.key = "";
-        renderMorphologyTemplateDerived();
-        break;
-      case "impact-sample":
-        morphologyTrialImpactSample(page, actionNode);
-        break;
-      case "open-drawer":
-        page.drawer = { pane: actionNode.dataset.pane, returnFocus: actionNode.dataset.mtpFocus };
-        showMorphologyDrawer(page);
-        break;
-      case "close-drawer":
-        closeMorphologyDrawer();
-        break;
-      case "add-rule": {
-        const table = draftModel.findTable(page.draft, page.selectedTableId);
-        const matchRules = [...(table.matchRules.length ? table.matchRules : [{ all: [], none: [] }]), { all: [], none: [] }];
-        morphologyApply(draftModel.updateTable(page.draft, table.id, { matchRules }), { focus: `rule:${matchRules.length - 1}:all` });
-        break;
-      }
-      case "remove-rule": {
-        const index = Number(actionNode.closest("[data-rule-index]").dataset.ruleIndex);
-        const table = draftModel.findTable(page.draft, page.selectedTableId);
-        const matchRules = table.matchRules.filter((_, ruleIndex) => ruleIndex !== index);
-        shell.tables.removeRule(page, index);
-        morphologyApply(draftModel.updateTable(page.draft, table.id, { matchRules }), { focus: `rule:${Math.max(0, index - 1)}:all` });
-        break;
-      }
-      case "edit-cells":
-        morphologySelectTable(page.selectedTableId, { view: "tables", focus: "table-title" });
-        break;
-      case "edit-structure":
-        morphologySelectTable(page.selectedTableId, { view: "structure", focus: "prop-title", openDrawer: true });
-        break;
-      case "append-row": {
-        const table = draftModel.findTable(page.draft, page.selectedTableId);
-        const result = draftModel.insertAxisItem(page.draft, table.id, "rows", table.rows.length);
-        morphologyApply(result, { focus: `axis:rows:${result.itemId}` });
-        break;
-      }
-      case "append-column": {
-        const table = draftModel.findTable(page.draft, page.selectedTableId);
-        const result = draftModel.insertAxisItem(page.draft, table.id, "columns", table.columns.length);
-        morphologyApply(result, { focus: `axis:columns:${result.itemId}` });
-        break;
-      }
-      case "trial-mode":
-        page.trial.mode = actionNode.dataset.trialMode;
-        page.trial.contextKey = "merged";
-        morphologyFocusAfterRender(page.trial.mode === "tags" ? "trial-tags" : "trial-entry");
-        renderMorphologyTemplatePage();
-        break;
-      case "trial-context":
-        page.trial.contextKey = actionNode.dataset.contextKey;
-        renderMorphologyTemplateDerived();
-        actionNode.focus();
-        break;
-      case "trial-details":
-        event.preventDefault();
-        page.trial.detailsOpen = !actionNode.parentElement.open;
-        shell.tables.drawer(page, morphologyCompactTrial.matches);
-        break;
-      case "locate-rule":
-        morphologySelectTable(tableId, { focus: `rule:${actionNode.dataset.ruleIndex}:all`, openDrawer: true });
-        break;
-      case "retry-counts":
-        void shell.loadAnalysisQuery("morphology", shell.activeDictionary(), { force: true });
-        renderMorphologyTemplateDerived();
-        break;
-      case "open-entries":
-        void morphologyOpenTableEntries(tableId);
-        break;
-      default:
-        break;
-    }
-  }
+    },
+    editCells() {
+      morphologySelectTable(morphologyPageState().selectedTableId, { view: "tables", focus: "table-title" });
+    },
+    editStructure() {
+      morphologySelectTable(morphologyPageState().selectedTableId, { view: "structure", focus: "prop-title", openDrawer: true });
+    },
+    selectReference(event: MouseEvent) {
+      const pick = attachedPage?.pick;
+      if (!pick || !(event.target instanceof Element)) return;
+      const cell = event.target.closest<HTMLElement>(".morphology-grid-cell, .morphology-axis-header");
+      if (!cell) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const rowId = cell.dataset.rowId || (cell.dataset.axis === "rows" ? cell.dataset.itemId : "");
+      const columnId = cell.dataset.columnId || (cell.dataset.axis === "columns" ? cell.dataset.itemId : "");
+      if (pick.kind === "cell" && rowId && columnId) pick.cursor = { rowId, columnId };
+      else if (pick.kind === "rows" && rowId) pick.cursor = { itemId: rowId };
+      else if (pick.kind === "columns" && columnId) pick.cursor = { itemId: columnId };
+      else return;
+      morphologyEndPick(true);
+    },
+    retryCounts() {
+      const dictionary = shell.activeDictionary();
+      if (!dictionary) return;
+      void shell.loadAnalysisQuery("morphology", dictionary, { force: true });
+      renderMorphologyTemplateDerived();
+    },
+    entries: morphologyOpenTableEntries,
+    contextmenu(event: MouseEvent) {
+      if (attachedPage?.pick || attachedPage?.parentPickerTableId
+          || (event.target instanceof Element && openMenu(event.target, event))) event.preventDefault();
+    },
+  };
 
-  function handleMorphologyPageKeydown(event) {
+  function handleMorphologyPageKeydown(event: KeyboardEvent) {
     const page = morphologyPageState();
     if (page.pick && handleMorphologyPickKeydown(event)) return;
     if (event.isComposing || event.keyCode === 229) return;
@@ -1362,22 +1421,13 @@ export default function createMorphologyTemplatePage() {
       return;
     }
     const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
     if (shell.tables.isMenuKey(event)) {
-      const cell = target.closest(".morphology-grid-cell");
-      const header = target.closest(".morphology-axis-header");
-      const card = target.closest(".morphology-table-card");
-      const handle = target.closest('[data-mtp-drag="slot"]');
-      if (cell || header || card || handle) {
-        event.preventDefault();
-        if (cell) openMorphologyCellMenu(cell, null);
-        else if (header) openMorphologyAxisMenu(header, null);
-        else if (handle) openMorphologySlotMenu(handle.closest("[data-slot-id]"), null);
-        else openMorphologyCardMenu(card, null);
-      }
+      if (openMenu(target, null, false)) event.preventDefault();
       return;
     }
     if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-      if (event.key === "Enter" && target.matches(".morphology-table-card")) {
+      if (event.key === "Enter" && target.matches(".morphology-table-card") && target.dataset.tableId) {
         event.preventDefault();
         morphologySelectTable(target.dataset.tableId, { focus: `card:${target.dataset.tableId}`, openDrawer: true });
       }
@@ -1385,32 +1435,31 @@ export default function createMorphologyTemplatePage() {
     }
     const vertical = { ArrowUp: -1, ArrowDown: 1 }[event.key];
     const horizontal = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
-    if (target.matches(".morphology-table-card") && horizontal) {
+    if (target.matches(".morphology-table-card") && target.dataset.tableId && horizontal) {
       event.preventDefault();
       morphologyMoveTableBy(target.dataset.tableId, horizontal);
     } else if (target.matches('[data-mtp-drag="slot"]') && vertical) {
       event.preventDefault();
-      morphologyMoveSlotBy(target.closest("[data-slot-id]").dataset.slotId, vertical);
+      const id = target.closest<HTMLElement>("[data-slot-id]")?.dataset.slotId;
+      if (id) morphologyMoveSlotBy(id, vertical);
     } else if (target.matches("[data-mtp-axis-label]")) {
-      const header = target.closest("[data-axis]");
-      const delta = header.dataset.axis === "rows" ? vertical : horizontal;
+      const { axis, itemId } = target.closest<HTMLElement>("[data-axis]")?.dataset ?? {};
+      if (!itemId || (axis !== "rows" && axis !== "columns")) return;
+      const delta = axis === "rows" ? vertical : horizontal;
       if (!delta) return;
       event.preventDefault();
       const shape = draftModel.rootTable(page.draft, page.selectedTableId);
-      const index = shape[header.dataset.axis].findIndex(({ id }) => id === header.dataset.itemId);
-      if (index + delta < 0 || index + delta >= shape[header.dataset.axis].length) return;
-      morphologyApply(draftModel.moveAxisItem(page.draft, shape.id, header.dataset.axis, header.dataset.itemId, index + delta), {
-        focus: `axis:${header.dataset.axis}:${header.dataset.itemId}`,
+      const index = shape[axis].findIndex(({ id }) => id === itemId);
+      if (index < 0 || index + delta < 0 || index + delta >= shape[axis].length) return;
+      morphologyApply(draftModel.moveAxisItem(page.draft, shape.id, axis, itemId, index + delta), {
+        focus: `axis:${axis}:${itemId}`,
       });
     }
   }
 
-  function init(shellApi) {
+  function init(shellApi: Shell) {
     shell = shellApi;
-    const panel = document.querySelector("#morphologyTablesPanel");
-    const header = document.querySelector("#morphologyTablesHeader");
-    const tools = document.querySelector("#morphologyTablesHeaderTools");
-    Object.assign(dom, { panel, header, tools });
+    dom = shell.tables.elements();
     morphologyCompactTrial = window.matchMedia("(max-height: 700px)");
     morphologyCompactTrial.addEventListener("change", compactLayoutChanged);
   }
@@ -1418,67 +1467,6 @@ export default function createMorphologyTemplatePage() {
   function compactLayoutChanged() {
     if (attachedPage) shell.tables.drawer(attachedPage, morphologyCompactTrial.matches);
   }
-
-  const events = {
-    input: handleMorphologyPageInput,
-    click: handleMorphologyPageClick,
-    keydown: handleMorphologyPageKeydown,
-    pick: morphologyPickTrialEntry,
-    close: closeMorphologyDrawer,
-    dragend: morphologyFinishDrag,
-    change(event) {
-      if (event.target.dataset.mtpField === "table-select") {
-        morphologySelectTable(event.target.value, { focus: "table-select" });
-      }
-    },
-    contextmenu(event) {
-      const page = morphologyPageState();
-      if (page.pick || page.parentPickerTableId) {
-        event.preventDefault();
-        return;
-      }
-      const target = event.target;
-      const cell = target.closest(".morphology-grid-cell");
-      const header = target.closest(".morphology-axis-header");
-      const card = target.closest(".morphology-table-card");
-      const slot = target.matches("[data-mtp-slot-name]") ? null : target.closest("[data-slot-id]");
-      if (!cell && !header && !card && !slot) return;
-      event.preventDefault();
-      if (cell) openMorphologyCellMenu(cell, event);
-      else if (header) openMorphologyAxisMenu(header, event);
-      else if (card) openMorphologyCardMenu(card, event);
-      else openMorphologySlotMenu(slot, event);
-    },
-    dragstart(event) {
-      const source = event.target.closest?.("[data-mtp-drag]");
-      if (!source) return;
-      morphologyFinishDrag();
-      morphologyDragState = morphologyStartDrag(source);
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData("application/x-conlexicon-morphology", morphologyDragState.type);
-    },
-    dragover(event) {
-      const drag = morphologyDragState;
-      if (!drag) return;
-      const target = morphologyDragTarget(drag, event);
-      morphologySetDropMarker(drag, target);
-      if (!target) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = "move";
-    },
-    dragleave(event) {
-      if (morphologyDragState && !dom.panel.contains(event.relatedTarget)) morphologySetDropMarker(morphologyDragState, null);
-    },
-    drop(event) {
-      const drag = morphologyDragState;
-      if (!drag) return;
-      const target = morphologyDragTarget(drag, event);
-      morphologyFinishDrag();
-      if (!target) return;
-      event.preventDefault();
-      if (target.index !== drag.startIndex) morphologyCommitDrop(drag, target);
-    },
-  };
 
   return {
     id: "morphology-tables",
@@ -1503,23 +1491,23 @@ export default function createMorphologyTemplatePage() {
     hasUnsavedChangesOnExit: (dictionary) => morphologyTemplatesAreDirty(dictionary),
     dispose() {
       morphologyCompactTrial?.removeEventListener("change", compactLayoutChanged);
-      morphologyFinishDrag();
+      drag.finish();
       for (const page of morphologyPageStates.values()) cancelMorphologyImpact(page);
       morphologyPageStates.clear();
       releaseTemplateLayout();
     },
     commands: {
-      events,
-      forgetViewState(dictionaryId) {
+      actions,
+      forgetViewState(dictionaryId: string) {
         const page = morphologyPageStates.get(dictionaryId);
         if (page && page === attachedPage) releaseTemplateLayout();
         if (page) cancelMorphologyImpact(page);
         morphologyPageStates.delete(dictionaryId);
       },
       // Opened from the analysis page.
-      openTable: (tableId) => openMorphologyTemplateTable(tableId),
+      openTable: (tableId: string) => openMorphologyTemplateTable(tableId),
       // The morphology analysis query answered while this page shows its dictionary.
-      renderDerived: (dictionary) => renderMorphologyTemplateDerived(dictionary),
+      renderDerived: (dictionary: Dictionary | null) => renderMorphologyTemplateDerived(dictionary),
     },
-  };
+  } satisfies PageDescriptor;
 }

@@ -1,36 +1,12 @@
-
-import type { Removal, TemplateSave } from "../app/workspace/template-save.ts";
+import type { Removal } from "../app/workspace/template-save.ts";
 import { shallowRef } from "vue";
 import { aText } from "../app/core/i18n.ts";
 import { normalizeStructuralKey } from "../lib/search-normalization-model.mts";
 import * as draft from "../lib/morphology-draft-model.mts";
-import type { Morphology } from "../lib/morphology-model.mts";
+import type { TemplateSession, TemplateInputs } from "../app/pages/morphology-template-page.ts";
 import { choices, title } from "./morphology.ts";
-import { explain, nameOf, describeImpact, type AssignmentTrial, type Impact, type TemplateProblems } from "./template-trial.ts";
-import { gridFor, chips, type PickTarget } from "./template-grid.ts";
-
-interface TemplateSession {
-  view: "tables" | "structure";
-  selectedTableId: string;
-  draft: draft.MorphologyDraft;
-  saved: Morphology;
-  trial: AssignmentTrial;
-  formTrial: { lemma: string };
-  impact: Impact;
-  drawer: { pane: "trial" | "properties" } | null;
-  pick: PickTarget | null;
-  parentPickerTableId: string;
-  save: TemplateSave;
-  undo: { message: string } | null;
-}
-
-type Counts = { status: "loading" | "error" } | { status: "ready"; counts: Map<string, number> };
-interface Dependencies {
-  problems: TemplateProblems;
-  counts: Counts;
-  usage: Map<string, number> | null;
-  serialize(tags: string[]): string;
-}
+import { explain, nameOf, describeImpact } from "./template-trial.ts";
+import { gridFor, chips } from "./template-grid.ts";
 
 type Coverage = { key: string; coverage: Map<string, draft.SlotCoverage[]> };
 interface Identity {
@@ -39,7 +15,7 @@ interface Identity {
   coverage: Map<string, Coverage>;
 }
 
-function fields(table: draft.DraftTable, identity: Identity, { usage, serialize }: Dependencies) {
+function fields(table: draft.DraftTable, identity: Identity, { usage, serialize }: TemplateInputs) {
   // Rules have no persisted id. Operations copy the draft, append rows or
   // remove just one named row. Carry the corresponding identities with them.
   const keys = identity.rules.get(table.id) ?? [];
@@ -61,7 +37,7 @@ function fields(table: draft.DraftTable, identity: Identity, { usage, serialize 
   });
 }
 
-function structureFor(page: TemplateSession, identity: Identity, inputs: Dependencies) {
+function structureFor(page: TemplateSession, identity: Identity, inputs: TemplateInputs) {
   const { draft: module, selectedTableId: id } = page;
   const { counts, problems } = inputs;
   const trial = explain(module, page.trial, problems);
@@ -134,6 +110,11 @@ export interface RemovalPrompt {
 }
 
 export function createTemplatePage() {
+  const panel = shallowRef<HTMLElement>(), tools = shallowRef<HTMLElement>(), bar = shallowRef<HTMLElement>();
+  function elements() {
+    if (!panel.value || !tools.value || !bar.value) throw new Error("Missing mounted template controls");
+    return { panel: panel.value, tools: tools.value, header: bar.value };
+  }
   const identities = new WeakMap<TemplateSession, Identity>();
   const header = shallowRef<{
     key: symbol; view: TemplateSession["view"]; id: string; parent: string; trial: string;
@@ -157,7 +138,7 @@ export function createTemplatePage() {
     pane.value = page.drawer?.pane;
     details.value = page.trial.detailsOpen ?? (pane.value === "trial" || !compact);
   }
-  function publish(page: TemplateSession, inputs: Dependencies) {
+  function publish(page: TemplateSession, inputs: TemplateInputs) {
     let identity = identities.get(page);
     if (!identity) {
       identity = { key: Symbol(), rules: new Map(), coverage: new Map() };
@@ -215,7 +196,7 @@ export function createTemplatePage() {
     saving.value = false;
   }
   return {
-    header, rail, grid, pane, details, dirty, saving, undo, removal,
+    bar, panel, tools, elements, header, rail, grid, pane, details, dirty, saving, undo, removal,
     title, status, drawer, publish, clear, removeRule, commitRules, confirmRemoval,
     resetRules(page: TemplateSession) { identities.get(page)?.rules.clear(); },
     menuPosition(event: MouseEvent | null, anchor: HTMLElement) {

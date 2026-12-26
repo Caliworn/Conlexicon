@@ -6,7 +6,7 @@ import { formatText } from "../app/core/i18n.ts";
 import type { EntrySummary } from "../lib/api-contract.mts";
 
 const props = defineProps<{ mode: "full" | "partial" | "trial"; initial?: string }>();
-const emit = defineEmits<{ pick: [entry: EntrySummary] }>();
+const emit = defineEmits<{ pick: [entry: EntrySummary]; query: [value: string] }>();
 const { tr, local: aText, views: { sources } } = useWorkbench();
 const field = sources[props.mode];
 const { view } = field;
@@ -33,6 +33,11 @@ if (trial) watch(() => props.initial, (text = "") => {
   field.dismiss();
   input.value.value = text;
 });
+
+function onInput() {
+  field.refresh();
+  if (trial && input.value) emit("query", input.value.value);
+}
 
 function select(index: number) {
   const summary = field.choose(index);
@@ -159,7 +164,7 @@ function allowDrag(event: PointerEvent) {
       :aria-activedescendant="view.active >= 0 && open ? listId + '-' + view.active : undefined"
       :aria-label="trial ? undefined : tr('sourceEntry')" :aria-description="trial ? undefined : tr('sourceReferenceHint')"
       :placeholder="trial ? aText('输入词形查找词条', 'Type a lemma to find an entry') : tr('addSource')"
-      @focus="field.focus" @input="field.refresh" @click="field.refresh" @keydown="keydown"
+      @focus="field.focus" @input="onInput" @click="field.refresh" @keydown="keydown"
       @keyup.left.right.home.end="field.refresh" @compositionstart="field.compose(true)" @compositionend="field.compose(false)">
     <div class="source-suggestions" :id="mode === 'full' ? 'sourceSuggestionBox' : undefined"
       :data-source-suggestions="mode === 'full' ? undefined : ''" :hidden="!open" :class="{ 'is-stale': view.stale }">

@@ -232,3 +232,77 @@ test("dragging a table into another slot keeps competition, rule validation and 
   expect(updated[0].name).toBe("N & V");
   expect(updated[0].tables.map(table => table.id)).toEqual(slots.slice(0, 2).map(slot => slot.tables[0].id));
 });
+
+test("clicking through a new row and column writes a cell reference and preserves it on re-entry", async ({ page, app }) => {
+  await open(page);
+  await grid(page);
+  const view = panel(page);
+  await view.getByRole("button", { name: "＋ 行" }).click();
+  const nextRow = field(page, "第 4 行标签");
+  await expect(nextRow).toBeFocused();
+  await nextRow.fill("extra");
+  await view.getByRole("button", { name: "在末尾添加列" }).click();
+  const nextColumn = field(page, "第 5 列标签");
+  await expect(nextColumn).toBeFocused();
+  await nextColumn.fill("E");
+  const source = field(page, "extra·E");
+  await source.click({ button: "right" });
+  await item(page, /设为同/).click();
+  await field(page, "base·B").click();
+  const selected = view.locator(".morphology-cell-state");
+  await expect(selected).toHaveText("= base·B");
+  await expect(selected).toBeFocused();
+  await openView(page, "docs");
+  await page.getByRole("dialog").getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page.locator("#docsView")).toBeVisible();
+  const [table] = (await stored(app)).slots[0].tables;
+  expect(table.cells).toContainEqual({
+    rowId: table.rows[3].id, columnId: table.columns[4].id, kind: "refer",
+    targetRowId: table.rows[0].id, targetColumnId: table.columns[1].id,
+  });
+  await openView(page, "morphology-tables");
+  await expect(selected).toHaveText("= base·B");
+  await expect(save(page)).toBeDisabled();
+});
+
+test("cross-chain inheritance requires consent and submits an exact saved-to-current coordinate map", async ({ page, app }) => {
+  const { slots } = await stored(app);
+  const [first, second] = slots.map(slot => slot.tables[0]);
+  const id = await page.locator("#entryList .entry-card.active").getAttribute("data-entry-id");
+  const detail = await getEntry(app, id);
+  const overrides = [{ rowId: first.rows[1].id, columnId: first.columns[2].id, kind: "form", value: "private" }];
+  await api(app, "PUT", "/api/dictionaries/" + app.dictionaryId + "/entries/" + id, {
+    ...detail, morphologyMode: "manual", morphologyTables: [{ tableId: first.id, notes: "kept", overrides }],
+  });
+  await reloadApp(page);
+  await open(page);
+  const writes = await holdRequests(page, "PUT", /\/morphology$/);
+  await card(page).press("Shift+F10");
+  await item(page, /设置父表/).click();
+  const next = panel(page).locator(".morphology-parent-choice").nth(1);
+  await expect(next).toContainText("跨链");
+  await next.click();
+  const answer = page.getByRole("dialog", { name: "跨链设置父表" });
+  await answer.getByRole("button", { name: "取消" }).click();
+  await expect(next).toBeFocused();
+  await expect(save(page)).toBeDisabled();
+  await next.click();
+  await answer.getByRole("button", { name: "设置父表" }).click();
+  await expect(save(page)).toBeEnabled();
+  expect(writes.count()).toBe(0);
+  await save(page).click();
+  await writes.reach(1);
+  const [changes] = writes.body(0).coordinateMappings;
+  expect(changes.tableId).toBe(first.id);
+  expect(changes.rowIdMap[first.rows[1].id]).toBe(second.rows[1].id);
+  expect(changes.columnIdMap[first.columns[2].id]).toBe(second.columns[2].id);
+  await writes.pass(0);
+  await expect(panel(page).locator(".morphology-dirty-status")).toHaveText("已保存");
+  expect((await stored(app)).slots[0].tables[0].inheritsFrom).toBe(second.id);
+  expect((await getEntry(app, id)).morphologyTables[0]).toMatchObject({
+    tableId: first.id, notes: "kept", overrides: [{
+      rowId: second.rows[1].id, columnId: second.columns[2].id, kind: "form", value: "private",
+    }],
+  });
+  expect(writes.count()).toBe(1);
+});

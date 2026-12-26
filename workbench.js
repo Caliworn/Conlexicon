@@ -1,7 +1,6 @@
 // Existing editing, query, persistence and layout controllers. Vue owns the view tree
 // and supplies application state and the lifetime for these effects.
 import { VirtualList } from "./app/components/virtual-list.ts";
-import { firstSlotPast } from "./app/core/ordering.ts";
 import { QueryPageCache } from "./lib/query-page-cache.mts";
 import { aText, currentLanguage, formatText, t } from "./app/core/i18n.ts";
 import { isSaveShortcutEvent } from "./app/core/dom.ts";
@@ -45,7 +44,7 @@ import createEditorPage from "./app/pages/editor-page.ts";
 import createIpaPage from "./app/pages/ipa-page.ts";
 import createManagerPage from "./app/pages/manager-page.ts";
 import createMorphologyFunctionsPage from "./app/pages/morphology-functions-page.ts";
-import createMorphologyTemplatePage from "./app/pages/morphology-template-page.js";
+import createMorphologyTemplatePage from "./app/pages/morphology-template-page.ts";
 import createQualityPage from "./app/pages/quality-page.ts";
 import { createQualityQueries } from "./app/workspace/quality-api.ts";
 import createSettingsPage from "./app/pages/settings-page.ts";
@@ -3109,9 +3108,7 @@ function handleAppShortcut(event) {
       measureStickySidebarHeights,
       measureStickyViewHeader: views.measurements.measureStickyViewHeader,
       mobileShellMode,
-      firstSlotPast,
       serializeTagList,
-      stableJson,
     });
     listen(document, "beforeinput", (event) => {
       if (!event.target.matches?.("textarea.ipa-single-line")) {
@@ -3232,7 +3229,7 @@ function handleAppShortcut(event) {
     ipa: ipaPage.commands,
     docs: docsPage.commands,
     corpus: corpusPage.commands,
-    template: morphologyTemplatePage.commands.events,
+    template: morphologyTemplatePage.commands.actions,
     quality: qualityPage.commands,
     analysis: analysisPage.commands,
     editor: editorPage.commands,

@@ -12,7 +12,7 @@ const events = actions.template;
 
 <template>
   <section class="view" id="morphologyTablesView" :class="{ active: state.activeView === 'morphology-tables' }" data-steady-scrollbar :aria-label="tr('morphologyTables')">
-    <section class="top-bar" id="morphologyTablesHeader" v-sticky data-sticky-header>
+    <section class="top-bar" id="morphologyTablesHeader" :ref="tables.bar" v-sticky data-sticky-header>
       <div>
         <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name :hidden="!screen.hasDictionary">{{ screen.dictionaryName }}</p>
         <div class="heading-line morphology-page-title">
@@ -20,8 +20,8 @@ const events = actions.template;
           <button class="info-button" id="morphologyTablesInfoButton" data-control-tone="neutral" type="button" data-app-tooltip="always" :aria-label="tr('morphologyTablesInfo')" @click="actions.onMorphologyTablesInfoButtonClick">i</button>
         </div>
       </div>
-      <div class="view-header-tools" id="morphologyTablesHeaderTools" :hidden="!screen.online || !screen.hasDictionary"
-        :inert="saving" :aria-busy="saving" @click="events.click" @keydown="events.keydown" @change="events.change">
+      <div class="view-header-tools" id="morphologyTablesHeaderTools" :ref="tables.tools" :hidden="!screen.online || !screen.hasDictionary"
+        :inert="saving" :aria-busy="saving" @keydown="events.keydown">
         <TemplateHeader />
       </div>
     </section>
@@ -31,8 +31,8 @@ const events = actions.template;
       <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="morphologyTablesOpenDictionaryManagerButton" type="button" @click="actions.showView('manager')">{{ tr('openDictionaryManager') }}</button>
     </section>
 
-    <section class="morphology-template-page" id="morphologyTablesPanel" :hidden="!screen.online || !screen.hasDictionary" :inert="saving" :aria-busy="saving"
-      @click="events.click" @input="events.input" @keydown="events.keydown" @contextmenu="events.contextmenu"
+    <section class="morphology-template-page" id="morphologyTablesPanel" :ref="tables.panel" :hidden="!screen.online || !screen.hasDictionary" :inert="saving" :aria-busy="saving"
+      @keydown="events.keydown" @contextmenu="events.contextmenu"
       @dragstart="events.dragstart" @dragover="events.dragover" @dragleave="events.dragleave" @drop="events.drop" @dragend="events.dragend">
       <div v-if="header" :key="header.key" class="morphology-page-body" :data-view="header.view">
         <TemplateStructure v-if="rail" :structure="rail" />

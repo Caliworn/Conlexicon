@@ -1,26 +1,9 @@
-
 import { aText } from "../app/core/i18n.ts";
-import type { EntryDetail } from "../lib/api-contract.mts";
+import type { TemplateProblems, Impact, AssignmentTrial } from "../app/pages/morphology-template-page.ts";
 import * as draft from "../lib/morphology-draft-model.mts";
 import * as model from "../lib/morphology-model.mts";
 import { parseTagListText } from "../lib/tag-model.mts";
 import { contextLabeler, title } from "./morphology.ts";
-
-export interface AssignmentTrial {
-  mode: "tags" | "entry";
-  tagsText: string;
-  entryQuery: string;
-  entryStatus: "idle" | "loading" | "error" | "ready";
-  entry: EntryDetail | null;
-  contextKey: string;
-  detailsOpen?: boolean;
-}
-
-export interface TemplateProblems {
-  cycles: ReturnType<typeof draft.referenceCycles>;
-  ruleErrors: ReturnType<typeof draft.ruleRowErrors>;
-  cellErrors: Array<model.CellCoordinate & { tableId: string; message: string }>;
-}
 
 export function nameOf(module: model.Morphology, id: string): string {
   const table = draft.findTable(module, id);
@@ -139,21 +122,6 @@ export function explain(module: draft.MorphologyDraft, trial: AssignmentTrial, p
   const count = [...verdicts.values()].filter(item => item.effective).length;
   result.summary = aText(`${count} 张表生效 · 判定详情`, `${count} ${count === 1 ? "table applies" : "tables apply"} · Details`);
   return output;
-}
-
-interface ImpactResponse {
-  key: string;
-  changedEntryCount: number;
-  gainedByTable: { tableId: string; entryCount: number }[];
-  lostByTable: { tableId: string; entryCount: number }[];
-  sampleEntries: { entryId: string; lemma: string; gainedTableIds: string[]; lostTableIds: string[] }[];
-}
-
-export interface Impact {
-  key: string;
-  open: boolean;
-  status: "idle" | "pending" | "loading" | "ready" | "rule_error" | "error";
-  result: ImpactResponse | null;
 }
 
 export function describeImpact(module: draft.MorphologyDraft, saved: model.Morphology, state: Impact) {
