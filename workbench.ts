@@ -114,7 +114,6 @@ const appPages = createPageRegistry([
   tagsPage,
 ]);
 
-let backendAvailable = true;
 const { appearance, toolbar, shell, reading, measurements: { scheduleEdgeFade } } = views;
 const preferences = appearance.current;
 const { mobile: mobileShellMode, close: closeMobileDrawers } = shell;
@@ -186,7 +185,7 @@ const rootGroupQuery = createRootGroupQuery({
 const tagUsage = createTagUsage({
   dictionary: activeDictionary,
   instance: activeDictionaryInstance,
-  online: () => backendAvailable,
+  online: () => screen.online,
   changed() {
     renderPartFilter();
     appPages.get(state.activeView).onTagUsageLoaded?.();
@@ -284,6 +283,7 @@ let elements: ReturnType<typeof shell.elements>;
 
 function finishAppBoot() {
   requestAnimationFrame(() => {
+    if (lifetime.signal.aborted) return;
     updateListSidebarHeight();
     document.body.classList.remove("app-booting");
     document.body.classList.add("app-boot-settling");
@@ -293,21 +293,29 @@ function finishAppBoot() {
   });
 }
 
+// Only startup exposes the reconnect button. Later refreshes retain their
+// existing page, selection and write recovery policy.
 async function loadState() {
+  const first = screen.connection === "initial";
+  if (lifetime.signal.aborted || (!first && screen.connection !== "offline")) return;
+  screen.connection = first ? "connecting" : "retrying";
+  const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)]);
   try {
     const ticket = appearance.startRead();
-    const serverState = await readDictionaryIndex();
-    backendAvailable = true;
+    const serverState = await readDictionaryIndex(signal);
+    if (lifetime.signal.aborted) return;
     appearance.accept(ticket, serverState);
-    await applyServerState(serverState);
+    await applyServerState(serverState, signal);
+    if (lifetime.signal.aborted) return;
+    screen.connection = "online";
   } catch (error) {
-    backendAvailable = false;
+    if (lifetime.signal.aborted) return;
+    screen.connection = "offline";
     console.error(error);
   }
-
   resumeEditorView();
   render();
-  finishAppBoot();
+  if (first) finishAppBoot();
 }
 
 async function applyServerState(source: ActiveIndex, signal?: AbortSignal, reconcile?: (index: ActiveIndex) => void) {
@@ -679,7 +687,6 @@ function syncEntryVirtualListAfterBrowserLayoutChange(options: { widthChanged?: 
 }
 
 function renderAvailability() {
-  screen.online = backendAvailable;
   screen.hasDictionary = Boolean(activeDictionary());
   // Never allow the previous dictionary's form to be edited during a switch.
   screen.changing = managerPage.commands.changingWorkspace();
@@ -886,7 +893,7 @@ function alignEntryListJump() {
    conditions is left alone, also one that failed, so a second call costs nothing. */
 function resumeEntryList() {
   const dictionary = activeDictionary();
-  if (!dictionary || !backendAvailable || state.activeView !== "editor") {
+  if (!dictionary || !screen.online || state.activeView !== "editor") {
     return;
   }
   entryFilters.loadFacts();
@@ -1702,7 +1709,7 @@ function resetAfterActivation() {
 async function refreshState(signal?: AbortSignal, reconcile?: (index: ActiveIndex) => void) {
   const ticket = appearance.startRead();
   const serverState = await readDictionaryIndex(signal);
-  backendAvailable = true;
+  screen.connection = "online";
   appearance.accept(ticket, serverState);
   await applyServerState(serverState, signal, reconcile);
   entryQuery.reset();
@@ -1818,7 +1825,7 @@ function isNewEntryShortcutEvent(event: KeyboardEvent) {
 function editorIsActive() { return state.activeView === "editor"; }
 
 async function startNewEntry(fullEditor: boolean) {
-  if (!backendAvailable) {
+  if (!screen.online) {
     return;
   }
   if (fullEditor && managerPage.commands.isChangingDictionary()) return;
@@ -1895,7 +1902,7 @@ function handleAppShortcut(event: KeyboardEvent) {
   const editable = isEditableShortcutTarget(event.target);
   const modifier = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
   const letter = modifier ? event.key.toLocaleLowerCase() : "";
-  const action = letter === "k" && backendAvailable && activeDictionary() ? focusEntrySearch
+  const action = letter === "k" && screen.online && activeDictionary() ? focusEntrySearch
     : letter === "e" && !screen.editorsLocked && !editable && state.activeView === "editor" && editorCommands().mode() !== "edit" ? editorCommands().beginEditEntry
     : event.key === "?" && !event.ctrlKey && !event.metaKey && !event.altKey && !editable ? showShortcutHelp
     : null;
@@ -2029,7 +2036,7 @@ function handleAppShortcut(event: KeyboardEvent) {
       activeDictionaryInstance,
       isChangingDictionary: managerPage.commands.isChangingDictionary,
       activeView: () => state.activeView,
-      backendAvailable: () => backendAvailable,
+      backendAvailable: () => screen.online,
       dictionarySettings,
       showView,
       closeMobileDrawers,
@@ -2352,7 +2359,7 @@ function handleAppShortcut(event: KeyboardEvent) {
       views.network.scheduleLayout();
     }, { signal });
     appearance.init({
-      online: () => backendAvailable, appearance: renderAppearanceChange,
+      online: () => screen.online, appearance: renderAppearanceChange,
       density: syncUiDensity, locale: renderLocaleChange, hideTooltip: hideAppTooltip,
     });
     applyLocale();
@@ -2380,7 +2387,7 @@ function handleAppShortcut(event: KeyboardEvent) {
   }
 
   const actions = {
-    showView, toggleRoot, applyTagFilter, showEntryContextMenu,
+    showView, reconnect: loadState, toggleRoot, applyTagFilter, showEntryContextMenu,
     registerSurface: (button: HTMLElement) => liquidGlassOpticalEngine.registerMappedSurface(button),
     unregisterSurface: (button: HTMLElement) => liquidGlassOpticalEngine.unregisterMappedSurface(button),
     functions: morphologyFunctionsPage.commands,

@@ -33,12 +33,15 @@ function createViewState() {
     activeView: "editor" as View,
   });
   const screen = shallowReactive({
-    online: true, hasDictionary: false, changing: false, overwriting: false,
+    connection: "initial" as "initial" | "connecting" | "retrying" | "offline" | "online",
+    get online(): boolean { return this.connection === "online"; },
+    get starting(): boolean { return this.connection === "initial" || this.connection === "connecting"; },
+    hasDictionary: false, changing: false, overwriting: false,
     get editorsLocked(): boolean { return this.changing && !this.overwriting; },
     get language() { return appearance.current.uiLanguage; },
     get configLocked(): boolean { return this.changing && this.online && this.hasDictionary; },
     get backendMessage(): string {
-      return tr(location.protocol === "file:" ? "backendFileMessage" : "backendApiMessage") + " " + tr("backendHint");
+      return location.protocol === "file:" ? tr("backendFileMessage") + " " + tr("backendHint") : tr("backendApiMessage");
     },
     configStatus: "", dictionaryName: "", dictionaryMeta: "", fullEntry: false,
     get newEntryLabel(): string { return tr(this.fullEntry ? "fullNewEntryTooltip" : "quickNewEntryTooltip"); },

@@ -11,6 +11,7 @@ import PartialEdit from "../PartialEdit.vue";
 import DefinitionList from "../DefinitionList.vue";
 import IpaKeyboard from "../IpaKeyboard.vue";
 import { useWorkbench } from "../application.ts";
+import BackendNotice from "../BackendNotice.vue";
 
 const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, shell, reading, morphology: { current }, editor, network } } = useWorkbench();
 const listRequest = reading.list.view, detailRequest = reading.detail.view;
@@ -27,11 +28,7 @@ const listRequest = reading.list.view, detailRequest = reading.detail.view;
       </div>
     </section>
 
-    <section class="notice-panel" id="backendNotice" :hidden="screen.online">
-      <p class="eyebrow">{{ tr('backendOffline') }}</p>
-      <h3>{{ tr('openViaServer') }}</h3>
-      <p id="backendNoticeText">{{ screen.backendMessage }}</p>
-    </section>
+    <BackendNotice />
 
     <section class="notice-panel" id="emptyDictionaryNotice" :hidden="!screen.online || screen.hasDictionary">
       <h3>{{ tr('noDictionary') }}</h3>

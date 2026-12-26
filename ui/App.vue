@@ -16,11 +16,12 @@ import QuickEntry from "./QuickEntry.vue";
 import Overlays from "./Overlays.vue";
 import { useWorkbench } from "./application.ts";
 
-const { actions, views: { shell } } = useWorkbench();
+const { actions, tr, screen, views: { shell } } = useWorkbench();
 const { ui } = shell;
 </script>
 
 <template>
+  <p v-if="screen.starting" class="app-connecting" role="status">{{ tr("connecting") }}</p>
   <div class="app-shell" id="appShell" :data-nav-state="ui.nav"
     :data-browser-state="ui.drawer === 'entries' ? 'drawer' : 'expanded'"
     :data-nav-drawer="ui.drawer === 'nav' ? 'open' : 'closed'"

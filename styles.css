@@ -183,6 +183,21 @@ html.theme-switching::view-transition-new(root) {
   display: none !important;
 }
 
+/* Let a fast first read finish without flashing an intermediate screen. */
+.app-connecting {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--ui-text-muted);
+  animation: app-connecting-in 1ms 200ms backwards;
+}
+
+@keyframes app-connecting-in {
+  from { opacity: 0; }
+}
+
 body.app-booting .app-shell {
   visibility: hidden;
 }

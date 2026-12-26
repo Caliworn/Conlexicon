@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useWorkbench } from "../application.ts";
+import BackendNotice from "../BackendNotice.vue";
 
 const { actions, tr, state, screen, views: { forms, manager } } = useWorkbench();
 const { draft } = manager;
@@ -22,11 +23,7 @@ const { configure, activate, exportDictionary, importData, remove, prepareNewDic
       </div>
     </section>
 
-    <section class="notice-panel" id="managerBackendNotice" :hidden="screen.online">
-      <p class="eyebrow">{{ tr('backendOffline') }}</p>
-      <h3>{{ tr('managerNeedsBackend') }}</h3>
-      <p id="managerBackendNoticeText">{{ screen.backendMessage }}</p>
-    </section>
+    <BackendNotice manager />
 
     <section class="manager-grid" id="managerGrid" :inert="screen.changing" :hidden="!screen.online">
       <div class="manager-list" id="dictionaryManagerList">
