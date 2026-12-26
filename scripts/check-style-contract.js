@@ -22,13 +22,15 @@ const liquidGlassLabScript = fs.readFileSync(path.join(ROOT_DIR, "liquid-glass-l
 const liquidGlassGeometryApi = require(liquidGlassGeometryPath);
 const liquidGlassEngineApi = require(liquidGlassEnginePath);
 const styles = fs.readFileSync(stylesPath, "utf8");
-const templates = fs.readdirSync(path.join(ROOT_DIR, "ui"), { recursive: true })
+const ui = name => fs.readFileSync(path.join(ROOT_DIR, "ui", name), "utf8");
+const sources = fs.readdirSync(path.join(ROOT_DIR, "ui"), { recursive: true });
+const templates = sources
   .filter(name => name.endsWith(".vue"))
   .map(name => fs.readFileSync(path.join(ROOT_DIR, "ui", name), "utf8")).join("\n");
 const index = fs.readFileSync(indexPath, "utf8") + templates;
 // The front-end scripts: workbench.js and every file under app/, whose components and pages build
 // their own controls.
-const app = [appPath, ...["core", "components", "pages"].flatMap((layer) => fs.readdirSync(path.join(ROOT_DIR, "app", layer))
+const app = sources.filter(name => /\.(?:vue|ts)$/.test(name)).map(ui).join("\n") + "\n" + [appPath, ...["core", "components", "pages"].flatMap((layer) => fs.readdirSync(path.join(ROOT_DIR, "app", layer))
   .sort()
   .map((file) => path.join(ROOT_DIR, "app", layer, file)))]
   .map((file) => fs.readFileSync(file, "utf8"))
@@ -463,7 +465,10 @@ for (const [tag] of `${index}\n${app}`.matchAll(/<(?:button|label)\b[^>]*>/g)) {
 }
 assert(scopedBlock(styles, ".file-trigger:has(input:focus-visible)")?.[1].includes("outline:"),
   "The native import input must expose keyboard focus on its visible trigger");
-assert.equal([...app.matchAll(/button\.className = "ipa-key";\s*button\.dataset\.controlTone = "neutral";/g)].length, 2,
+for (const host of ["views/EditorView.vue", "PartialEdit.vue"]) {
+  assert(/<IpaKeyboard\s[^>]*@insert=/.test(ui(host)), host + " uses the shared IPA keyboard");
+}
+assert(/<button[^>]*class="ipa-key"[^>]*data-control-tone="neutral"/.test(ui("IpaKeyboard.vue")),
   "Full and partial IPA keyboards must share the neutral state resolver");
 const popupStateSelector = ':where(.entry-search-config-button, .entry-filter-button, #entrySortButton, [data-control-disclosure])[data-control-tone][aria-expanded="true"]:not(:disabled):not([aria-disabled="true"])';
 assert(scopedBlock(styles, popupStateSelector)?.[1].includes("--control-current-background: var(--control-open-background"),
@@ -482,8 +487,9 @@ for (const id of ["rootModeToggleButton"]) {
 assert(app.includes('elements.rootModeToggleButton.setAttribute("aria-pressed", String(rootMode));')
   && app.includes('elements.rootModeToggleButton.querySelector("span").textContent = t("rootMode");'),
   "Root mode uses a stable setting name and application-owned pressed state in every layout");
-assert(app.includes('toggle.dataset.controlTone = "neutral";')
-  && app.includes('toggle.dataset.controlDisclosure = "";'),
+const rootToggle = ui("EntryRows.vue").match(/<button[^>]*root-toggle-button[^>]*>/)?.[0] || "";
+assert(rootToggle.includes('data-control-tone="neutral"')
+  && rootToggle.includes("data-control-disclosure") && rootToggle.includes("v-glass"),
   "Virtual root disclosures must use the same neutral expanded recipe as morphology disclosures");
 const navigationRecipe = controlProperties(scopedBlock(styles,
   '.dictionary-panel :is(.utility-button, .nav-collapse-button)[data-control-tone="neutral"]')[1]);
@@ -508,7 +514,7 @@ for (const marker of [
   `Add/link and outlined quick actions must share the accent outline recipe: ${marker}`);
 }
 for (const [marker, emphasis] of [
-  ['data-action="unlink-example"', "tinted"],
+  [`:data-action="item.itemId ? 'unlink-example' : 'remove-new-example'"`, "tinted"],
   ['data-action="delete-corpus-item"', "tinted"],
   ['id="activeFilterExitButton"', "outline"],
   ['id="confirmAlternateButton"', "tinted"],
@@ -778,7 +784,7 @@ assert(
   "Content disclosure controls must share one Q3 registration boundary",
 );
 assert(
-  app.includes('toggle.setAttribute("aria-expanded", String(expanded))')
+  rootToggle.includes(':aria-expanded="row.expanded"')
     && styles.includes('.content-disclosure-button[aria-expanded="true"] .content-disclosure-icon'),
   "Disclosure direction must follow the accessible expanded state",
 );
@@ -1148,7 +1154,7 @@ assert(
   styles.includes("background: var(--material-rich-tooltip-background);")
     && styles.includes("backdrop-filter: var(--material-rich-tooltip-filter);")
     && /--material-rich-tooltip-filter:\s*none;/.test(classic)
-    && app.includes('group.dataset.appTooltipVariant = "rich";'),
+    && /<g [^>]*class="network-svg-node"[^>]*data-app-tooltip-variant="rich"/.test(ui("NetworkOverlay.vue")),
   "Structured tag tooltips must use a skin-scoped, degradable backdrop filter",
 );
 assert(

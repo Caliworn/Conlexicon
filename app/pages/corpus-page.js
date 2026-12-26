@@ -36,7 +36,7 @@ export default (() => {
 
   function init(shellApi) {
     shell = shellApi;
-    corpusVirtualList = shell.createVirtualListState(CORPUS_ITEM_ROW_HEIGHT);
+    corpusVirtualList = shell.createVirtualListState(CORPUS_ITEM_ROW_HEIGHT, shell.rows);
     stackedMediaQuery = window.matchMedia("(max-width: 980px)");
     dom.panel = document.querySelector("#corpusPanel");
     dom.browserSlot = document.querySelector("#corpusBrowserSlot");
@@ -489,41 +489,18 @@ export default (() => {
     return page?.status === "success" ? page.items[row.index % CORPUS_PAGE_SIZE] || null : null;
   }
 
-  function createCorpusRow(row, viewState) {
+  function projectCorpusRow(row, viewState) {
     if (row.kind === "group") {
-      const header = document.createElement("div");
-      header.className = "corpus-group-header";
-      header.dataset.corpusGroupRow = row.name;
-      const name = escapeHtml(row.name);
-      header.innerHTML = `
-        <button class="corpus-group-toggle" type="button" data-corpus-group="${name}" aria-expanded="${!row.collapsed}">
-          <svg class="nav-icon corpus-group-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
-          <span class="corpus-group-name">${escapeHtml(shell.corpusGroupLabel(row.name))}</span>
-          <span class="corpus-group-count">${escapeHtml(String(row.count))}</span>
-        </button>
-        <button class="corpus-group-menu-button" type="button" data-corpus-group-menu="${name}" aria-haspopup="menu" aria-label="${escapeHtml(formatText("corpusGroupActions", { group: shell.corpusGroupLabel(row.name) }))}">⋯</button>
-      `;
-      return header;
+      const label = shell.corpusGroupLabel(row.name);
+      return { ...row, label, menu: formatText("corpusGroupActions", { group: label }) };
     }
     const item = corpusRowItem(row);
-    if (!item) {
-      const placeholder = document.createElement("div");
-      placeholder.className = "corpus-item-card is-placeholder";
-      placeholder.setAttribute("aria-hidden", "true");
-      return placeholder;
-    }
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = `corpus-item-card${item.id === viewState.selectedItemId ? " selected" : ""}${corpusDrag?.itemId === item.id ? " dragging" : ""}`;
-    button.dataset.corpusItemId = item.id;
-    button.setAttribute("aria-current", item.id === viewState.selectedItemId ? "true" : "false");
-    // Items are ordered within their group; the flat search results are not.
-    if (row.sourceKey.startsWith("group:")) {
-      button.draggable = true;
-      button.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
-    }
-    button.innerHTML = corpusItemCardHtml(corpusShownItem(item));
-    return button;
+    if (!item) return { kind: "placeholder" };
+    return {
+      kind: "item", id: item.id, selected: item.id === viewState.selectedItemId,
+      dragging: corpusDrag?.itemId === item.id, draggable: row.sourceKey.startsWith("group:"),
+      ...corpusItemSummary(corpusShownItem(item)),
+    };
   }
 
   // The item being edited shows its draft name and content in the list as it is
@@ -535,28 +512,21 @@ export default (() => {
       : item;
   }
 
-  function corpusItemCardHtml(item) {
-    const hasIssue = glossModel.parseGloss(item.content).issues.length > 0;
-    return `
-      <span class="corpus-item-label">${escapeHtml(shell.corpusItemLabel(item))}</span>
-      ${hasIssue ? `<svg class="nav-icon corpus-item-issue" viewBox="0 0 24 24" role="img" aria-label="${escapeHtml(t("corpusItemHasIssue"))}"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"></path></svg>` : ""}
-      ${item.linkCount ? `<span class="corpus-item-link-count" role="img" aria-label="${escapeHtml(formatText("corpusItemLinkCount", { count: item.linkCount }))}"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>${escapeHtml(String(item.linkCount))}</span>` : ""}
-    `;
+  function corpusItemSummary(item) {
+    return {
+      label: shell.corpusItemLabel(item),
+      issue: glossModel.parseGloss(item.content).issues.length > 0,
+      links: item.linkCount,
+      linkLabel: formatText("corpusItemLinkCount", { count: item.linkCount }),
+    };
   }
 
-  // Only the edited row changes while typing; the label is one line, so the row
-  // keeps its height and the rest of the list is left alone.
   function refreshCorpusDraftRow() {
     const draftState = corpusDraftState;
-    if (!draftState) {
-      return;
-    }
-    const card = [...dom.itemList.querySelectorAll("[data-corpus-item-id]")]
-      .find((element) => element.dataset.corpusItemId === draftState.itemId);
-    if (!card) {
-      return;
-    }
-    card.innerHTML = corpusItemCardHtml(corpusShownItem(cachedCorpusItem(draftState.itemId) || draftState.item));
+    if (!draftState) return;
+    shell.rows.update('item:' + draftState.itemId, row => ({
+      ...row, ...corpusItemSummary(corpusShownItem(cachedCorpusItem(draftState.itemId) || draftState.item)),
+    }));
   }
 
   function corpusRowKey(row) {
@@ -588,10 +558,9 @@ export default (() => {
       if (loading && corpusVirtualList.resetToken === listKey && corpusVirtualList.items.length) {
         return;
       }
-      const empty = document.createElement("p");
-      empty.className = "corpus-empty-list";
-      empty.textContent = loading ? t("loading") : t(searchKey ? "noCorpusMatches" : "noCorpusItems");
-      shell.renderVirtualListEmpty(dom.itemList, corpusVirtualList, empty);
+      shell.renderVirtualListEmpty(dom.itemList, corpusVirtualList, {
+        title: loading ? t("loading") : t(searchKey ? "noCorpusMatches" : "noCorpusItems"),
+      });
       return;
     }
     shell.renderVirtualList(dom.itemList, corpusVirtualList, rows, {
@@ -602,23 +571,7 @@ export default (() => {
         const item = row.kind === "item" ? corpusRowItem(row) : null;
         return item ? `${key}|${item.updatedAt}|${item.name}|${item.linkCount}` : key;
       },
-      renderItem: (row) => createCorpusRow(row, viewState),
-      // Selection only changes classes, so the focused row is kept; changed text
-      // or counts replace the row.
-      updateItem: (card, row) => {
-        const next = createCorpusRow(row, viewState);
-        if (card.tagName !== next.tagName || card.innerHTML !== next.innerHTML) {
-          card.replaceWith(next);
-          return true;
-        }
-        card.className = next.className;
-        ["aria-current", "aria-expanded"].forEach((name) => {
-          if (next.hasAttribute(name)) {
-            card.setAttribute(name, next.getAttribute(name));
-          }
-        });
-        return true;
-      },
+      renderItem: (row) => projectCorpusRow(row, viewState),
       onRangeChange: (range) => {
         const missing = new Map();
         range.items.forEach((row) => {
@@ -1703,7 +1656,7 @@ export default (() => {
 
   function renderCorpus(dictionary = shell.activeDictionary()) {
     if (!dictionary) {
-      dom.itemList.innerHTML = "";
+      shell.renderVirtualListEmpty(dom.itemList, corpusVirtualList, { title: "" });
       dom.editor.innerHTML = "";
       return;
     }

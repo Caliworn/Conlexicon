@@ -1,3 +1,4 @@
+import type { Highlight } from "./highlights.ts";
 import type { EntryDetail, EntryRelations, EntrySummary } from "../lib/api-contract.mts";
 import * as tags from "../lib/tag-model.mts";
 import { formatText, t } from "../app/core/i18n.js";
@@ -9,7 +10,7 @@ interface DetailContext {
   activeTagDisplayIdentity(tag: string): tags.DisplayIdentity;
   tagIdentityText(tag: tags.DisplayIdentity): string;
   tagIsRedHighlighted(tag: string): boolean;
-  highlightSearchText(text: string, fuzzy: boolean): string;
+  highlightSearchText(text: string, fuzzy: boolean): Highlight;
   entrySearchQueryOptions(): { fields: ReadonlySet<string>; fuzzyFields: ReadonlySet<string> };
   entrySummaryTooltipHtml(summary: EntrySummary): string;
   entryPartText(summary: EntrySummary): string;

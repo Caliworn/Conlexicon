@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { MarkedText } from "./highlights.ts";
 import { useWorkbench } from "./application.ts";
 import type { DetailTag } from "./editor.ts";
 
@@ -13,8 +14,7 @@ const { actions } = useWorkbench();
     }]" :data-entry-tag-index="index" :data-entry-tag-value="tag.value" :aria-label="tag.aria"
     :data-app-tooltip="tag.hint ? 'always' : undefined" :data-app-tooltip-label="tag.hint || undefined"
     @click.stop.prevent="actions.editor.filterTag(tag.value)">
-    <!-- Search highlighting splits escaped text and adds only match marks. -->
-    <span v-if="tag.highlighted" v-html="tag.highlighted"></span><span v-else>{{ tag.label }}</span><small
+    <span><MarkedText :value="tag.highlighted || tag.label" /></span><small
       v-if="tag.raw" class="tag-identity-raw">{{ tag.raw }}</small>
   </span>
 </template>

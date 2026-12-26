@@ -254,7 +254,8 @@ function syncUiDensity() {
   renderEntryListContent();
   scheduleListSidebarLayoutRefresh();
 }
-const entryVirtualList = createVirtualListState(entryCardEstimatedHeight());
+const virtualLists = new Set();
+const entryVirtualList = createVirtualListState(entryCardEstimatedHeight(), views.entries);
 // Heights of the query windows of each list mode, and the mode whose rows the list last drew.
 const entryWindowHeights = createQueryWindowHeights();
 const rootWindowHeights = createQueryWindowHeights();
@@ -2078,11 +2079,11 @@ function renderActiveFilterRefreshAvailability() {
   elements.activeFilterRefreshButton.hidden = !entryFilters.current() || entryQuery.current()?.status !== "error";
 }
 
-function createVirtualListState(estimatedItemHeight) {
-  return {
+function createVirtualListState(estimatedItemHeight, surface) {
+  const list = {
+    surface,
     container: null,
-    topSpacer: null,
-    bottomSpacer: null,
+    pendingPatch: null,
     items: [],
     indexByKey: new Map(),
     offsets: [0],
@@ -2101,6 +2102,18 @@ function createVirtualListState(estimatedItemHeight) {
     heightCache: new Map(),
     onRangeChange: null,
   };
+  virtualLists.add(list);
+  return list;
+}
+
+function disposeList(list) {
+  list.container?.removeEventListener("scroll", list.scrollHandler);
+  list.resizeObserver?.disconnect();
+  list.viewportObserver?.disconnect();
+  list.pendingPatch = null;
+  list.container = null;
+  clearTimeout(list.renderThrottleTimer);
+  cancelAnimationFrame(list.frame);
 }
 
 function clampVirtualListScroll(virtualList) {
@@ -2129,10 +2142,6 @@ function initializeVirtualList(virtualList, container) {
     virtualList.renderThrottleTimer = 0;
   }
   virtualList.container = container;
-  virtualList.topSpacer = document.createElement("div");
-  virtualList.topSpacer.className = "virtual-list-spacer";
-  virtualList.bottomSpacer = document.createElement("div");
-  virtualList.bottomSpacer.className = "virtual-list-spacer";
   virtualList.scrollHandler = () => scheduleVirtualListThrottledRender(virtualList);
   container.addEventListener("scroll", virtualList.scrollHandler, { passive: true });
   if (typeof ResizeObserver === "undefined") {
@@ -2324,37 +2333,9 @@ function scheduleVirtualListThrottledRender(virtualList) {
 }
 
 const VIRTUAL_LIST_FOCUSABLE = 'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
-const virtualCardSignatures = new WeakMap();
-const entryCardContexts = new WeakMap();
-
-// Selection is synced in place, so it is left out of the content signature.
-function signVirtualCard(card) {
-  const clone = card.cloneNode(true);
-  clone.classList.remove("active", "selected");
-  clone.removeAttribute("aria-current");
-  virtualCardSignatures.set(card, clone.outerHTML);
-  return card;
-}
-
-// Window renders keep an unchanged card, so keyboard focus, transitions and
-// optical resources survive scrolling; changed content replaces the card.
-function reconcileVirtualCard(current, next) {
-  if (virtualCardSignatures.get(current) !== virtualCardSignatures.get(next)) {
-    current.replaceWith(next);
-    return;
-  }
-  current.className = next.className;
-  if (next.hasAttribute("aria-current")) {
-    current.setAttribute("aria-current", next.getAttribute("aria-current"));
-  } else {
-    current.removeAttribute("aria-current");
-  }
-  const context = entryCardContexts.get(next);
-  if (context) entryCardContexts.set(current, context);
-}
 
 function renderVirtualListWindow(virtualList) {
-  const { container, items, offsets, topSpacer, bottomSpacer } = virtualList;
+  const { container, items, offsets, surface } = virtualList;
   if (!container || !items.length || !virtualList.renderItem) {
     return;
   }
@@ -2362,82 +2343,38 @@ function renderVirtualListWindow(virtualList) {
   const overscan = Math.max(500, viewportHeight);
   const start = virtualListIndexAt(offsets, Math.max(0, container.scrollTop - overscan));
   const end = Math.min(items.length, virtualListIndexAt(offsets, container.scrollTop + viewportHeight + overscan) + 1);
-  const previousRows = virtualList.updateItem
-    ? new Map([...container.querySelectorAll(":scope > .virtual-list-row")].map((row) => [row.dataset.virtualKey, row]))
-    : new Map();
-  const oldDisclosureButtons = container === elements.entryList
-    ? new Set(container.querySelectorAll(".content-disclosure-button"))
-    : new Set();
   const focused = container.contains(document.activeElement) ? document.activeElement : null;
   const focusedRow = focused?.closest(".virtual-list-row");
   const focusedKey = focusedRow?.dataset.virtualKey;
   const focusedIndex = focusedRow ? [...focusedRow.querySelectorAll(VIRTUAL_LIST_FOCUSABLE)].indexOf(focused) : -1;
-  const nextNodes = [topSpacer];
-  topSpacer.style.height = `${offsets[start]}px`;
-  for (let index = start; index < end; index += 1) {
-    const item = items[index];
-    let row = previousRows.get(item.key);
-    if (!row || !virtualList.updateItem(row.firstElementChild, item.value)) {
-      row = document.createElement("div");
-      row.append(virtualList.renderItem(item.value));
-    }
-    row.className = "virtual-list-row";
-    row.dataset.virtualKey = item.key;
-    if (item.sizeCacheKey) {
-      row.dataset.virtualSizeKey = item.sizeCacheKey;
-    } else {
-      delete row.dataset.virtualSizeKey;
-    }
-    nextNodes.push(row);
-  }
-  bottomSpacer.style.height = `${Math.max(0, offsets[offsets.length - 1] - offsets[end])}px`;
-  nextNodes.push(bottomSpacer);
-  virtualList.resizeObserver?.disconnect();
-  // Leave retained roots connected: detaching them would cancel CSS transitions
-  // and keyboard focus even if the same button object were inserted again.
-  // Keep the spacers in place as well. Removing a focused row can force layout
-  // and clamp scrollTop if a spacer is temporarily missing.
-  if (virtualList.updateItem) {
-    const retained = new Set(nextNodes);
-    [...container.children].forEach((node) => {
-      if (!retained.has(node)) node.remove();
-    });
-    let cursor = container.firstElementChild;
-    nextNodes.forEach((node) => {
-      if (node === cursor) {
-        cursor = cursor.nextElementSibling;
-      } else if (node.parentElement === container && container.moveBefore) {
-        container.moveBefore(node, cursor);
-      } else {
-        container.insertBefore(node, cursor);
+  const windowItems = items.slice(start, end);
+  const oldRows = surface.view.rows;
+  surface.show(windowItems, virtualList.renderItem, offsets[start], Math.max(0, offsets.at(-1) - offsets[end]));
+  if (oldRows !== surface.view.rows) {
+    // Vue patches keyed siblings together. Only the most recent window can
+    // attach measurements or recover focus lost while moving a retained row.
+    const patch = {};
+    virtualList.pendingPatch = patch;
+    virtualList.resizeObserver?.disconnect();
+    views.afterUpdate(() => {
+      if (virtualList.pendingPatch !== patch) return;
+      virtualList.pendingPatch = null;
+      const rows = [...container.querySelectorAll(".virtual-list-row")];
+      rows.forEach(row => virtualList.resizeObserver?.observe(row));
+      const layer = appOverlays.top();
+      if (focusedKey && document.activeElement === document.body && (!layer || layer.element.contains(container))) {
+        const row = rows.find(node => node.dataset.virtualKey === focusedKey);
+        const targets = row ? [...row.querySelectorAll(VIRTUAL_LIST_FOCUSABLE)] : [];
+        (targets[focusedIndex] || targets[0])?.focus({ preventScroll: true });
       }
     });
-  } else {
-    container.replaceChildren(...nextNodes);
   }
-  if (container === elements.entryList) {
-    const nextButtons = new Set(container.querySelectorAll(".content-disclosure-button"));
-    oldDisclosureButtons.forEach((button) => {
-      if (!nextButtons.has(button)) liquidGlassOpticalEngine.unregisterMappedSurface(button);
-    });
-    nextButtons.forEach((button) => {
-      if (!oldDisclosureButtons.has(button)) liquidGlassOpticalEngine.registerMappedSurface(button);
-    });
-  }
-  // A replaced (or, without moveBefore, moved) card drops focus to the body and
-  // Tab would restart at the list top.
-  if (focusedKey && document.activeElement !== focused) {
-    const row = nextNodes.find((node) => node.dataset.virtualKey === focusedKey);
-    const targets = row ? [...row.querySelectorAll(VIRTUAL_LIST_FOCUSABLE)] : [];
-    (targets[focusedIndex] || targets[0])?.focus({ preventScroll: true });
-  }
-  container.querySelectorAll(".virtual-list-row").forEach((row) => virtualList.resizeObserver?.observe(row));
   virtualList.onRangeChange?.({
     start,
     end,
     visibleStart: virtualListIndexAt(offsets, container.scrollTop),
     visibleEnd: Math.min(items.length, virtualListIndexAt(offsets, container.scrollTop + viewportHeight) + 1),
-    items: items.slice(start, end).map((item) => item.value),
+    items: windowItems.map((item) => item.value),
   });
   if (container === elements.entryList) {
     entryListNavigator?.update();
@@ -2718,14 +2655,8 @@ function renderVirtualList(container, virtualList, items, options) {
   }
   container.classList.add("virtualized-list");
   const resetScroll = virtualList.resetToken !== options.resetToken;
-  if (resetScroll) {
-    container.querySelectorAll(".virtual-list-row").forEach((row) => {
-      delete row.dataset.virtualKey;
-    });
-  }
   virtualList.resetToken = options.resetToken;
   virtualList.renderItem = options.renderItem;
-  virtualList.updateItem = options.updateItem || null;
   virtualList.onRangeChange = typeof options.onRangeChange === "function" ? options.onRangeChange : null;
   const previousSizeCacheKeys = virtualList.sizeCacheKeys;
   const nextSizeCacheKeys = new Map();
@@ -2767,7 +2698,10 @@ function renderVirtualList(container, virtualList, items, options) {
   // Before the window rendered, the old spacers could be shorter than the new
   // offsets and the browser clamped the bottom position; reapply it.
   if (preservedAnchor?.stickToBottom) {
-    restoreVirtualListAnchor(virtualList, preservedAnchor);
+    const owner = virtualList.items;
+    views.afterUpdate(() => {
+      if (virtualList.items === owner && virtualList.container) restoreVirtualListAnchor(virtualList, preservedAnchor);
+    });
   }
 }
 
@@ -2785,11 +2719,10 @@ function renderVirtualListEmpty(container, virtualList, content) {
   virtualList.offsets = [0];
   container.classList.remove("virtualized-list");
   if (container === elements.entryList) {
-    container.querySelectorAll(".content-disclosure-button").forEach((button) =>
-      liquidGlassOpticalEngine.unregisterMappedSurface(button));
     setEntryListNavigatorActive(false);
   }
-  container.replaceChildren(content);
+  virtualList.pendingPatch = null;
+  virtualList.surface.clear(content);
   if (container.hasAttribute("data-edge-fade")) {
     scheduleEdgeFade(container);
   }
@@ -3106,14 +3039,7 @@ function renderEntryRows({ id, total, windows }) {
       ? row.estimatedHeight
       : cardHeight * row.windowEstimateScale,
     getSizeCacheKey: sizeCacheKey,
-    updateItem: (card, row) => {
-      if (row.kind !== "entry" || !card?.matches(".entry-card") || card.dataset.entryId !== row.entry.id) return false;
-      reconcileVirtualCard(card, createEntryCard(row.entry, { qualityIssues: row.qualityIssues }));
-      return true;
-    },
-    renderItem: (row) => row.kind === "window-placeholder"
-      ? renderQueryWindowPlaceholder(row)
-      : createEntryCard(row.entry, { qualityIssues: row.qualityIssues }),
+    renderItem: views.entries.project,
     // A navigator drag loads windows only once the pointer pauses.
     onRangeChange: (range) => entryQuery.show(windowsInRange(range), { load: !entryListNavigatorHoldsLoads }),
   });
@@ -3123,15 +3049,6 @@ function renderEntryRows({ id, total, windows }) {
 
 function windowsInRange(range) {
   return new Set(range.items.map((row) => row.windowPageIndex));
-}
-
-function renderQueryWindowPlaceholder(row) {
-  const placeholder = document.createElement("div");
-  placeholder.className = "query-window-placeholder";
-  placeholder.style.height = `${Math.max(row.estimatedHeight || 0, entryVirtualList.estimatedItemHeight)}px`;
-  placeholder.setAttribute("role", "status");
-  placeholder.textContent = row.status === "loading" ? aText("加载中", "Loading") : "";
-  return placeholder;
 }
 
 function renderRootGroupRows({ id, total, windows, metrics, entries }) {
@@ -3203,10 +3120,7 @@ function renderRootGroupRows({ id, total, windows, metrics, entries }) {
       ? row.estimatedHeight
       : row.weight * row.windowEstimateScale,
     getSizeCacheKey: sizeCacheKey,
-    updateItem: updateRootModeRow,
-    renderItem: (row) => row.kind === "window-placeholder"
-      ? renderQueryWindowPlaceholder(row)
-      : renderRootModeRow(row),
+    renderItem: views.entries.project,
     // A navigator drag loads windows and entries only once the pointer pauses.
     onRangeChange: (range) => rootGroupQuery.show(windowsInRange(range), {
       load: !entryListNavigatorHoldsLoads,
@@ -3586,231 +3500,19 @@ function startTagUsageCheck(dictionary) {
     });
 }
 
-function updateRootModeRow(wrapper, row) {
-  if (row.kind === "derived") {
-    if (!wrapper?.classList.contains("virtual-root-derived-row") || wrapper.dataset.rootId !== row.rootId
-      || wrapper.firstElementChild?.dataset.entryId !== row.entry.id) return false;
-    wrapper.classList.toggle("is-first", row.first);
-    wrapper.classList.toggle("is-last", row.last);
-    reconcileVirtualCard(wrapper.firstElementChild, createDerivedEntryRow(row.entry, row.rootId));
-    return true;
+function toggleRoot(group) {
+  // Collapsing drops the derived entries; expanding retries a failed load.
+  if (rootGroupIsExpanded(group) || rootGroupQuery.current()?.entries.get(group.root.id)?.status === "error") {
+    rootGroupQuery.dropEntries(group.root.id);
   }
-  if (row.kind !== "root" || !wrapper?.classList.contains("root-entry-group")
-    || wrapper.dataset.rootId !== row.group.root.id) return false;
-  const toggle = wrapper.querySelector(".root-toggle-button");
-  if (Boolean(toggle) !== Boolean(row.group.derivedCount)) return false;
-  const { group, expanded } = row;
-  // Keep the disclosure node and its Q3 resource; the card is replaced only when it changed.
-  reconcileVirtualCard(wrapper.firstElementChild, createEntryCard(group.root, { root: true, rootId: group.root.id }));
-  wrapper.classList.toggle("expanded", expanded);
-  if (toggle) {
-    toggle.disabled = rootSearchExpandsGroups() && group.matchedDerivedCount > 0;
-    toggle.classList.toggle("expanded", expanded);
-    toggle.setAttribute("aria-label", rootToggleLabel(group, expanded));
-    toggle.setAttribute("aria-expanded", String(expanded));
-    toggle.querySelector(".root-toggle-count").textContent = group.derivedCount.toLocaleString();
+  if (rootToggledGroups.has(group.root.id)) {
+    rootToggledGroups.delete(group.root.id);
+  } else {
+    rootToggledGroups.set(group.root.id, null);
   }
-  return true;
-}
-
-function rootToggleLabel(group, expanded) {
-  const count = group.derivedCount.toLocaleString();
-  const noun = group.derivedCount === 1 ? "entry" : "entries";
-  return expanded
-    ? aText(`收起 ${count} 个衍生词`, `Collapse ${count} derived ${noun}`)
-    : aText(`展开 ${count} 个衍生词`, `Expand ${count} derived ${noun}`);
-}
-
-function renderRootModeRow(row) {
-  if (row.kind === "derived-placeholder") {
-    const placeholder = document.createElement("div");
-    placeholder.className = "entry-list-truncation-notice root-derived-placeholder";
-    placeholder.style.height = `${Math.max(32, row.estimatedHeight - 12)}px`;
-    placeholder.setAttribute("role", "status");
-    placeholder.textContent = row.status === "error"
-      ? aText("无法加载衍生词条", "Could not load derived entries")
-      : aText("加载中", "Loading");
-    return placeholder;
-  }
-  if (row.kind === "derived") {
-    const wrapper = document.createElement("div");
-    wrapper.className = `root-derived-list virtual-root-derived-row${row.first ? " is-first" : ""}${row.last ? " is-last" : ""}`;
-    wrapper.dataset.rootId = row.rootId;
-    wrapper.append(createDerivedEntryRow(row.entry, row.rootId));
-    return wrapper;
-  }
-  const { group, expanded } = row;
-  const wrapper = document.createElement("article");
-  wrapper.className = `root-entry-group${expanded ? " expanded" : ""}`;
-  wrapper.dataset.rootId = group.root.id;
-  wrapper.append(createEntryCard(group.root, { root: true, rootId: group.root.id }));
-  if (group.derivedCount) {
-    const toggle = document.createElement("button");
-    const searchAutoExpanded = rootSearchExpandsGroups() && group.matchedDerivedCount > 0;
-    toggle.type = "button";
-    toggle.className = `content-disclosure-button root-toggle-button${expanded ? " expanded" : ""}`;
-    toggle.disabled = searchAutoExpanded;
-    toggle.dataset.controlTone = "neutral";
-    toggle.dataset.controlDisclosure = "";
-    toggle.dataset.appTooltip = "always";
-    toggle.setAttribute("aria-label", rootToggleLabel(group, expanded));
-    toggle.setAttribute("aria-expanded", String(expanded));
-    toggle.innerHTML = '<svg class="content-disclosure-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg><span class="root-toggle-count"></span>';
-    toggle.querySelector(".root-toggle-count").textContent = group.derivedCount.toLocaleString();
-    toggle.addEventListener("click", (event) => {
-      event.stopPropagation();
-      // Collapsing drops the derived entries; expanding retries a failed load.
-      if (rootGroupIsExpanded(group) || rootGroupQuery.current()?.entries.get(group.root.id)?.status === "error") {
-        rootGroupQuery.dropEntries(group.root.id);
-      }
-      if (rootToggledGroups.has(group.root.id)) {
-        rootToggledGroups.delete(group.root.id);
-      } else {
-        rootToggledGroups.set(group.root.id, null);
-      }
-      recordLoadedRootGroups();
-      renderPartFilter();
-      renderEntries();
-    });
-    wrapper.append(toggle);
-  }
-  return wrapper;
-}
-
-function createEntryCard(entry, options = {}) {
-  const settings = dictionarySettings();
-  const rawParts = settings.entryListRawPartDisplay;
-  const partText = entryOwnPartText(entry, undefined, { raw: rawParts });
-  const { fields: searchFields, fuzzyFields } = entryConditions.options();
-  const lemmaSearchEnabled = searchFields.has("lemma");
-  const pronunciationSearchEnabled = searchFields.has("pronunciation");
-  const tagSearchEnabled = searchFields.has("tags");
-  const definitionSearchEnabled = searchFields.has("definitions");
-  const subtitle = [
-    entry.pronunciation ? highlightSearchText(entry.pronunciation, fuzzyFields.has("pronunciation"), pronunciationSearchEnabled) : "",
-    partText ? highlightSearchText(partText, fuzzyFields.has("tags"), tagSearchEnabled) : "",
-  ].filter(Boolean).join(" · ");
-  const meaningSummary = entryDefinitionSummary(entry, { rawParts });
-  const searchSnippets = renderEntrySearchSnippets(entry);
-  const chipHtml = renderChips(entry, settings.entryListTagDisplayLimit, tagSearchEnabled, fuzzyFields.has("tags"), settings.entryListTagFiltering, {
-    includePartTags: settings.entryListTagsIncludeParts,
-  });
-  const qualityIssueHtml = renderEntryQualityIssueBadges(options.qualityIssues || []);
-  const compactEntryCard = shouldUseCompactEntryCard(entry, { meaningSummary, searchSnippets });
-  const footerHtml = [
-    chipHtml ? `<div class="chip-row">${chipHtml}</div>` : "",
-    qualityIssueHtml,
-  ].filter(Boolean).join("");
-  const bodyOnlyEntryCard = !compactEntryCard && !footerHtml;
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = [
-    "entry-card",
-    entry.id === state.selectedEntryId ? "active" : "",
-    options.root ? "root-card" : "",
-    compactEntryCard ? "compact-entry-card" : "",
-    bodyOnlyEntryCard ? "body-only-entry-card" : "",
-  ].filter(Boolean).join(" ");
-  button.dataset.entryId = entry.id;
-  if (entry.id === state.selectedEntryId) {
-    button.setAttribute("aria-current", "true");
-  }
-  if (options.rootId) {
-    button.dataset.rootId = options.rootId;
-  }
-  button.innerHTML = `
-    <div class="entry-card-header">
-      <strong>${highlightSearchText(entry.lemma, fuzzyFields.has("lemma"), lemmaSearchEnabled)}</strong>
-      ${subtitle ? `<small>${subtitle}</small>` : ""}
-    </div>
-    <div class="entry-card-body">
-      ${meaningSummary ? `<p>${entryDefinitionSummaryItems(entry)
-        .map((item) => definitionSummaryItemHtml(item, {
-          meaningHtml: (meaning) => highlightSearchText(meaning, fuzzyFields.has("definitions"), definitionSearchEnabled),
-          rawParts,
-        }))
-        .join("  ")}</p>` : ""}
-      ${searchSnippets}
-    </div>
-    ${footerHtml ? `<div class="entry-card-footer">${footerHtml}</div>` : ""}
-  `;
-  bindEntryCardActions(button, entry, options.rootId);
-  return signVirtualCard(button);
-}
-
-// A derived entry in root mode is one compact line in the panel under its
-// root's card: lemma, parts of speech and the same meaning summary as an entry
-// card, cut off at the row's end. A search adds the pronunciation and the
-// matching snippets, so the reason for a hit stays visible.
-function createDerivedEntryRow(entry, rootId) {
-  const rawParts = dictionarySettings().entryListRawPartDisplay;
-  const { fields: searchFields, fuzzyFields } = entryConditions.options();
-  const searching = Boolean(entryConditions.normalizedText());
-  const partText = entryOwnPartText(entry, undefined, { raw: rawParts });
-  const subtitle = [
-    searching && searchFields.has("pronunciation") && entry.pronunciation
-      ? highlightSearchText(entry.pronunciation, fuzzyFields.has("pronunciation"), true)
-      : "",
-    partText ? highlightSearchText(partText, fuzzyFields.has("tags"), searchFields.has("tags")) : "",
-  ].filter(Boolean).join(" · ");
-  const meaningsHtml = entryDefinitionSummaryItems(entry)
-    .map((item) => definitionSummaryItemHtml(item, {
-      meaningHtml: (meaning) => highlightSearchText(meaning, fuzzyFields.has("definitions"), searchFields.has("definitions")),
-      rawParts,
-    }))
-    .join("  ");
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = `derived-entry-row${entry.id === state.selectedEntryId ? " active" : ""}`;
-  button.dataset.entryId = entry.id;
-  button.dataset.rootId = rootId;
-  if (entry.id === state.selectedEntryId) {
-    button.setAttribute("aria-current", "true");
-  }
-  button.innerHTML = `
-    <span class="derived-entry-line">
-      <strong>${highlightSearchText(entry.lemma, fuzzyFields.has("lemma"), searchFields.has("lemma"))}</strong>
-      ${subtitle ? `<small>${subtitle}</small>` : ""}
-      ${meaningsHtml ? `<span class="derived-entry-meaning">${meaningsHtml}</span>` : ""}
-    </span>
-    ${renderEntrySearchSnippets(entry)}
-  `;
-  bindEntryCardActions(button, entry, rootId);
-  return signVirtualCard(button);
-}
-
-function bindEntryCardActions(button, entry, rootId = "") {
-  // A reused card keeps its listeners, so they read the latest entry data.
-  entryCardContexts.set(button, { entry, rootId });
-  button.addEventListener("click", (event) => {
-    const context = entryCardContexts.get(button);
-    const tagTarget = event.target.closest("[data-entry-tag-index]");
-    if (tagTarget && button.contains(tagTarget)) {
-      event.preventDefault();
-      event.stopPropagation();
-      applyTagFilter(context.entry, tagTarget.dataset.entryTagValue || "");
-      return;
-    }
-    switchToEntry(context.entry.id, { rootId: context.rootId });
-  });
-  button.addEventListener("contextmenu", (event) => {
-    const context = entryCardContexts.get(button);
-    event.preventDefault();
-    event.stopPropagation();
-    showEntryContextMenu(event, context.entry, { rootId: context.rootId });
-  });
-}
-
-function renderEntryListSelection() {
-  elements.entryList.querySelectorAll(":is(.entry-card, .derived-entry-row)[data-entry-id]").forEach((card) => {
-    const selected = card.dataset.entryId === state.selectedEntryId;
-    card.classList.toggle("active", selected);
-    if (selected) {
-      card.setAttribute("aria-current", "true");
-    } else {
-      card.removeAttribute("aria-current");
-    }
-  });
+  recordLoadedRootGroups();
+  renderPartFilter();
+  renderEntries();
 }
 
 // Only navigation and edits can request fresh data. A layout or locale change
@@ -3837,16 +3539,9 @@ function refreshAfterEntryChange() {
 
 function renderEditorEntrySelection() {
   closeContextMenu();
-  renderEntryListSelection();
   editorCommands().refreshDetail();
   views.network.render();
   scheduleListSidebarHeightUpdate();
-}
-
-function shouldUseCompactEntryCard(entry, options = {}) {
-  const meaningSummary = options.meaningSummary ?? entryDefinitionSummary(entry, { rawParts: dictionarySettings().entryListRawPartDisplay });
-  const searchSnippets = options.searchSnippets ?? renderEntrySearchSnippets(entry);
-  return !meaningSummary && !searchSnippets;
 }
 
 function showEntryContextMenu(event, entry, options = {}) {
@@ -3877,29 +3572,6 @@ async function editEntryFromContextMenu(entryId, options = {}) {
   if (switched && state.selectedEntryId === entryId) {
     await editorCommands().beginEditEntry();
   }
-}
-
-function renderEntryQualityIssueBadges(issues = []) {
-  if (!issues.length) {
-    return "";
-  }
-  return `<div class="entry-quality-issues" aria-label="${escapeHtml(aText("质量问题", "Quality issues"))}">
-    ${issues.map((issue) => {
-    const severity = issue.severity;
-    const { title, detail } = qualityIssueText(issue);
-    const moduleLabel = qualityIssueModuleLabel(issue.module);
-    return `
-      <span class="entry-quality-issue ${escapeHtml(severity)}">
-        <span class="entry-quality-issue-label">${escapeHtml(title)}</span>
-        <span class="entry-quality-issue-tooltip" role="tooltip">
-          <strong>${escapeHtml(title)}</strong>
-          <small>${escapeHtml(qualityIssueSeverityLabel(severity))} · ${escapeHtml(moduleLabel)}</small>
-          <span>${escapeHtml(detail || title)}</span>
-        </span>
-      </span>
-    `;
-  }).join("")}
-  </div>`;
 }
 
 function updateEntryQualityIssueTooltipPlacement(issueElement) {
@@ -3980,17 +3652,6 @@ function definitionSummaryPartsText(parts, rawParts = false) {
   return parts.map((part) => partLabelText(part, rawParts)).join("/");
 }
 
-function entryDefinitionSummary(entry, { rawParts = false } = {}) {
-  return entryDefinitionSummaryItems(entry)
-    .map(({ meaning, number, parts }) => [
-      number ? `${number}.` : "",
-      parts.length ? definitionSummaryPartsText(parts, rawParts) : "",
-      meaning,
-    ].filter(Boolean).join(" "))
-    .join("  ");
-}
-
-// `meaningHtml` renders one meaning, e.g. with search highlighting.
 function definitionSummaryItemHtml({ meaning, number, parts }, { meaningHtml = escapeHtml, rawParts = false } = {}) {
   return [
     number ? `${number}.` : "",
@@ -4343,164 +4004,6 @@ function dictionaryRootCountSummary(dictionary) {
   return Number.isFinite(summaryCount) ? summaryCount : null;
 }
 
-function highlightSearchText(value, fuzzyEnabled = false, searchEnabled = true) {
-  const text = String(value || "");
-  const searchOptions = entryConditions.options();
-  const query = entryConditions.normalizedText();
-  if (!dictionarySettings().searchHighlight) {
-    return escapeHtml(text);
-  }
-  if (!text || !query || !searchEnabled) {
-    return escapeHtml(text);
-  }
-
-  const normalized = searchOptions.normalizeTextWithMap(text);
-  const normalizedText = normalized.text;
-  let normalizedCursor = 0;
-  let index = normalizedText.indexOf(query, normalizedCursor);
-  if (index >= 0) {
-    const ranges = [];
-    while (index >= 0) {
-      const covered = normalized.map.slice(index, index + query.length);
-      if (covered.length) {
-        ranges.push({
-          start: Math.min(...covered.map((item) => item.start)),
-          end: Math.max(...covered.map((item) => item.end)),
-        });
-      }
-      normalizedCursor = index + query.length;
-      index = normalizedText.indexOf(query, normalizedCursor);
-    }
-    const merged = ranges.reduce((result, range) => {
-      const previous = result[result.length - 1];
-      if (previous && range.start <= previous.end) {
-        previous.end = Math.max(previous.end, range.end);
-      } else {
-        result.push({ ...range });
-      }
-      return result;
-    }, []);
-    const html = [];
-    let cursor = 0;
-    merged.forEach((range) => {
-      html.push(escapeHtml(text.slice(cursor, range.start)));
-      html.push(`<mark>${escapeHtml(text.slice(range.start, range.end))}</mark>`);
-      cursor = range.end;
-    });
-    html.push(escapeHtml(text.slice(cursor)));
-    return html.join("");
-  }
-
-  if (!fuzzyEnabled || fuzzyScore(text, query) <= 0) {
-    return escapeHtml(text);
-  }
-  return highlightFuzzyText(text, query);
-}
-
-function highlightFuzzyText(value, query) {
-  const text = String(value || "");
-  const normalizeSearch = entryConditions.options().normalizeText;
-  let queryIndex = 0;
-  let html = "";
-  for (const char of text) {
-    if (queryIndex < query.length && normalizeSearch(char) === query[queryIndex]) {
-      html += `<mark>${escapeHtml(char)}</mark>`;
-      queryIndex += 1;
-    } else {
-      html += escapeHtml(char);
-    }
-  }
-  return html;
-}
-
-function renderEntrySearchSnippets(entry) {
-  const dictionary = activeDictionary();
-  const searchOptions = entryConditions.options();
-  const query = entryConditions.text();
-  if (!searchOptions.normalizeText(query)) {
-    return "";
-  }
-  const { fields: searchFields, fuzzyFields } = searchOptions;
-  const labels = {
-    definitions: t("meaning"),
-    examples: t("example"),
-    notes: t("entryNotes"),
-    etymology: t("etymology"),
-    morphology: t("morphologyDisplay"),
-  };
-  const firstDisplayedDefinitionIndex = entryDefinitionItems(entry).findIndex((definition) => (
-    Boolean(String(definition?.meaning || "").trim())
-  ));
-  const labelOrder = Object.keys(labels);
-  const apiHits = Array.isArray(entry.searchHits) ? entry.searchHits : null;
-  const hitLabel = (hit) => {
-    if (hit.field !== "notes") {
-      return labels[hit.field];
-    }
-    if (hit.sourceType === "definition") {
-      return t("definitionNote");
-    }
-    if (hit.sourceType === "morphologyTable") {
-      return t("morphologyTableNote");
-    }
-    return t("entryNotes");
-  };
-  const candidates = apiHits
-    ? apiHits
-        .filter((hit) => Object.hasOwn(labels, hit.field))
-        .sort((left, right) => labelOrder.indexOf(left.field) - labelOrder.indexOf(right.field))
-        .map((hit) => ({
-          field: hit.field,
-          label: hitLabel(hit),
-          value: hit.value,
-          index: hit.sourcePosition,
-        }))
-        .filter(({ field, index }) => field !== "definitions" || index !== firstDisplayedDefinitionIndex)
-    : (() => {
-        const records = entrySearchModel.entrySearchValueRecords(entry, dictionary, {
-          fields: searchFields,
-          normalizeText: searchOptions.normalizeText,
-        });
-        return records
-          .filter((record) => Object.hasOwn(labels, record.field))
-          .sort((left, right) => labelOrder.indexOf(left.field) - labelOrder.indexOf(right.field))
-          .map((record) => ({
-            field: record.field,
-            label: hitLabel(record),
-            value: record.value,
-            index: record.sourcePosition,
-          }))
-          .filter(({ field, value, index }) => (
-            entrySearchModel.textMatches(value, query, {
-              fuzzy: fuzzyFields.has(field),
-              normalizeText: searchOptions.normalizeText,
-            })
-            && (field !== "definitions" || index !== firstDisplayedDefinitionIndex)
-          ));
-      })();
-  const snippets = candidates
-    .slice(0, 2)
-    .map(({ field, label, value, index }) => `
-      <span class="search-snippet">
-        <b>${escapeHtml(field === "definitions"
-          ? (currentLanguage === "zh" ? `${label}${index + 1}` : `${label} ${index + 1}`)
-          : label)}</b>
-        ${highlightSearchText(compactSearchSnippet(value), fuzzyFields.has(field), true)}
-      </span>
-    `)
-    .join("");
-  return snippets ? `<div class="search-snippets">${snippets}</div>` : "";
-}
-
-function compactSearchSnippet(value) {
-  const text = String(value || "").replace(/\s+/g, " ").trim();
-  return text.length > 72 ? `${text.slice(0, 69)}...` : text;
-}
-
-function fuzzyScore(value, query) {
-  return entrySearchModel.fuzzyScore(value, query, { normalizeText: entryConditions.options().normalizeText });
-}
-
 // The single entry hover card shared by the lexical network, source links,
 // source cards and derived-entry cards.
 function entrySummaryTooltipHtml(entry) {
@@ -4544,27 +4047,18 @@ function entryListTagItems(entry, { includePartTags = true, dictionary = activeD
     .filter(({ tag }) => includePartTags || !tagIsPart(tag, dictionary));
 }
 
-function renderChips(entry, limit = 4, highlight = false, fuzzyEnabled = false, clickable = false, { includePartTags = true } = {}) {
+function entryListChips(entry) {
+  const { entryListTagDisplayLimit: limit, entryListTagsIncludeParts: includePartTags } = dictionarySettings();
   const tags = entryListTagItems(entry, { includePartTags });
   const hasHiddenTags = tags.length > limit;
   const visibleLimit = hasHiddenTags ? Math.max(1, limit - 1) : limit;
-  const chips = tags
-    .slice(0, visibleLimit)
-    .map(({ tag, index }) => {
-      const identity = entryListTagDisplayIdentity(tag);
-      const text = tagIdentityText(identity);
-      const classes = ["chip", tagIsPart(tag) ? "part-chip" : "", tagIsRedHighlighted(tag) ? "highlight-tag" : ""].filter(Boolean).join(" ");
-      const tagAttributes = clickable
-        ? ` data-entry-tag-index="${index}" data-entry-tag-value="${escapeHtml(tag)}"`
-        : "";
-      const tooltipHtml = renderEntryListTagTooltipHtml(tag, classes);
-      const tooltipAttributes = ` data-app-tooltip="always" data-app-tooltip-wrap="true" data-app-tooltip-variant="tag-info" data-app-tooltip-html="${escapeHtml(tooltipHtml)}" aria-label="${escapeHtml(text)}"`;
-      const contentHtml = `${highlight ? highlightSearchText(identity.label, fuzzyEnabled) : escapeHtml(identity.label)}${identity.rawLabel
-        ? `<small class="tag-identity-raw">${escapeHtml(identity.rawLabel)}</small>`
-        : ""}`;
-      return `<span class="${classes}"${tagAttributes}${tooltipAttributes}><span class="chip-label">${contentHtml}</span></span>`;
-    })
-    .join("");
+  const visible = tags.slice(0, visibleLimit).map(({ tag, index }) => {
+    const identity = entryListTagDisplayIdentity(tag);
+    const classes = ["chip", tagIsPart(tag) ? "part-chip" : "", tagIsRedHighlighted(tag) ? "highlight-tag" : ""].filter(Boolean).join(" ");
+    return {
+      index, tag, ...identity, classes, text: tagIdentityText(identity), tooltip: renderEntryListTagTooltipHtml(tag, classes),
+    };
+  });
   const hiddenTagTitle = hasHiddenTags
     ? tags.slice(visibleLimit).map(({ tag }) => tagIdentityText(entryListTagDisplayIdentity(tag))).join(", ")
     : "";
@@ -4574,10 +4068,7 @@ function renderChips(entry, limit = 4, highlight = false, fuzzyEnabled = false, 
       return `<span class="${classes}">${tagIdentityHtml(entryListTagDisplayIdentity(tag))}</span>`;
     }).join("")}</span>`
     : "";
-  const ellipsisChip = hasHiddenTags
-    ? `<span class="chip ellipsis-chip" data-app-tooltip="always" data-app-tooltip-wrap="true" data-app-tooltip-variant="chip-list" data-app-tooltip-html="${escapeHtml(hiddenTagTooltipHtml)}" tabindex="0" aria-label="${escapeHtml(hiddenTagTitle)}">...</span>`
-    : "";
-  return `${chips}${ellipsisChip}`;
+  return { visible, hiddenTagTitle, hiddenTagTooltipHtml };
 }
 
 function renderEntryListTagTooltipHtml(tag, chipClasses) {
@@ -5029,10 +4520,7 @@ function generateIpaFromLemma(lemma, ipaSettings = activeDictionary()?.settings?
 }
 
 function emptyState(title, body) {
-  const empty = document.createElement("div");
-  empty.className = "empty-state";
-  empty.innerHTML = `<strong>${escapeHtml(title)}</strong>${body ? `<span>${escapeHtml(body)}</span>` : ""}`;
-  return empty;
+  return { title, body };
 }
 
 function requirementMessage(missing) {
@@ -5471,6 +4959,12 @@ function handleAppShortcut(event) {
         elements.entryFilterButton.focus();
       }
     });
+    views.entries.init({
+      entryConditions, dictionarySettings, activeDictionary, entryOwnPartText,
+      entryDefinitionSummaryItems, definitionSummaryPartsText, entryListChips,
+      qualityIssueText, qualityIssueModuleLabel, qualityIssueSeverityLabel,
+      rootSearchExpandsGroups, estimatedHeight: () => entryVirtualList.estimatedItemHeight,
+    });
     appPages.get("editor").init({
       editor: views.editor,
       network: views.network,
@@ -5509,7 +5003,6 @@ function handleAppShortcut(event) {
         writes: dictionaries.entries,
       }, opening, form),
       dictionarySettings,
-      emptyState,
       loadSelectedDetail: entryReads.loadSelected,
       entryEffectiveTags,
       entryPartText,
@@ -5519,7 +5012,7 @@ function handleAppShortcut(event) {
       finishStaleContentUpdate,
       generateIpaFromLemma,
       keepSelectedEntry,
-      highlightSearchText,
+      highlightSearchText: views.entries.highlight,
       pageScrollTop,
       parseTagListText,
       prepareRootModeEntryNavigation,
@@ -5742,7 +5235,6 @@ function handleAppShortcut(event) {
       },
       dictionaryStatsText,
       dictionaryEntryCount,
-      emptyState,
       stableJson,
       refreshState,
       profileSaved: dictionaries.profileSaved,
@@ -5836,6 +5328,7 @@ function handleAppShortcut(event) {
       showView,
       corpusChanged: dictionaries.corpusChanged,
       createVirtualListState,
+      rows: views.corpusRows,
       renderVirtualList,
       renderVirtualListEmpty,
       scrollVirtualListItemIntoView,
@@ -5977,6 +5470,7 @@ function handleAppShortcut(event) {
 
   function dispose() {
     lifetime.abort();
+    virtualLists.forEach(disposeList);
     views.quick.dispose();
     views.network.dispose();
     stickyViewHeaderObserver.disconnect();
@@ -5987,7 +5481,9 @@ function handleAppShortcut(event) {
   }
 
   const actions = {
-    showView,
+    showView, toggleRoot, applyTagFilter, showEntryContextMenu,
+    registerSurface: button => liquidGlassOpticalEngine.registerMappedSurface(button),
+    unregisterSurface: button => liquidGlassOpticalEngine.unregisterMappedSurface(button),
     ipa: ipaPage.commands,
     docs: docsPage.commands,
     editor: editorPage.commands,

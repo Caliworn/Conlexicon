@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CorpusRows from "../CorpusRows.vue";
 import { useWorkbench } from "../application.ts";
 
 const { actions, tr, state, screen } = useWorkbench();
@@ -36,7 +37,7 @@ const { actions, tr, state, screen } = useWorkbench();
                 </svg>
               </button>
             </div>
-            <div class="corpus-item-list" id="corpusItemList" data-edge-fade></div>
+            <div class="corpus-item-list" id="corpusItemList" data-edge-fade><CorpusRows /></div>
           </aside>
         </div>
         <section class="corpus-editor-panel" data-surface="content-shell" id="corpusEditor"></section>

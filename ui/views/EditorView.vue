@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EntryRows from "../EntryRows.vue";
 import EntryTags from "../EntryTags.vue";
 import EntrySections from "../EntrySections.vue";
 import DerivedEntries from "../DerivedEntries.vue";
@@ -104,7 +105,7 @@ const { actions, tr, state, screen, views: { editor, network } } = useWorkbench(
           </div>
         </div>
         <div class="content-update-frame entry-list-update-frame" id="entryListUpdateFrame">
-          <div class="entry-list" id="entryList" data-edge-fade @pointerover="actions.onEntryListPointerover" @scroll.passive="actions.onEntryListScroll"></div>
+          <div class="entry-list" id="entryList" data-edge-fade @pointerover="actions.onEntryListPointerover" @scroll.passive="actions.onEntryListScroll"><EntryRows /></div>
           <div class="content-update-overlay entry-list-update-overlay" id="entryListUpdateOverlay" role="status" aria-live="polite" hidden>
             <span class="content-update-indicator" data-i18n="contentUpdating">{{ tr('contentUpdating') }}</span>
           </div>

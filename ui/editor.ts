@@ -1,3 +1,4 @@
+import type { Highlight } from "./highlights.ts";
 import { describeEntry, sourceLinks, derivedLinks } from "./detail.ts";
 import { shallowReactive, type ObjectDirective } from "vue";
 import { definitionHasContent, normalizeDefinition, uid, type Definition, type DefinitionExample } from "../lib/dictionary-data-model.mts";
@@ -40,7 +41,7 @@ export type DefinitionDraft = ReturnType<typeof definitionDraft>;
 export interface DetailTag {
   value: string;
   label: string;
-  highlighted: string;
+  highlighted: Highlight;
   raw?: string;
   part: boolean;
   red: boolean;
