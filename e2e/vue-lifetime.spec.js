@@ -28,14 +28,26 @@ async function collect(page) {
 test("unmount releases the workspace, its global controls and the network overlay", async ({ page }) => {
   await page.locator("#editEntryButton").click();
   await page.locator("#cancelEditButton").click();
+  await page.waitForLoadState("networkidle");
+  // Exercise an unmount inside the graph's enter transition. Vue starts
+  // listening for transitionend after two animation frames.
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
   await page.locator("#openLexicalNetworkButton").click();
   await page.locator(".network-svg-node.focus").waitFor();
-  await page.waitForLoadState("networkidle");
+  await page.clock.runFor(48);
   const after = [];
   page.on("request", item => after.push(item.url()));
   await release(page);
   await page.keyboard.press("Control+Enter");
   await page.setViewportSize({ width: 375, height: 610 });
+  expect(after).toEqual([]);
+  expect(page.workers()).toHaveLength(0);
+  // A removed SVG cannot send transitionend. Vue's fallback keeps each
+  // target until the longest CSS transition (300 ms) plus one millisecond.
+  // Advance only that deadline, then check all three weak references once.
+  await page.clock.runFor(301);
+  await page.clock.resume();
   expect(await collect(page)).toEqual([]);
   expect(page.workers()).toHaveLength(0);
   expect(after).toEqual([]);
