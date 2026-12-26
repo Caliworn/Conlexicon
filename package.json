@@ -7,6 +7,7 @@
     "check:e2e": "npm run check:types && npm run build && playwright test",
     "build": "vite build",
     "dev": "vite build --watch",
+    "compare": "node scripts/experiment/run.js",
     "package:local": "npm run build && node scripts/experiment/runtime.js",
     "demo": "node scripts/demo.js",
     "start": "node server.js"
