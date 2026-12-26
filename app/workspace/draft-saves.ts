@@ -1,6 +1,7 @@
 // Language docs and the selected corpus item keep editing during a write.
 // A queue belongs to one draft. Its page owns both the controls and the
 // last confirmed fields (including any group rename).
+import { identifies, validCorpusItem } from "./receipts.ts";
 import { writeRefused } from "../core/api.ts";
 import type {
   AutosaveResponse, CorpusSaveResponse, CorpusText, DocsSaveResponse,
@@ -210,7 +211,7 @@ export function createDraftSaves(capabilities: ExitCapabilities) {
       send: (markdown) => transport.ordinary(prepareDocsSave(id, { markdown })),
       fragment: (markdown) => ({ docs: { markdown } }),
       fromExit: (result) => result.docs && { id: result.id, updatedAt: result.updatedAt, docs: result.docs },
-      matches: (result, value) => result.id === id && result.docs?.markdown === value,
+      matches: (result, value) => identifies(result, id) && result.docs?.markdown === value,
     });
   }
 
@@ -225,8 +226,8 @@ export function createDraftSaves(capabilities: ExitCapabilities) {
       },
       fragment: (value) => draft.itemId() ? { corpusItem: { id: draft.itemId(), ...value } } : null,
       fromExit: (result) => result.corpusItem && { id: result.id, updatedAt: result.updatedAt, item: result.corpusItem },
-      matches: (result, value) => result.id === id && typeof result.item?.id === "string" && result.item.id !== ""
-        && (!draft.itemId() || draft.itemId() === result.item.id) && sameCorpusText(result.item, value),
+      matches: (result, value) => identifies(result, id) && identifies(result.item, draft.itemId() || undefined)
+        && validCorpusItem(result.item) && sameCorpusText(result.item, value),
     });
   }
 

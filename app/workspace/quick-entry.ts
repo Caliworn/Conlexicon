@@ -41,7 +41,6 @@ export function openQuickEntrySession(workspace: Workspace, read: () => QuickEnt
     let saved;
     try {
       saved = await createEntryFromDraft(dictionary.id, { ...candidate, createdAt: now, updatedAt: now }, signal);
-      if (!saved?.entry?.id) throw new Error("Missing entry in quick entry response");
     } catch (error) {
       // A refused retry does not settle a previous ambiguous creation.
       const refused = writeRefused(error);

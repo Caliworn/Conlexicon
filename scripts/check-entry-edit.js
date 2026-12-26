@@ -14,7 +14,7 @@ function receipt(id = "A", notes = "saved") {
   return {
     entry: { ...detail(id), notes, updatedAt: "committed" },
     summary: { entryCount: 2, rootCount: 1 },
-    tagRegistry: [{ tag: "saved" }],
+    tagRegistry: [{ tag: "saved", partOfSpeech: false, displayLabel: "", color: "", displayAmbiguous: false }],
   };
 }
 
@@ -359,6 +359,30 @@ async function checkConcurrentWrites() {
   assert.equal(data.events.length, eventCount, "a refresh finishing after an import cannot touch the new instance");
 }
 
+async function checkDamagedReplies() {
+  for (const corrupt of [
+    (saved) => { saved.entry.id = "B"; },
+    (saved) => { saved.entry.updatedAt = ""; },
+    (saved) => { delete saved.entry.etymology; },
+    (saved) => { saved.summary.rootCount = -1; },
+    (saved) => { saved.tagRegistry[0].displayLabel = null; },
+    (saved) => { saved.ownerEntry = detail("B"); },
+  ]) {
+    const { open, data } = workspace();
+    const view = open();
+    const pending = view.edit.submit();
+    const navigation = view.edit.leave();
+    const result = receipt();
+    corrupt(result);
+    (await nextRequest()).resolve(Response.json(result));
+    assert.equal((await pending).kind, "unconfirmed");
+    assert.equal(await navigation, false);
+    assert.deepEqual(view.events, ["lock", "unlock", "unconfirmed"]);
+    assert.equal(view.edit.dirty(), true);
+    assert.equal(data.details.size, 0);
+  }
+}
+
 async function checkUnknown() {
   const { open, data } = workspace();
   const view = open({ section: "full", draft: { lemma: "prefilled" } });
@@ -482,6 +506,7 @@ async function main() {
     await checkQuickEntryOwnership();
     await checkReplacement();
     await checkConcurrentWrites();
+    await checkDamagedReplies();
     await checkUnknown();
     await checkRefusals();
     await checkExampleRetries();

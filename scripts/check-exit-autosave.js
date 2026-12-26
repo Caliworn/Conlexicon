@@ -42,11 +42,12 @@ function fixture(t, { creating = false, ...browser } = {}) {
     const operation = { path, body, bytes: Buffer.byteLength(init.body), keepalive: init.keepalive, reject };
     operation.reply = (result, status = 200) => resolve(Response.json(result, { status }));
     operation.confirm = () => {
+      const row = value => ({ ...value, createdAt: stamp, updatedAt: stamp, linkCount: 0 });
       const result = { id, updatedAt: stamp };
       if (body.docs) result.docs = body.docs;
-      if (body.corpusItem) result.corpusItem = body.corpusItem;
+      if (body.corpusItem) result.corpusItem = row(body.corpusItem);
       if (body.markdown !== undefined) result.docs = body;
-      if (body.item) result.item = { ...body.item, id: path.endsWith("/items") ? "created" : "existing" };
+      if (body.item) result.item = row({ ...body.item, id: path.endsWith("/items") ? "created" : "existing" });
       operation.reply(result);
     };
     calls.push(operation);
@@ -198,6 +199,48 @@ test("each fragment requires its own receipt and the current draft", async (t) =
   assert.equal(docs.baseline, "B", "a retired draft cannot receive the old result");
   assert.equal(calls.length, 2, "a retired draft cannot start a follow-up save");
 });
+
+test("a merged receipt without a dictionary version protects both fragments even when the text matches", async (t) => {
+  const { calls, docs, item, flush } = fixture(t);
+  docs.live = "B";
+  item.live = { ...text, content: "B" };
+  flush();
+  const pending = [docs.queue.pending, item.queue.pending];
+  calls[0].reply({
+    id, docs: calls[0].body.docs, corpusItem: { ...initial, ...item.live, createdAt: stamp, updatedAt: stamp, linkCount: 0 },
+  });
+  assert.deepEqual(await Promise.all(pending), [false, false]);
+  for (const page of [docs, item]) {
+    assert.equal(page.queue.failure.kind, "unconfirmed");
+    assert.equal(page.queue.protectExit(), true);
+    page.queue.resume();
+  }
+  flush();
+  assert.equal(calls.length, 1);
+});
+
+for (const missing of ["updatedAt", "linkCount"]) {
+  test("a first creation missing item." + missing + " cannot adopt the ID or trigger a follow-up", async t => {
+    const { item, calls, flush } = fixture(t, { creating: true });
+    item.live = { ...text, content: "submit" };
+    const pending = item.queue.save();
+    const saved = { ...item.live, id: "created", createdAt: stamp, updatedAt: stamp, linkCount: 0 };
+    delete saved[missing];
+    item.live = { ...item.live, content: "still editing" };
+    calls[0].reply({ id, updatedAt: stamp, item: saved });
+    // Drain an incorrect follow-up as well, so a regression reports its
+    // extra write directly instead of leaving an unresolved test promise.
+    await new Promise(setImmediate);
+    calls[1]?.confirm();
+    assert.equal(await pending, false);
+    assert.equal(item.queue.failure.kind, "unconfirmed");
+    assert.equal(item.id, "");
+    assert.equal(item.queue.protectExit(), true);
+    item.queue.resume();
+    flush();
+    assert.equal(calls.length, 1);
+  });
+}
 
 test("a reply for a different dictionary or item cannot advance the baseline", async (t) => {
   const { calls, docs, item, flush } = fixture(t);

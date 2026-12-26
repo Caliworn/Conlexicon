@@ -94,7 +94,6 @@ export function openEntryEdit(workspace: Workspace, opening: Opening, form: Entr
     let saved;
     try {
       saved = await send();
-      if (!saved?.entry?.id) throw new Error("Missing entry in save response");
     } catch (error) {
       const rejected = writeRefused(error);
       if (!rejected) writes.recover(dictionary, true);

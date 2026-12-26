@@ -1,0 +1,67 @@
+const { test, expect } = require("./support/fixtures");
+const { api, exitPrompt, holdRequests, loadedCorpusCards, openView, putSettings, reloadApp } = require("./support/app");
+
+const notice = page => page.locator("#toast");
+const dialog = page => page.getByRole("dialog", { name: "确认操作" });
+
+test("a document PUT without a version retains its newest draft and cancels automatic navigation", async ({ page, app }) => {
+  const writes = await holdRequests(page, "PUT", /\/docs$/);
+  await openView(page, "docs");
+  const input = page.locator("#docsMarkdownInput");
+  await input.fill("a committed version");
+  await input.press("Control+s");
+  await writes.reach(1);
+  const route = writes.route(0);
+  const response = await route.fetch();
+  expect(response.ok()).toBe(true);
+  await input.fill("the newest local version");
+  await openView(page, "settings");
+  const json = await response.json();
+  delete json.updatedAt;
+  await route.fulfill({ response, json });
+  await expect(notice(page)).toContainText("保存结果未确认");
+  await expect(input).toHaveValue("the newest local version");
+  expect(await exitPrompt(page)).toBe(true);
+  expect(writes.count()).toBe(1);
+  const path = "/api/dictionaries/" + app.dictionaryId;
+  expect((await api(app, "GET", path)).docs.markdown).toBe("a committed version");
+  await input.press("Control+s");
+  await writes.reach(2);
+  await writes.pass(1);
+  await expect(notice(page)).toContainText("已保存");
+  expect((await api(app, "GET", path)).docs.markdown).toBe("the newest local version");
+  expect(writes.count()).toBe(2);
+});
+
+test("incomplete first corpus receipt cannot authorize a follow-up, automatic replay or silent recreation", async ({ page, app }) => {
+  await putSettings(app, { corpusAutoSave: true });
+  await reloadApp(page);
+  await openView(page, "corpus");
+  await expect(loadedCorpusCards(page).first()).toBeVisible();
+  const writes = await holdRequests(page, "POST", /\/corpus\/items$/);
+  const updates = await holdRequests(page, "PUT", /\/corpus\/items\/[^/]+$/);
+  await page.getByRole("button", { name: "新建语料" }).click();
+  const input = page.locator("#corpusContentInput");
+  await input.fill("a real new item");
+  await input.press("Control+s");
+  await writes.reach(1);
+  const route = writes.route(0);
+  const response = await route.fetch();
+  expect(response.ok()).toBe(true);
+  const json = await response.json();
+  delete json.item.updatedAt;
+  await input.fill("keep these edits for review");
+  await route.fulfill({ response, json });
+  await expect(notice(page)).toContainText("重复创建语料");
+  await expect(input).toHaveValue("keep these edits for review");
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  expect(await exitPrompt(page)).toBe(true);
+  await input.press("Control+s");
+  await expect(dialog(page)).toContainText("重复创建语料");
+  await page.keyboard.press("Escape");
+  expect(writes.count()).toBe(1);
+  expect(updates.count()).toBe(0);
+  const copy = await api(app, "GET", "/api/export?dictionaryId=" + app.dictionaryId);
+  expect(copy.corpus.items.filter(item => item.content === "a real new item")).toHaveLength(1);
+  expect(copy.corpus.items.some(item => item.content === "keep these edits for review")).toBe(false);
+});
