@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, shallowRef } from "vue";
 import { api } from "../app/core/api.ts";
-import { GlossView } from "../app/components/gloss-view.js";
+import { GlossView } from "../app/components/gloss-view.ts";
+import { GlossText } from "./gloss.ts";
 import { isPlainRecord } from "../lib/plain-record.mts";
 import type { CorpusText } from "../lib/api-contract.mts";
 import { useWorkbench } from "./application.ts";
@@ -107,10 +108,11 @@ function remove(index: number) {
         <button class="definition-example-handle" type="button" draggable="true"
           aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" data-app-tooltip="always"
           :aria-label="tr('reorderExample')">⋮⋮</button>
-        <!-- The gloss renderer escapes each text node and whitelists inline styles. -->
-        <div v-if="item.itemId" class="definition-example-render"
-          v-html="GlossView.exampleHtml(item.content.initial, actions.dictionarySettings())"></div>
-        <textarea v-else v-field="item.content" data-field="example-new" data-gloss-format v-auto-height data-auto-height rows="2"
+        <div v-if="item.itemId" class="definition-example-render">
+          <GlossText :content="item.content.initial" :settings="actions.dictionarySettings()" />
+        </div>
+        <textarea v-else v-field="item.content" data-field="example-new" data-gloss-format
+          @beforeinput="GlossView.handleBraceInput" @keydown="GlossView.handleFormatShortcut" v-auto-height data-auto-height rows="2"
           spellcheck="false" :placeholder="tr('newExamplePlaceholder')" :aria-label="tr('writeNewExample')"></textarea>
         <div class="definition-example-actions">
           <button v-if="item.itemId" class="secondary-button" data-control-tone="neutral" type="button"

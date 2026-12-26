@@ -31,6 +31,28 @@ function assertGloss(source, expected) {
   return parsed;
 }
 
+// The preview and read-only examples consume the same layout. Lower rows
+// skip literal punctuation without losing their respective source indices.
+const { GlossView } = require("../app/components/gloss-view.ts");
+{
+  const { rows, lines: groups } = GlossView.align(parseGloss(lines(
+    String.raw`\gla one @ two \nogloss{[} + three`,
+    String.raw`\glb A B C D`,
+    String.raw`\glc a b`,
+  )).gloss);
+  assert.deepEqual(rows.map(row => row.key), ["gla", "glb", "glc"]);
+  assert.deepEqual(groups.map(line => line.map(cluster => cluster.length)), [[2, 1], [1, 1]]);
+  assert.deepEqual(groups.flat(2).map(({ cells }) => cells.map(cell => cell && [cell.value, cell.index])), [
+    [["one", 0], ["A", 0], ["a", 0]],
+    [["two", 1], ["B", 1], ["b", 1]],
+    [["[", 2], null, null],
+    [["three", 3], ["C", 2], null],
+    [null, ["D", 3], null],
+  ]);
+  const lower = GlossView.align(parseGloss(lines(String.raw`\glb A B`, String.raw`\glc x`)).gloss);
+  assert.deepEqual(lower.lines.flat(2).map(column => column.cells.map(cell => cell?.value)), [["A", "x"], ["B", undefined]]);
+}
+
 function issueCodes(source) {
   return parseGloss(source).issues.map((issue) => issue.code);
 }

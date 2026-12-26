@@ -2,7 +2,7 @@
 import { vHint } from "./tooltips.ts";
 import MorphologyTables from "./MorphologyTables.vue";
 import { useWorkbench } from "./application.ts";
-import { GlossView } from "../app/components/gloss-view.js";
+import { GlossText } from "./gloss.ts";
 import DerivedEntries from "./DerivedEntries.vue";
 import EntryTags from "./EntryTags.vue";
 import PartialEdit from "./PartialEdit.vue";
@@ -45,8 +45,9 @@ const sections: Record<string, { id: string; label: string; visible: () => boole
           <p class="definition-meaning"><span v-if="row.tags.length" class="definition-tags"><EntryTags :tags="row.tags" /></span>{{ row.meaning }}</p>
           <div v-if="row.examples.length" class="example-box">
             <div class="example-item" v-for="item in row.examples" :key="item.itemId">
-              <!-- GlossView renders a restricted grammar and escapes literal text. -->
-              <div class="example-item-content" v-html="GlossView.exampleHtml(item.content, actions.dictionarySettings())"></div>
+              <div class="example-item-content">
+                <GlossText :content="item.content" :settings="actions.dictionarySettings()" />
+              </div>
               <button class="example-open-button" type="button" :data-open-example-item="item.itemId" data-app-tooltip="always"
                 :aria-label="tr('openCorpusItem')" @click="actions.openCorpusItem(item.itemId)">
                 <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"></path></svg>

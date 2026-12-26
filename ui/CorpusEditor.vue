@@ -2,13 +2,14 @@
 import { useWorkbench } from "./application.ts";
 import { vField } from "./editor.ts";
 import MeaningSummary from "./MeaningSummary.vue";
-import { GlossView } from "../app/components/gloss-view.js";
+import { GlossView } from "../app/components/gloss-view.ts";
+import { GlossText } from "./gloss.ts";
 import { glossSourceStart } from "../lib/gloss-model.mts";
 
-const { actions: { corpus }, tr, views: { measurements: { vAutoHeight }, corpus: { view } } } = useWorkbench();
+const { actions: { corpus, dictionarySettings }, tr, views: { measurements: { vAutoHeight }, corpus: { view } } } = useWorkbench();
 function format(command: string) {
   const box = view.fields?.content.input;
-  if (box) GlossView.applyInlineMark(box, command);
+  if (box instanceof HTMLTextAreaElement) GlossView.applyInlineMark(box, command);
 }
 function jump(event: MouseEvent) {
   if (!(event.ctrlKey || event.metaKey) || !(event.target instanceof Element)) return;
@@ -39,9 +40,9 @@ function jump(event: MouseEvent) {
           @click="corpus.remove">{{ tr("deleteCorpusItem") }}</button>
       </div>
     </div>
-    <!-- GlossView escapes every source token, including invalid source and parse hints.
-         Only its fixed alignment markup and numeric source positions become HTML. -->
-    <div class="corpus-rendered" data-corpus-preview @click="jump" v-html="view.preview"></div>
+    <div class="corpus-rendered" data-corpus-preview @click="jump">
+      <GlossText :content="view.preview" :settings="dictionarySettings()" marked />
+    </div>
     <div class="form-grid">
       <label><span>{{ tr("corpusItemName") }}</span><input v-field="view.fields.name" data-field="name" maxlength="160"></label>
       <label><span>{{ tr("corpusItemGroup") }}</span><input v-field="view.fields.group" data-field="group" maxlength="160" list="corpusGroupOptions"></label>
@@ -63,6 +64,7 @@ function jump(event: MouseEvent) {
         </div>
       </div>
       <textarea v-field="view.fields.content" id="corpusContentInput" data-field="content" data-gloss-format
+        @beforeinput="GlossView.handleBraceInput" @keydown="GlossView.handleFormatShortcut"
         v-auto-height data-auto-height rows="7" spellcheck="false"></textarea>
     </div>
     <div class="form-actions" data-corpus-save-actions :hidden="view.autoSave">

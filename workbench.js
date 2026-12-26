@@ -29,7 +29,7 @@ import { openEntryEdit } from "./app/workspace/entry-edit.ts";
 import { createDictionaries } from "./app/workspace/dictionaries.ts";
 import { openQuickEntrySession } from "./app/workspace/quick-entry.ts";
 import { closeContextMenu, showContextMenu } from "./app/core/context-menu.ts";
-import { GlossView } from "./app/components/gloss-view.js";
+import { GlossView } from "./app/components/gloss-view.ts";
 import createAnalysisPage from "./app/pages/analysis-page.ts";
 import { FilterActions } from "./app/components/filter-actions.ts";
 import { createAnalysisQueries } from "./app/workspace/analysis-api.ts";
@@ -3381,7 +3381,6 @@ function handleAppShortcut(event) {
     listen(document, "pointermove", (event) => {
       lastPointerPosition = `${event.clientX},${event.clientY}`;
     });
-    listen(document, "beforeinput", GlossView.handleBraceInput);
     listen(window, "scroll", () => {
       rememberProcessScroll();
       scheduleListSidebarHeightUpdate();
@@ -3664,7 +3663,7 @@ function handleAppShortcut(event) {
         return;
       }
 
-      if (GlossView.handleFormatShortcut(event) || handleNewEntryShortcut(event) || handleAppShortcut(event)) {
+      if (handleNewEntryShortcut(event) || handleAppShortcut(event)) {
         return;
       }
 

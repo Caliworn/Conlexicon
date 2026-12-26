@@ -3,11 +3,9 @@
 // stay in the shell, because the entry editor's example search and the quality page use them too
 // (docs/APP_SHELL_SPEC.md 5.3).
 import { aText, formatText, t } from "../core/i18n.ts";
-import { escapeHtml } from "../core/dom.ts";
 import { appConfirm, appInfoDialog, appTextPrompt, showToast } from "../core/dialogs.ts";
 import { api, showApiErrorToast } from "../core/api.ts";
 import { showContextMenu } from "../core/context-menu.ts";
-import { GlossView } from "../components/gloss-view.js";
 import * as glossModel from "../../lib/gloss-model.mts";
 
 export default function createCorpusPage() {
@@ -1075,23 +1073,6 @@ export default function createCorpusPage() {
     showToast(t(result.verbatim ? "expexCopiedVerbatim" : "expexCopied"));
   }
 
-  function renderCorpusContentHtml(content) {
-    const renderLines = (lines, renderLine, styleClasses = "") => {
-      const rendered = lines.map((line, index) => `<span>${line ? renderLine(line, index) : "&nbsp;"}</span>`).join("");
-      const classes = ["corpus-content", "corpus-content-raw", rendered && styleClasses].filter(Boolean).join(" ");
-      return `<span class="${classes}">${rendered || escapeHtml(t("corpusItemFallback"))}</span>`;
-    };
-    const parsed = glossModel.parseGloss(content);
-    if (parsed.issues.length) {
-      return `${renderLines(GlossView.sourceLines(content), (line, index) => GlossView.markedWordsHtml(line, "raw", index, escapeHtml))}${GlossView.parseHintHtml(parsed.issues)}`;
-    }
-    const settings = shell.dictionarySettings();
-    if (parsed.kind !== "gloss") {
-      return renderLines(parsed.plainLines, (line, index) => GlossView.markedWordsHtml(line, "plain", index), GlossView.styleClassNames("preamble", settings));
-    }
-    return `<span class="corpus-content">${GlossView.bodyHtml(parsed.gloss, settings, { marked: true })}</span>`;
-  }
-
   function renderCorpusEditor() {
     const draft = corpusDraftState;
     if (!draft) {
@@ -1104,7 +1085,7 @@ export default function createCorpusPage() {
       id: draft.itemId, group: shell.corpusGroupLabel(draft.saved.group),
       groups: (corpusListState?.groups || []).map(group => group.name).filter(Boolean),
       autoSave: shell.dictionarySettings().corpusAutoSave && !draft.queue.failure,
-      preview: renderCorpusContentHtml(draft.draft.content),
+      preview: draft.draft.content,
     });
     renderCorpusLinks();
   }
@@ -1193,7 +1174,7 @@ export default function createCorpusPage() {
     corpusPreviewFrame = requestAnimationFrame(() => {
       corpusPreviewFrame = null;
       if (!owner || owner !== corpusDraftState) return;
-      shell.editor.view.preview = renderCorpusContentHtml(owner.draft.content);
+      shell.editor.view.preview = owner.draft.content;
       refreshCorpusDraftRow();
     });
   }
