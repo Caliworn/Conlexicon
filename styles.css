@@ -62,7 +62,7 @@
   font-family: var(--font-ui);
 }
 
-/* Density (docs/LAPTOP_DENSITY_PLAN.md): app.js (applyDensity) sets
+/* Density (docs/LAPTOP_DENSITY_PLAN.md): workbench.ts (applyUiDensity) sets
    body[data-density] to "compact" or "comfortable" from the viewer's
    preference; "auto" picks compact for desktop windows up to 920px tall,
    typically laptops scaled to 125–150%. Tokens are declared on body so skins
@@ -128,7 +128,7 @@ body {
 /* Views marked data-steady-scrollbar switch between content that fits the window and content
    that does not (entries, corpus items, page switches in the header). They keep their layout
    whether or not the page scrollbar shows, so the controls do not shift. Without a scrollbar the body pads its end by the scrollbar's width
-   (--scrollbar-width, measured in app.js); with one, 100vw - 100% equals that width and the
+   (--scrollbar-width, measured in sidebar-layout.ts); with one, 100vw - 100% equals that width and the
    padding drops to zero. The padding is part of the body, so the page background stays
    continuous. Reserving the gutter with scrollbar-gutter would leave a strip that only takes a
    flat color and breaks Liquid Glass's gradient. Narrow layouts scroll the workspace, not the
@@ -1412,7 +1412,7 @@ fieldset {
   gap: 6px;
 }
 
-/* Part-of-speech chips present the hidden #partFilter draft value. */
+/* Part-of-speech chips present the current filter draft in EntryFilter.vue. */
 .entry-filter-part-chip {
   min-height: 30px;
   max-width: 100%;
@@ -2081,7 +2081,7 @@ label span {
 
 /* Edge fades: a scroller marked data-edge-fade dissolves its content into whatever
    is behind it instead of cutting it at the top and bottom, so every skin shares
-   one rule. Each fade shows only while content is hidden past that edge (app.js
+   one rule. Each fade shows only while content is hidden past that edge (ui/measurements.ts
    sets the attributes). Scroll padding keeps an item that focus scrolls into view
    clear of the fades. The entry list's navigator is a sibling of the list and
    never masked. Mask colors only carry alpha. */
@@ -5966,7 +5966,7 @@ span.pending-source {
 
 /* Corpus rows have fixed heights so the virtual list's estimates are exact and
    rows never shift when they load or when the phonetic font falls back:
-   app.js CORPUS_GROUP_ROW_HEIGHT and CORPUS_ITEM_ROW_HEIGHT are these heights
+   corpus-page.ts CORPUS_GROUP_ROW_HEIGHT and CORPUS_ITEM_ROW_HEIGHT are these heights
    plus the row's 2px gap. */
 .corpus-group-header {
   display: flex;
@@ -7671,7 +7671,7 @@ textarea.ipa-single-line::-webkit-scrollbar {
 }
 
 /* Compact density: appearance, theme and language share one row of icon
-   buttons; their names move to the tooltip (app.js appTooltipEnabledFor). */
+   buttons; their names move to the tooltip (ui/tooltips.ts). */
 body[data-density="compact"] .app-nav[data-nav-state="expanded"] .utility-actions {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
@@ -7686,7 +7686,7 @@ body[data-density="compact"] .app-nav[data-nav-state="expanded"] .utility-label 
 
 /* Compact density: entry cards put the pronunciation beside the headword.
    Change the card's height together with ENTRY_CARD_ESTIMATED_HEIGHT in
-   app.js. */
+   workbench.ts. */
 body[data-density="compact"] .entry-card {
   min-height: 0;
   padding: 8px 10px;
@@ -8356,7 +8356,7 @@ body:has(> :is(.modal-overlay, .network-overlay):not([hidden])) .app-nav {
 
 /* Recent entries: entries this opening created, then earlier ones by creation
    time. Narrow panels fold the list into a bar under the footer; from 900px
-   (app.js QUICK_ENTRY_SIDE_COLUMN_QUERY) it is a column beside the fields
+   (ui/quick-entry.ts) it is a column beside the fields
    whose height follows the fields, so the panel keeps its size and the
    fields never move when an entry is added. */
 .quick-entry-recent {

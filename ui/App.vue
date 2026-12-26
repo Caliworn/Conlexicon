@@ -53,7 +53,11 @@ const { ui } = shell;
     </main>
   </div>
 
-  <NetworkOverlay />
-  <QuickEntry />
+  <!-- The skins grant acrylic to the last visible body layer. Keep these
+       before shared dialogs so a confirmation can cover quick entry. -->
+  <Teleport to="body">
+    <NetworkOverlay />
+    <QuickEntry />
+  </Teleport>
   <Overlays />
 </template>

@@ -21,7 +21,7 @@ function appFiles(dir) {
   });
 }
 
-// A component's namespace is named after its file: morphology-view.js exports MorphologyView.
+// A component's namespace is named after its file: virtual-list.ts exports VirtualList.
 function componentName(file) {
   return path.basename(file, path.extname(file)).replace(/(^|-)([a-z])/g, (_, __, letter) => letter.toUpperCase());
 }
