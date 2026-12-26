@@ -16,7 +16,7 @@ interface EntryData {
   snapshot(id: string): EntryMetadata | undefined;
   readMetadata(id: string, signal: AbortSignal): Promise<EntryMetadata>;
   merge(dictionary: DictionaryInstance, metadata: EntryMetadata): void;
-  recount(dictionary: DictionaryInstance, metadata: EntryMetadata): void;
+  recount(dictionary: DictionaryInstance, metadata: Partial<Pick<EntryMetadata, "summary" | "tagRegistry">>): void;
   cacheDetail(id: string, entry: EntryDetail): void;
   invalidate(id: string, options: { preserveSelection: boolean }): void;
   resetReads(id: string): void;
@@ -26,7 +26,7 @@ interface EntryData {
 export function createEntryWrites(data: EntryData) {
   // Several late replies can start reads against the same snapshot. Only
   // the read started last is known to include all of those commits.
-  const latestRefresh = new WeakMap<DictionaryInstance, symbol>();
+  const latestRefresh = new WeakMap<DictionaryInstance, { tagsOnly: boolean }>();
 
   function invalidate(dictionary: DictionaryInstance, preserveSelection: boolean) {
     if (!data.loaded(dictionary)) return;
@@ -35,25 +35,37 @@ export function createEntryWrites(data: EntryData) {
     data.resetReads(dictionary.id);
   }
 
-  // Re-read the shared counts and tags. Null means that the read failed, or
-  // that a newer read, a later entry write or an import has taken over.
-  async function readLatest(dictionary: DictionaryInstance, signal = AbortSignal.timeout(30_000)) {
+  // A later receipt can replace the counts without carrying the registry.
+  // Check ownership and publish in the same continuation, before another
+  // write or import has a chance to replace this snapshot.
+  async function readLatest(dictionary: DictionaryInstance, apply: (metadata: EntryMetadata) => void,
+    signal = AbortSignal.timeout(30_000)) {
     const { id } = dictionary;
-    const refresh = Symbol();
+    const refresh = { tagsOnly: false };
     latestRefresh.set(dictionary, refresh);
-    try {
-      for (;;) {
-        const current = data.snapshot(id);
-        const metadata = await data.readMetadata(id, signal);
-        if (latestRefresh.get(dictionary) !== refresh || !data.loaded(dictionary)) return null;
-        if (current === data.snapshot(id)) return metadata;
-        // Another module was saved. Its reply has no counts, and its version
-        // or tags may be newer than this result, so read once more.
+    for (;;) {
+      const current = data.snapshot(id);
+      let metadata: EntryMetadata;
+      try {
+        metadata = await data.readMetadata(id, signal);
+      } catch (error) {
+        // The result of the write itself is already settled. Do not retry it.
+        console.error("Could not refresh dictionary counts and tags after a write", error);
+        return;
       }
-    } catch (error) {
-      // The result of the write itself is already settled. Do not retry it.
-      console.error("Could not refresh dictionary counts after a write", error);
-      return null;
+      if (latestRefresh.get(dictionary) !== refresh || !data.loaded(dictionary)) return;
+      const latest = data.snapshot(id);
+      if (refresh.tagsOnly) {
+        // Registry writes replace the array. Only fill the gap left by a
+        // receipt with no new tags, preserving newer counts and details.
+        if (current?.tagRegistry === latest?.tagRegistry && metadata.tagRegistry) {
+          data.recount(dictionary, { tagRegistry: metadata.tagRegistry });
+        }
+        return;
+      }
+      if (current === latest) return apply(metadata);
+      // Another module was saved. Its reply has no counts, and its version
+      // or tags may be newer than this result, so read once more.
     }
   }
 
@@ -65,9 +77,7 @@ export function createEntryWrites(data: EntryData) {
     // Discarding the draft can be the first step to another page or filter, so
     // there the caller decides whether this list is still wanted.
     if (preserveSelection) data.resumeReads(dictionary.id);
-    void readLatest(dictionary).then((metadata) => {
-      if (metadata) data.recount(dictionary, metadata);
-    });
+    void readLatest(dictionary, metadata => data.recount(dictionary, metadata));
   }
 
   // Capture before dispatch. A late response can still update its own
@@ -86,14 +96,14 @@ export function createEntryWrites(data: EntryData) {
         // let the next detail request load the authoritative links.
         invalidate(dictionary, false);
         // A manual save and its refresh share one timeout budget.
-        const metadata = await readLatest(dictionary, signal);
-        if (metadata) {
+        await readLatest(dictionary, metadata => {
           data.merge(dictionary, metadata);
           data.resetReads(id);
-        }
+        }, signal);
       } else {
         // This write began after any pending read, so its counts are newer.
-        latestRefresh.delete(dictionary);
+        if (refresh && !change.tagRegistry) refresh.tagsOnly = true;
+        else latestRefresh.delete(dictionary);
         data.merge(dictionary, change);
         for (const entry of details) data.cacheDetail(id, entry);
         data.resetReads(id);

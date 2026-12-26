@@ -326,6 +326,54 @@ test.describe("continued typing in quick entry", () => {
       expect(writes.count()).toBe(2);
     });
 
+    for (const late of [false, true]) {
+      test("recovered tag identities arrive " + (late ? "after" : "before") + " a save without new tags", async ({ page, app }) => {
+        const base = "/api/dictionaries/" + app.dictionaryId;
+        await api(app, "POST", base + "/tag-registry/changes", { op: "update", tag: "loan", displayLabel: "borrowed" });
+        await reloadApp(page);
+        const before = (await api(app, "GET", base)).summary.entryCount;
+        const id = await page.locator("#entryList .entry-card.active").getAttribute("data-entry-id");
+        const writes = await holdRequests(page, "POST", /\/entries$/);
+        const reads = await holdRequests(page, "GET", /\/api\/dictionaries\/[^/]+$/);
+        await openQuickEntry(page);
+        await field(page, "词形").fill("uncertaintag");
+        await field(page, "标签").fill("borrowed");
+        await page.keyboard.press("Control+s");
+        await writes.reach(1);
+        expect((await writes.route(0).fetch()).status()).toBe(201);
+        await writes.fail(0);
+        await expect(page.locator("#quickEntryMessage")).toContainText("保存结果未确认");
+        await reads.reach(1);
+        const read = reads.route(0);
+        const metadata = await read.fetch();
+        const release = async () => {
+          const done = page.waitForEvent("requestfinished", request => request === read.request());
+          await read.fulfill({ response: metadata });
+          await done;
+        };
+        if (!late) {
+          await release();
+          await expect(page.locator("#dictionaryMeta")).toContainText(before + 1 + " 个词条");
+        }
+        await page.keyboard.press("Escape");
+        await confirmDialog(page).getByRole("button", { name: "放弃更改" }).click();
+        await expect(quickEntry(page)).toBeHidden();
+        await page.locator("#editEntryButton").click();
+        await page.locator("#tagsInput").fill("loan,borrowed");
+        const receipt = page.waitForResponse(r => r.url().endsWith("/entries/" + id) && r.request().method() === "PUT");
+        await page.keyboard.press("Control+s");
+        expect(await (await receipt).json()).not.toHaveProperty("tagRegistry");
+        await expect(page.locator("#entryForm")).toBeHidden();
+        if (late) await release();
+        const loan = page.locator('#displayTags [data-entry-tag-value="loan"]');
+        await expect(loan).toHaveAttribute("aria-label", "borrowed (loan)");
+        await expect(loan.locator(".tag-identity-raw")).toContainText("loan");
+        await expect(page.locator("#dictionaryMeta")).toContainText(before + 1 + " 个词条");
+        expect(writes.count()).toBe(1);
+        expect(reads.count()).toBe(1);
+      });
+    }
+
     for (const lost of [false, true]) {
       test((lost ? "a lost reply" : "a 500 after commit") + " requires a decision before another creation", async ({ page, app }) => {
         await openQuickEntry(page);

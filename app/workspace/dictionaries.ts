@@ -41,7 +41,7 @@ interface Reads {
   resumeEntries(): void;
   loadedTagUsageRows(): TagUsageRow[] | null;
   setTagUsageRows(dictionary: DictionaryWorkspace, rows: TagUsageRow[]): void;
-  renderCounts(dictionary: DictionaryWorkspace): void;
+  renderCounts(dictionary: DictionaryWorkspace, tagsChanged?: boolean): void;
 }
 
 function profile({ id, name, language, description, createdAt, updatedAt }: Profile) {
@@ -270,8 +270,8 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace,
     recount(token, { summary, tagRegistry }) {
       const row = records.get(token.id);
       if (!row?.instance) return;
-      row.snapshot = { ...row.snapshot, summary, ...(tagRegistry && { tagRegistry }) };
-      reads.renderCounts(row.snapshot);
+      row.snapshot = { ...row.snapshot, ...(summary && { summary }), ...(tagRegistry && { tagRegistry }) };
+      reads.renderCounts(row.snapshot, Boolean(tagRegistry));
     },
     cacheDetail: reads.entryReads.cacheDetail,
     invalidate,

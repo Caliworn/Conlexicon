@@ -237,7 +237,7 @@ async function checkOverlaps() {
 }
 
 // The list is read again after an unconfirmed write, so the counts beside it
-// must be, too. A later write or a failed read leaves them alone.
+// must be, too. A later receipt can supply just the counts or both fields.
 async function checkUnconfirmed() {
   const { data, state, token } = await setup();
   const before = data.get(A);
@@ -304,6 +304,34 @@ async function checkUnconfirmed() {
   assert.equal(errors.length, 1);
   assert.deepEqual(data.get(A).summary, saved.summary);
   assert.equal(state.counted.length, counted);
+}
+
+async function checkLateRegistry() {
+  for (const action of ["counts only", "new tags", "rename", "import"]) {
+    const { data, state, token, details } = await setup();
+    const pending = Promise.withResolvers();
+    state.read = () => pending.promise;
+    data.entries.recover(token, true);
+    const saved = { entry: { id: "one", updatedAt: "saved" }, summary: { entryCount: 9, rootCount: 3 } };
+    const recent = [{ ...tag, displayLabel: "latest" }];
+    await data.entries.begin(token)({ ...saved, ...(action === "new tags" && { tagRegistry: recent }) });
+    if (action === "rename") data.tagsChanged(token, { ...version, tagRegistry: recent.map(row => ({ ...row, entryCount: 2 })) });
+    if (action === "import") data.adopt(workspace(A));
+    const before = data.get(A);
+    const savedDetail = details.get(A + "/one");
+    const reads = state.reads.length;
+    pending.resolve({ ...workspace(A), tagRegistry: [tag], updatedAt: "earlier" });
+    await new Promise(setImmediate);
+    assert.equal(state.reads.length, reads, "no second request is needed to fill a missing registry");
+    assert.equal(details.get(A + "/one"), savedDetail);
+    if (action === "counts only") {
+      assert.deepEqual(data.get(A), { ...before, tagRegistry: [tag] });
+      assert.deepEqual(state.counted, [data.get(A)]);
+    } else {
+      assert.equal(data.get(A), before, action + " supersedes the earlier registry");
+      assert.deepEqual(state.counted, []);
+    }
+  }
 }
 
 // The write itself is confirmed, so the list has to come back even if the
@@ -433,6 +461,7 @@ async function main() {
   await checkTagsAndIpa();
   await checkOverlaps();
   await checkUnconfirmed();
+  await checkLateRegistry();
   await checkFailedReread();
   console.log("Dictionary instances, write scopes and cache invalidation checks passed.");
 }

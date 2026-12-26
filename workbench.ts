@@ -208,8 +208,15 @@ export function createWorkbench(
     resumeEntries: refreshEntryConsumers,
     loadedTagUsageRows: tagUsage.loaded,
     setTagUsageRows: tagUsage.accept,
-    renderCounts(dictionary) {
-      if (dictionary.id === state.activeDictionaryId) renderHeader();
+    renderCounts(dictionary, tagsChanged) {
+      if (dictionary.id === state.activeDictionaryId) {
+        renderHeader();
+        if (tagsChanged && editorIsActive()) {
+          renderPartFilter();
+          renderEntries();
+          editorCommands().refreshDetail();
+        }
+      }
       appPages.get(state.activeView).renderCounts?.(dictionary);
     },
   });
