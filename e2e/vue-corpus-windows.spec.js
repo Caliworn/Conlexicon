@@ -1,5 +1,5 @@
 const { test, expect } = require("./support/fixtures");
-const { api, openView, reloadApp } = require("./support/app");
+const { api, openView, replaceFixture } = require("./support/app");
 
 const row = (page, index) => page.locator('#corpusItemList [data-corpus-item-id="c' + index + '"]');
 const list = page => page.locator("#corpusItemList");
@@ -14,10 +14,9 @@ async function setup(page, app) {
     id: "root1", lemma: "alpha",
     definitions: [{ id: "d1", meaning: "test", examples: [{ itemId: "c1245" }] }],
   }];
-  await api(app, "POST", "/api/import?overwrite=true", {
+  await replaceFixture(page, app, {
     id: app.dictionaryId, name: "Corpus windows", entries, corpus: { items },
   });
-  await reloadApp(page);
   await expect(page.locator("#displayLemma")).toHaveText("alpha");
 }
 

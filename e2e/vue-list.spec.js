@@ -1,6 +1,6 @@
 // Targeted checks after migration, also runnable against a clean BASE checkout.
 const { test, expect } = require("./support/fixtures");
-const { api, holdRequests, openView, reloadApp } = require("./support/app");
+const { holdRequests, openView, replaceFixture } = require("./support/app");
 
 const list = page => page.locator("#entryList");
 const active = page => list(page).locator(".entry-card.active");
@@ -10,8 +10,7 @@ async function letters(page, app) {
     const lemma = letter + String(i).padStart(3, "0");
     return { id: "r-" + lemma, lemma };
   }));
-  await api(app, "POST", "/api/import?overwrite=true", { id: app.dictionaryId, name: "Letters", entries });
-  await reloadApp(page);
+  await replaceFixture(page, app, { id: app.dictionaryId, name: "Letters", entries });
   await expect(page.locator("#displayLemma")).toHaveText("b000");
 }
 async function toggle(page, root) {

@@ -2,7 +2,7 @@
 // again reads the current state, and a write that ends after its page was left still brings
 // the list back.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, holdRequests, openView, reloadApp } = require("./support/app");
+const { api, getEntry, holdRequests, openView, replaceFixture } = require("./support/app");
 
 const list = (page) => page.locator("#entryList");
 const cards = (page) => list(page).locator("[data-entry-id]");
@@ -599,7 +599,7 @@ test.describe("a list with a segment for each letter", () => {
   async function importLetters(page, app, derived = []) {
     const roots = [..."bcde"].flatMap((letter) => (
       Array.from({ length: 300 }, (_, index) => `${letter}${String(index).padStart(3, "0")}`)));
-    await api(app, "POST", "/api/import?overwrite=true", {
+    await replaceFixture(page, app, {
       id: app.dictionaryId,
       name: "Letters",
       entries: [
@@ -609,7 +609,6 @@ test.describe("a list with a segment for each letter", () => {
         })),
       ],
     });
-    await reloadApp(page);
   }
 
   async function jumpTo(page, letter) {

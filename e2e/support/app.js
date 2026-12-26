@@ -30,6 +30,16 @@ async function reloadApp(page) {
   await expect(page.locator("#entryList .entry-card").first()).toBeVisible();
 }
 
+// The first visible list card precedes the initial detail and relations.
+// Finish that read before replacing the entire database from outside this tab.
+// Intentional overlap with an import is tested through the manager instead.
+async function replaceFixture(page, app, dictionary) {
+  await page.waitForFunction(() => performance.getEntriesByType("resource")
+    .some(entry => new URL(entry.name).pathname.includes("/entry-relations/")));
+  await api(app, "POST", "/api/import?overwrite=true", dictionary);
+  await reloadApp(page);
+}
+
 function getEntry(app, entryId) {
   return api(app, "GET", `/api/dictionaries/${app.dictionaryId}/entries/${entryId}`);
 }
@@ -92,4 +102,4 @@ function exitPrompt(page) {
   });
 }
 
-module.exports = { api, exitPrompt, expectAppearance, getEntry, holdRequests, loadedCorpusCards, openView, putPreferences, putSettings, reloadApp };
+module.exports = { api, exitPrompt, expectAppearance, getEntry, holdRequests, loadedCorpusCards, openView, putPreferences, putSettings, reloadApp, replaceFixture };
