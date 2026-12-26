@@ -107,6 +107,10 @@ Open the localhost URL printed by the last command. The demo chooses an availabl
 
 打开终端打印的 localhost 地址。演示命令只监听本机，自动分配端口并生成独立的 SQLite 词典，不沿用外部的数据目录、端口或局域网设置。大词典可改用 `--entries 3000` 或 `--entries 10000`。**按 Ctrl+C 正常退出会删除本次演示词典，想保留的修改请先导出 JSON。**
 
+**Before overwriting a dictionary**, export a backup and let all windows finish saving. Pause editing until the import completes. An earlier save request reaching the server late can change data imported under the same ID.
+
+**覆盖导入前请先导出备份**，等所有窗口保存完毕，导入期间暂停编辑。旧保存请求如果稍后才到达服务器，仍可能改写相同 ID 的导入数据。
+
 ### Development and offline use / 开发与离线运行
 
 - Run `npm run dev` in a second terminal to rebuild on changes. Wait for the build to finish and refresh the page on the same Node server. There is no separate Vite port. An incomplete build returns HTTP 503 with recovery instructions. Rebuild after switching revisions.

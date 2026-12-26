@@ -1,7 +1,7 @@
 // A 5xx can be delivered before or after a transaction. Only route.fetch()
 // actually commits here, and a separate client reads the resulting index.
 const { test, expect } = require("./support/fixtures");
-const { api, exitPrompt, holdRequests, openView, reloadApp } = require("./support/app");
+const { api, exitPrompt, holdRequests, openView, putPreferences, reloadApp } = require("./support/app");
 
 const index = app => api(app, "GET", "/api/state");
 const name = page => page.locator("#dictionaryNameInput");
@@ -196,3 +196,29 @@ test.describe("activation", () => {
     expect((await index(app)).activeDictionaryId).toBe(target.id);
   });
 });
+
+for (const uiLanguage of ["zh", "en"]) {
+  test("overwrite warns about pending writes and offers a reachable cancel at 320px in " + uiLanguage, async ({ page, app }) => {
+    await putPreferences(app, { uiLanguage });
+    await reloadApp(page);
+    const file = await api(app, "GET", "/api/export?dictionaryId=" + app.dictionaryId);
+    const requests = await holdRequests(page, "POST", /\/api\/import$/);
+    await openView(page, "manager");
+    await page.setViewportSize({ width: 320, height: 610 });
+    await page.locator("#importInput").setInputFiles({
+      name: "same.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)),
+    });
+    const warning = page.getByRole("dialog", { name: uiLanguage === "zh" ? "词典 ID 已存在" : "Dictionary ID already exists" });
+    await expect(warning).toContainText(uiLanguage === "zh" ? "旧保存请求" : "earlier save request");
+    await expect(warning).toContainText(file.name);
+    const accept = warning.locator("#confirmAcceptButton");
+    const cancel = warning.locator("#confirmCancelButton");
+    await expect(accept).toHaveAttribute("data-control-tone", "danger");
+    await expect(accept).toBeInViewport({ ratio: 1 });
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    await cancel.click();
+    await expect(warning).toBeHidden();
+    expect(requests.count()).toBe(0);
+    expect(await api(app, "GET", "/api/export?dictionaryId=" + app.dictionaryId)).toEqual(file);
+  });
+}
