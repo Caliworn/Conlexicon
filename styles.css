@@ -5904,6 +5904,10 @@ span.pending-source {
   min-width: 0;
 }
 
+.corpus-browser.has-error {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
 .corpus-browser-tools {
   display: flex;
   gap: 8px;

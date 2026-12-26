@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, shallowRef } from "vue";
-import { api } from "../app/core/api.ts";
+import { readCorpusPage } from "../app/workspace/corpus-api.ts";
 import { GlossView } from "../app/components/gloss-view.ts";
 import { GlossText } from "./gloss.ts";
 import { isPlainRecord } from "../lib/plain-record.mts";
@@ -38,7 +38,7 @@ function schedule(immediate = false) {
   const query = search.value?.value.trim();
   const dictionary = actions.activeDictionaryInstance();
   if (!query || !dictionary) return;
-  const id = encodeURIComponent(state.activeDictionaryId);
+  const id = state.activeDictionaryId;
   const controller = new AbortController();
   pending = controller;
   const owns = () => controller === pending && dictionary === actions.activeDictionaryInstance()
@@ -46,8 +46,7 @@ function schedule(immediate = false) {
   async function load() {
     if (!owns() || !query) return;
     try {
-      const params = new URLSearchParams({ q: query, limit: "8" });
-      const response = await api(`/api/dictionaries/${id}/corpus/items?${params}`, { signal: controller.signal });
+      const response = await readCorpusPage(id, { q: query, limit: "8" }, controller.signal);
       if (!owns()) return;
       if (!isPlainRecord(response) || !Array.isArray(response.items) || !response.items.every(candidate)) {
         throw new Error("Invalid corpus items response");

@@ -1,4 +1,4 @@
-import { nextTick, shallowReactive } from "vue";
+import { nextTick, shallowReactive, shallowRef } from "vue";
 import type { CorpusText } from "../lib/api-contract.mts";
 import { appOverlays } from "../app/core/overlays.ts";
 import { field } from "./editor.ts";
@@ -17,7 +17,19 @@ interface Link {
 }
 
 export function createCorpusEditor() {
+  const panel = shallowRef<HTMLElement>(), browserSlot = shallowRef<HTMLElement>();
+  const searchInput = shallowRef<HTMLInputElement>(), itemList = shallowRef<HTMLElement>(), editor = shallowRef<HTMLElement>();
+  function elements() {
+    if (!panel.value || !browserSlot.value || !searchInput.value || !itemList.value || !editor.value) {
+      throw new Error("Missing mounted corpus controls");
+    }
+    return {
+      panel: panel.value, browserSlot: browserSlot.value, searchInput: searchInput.value,
+      itemList: itemList.value, editor: editor.value,
+    };
+  }
   const view = shallowReactive({
+    marker: null as number | null, failed: false,
     fields: null as ReturnType<typeof openFields> | null,
     id: "", empty: "", group: "", groups: [] as string[], autoSave: false,
     preview: "", linkStatus: "", links: [] as Link[], listEmpty: false,
@@ -54,5 +66,5 @@ export function createCorpusEditor() {
     if (view.fields?.key !== key || appOverlays.top()) return;
     view.fields.content.input?.focus();
   }
-  return { view, open, close, read, rename, focus };
+  return { panel, browserSlot, searchInput, itemList, editor, elements, view, open, close, read, rename, focus };
 }

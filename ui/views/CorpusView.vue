@@ -23,14 +23,14 @@ const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, corpus
       <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="corpusOpenDictionaryManagerButton" type="button" @click="actions.showView('manager')">{{ tr('openDictionaryManager') }}</button>
     </section>
 
-    <section class="corpus-panel" id="corpusPanel" :class="{ 'is-empty': corpus.view.listEmpty }" :hidden="!screen.online || !screen.hasDictionary">
+    <section class="corpus-panel" id="corpusPanel" :ref="corpus.panel" :class="{ 'is-empty': corpus.view.listEmpty }" :hidden="!screen.online || !screen.hasDictionary">
       <div class="corpus-layout">
-        <div class="corpus-browser-slot" id="corpusBrowserSlot">
-          <aside class="corpus-browser">
+        <div class="corpus-browser-slot" id="corpusBrowserSlot" :ref="corpus.browserSlot">
+          <aside class="corpus-browser" :class="{ 'has-error': corpus.view.failed }">
             <div class="corpus-browser-tools">
               <div class="corpus-search">
                 <div class="corpus-search-surface" aria-hidden="true"></div>
-                <input id="corpusSearchInput" @input="actions.corpus.search" type="search" :placeholder="tr('corpusSearchPlaceholder')" :aria-label="tr('corpusSearchPlaceholder')">
+                <input id="corpusSearchInput" :ref="corpus.searchInput" @input="actions.corpus.search" type="search" :placeholder="tr('corpusSearchPlaceholder')" :aria-label="tr('corpusSearchPlaceholder')">
               </div>
               <button class="secondary-button corpus-new-button" data-control-tone="accent" data-control-emphasis="outline" id="newCorpusItemButton" @click="actions.corpus.create" type="button" data-app-tooltip="always" :aria-label="tr('newCorpusItem')">
                 <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -38,12 +38,18 @@ const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, corpus
                 </svg>
               </button>
             </div>
-            <div class="corpus-item-list" id="corpusItemList" v-edge-fade data-edge-fade
+            <button v-if="corpus.view.failed" type="button" class="secondary-button" data-control-tone="neutral" @click="actions.corpus.retry">
+            {{ tr("corpusRetry") }}
+          </button>
+          <div class="corpus-item-list" id="corpusItemList" :ref="corpus.itemList" v-edge-fade data-edge-fade
               @dragstart="actions.corpus.dragStart" @dragover="actions.corpus.dragOver"
-              @dragleave="actions.corpus.dragLeave" @drop="actions.corpus.drop"><CorpusRows /></div>
+              @dragleave="actions.corpus.dragLeave" @drop="actions.corpus.drop">
+            <CorpusRows />
+            <div v-if="corpus.view.marker !== null" class="list-drop-marker" aria-hidden="true" :style="{ top: corpus.view.marker + 'px' }"></div>
+          </div>
           </aside>
         </div>
-        <section class="corpus-editor-panel" data-surface="content-shell" id="corpusEditor"><CorpusEditor /></section>
+        <section class="corpus-editor-panel" data-surface="content-shell" id="corpusEditor" :ref="corpus.editor"><CorpusEditor /></section>
       </div>
     </section>
   </section>

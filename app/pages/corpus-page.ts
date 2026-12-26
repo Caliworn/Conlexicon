@@ -1,23 +1,140 @@
-// The "Corpus" page: the item list with groups, search, paging and reordering, and the editor
-// with its live Gloss preview, links to definitions, saving and auto-save. Item paths and labels
-// stay in the shell, because the entry editor's example search and the quality page use them too
-// (docs/APP_SHELL_SPEC.md 5.3).
+// The page owns editor lifetime, movement and leave decisions. Its window
+// cache has snapshot lifetime and publishes only to the current list.
 import { VirtualList } from "../components/virtual-list.ts";
 import { aText, formatText, t } from "../core/i18n.ts";
 import { appConfirm, appInfoDialog, appTextPrompt, showToast } from "../core/dialogs.ts";
-import { api, showApiErrorToast } from "../core/api.ts";
+import { showApiErrorToast } from "../core/api.ts";
 import { showContextMenu } from "../core/context-menu.ts";
 import * as glossModel from "../../lib/gloss-model.mts";
 
+import { isPlainRecord } from "../../lib/plain-record.mts";
+import type { Dictionary, PageDescriptor, View } from "../core/page-registry.ts";
+import type { DictionaryInstance } from "../workspace/entry-writes.ts";
+import type { Dictionaries } from "../workspace/dictionaries.ts";
+import type { createDraftSaves } from "../workspace/draft-saves.ts";
+import type { CorpusItemDetail, CorpusLink, CorpusMove, CorpusSaveResponse, CorpusText } from "../../lib/api-contract.mts";
+import type { DictionarySettings } from "../../lib/dictionary-data-model.mts";
+import type { VirtualController } from "../components/virtual-list.ts";
+import type { CorpusQuery, CorpusListRow, CorpusSlot, CorpusSource, createCorpusQuery } from "../workspace/corpus-query.ts";
+import type * as transport from "../workspace/corpus-api.ts";
+
+export type CorpusRow =
+  | { kind: "group"; name: string; label: string; menu: string; collapsed: boolean; count: number }
+  | { kind: "placeholder" }
+  | { kind: "item"; id: string; selected: boolean; draggable: boolean; dragging: boolean;
+      label: string; issue: boolean; links: number; linkLabel: string };
+type Open = ReturnType<typeof createDraftSaves>["corpus"];
+type GroupCounts = Map<string, number>;
+type Item = CorpusText & { id: string; linkCount: number };
+interface Draft {
+  dictionaryId: string;
+  instance: DictionaryInstance;
+  itemId: string;
+  item: Item;
+  saved: CorpusText;
+  draft: CorpusText;
+  anchorItemId: string;
+  links: CorpusLink[];
+  linksStatus: "loading" | "success" | "error";
+  linkRead?: symbol;
+  queue: ReturnType<Open>;
+  key: symbol;
+}
+interface Drag {
+  card: HTMLElement;
+  itemId: string;
+  sourceKey: string;
+  slot: number | null;
+  clientY: number;
+  inside: boolean;
+  scrollFrame: number;
+}
+interface State {
+  query: string;
+  selectedItemId: string;
+  collapsedGroups: Set<string>;
+}
+interface Elements {
+  panel: HTMLElement;
+  itemList: HTMLElement;
+  browserSlot: HTMLElement;
+  searchInput: HTMLInputElement;
+  editor: HTMLElement;
+}
+interface CorpusEditor {
+  elements(): Elements;
+  view: {
+    fields: { key: symbol } | null;
+    id: string;
+    group: string;
+    groups: string[];
+    preview: string;
+    autoSave: boolean;
+    linkStatus: string;
+    listEmpty: boolean;
+    failed: boolean;
+    marker: number | null;
+    links: {
+      entryId: string;
+      lemma: string;
+      definitionId: string;
+      summary: { number: number; parts: string; text: string };
+    }[];
+  };
+  open(text: CorpusText): symbol;
+  close(message?: string): void;
+  read(key: symbol): CorpusText | null;
+  rename(key: symbol, from: string, to: string): void;
+  focus(key: symbol): Promise<void>;
+}
+type List = VirtualController<CorpusListRow, CorpusRow>;
+interface Shell {
+  pageSize: number;
+  createCorpusQuery: typeof createCorpusQuery;
+  openCorpusQueue: Open;
+  deleteCorpusItem: typeof transport.deleteCorpusItem;
+  moveCorpusItem: typeof transport.moveCorpusItem;
+  renameCorpusGroup: typeof transport.renameCorpusGroup;
+  unlinkCorpusDefinition: typeof transport.unlinkCorpusDefinition;
+  readCorpusItem: typeof transport.readCorpusItem;
+  readCorpusLinks: typeof transport.readCorpusLinks;
+  readCorpusExpex: typeof transport.readCorpusExpex;
+  reportDraftFailure(queue: Draft["queue"], key: string): void;
+  activeDictionaryInstance(): DictionaryInstance | undefined;
+  isDictionaryLoaded: Dictionaries["loaded"];
+  activeDictionary(): Dictionary | null;
+  activeView(): View;
+  dictionarySettings(dictionary?: Dictionary): DictionarySettings;
+  confirmUnsavedChanges(message: string, choices: { save(): Promise<boolean>; discard(): void | false }): Promise<boolean>;
+  showView(view: "corpus"): Promise<unknown>;
+  corpusChanged: Dictionaries["corpusChanged"];
+  rows: List["surface"];
+  listEffects: Parameters<typeof VirtualList.create>[2];
+  editor: CorpusEditor;
+  measureStickySidebarHeights(anchor: HTMLElement, offset: number): { height: number; restingHeight: number };
+  definitionOwnParts(link: CorpusLink): string[];
+  definitionSummaryPartsText(parts: string[]): string;
+  navigateToEntryFromReport(id: string): void;
+  corpusItemLabel(item: CorpusText): string;
+  corpusGroupLabel(name: string): string;
+}
+function hasCode(error: unknown, value: string) {
+  return error instanceof Error && "code" in error && error.code === value;
+}
+
 export default function createCorpusPage() {
-  let shell;
-  const dom = {};
-  let stackedMediaQuery;
-  let corpusSearchTimer = null;
-  let corpusPreviewFrame = null;
-  let corpusListState = null;
-  let opening = null;
-  let revealing = null;
+  let shell: Shell;
+  let dom: Elements;
+  let stackedMediaQuery: MediaQueryList;
+  let corpusSearchTimer: number | undefined;
+  let corpusPreviewFrame = 0;
+  let revealFrame = 0;
+  let menuFrame = 0;
+  let corpusListState: CorpusQuery | null = null;
+  let listVersion = 0;
+  let opening: symbol | null = null;
+  let revealing: symbol | null = null;
+  let disposed = false;
   let leaving = false;
   // While a group rename is in flight, neither the auto-save timer nor the
   // page-hide flush sends the corpus item, so no save can restore the old group.
@@ -26,48 +143,45 @@ export default function createCorpusPage() {
   // page to load; the requests they queue are sent one at a time.
   let corpusMoveInput = Promise.resolve();
   let corpusMoveRequests = Promise.resolve();
-  let corpusDrag = null;
-  const corpusViewStates = new Map();
-  let corpusDraftState = null;
+  let corpusDrag: Drag | null = null;
+  const corpusViewStates = new WeakMap<DictionaryInstance, State>();
+  let corpusDraftState: Draft | null = null;
   // Corpus rows have fixed heights in styles.css (item card 44px, group header
   // 32px, each plus the row's 2px gap), so these estimates are exact.
   const CORPUS_ITEM_ROW_HEIGHT = 46;
   const CORPUS_GROUP_ROW_HEIGHT = 34;
-  let corpusVirtualList;
-  const CORPUS_PAGE_SIZE = 100;
+  let corpusVirtualList: List;
 
-  function init(shellApi) {
+  function init(shellApi: Shell) {
     shell = shellApi;
-    corpusVirtualList = VirtualList.create(CORPUS_ITEM_ROW_HEIGHT, shell.rows, shell.listEffects);
+    corpusVirtualList = VirtualList.create<CorpusListRow, CorpusRow>(CORPUS_ITEM_ROW_HEIGHT, shell.rows, shell.listEffects);
     stackedMediaQuery = window.matchMedia("(max-width: 980px)");
-    dom.panel = document.querySelector("#corpusPanel");
-    dom.browserSlot = document.querySelector("#corpusBrowserSlot");
-    dom.searchInput = document.querySelector("#corpusSearchInput");
-    dom.itemList = document.querySelector("#corpusItemList");
-    dom.editor = document.querySelector("#corpusEditor");
+    dom = shell.editor.elements();
   }
 
-  function search() {
+  function search(event: Event) {
+    if (event instanceof InputEvent && event.isComposing) return;
     clearTimeout(corpusSearchTimer);
     const instance = shell.activeDictionaryInstance();
     revealing = null;
     corpusSearchTimer = setTimeout(() => {
-      if (instance !== shell.activeDictionaryInstance()) return;
+      if (disposed || instance !== shell.activeDictionaryInstance()) return;
       const viewState = activeCorpusViewState();
       viewState.query = dom.searchInput.value;
       renderCorpusList();
     }, 250);
   }
 
-  function toggleGroup(group) {
+  function toggleGroup(group: string) {
+    revealing = null;
     const { collapsedGroups } = activeCorpusViewState();
     if (collapsedGroups.has(group)) collapsedGroups.delete(group);
     else collapsedGroups.add(group);
     renderCorpusList();
   }
 
-  function moveKey(id, event) {
-    if (!event.currentTarget.draggable || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+  function moveKey(id: string, event: KeyboardEvent) {
+    if (!(event.currentTarget instanceof HTMLElement) || event.isComposing || !event.currentTarget.draggable || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
       || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
     event.preventDefault();
     moveCorpusItemBy(id, event.key === "ArrowUp" ? -1 : 1);
@@ -88,124 +202,47 @@ export default function createCorpusPage() {
     slot.style.setProperty("--corpus-browser-slot-min-height", `${restingHeight}px`);
   }
 
-  function createCorpusViewState() {
-    return {
-      query: "",
-      selectedItemId: "",
-      collapsedGroups: new Set(),
-    };
+  function activeCorpusViewState(): State {
+    const owner = shell.activeDictionaryInstance();
+    const previous = owner && corpusViewStates.get(owner);
+    if (previous) return previous;
+    const state = { query: "", selectedItemId: "", collapsedGroups: new Set<string>() };
+    if (owner) corpusViewStates.set(owner, state);
+    return state;
   }
 
-  function activeCorpusViewState() {
-    const dictionaryId = shell.activeDictionaryId() || "__none__";
-    if (!corpusViewStates.has(dictionaryId)) {
-      corpusViewStates.set(dictionaryId, createCorpusViewState());
-    }
-    return corpusViewStates.get(dictionaryId);
+  function resetCorpusListData(dictionary: Dictionary | null) {
+    const owner = shell.activeDictionaryInstance();
+    if (disposed || !owner || !dictionary || owner.id !== dictionary.id) return;
+    if (corpusListState?.instance !== owner) listVersion++;
+    corpusListState?.dispose();
+    const current = () => corpusListState === list && shell.activeDictionaryInstance() === owner && shell.activeView() === "corpus";
+    const list: CorpusQuery = shell.createCorpusQuery(owner, dictionary.updatedAt, {
+      ready: () => corpusMoveRequests,
+      groupsChanged() { if (current()) renderCorpusEditor(); },
+      rowsChanged() { if (current()) renderCorpusList(); },
+      failed(error) { if (current()) showApiErrorToast(error, "corpusLoadFailed"); },
+    });
+    corpusListState = list;
+    return list.loadGroups();
   }
 
-  // What the corpus page has read: the group overview and windows of items per
-  // group or per search. `syncedUpdatedAt` is the dictionary version the data
-  // matches; edits elsewhere (entry saves creating items or links) make the page
-  // read it again the next time it renders.
-  function createCorpusListState(dictionary) {
-    return {
-      dictionaryId: dictionary.id,
-      instance: shell.activeDictionaryInstance(),
-      syncedUpdatedAt: dictionary.updatedAt || "",
-      groups: null,
-      status: "loading",
-      sources: new Map(),
-      // Advances when a move fails, which drops the moves queued before.
-      moveEpoch: 0,
-    };
-  }
-
-  function corpusItemApiPath(dictionary, itemId, suffix = "") {
-    return shell.corpusApiPath(dictionary, `/items/${encodeURIComponent(itemId)}${suffix}`);
-  }
-
-  function resetCorpusListData(dictionary) {
-    corpusListState = createCorpusListState(dictionary);
-    return loadCorpusGroups(dictionary);
-  }
-
-  // The overview is read after the queued moves are sent, so a list read again
-  // meanwhile does not come back in the order from before them.
-  async function loadCorpusGroups(dictionary) {
-    const listState = corpusListState;
-    try {
-      await corpusMoveRequests;
-      if (corpusListState !== listState) {
-        return;
+  // Redrawing a failed slot never retries it. A new search or pressing
+  // Retry is a fresh read without resetting the editor or its selection.
+  function retry() {
+    const list = corpusListState;
+    if (!list) return;
+    const searchKey = corpusSearchKey(activeCorpusViewState());
+    if (!searchKey && list.status === "error") void list.loadGroups();
+    for (const [key, source] of list.sources) {
+      if (searchKey ? key === searchKey : key.startsWith("group:")) {
+        for (const index of source.pages.keys()) list.retry(key, index);
       }
-      const { groups } = await api(shell.corpusApiPath(dictionary, "/groups"));
-      if (corpusListState !== listState) {
-        return;
-      }
-      listState.groups = groups;
-      listState.status = "success";
-      renderCorpusEditor();
-    } catch (error) {
-      if (corpusListState !== listState) {
-        return;
-      }
-      listState.status = "error";
-      showApiErrorToast(error, "corpusLoadFailed");
     }
     renderCorpusList();
   }
 
-  function corpusListSource(key) {
-    if (!corpusListState.sources.has(key)) {
-      corpusListState.sources.set(key, { total: null, pages: new Map() });
-    }
-    return corpusListState.sources.get(key);
-  }
-
-  function loadCorpusPage(dictionary, key, pageIndex) {
-    const listState = corpusListState;
-    const source = corpusListSource(key);
-    if (source.pages.has(pageIndex)) {
-      return source.pages.get(pageIndex).promise;
-    }
-    const params = new URLSearchParams({
-      offset: String(pageIndex * CORPUS_PAGE_SIZE),
-      limit: String(CORPUS_PAGE_SIZE),
-    });
-    if (key.startsWith("search:")) {
-      params.set("q", key.slice("search:".length));
-    } else {
-      params.set("group", key.slice("group:".length));
-    }
-    const page = { status: "loading", items: [] };
-    // A move drops the pages still loading (see queueCorpusMove), whose
-    // offsets are from the order before it.
-    const current = () => corpusListState === listState
-      && listState.sources.get(key) === source && source.pages.get(pageIndex) === page;
-    page.promise = api(`${shell.corpusApiPath(dictionary, "/items")}?${params}`)
-      .then((result) => {
-        if (!current()) {
-          return;
-        }
-        page.status = "success";
-        page.items = result.items;
-        source.total = result.pageInfo.total;
-        renderCorpusList();
-      })
-      .catch((error) => {
-        if (!current()) {
-          return;
-        }
-        page.status = "error";
-        showApiErrorToast(error, "corpusLoadFailed");
-        renderCorpusList();
-      });
-    source.pages.set(pageIndex, page);
-    return page.promise;
-  }
-
-  function corpusSearchKey(viewState) {
+  function corpusSearchKey(viewState: State) {
     const query = viewState.query.trim();
     return query ? `search:${query}` : "";
   }
@@ -213,32 +250,32 @@ export default function createCorpusPage() {
   // Rows of the list: a header per group, also when every item is ungrouped,
   // so the group menu is always reachable, and a row per item; or the flat
   // results of a search.
-  function corpusListRows(viewState) {
+  function corpusListRows(viewState: State, list: CorpusQuery): CorpusListRow[] {
     const searchKey = corpusSearchKey(viewState);
     if (searchKey) {
-      const total = corpusListSource(searchKey).total || 0;
+      const total = list.sources.get(searchKey)?.total ?? 0;
       return Array.from({ length: total }, (_, index) => ({ kind: "item", sourceKey: searchKey, index }));
     }
-    return (corpusListState.groups || []).flatMap((group) => {
+    return (list.groups || []).flatMap<CorpusListRow>((group) => {
       const collapsed = viewState.collapsedGroups.has(group.name);
-      const header = { kind: "group", name: group.name, count: group.count, collapsed };
+      const header: CorpusListRow = { kind: "group", name: group.name, count: group.count, collapsed };
       if (collapsed) {
         return [header];
       }
       const sourceKey = `group:${group.name}`;
       return [
         header,
-        ...Array.from({ length: group.count }, (_, index) => ({ kind: "item", sourceKey, index })),
+        ...Array.from({ length: group.count }, (_, index): CorpusSlot => ({ kind: "item", sourceKey, index })),
       ];
     });
   }
 
-  function corpusRowItem(row) {
-    const page = corpusListState.sources.get(row.sourceKey)?.pages.get(Math.floor(row.index / CORPUS_PAGE_SIZE));
-    return page?.status === "success" ? page.items[row.index % CORPUS_PAGE_SIZE] || null : null;
+  function corpusRowItem(row: CorpusSlot) {
+    const page = corpusListState?.sources.get(row.sourceKey)?.pages.get(Math.floor(row.index / shell.pageSize));
+    return page?.status === "success" ? page.items[row.index % shell.pageSize] || null : null;
   }
 
-  function projectCorpusRow(row, viewState) {
+  function projectCorpusRow(row: CorpusListRow, viewState: State): CorpusRow {
     if (row.kind === "group") {
       const label = shell.corpusGroupLabel(row.name);
       return { ...row, label, menu: formatText("corpusGroupActions", { group: label }) };
@@ -254,14 +291,14 @@ export default function createCorpusPage() {
 
   // The item being edited shows its draft name and content in the list as it is
   // typed, before the save comes back.
-  function corpusShownItem(item) {
+  function corpusShownItem(item: Item) {
     const draftState = corpusDraftState;
     return draftState?.itemId === item.id
       ? { ...item, name: draftState.draft.name.trim(), content: draftState.draft.content }
       : item;
   }
 
-  function corpusItemSummary(item) {
+  function corpusItemSummary(item: Item) {
     return {
       label: shell.corpusItemLabel(item),
       issue: glossModel.parseGloss(item.content).issues.length > 0,
@@ -278,7 +315,7 @@ export default function createCorpusPage() {
     }));
   }
 
-  function corpusRowKey(row) {
+  function corpusRowKey(row: CorpusListRow) {
     if (row.kind === "group") {
       return `group:${row.name}`;
     }
@@ -293,22 +330,24 @@ export default function createCorpusPage() {
     }
     const viewState = activeCorpusViewState();
     const searchKey = corpusSearchKey(viewState);
-    const listKey = `${dictionary.id}|${searchKey}`;
-    if (searchKey && !corpusListSource(searchKey).pages.has(0)) {
-      void loadCorpusPage(dictionary, searchKey, 0);
-    }
-    const rows = corpusListRows(viewState);
-    const loading = searchKey
-      ? corpusListSource(searchKey).total === null
-      : corpusListState.status === "loading";
-    shell.editor.view.listEmpty = !loading && !rows.length && !searchKey;
+    const list = corpusListState;
+    const listKey = "" + listVersion + "|" + searchKey;
+    const source = list.searchFor(searchKey);
+    const rows = corpusListRows(viewState, list);
+    const failed = searchKey
+      ? source?.pages.get(0)?.status === "error"
+      : list.status === "error";
+    const loading = !failed && (searchKey ? source?.total === null : list.status === "loading");
+    shell.editor.view.failed = failed;
+    shell.editor.view.listEmpty = !failed && !loading && !rows.length && !searchKey;
     if (!rows.length) {
       // Keep the current window while a save refreshes the same list.
       if (loading && corpusVirtualList.resetToken === listKey && corpusVirtualList.items.length) {
         return;
       }
+      list.range([], [viewState.selectedItemId]);
       corpusVirtualList.empty(dom.itemList, {
-        title: loading ? t("loading") : t(searchKey ? "noCorpusMatches" : "noCorpusItems"),
+        title: failed ? t("corpusLoadFailed") : loading ? t("loading") : t(searchKey ? "noCorpusMatches" : "noCorpusItems"),
       });
       return;
     }
@@ -322,20 +361,14 @@ export default function createCorpusPage() {
       },
       renderItem: (row) => projectCorpusRow(row, viewState),
       onRangeChange: (range) => {
-        const missing = new Map();
-        range.items.forEach((row) => {
-          if (row.kind === "item" && !corpusRowItem(row)) {
-            missing.set(`${row.sourceKey}|${Math.floor(row.index / CORPUS_PAGE_SIZE)}`, row);
-          }
-        });
-        missing.forEach((row) => {
-          void loadCorpusPage(dictionary, row.sourceKey, Math.floor(row.index / CORPUS_PAGE_SIZE));
-        });
+        list.range(range.items, [viewState.selectedItemId, corpusDrag?.itemId ?? ""]);
+        shell.editor.view.failed = failed || range.items.some(row => row.kind === "item"
+          && list.sources.get(row.sourceKey)?.pages.get(Math.floor(row.index / shell.pageSize))?.status === "error");
       },
     });
   }
 
-  function corpusTextOf(item) {
+  function corpusTextOf(item: CorpusText) {
     // Compare with the text as the controls present it. A textarea exposes
     // CRLF and CR as LF, even when the imported source is untouched.
     return {
@@ -348,54 +381,56 @@ export default function createCorpusPage() {
   // A new draft has an empty item ID and uses its initial fields as the baseline.
   // Saved items use the last server response as the baseline. A new draft's
   // anchor is the item it is created after, if it is still in that group.
-  function setCorpusDraft(dictionary, item, { anchorItemId = "" } = {}) {
+  function setCorpusDraft(dictionary: Dictionary, item: Item, { anchorItemId = "" } = {}) {
     opening = null;
-    revealing = null;
     const instance = shell.activeDictionaryInstance();
-    const draftState = {
+    if (!instance || instance.id !== dictionary.id) return;
+    const draft = { name: item.name, group: item.group, content: item.content };
+    corpusDraftState?.queue.cancelTimer();
+    const draftState: Draft = {
       dictionaryId: dictionary.id,
       instance,
       itemId: item.id,
       item,
       saved: corpusTextOf(item),
-      draft: { name: item.name, group: item.group, content: item.content },
+      draft,
+      key: shell.editor.open(draft),
       anchorItemId,
       links: [],
       linksStatus: item.id ? "loading" : "success",
+      queue: shell.openCorpusQueue(dictionary.id, {
+        current: () => corpusDraftState === draftState && shell.activeDictionaryInstance() === instance,
+        automatic: () => shell.dictionarySettings().corpusAutoSave,
+        renaming: () => corpusGroupRenameInFlight,
+        itemId: () => draftState.itemId,
+        anchorItemId,
+        read() {
+          syncCorpusEditorToDraft();
+          return draftState.draft;
+        },
+        saved: () => draftState.saved,
+        apply: (result) => applyCorpusItemSaved(draftState, result),
+        failureChanged(problem) {
+          shell.editor.view.autoSave = !problem && shell.dictionarySettings().corpusAutoSave;
+          if (!problem) return;
+          shell.reportDraftFailure(draftState.queue, corpusUnconfirmedKey(draftState));
+          if (problem.kind === "unconfirmed") {
+            // A lost creation reply may still have added a row. Do not select
+            // an item by matching its text or infer an ID from the list.
+            void resetCorpusListData(shell.activeDictionary());
+          }
+        },
+      }),
     };
-    draftState.queue = shell.openCorpusQueue(dictionary.id, {
-      current: () => corpusDraftState === draftState && shell.activeDictionaryInstance() === instance,
-      automatic: () => shell.dictionarySettings().corpusAutoSave,
-      renaming: () => corpusGroupRenameInFlight,
-      itemId: () => draftState.itemId,
-      anchorItemId,
-      read() {
-        syncCorpusEditorToDraft();
-        return draftState.draft;
-      },
-      saved: () => draftState.saved,
-      apply: (result) => applyCorpusItemSaved(draftState, result),
-      failureChanged(problem) {
-        shell.editor.view.autoSave = !problem && shell.dictionarySettings().corpusAutoSave;
-        if (!problem) return;
-        shell.reportDraftFailure(draftState.queue, corpusUnconfirmedKey(draftState));
-        if (problem.kind === "unconfirmed") {
-          // A lost creation reply may still have added a row. Do not select
-          // an item by matching its text or infer an ID from the list.
-          void resetCorpusListData(shell.activeDictionary());
-        }
-      },
-    });
-    corpusDraftState?.queue.cancelTimer();
     corpusDraftState = draftState;
-    draftState.key = shell.editor.open(draftState.draft);
     renderCorpusEditor();
     if (item.id) {
-      void loadCorpusItemLinks(dictionary, corpusDraftState);
+      void loadCorpusItemLinks(dictionary, draftState);
     }
+    return draftState;
   }
 
-  function cachedCorpusItem(itemId) {
+  function cachedCorpusItem(itemId: string) {
     for (const source of corpusListState?.sources.values() || []) {
       for (const page of source.pages.values()) {
         const item = page.items.find((candidate) => candidate.id === itemId);
@@ -407,13 +442,13 @@ export default function createCorpusPage() {
     return null;
   }
 
-  async function openCorpusDraft(dictionary, itemId) {
+  async function openCorpusDraft(dictionary: Dictionary, itemId: string) {
     const cached = cachedCorpusItem(itemId);
     if (cached) {
       setCorpusDraft(dictionary, cached);
-      return true;
+      return;
     }
-    const request = {};
+    const request = Symbol();
     opening = request;
     const instance = shell.activeDictionaryInstance();
     const previous = corpusDraftState;
@@ -421,31 +456,31 @@ export default function createCorpusPage() {
       && activeCorpusViewState().selectedItemId === itemId && previous === corpusDraftState
       && !previous?.queue.dirty();
     try {
-      const { item } = await api(corpusItemApiPath(dictionary, itemId));
+      const { item, location } = await shell.readCorpusItem(dictionary.id, itemId);
       if (!current()) {
-        return false;
+        return;
       }
       setCorpusDraft(dictionary, item);
-      return true;
+      return location;
     } catch (error) {
       if (!current()) {
-        return false;
+        return;
       }
-      if (error.code === "corpus_item_not_found") {
+      if (hasCode(error, "corpus_item_not_found")) {
         activeCorpusViewState().selectedItemId = "";
         renderCorpusEditor();
-        return false;
+        return;
       }
       showApiErrorToast(error, "corpusLoadFailed");
-      return false;
+      return;
     }
   }
 
-  async function loadCorpusItemLinks(dictionary, draftState) {
+  async function loadCorpusItemLinks(dictionary: Dictionary, draftState: Draft) {
     const read = Symbol();
     draftState.linkRead = read;
     try {
-      const { links } = await api(corpusItemApiPath(dictionary, draftState.itemId, "/links"));
+      const { links } = await shell.readCorpusLinks(dictionary.id, draftState.itemId);
       if (corpusDraftState !== draftState || draftState.linkRead !== read) {
         return;
       }
@@ -462,7 +497,7 @@ export default function createCorpusPage() {
     renderCorpusLinks();
   }
 
-  function onEntryDeleted(dictionary, entryId) {
+  function onEntryDeleted(dictionary: Dictionary, entryId: string) {
     // The response doesn't list affected corpus items. Refresh their
     // counts separately from the form and its current autosave queue.
     void resetCorpusListData(dictionary);
@@ -511,7 +546,8 @@ export default function createCorpusPage() {
     });
   }
 
-  async function selectCorpusItem(itemId) {
+  async function selectCorpusItem(itemId: string, reveal?: symbol) {
+    if (!reveal) revealing = null;
     const dictionary = shell.activeDictionary();
     if (!dictionary || corpusDraftState?.itemId === itemId) {
       return;
@@ -521,48 +557,62 @@ export default function createCorpusPage() {
     }
     activeCorpusViewState().selectedItemId = itemId;
     corpusDraftState = null;
-    revealing = null;
     renderCorpusList();
     renderCorpusEditor();
-    await openCorpusDraft(dictionary, itemId);
+    return openCorpusDraft(dictionary, itemId);
   }
 
   // Opens the group holding an item, loads its window and scrolls to it.
-  async function revealCorpusItem(dictionary, itemId) {
-    const request = {};
+  async function revealCorpusItem(
+    dictionary: Dictionary, itemId: string, request: symbol, known?: { group: string; index: number },
+  ) {
     const owner = corpusDraftState;
     const list = corpusListState;
-    revealing = request;
+    if (!owner || !list || revealing !== request) return;
     const current = () => revealing === request && list === corpusListState && owner === corpusDraftState
       && owner.instance === shell.activeDictionaryInstance() && shell.activeView() === "corpus";
-    const { location } = await api(corpusItemApiPath(dictionary, itemId));
+    // A cold open already returned the position; reuse it within this intent.
+    const location = known ?? (await shell.readCorpusItem(dictionary.id, itemId)).location;
     if (!current()) return;
     const viewState = activeCorpusViewState();
     viewState.query = "";
     dom.searchInput.value = "";
     viewState.collapsedGroups.delete(location.group);
-    if (!corpusListState.groups) {
-      await loadCorpusGroups(dictionary);
+    if (!list.groups) {
+      await list.loadGroups();
       if (!current()) return;
     }
-    await loadCorpusPage(dictionary, `group:${location.group}`, Math.floor(location.index / CORPUS_PAGE_SIZE));
+    await list.load(`group:${location.group}`, Math.floor(location.index / shell.pageSize));
     if (!current()) return;
     renderCorpusList();
-    requestAnimationFrame(() => {
+    cancelAnimationFrame(revealFrame);
+    revealFrame = requestAnimationFrame(() => {
+      revealFrame = 0;
       if (!current()) return;
+      revealing = null;
       corpusVirtualList.scrollTo(`item:${itemId}`, "auto");
     });
   }
 
-  async function openCorpusItem(itemId) {
+  async function openCorpusItem(itemId: string) {
     await shell.showView("corpus");
     const dictionary = shell.activeDictionary();
     if (shell.activeView() !== "corpus" || !dictionary) {
       return;
     }
-    await selectCorpusItem(itemId);
-    if (corpusDraftState?.itemId === itemId) {
-      await revealCorpusItem(dictionary, itemId);
+    const request = Symbol("reveal");
+    revealing = request;
+    const location = await selectCorpusItem(itemId, request);
+    if (revealing === request && corpusDraftState?.itemId === itemId) {
+      try {
+        await revealCorpusItem(dictionary, itemId, request, location);
+      } catch (error) {
+        if (revealing === request && corpusDraftState?.itemId === itemId && shell.activeView() === "corpus") {
+          showApiErrorToast(error, "corpusLoadFailed");
+        }
+      } finally {
+        if (revealing === request && !revealFrame) revealing = null;
+      }
     }
   }
 
@@ -570,22 +620,22 @@ export default function createCorpusPage() {
   // A move is applied to the loaded pages first, then sent as "before / after
   // this neighbour", which stays valid when the windows are out of date.
 
-  function corpusSourceItemAt(source, index) {
-    const page = source.pages.get(Math.floor(index / CORPUS_PAGE_SIZE));
-    return page?.status === "success" ? page.items[index % CORPUS_PAGE_SIZE] || null : null;
+  function corpusSourceItemAt(source: CorpusSource, index: number) {
+    const page = source.pages.get(Math.floor(index / shell.pageSize));
+    return page?.status === "success" ? page.items[index % shell.pageSize] || null : null;
   }
 
-  function corpusSourceIndexOf(source, itemId) {
+  function corpusSourceIndexOf(source: CorpusSource, itemId: string) {
     for (const [pageIndex, page] of source.pages) {
       const offset = page.status === "success" ? page.items.findIndex((item) => item.id === itemId) : -1;
       if (offset >= 0) {
-        return pageIndex * CORPUS_PAGE_SIZE + offset;
+        return pageIndex * shell.pageSize + offset;
       }
     }
     return -1;
   }
 
-  function corpusGroupSourceKeyOf(itemId) {
+  function corpusGroupSourceKeyOf(itemId: string) {
     for (const [key, source] of corpusListState?.sources || []) {
       if (key.startsWith("group:") && corpusSourceIndexOf(source, itemId) >= 0) {
         return key;
@@ -596,16 +646,19 @@ export default function createCorpusPage() {
 
   // Moves the item at `from` to `to` in the loaded pages; false when a page in
   // between is not loaded, so the order can only be read again.
-  function moveCorpusSourceItem(source, from, to) {
+  function moveCorpusSourceItem(source: CorpusSource, from: number, to: number) {
     const step = to > from ? 1 : -1;
     for (let index = from; index !== to + step; index += step) {
       if (!corpusSourceItemAt(source, index)) {
         return false;
       }
     }
-    const setAt = (index, item) => {
-      source.pages.get(Math.floor(index / CORPUS_PAGE_SIZE)).items[index % CORPUS_PAGE_SIZE] = item;
-    };
+    // The complete path was checked above, with no asynchronous gap.
+    function setAt(index: number, item: CorpusItemDetail | null) {
+      const page = source.pages.get(Math.floor(index / shell.pageSize));
+      if (!page || !item) throw new Error("Missing corpus move window");
+      page.items[index % shell.pageSize] = item;
+    }
     const moving = corpusSourceItemAt(source, from);
     for (let index = from; index !== to; index += step) {
       setAt(index, corpusSourceItemAt(source, index + step));
@@ -617,7 +670,7 @@ export default function createCorpusPage() {
   // Runs a move once the neighbour it needs is loaded. Keys pressed before a
   // failed move are dropped with it (`epoch`), and the next ones see the group
   // as read again.
-  function queueCorpusMove(itemId, findTarget) {
+  function queueCorpusMove(itemId: string, findTarget: (index: number, total: number) => { to: number } | null) {
     const dictionary = shell.activeDictionary();
     const listState = corpusListState;
     if (!dictionary || !listState) {
@@ -631,12 +684,13 @@ export default function createCorpusPage() {
         return;
       }
       const source = listState.sources.get(sourceKey);
+      if (!source?.total) return;
       let move = findTarget(corpusSourceIndexOf(source, itemId), source.total);
       if (!move) {
         return;
       }
       if (!corpusSourceItemAt(source, move.to)) {
-        await loadCorpusPage(dictionary, sourceKey, Math.floor(move.to / CORPUS_PAGE_SIZE));
+        await listState.load(sourceKey, Math.floor(move.to / shell.pageSize));
         if (!isCurrent() || listState.sources.get(sourceKey) !== source) {
           return;
         }
@@ -647,16 +701,12 @@ export default function createCorpusPage() {
       }
       const from = corpusSourceIndexOf(source, itemId);
       const neighbour = corpusSourceItemAt(source, move.to);
+      if (!neighbour || from < 0) return;
       const body = move.to < from ? { beforeItemId: neighbour.id } : { afterItemId: neighbour.id };
       const moved = moveCorpusSourceItem(source, from, move.to);
       // Pages still loading were read in the old order, and search results
       // follow the group order, so both are read again when shown.
-      source.pages.forEach((page, pageIndex) => {
-        if (page.status !== "success") {
-          source.pages.delete(pageIndex);
-        }
-      });
-      [...listState.sources.keys()].filter((key) => key.startsWith("search:")).forEach((key) => listState.sources.delete(key));
+      listState.changedOrder(sourceKey);
       renderCorpusList();
       if (moved) {
         corpusVirtualList.scrollTo(`item:${itemId}`, "auto");
@@ -665,7 +715,9 @@ export default function createCorpusPage() {
     }).catch((error) => console.error(error));
   }
 
-  function queueCorpusMoveRequest(listState, dictionary, sourceKey, itemId, body, expectedIndex) {
+  function queueCorpusMoveRequest(
+    listState: CorpusQuery, dictionary: Dictionary, sourceKey: string, itemId: string, body: CorpusMove, expectedIndex: number,
+  ) {
     const epoch = listState.moveEpoch;
     corpusMoveRequests = corpusMoveRequests.then(async () => {
       if (listState.moveEpoch !== epoch || !shell.isDictionaryLoaded(listState.instance)) {
@@ -677,7 +729,7 @@ export default function createCorpusPage() {
       } catch (error) {
         listState.moveEpoch += 1;
         showApiErrorToast(error, "saveFailed");
-        reloadCorpusGroupSource(listState, dictionary, sourceKey);
+        reloadCorpusGroupSource(listState, sourceKey);
         return;
       }
       if (!shell.corpusChanged(listState.instance, result)) return;
@@ -686,26 +738,26 @@ export default function createCorpusPage() {
       }
       listState.syncedUpdatedAt = result.updatedAt;
       if (result.location.index !== expectedIndex) {
-        reloadCorpusGroupSource(listState, dictionary, sourceKey);
+        reloadCorpusGroupSource(listState, sourceKey);
       }
     }).catch((error) => console.error(error));
   }
 
   // Reads the loaded pages of a group again, ahead of any later key.
-  function reloadCorpusGroupSource(listState, dictionary, sourceKey) {
+  function reloadCorpusGroupSource(listState: CorpusQuery, sourceKey: string) {
     corpusMoveInput = corpusMoveInput.then(async () => {
       const source = listState.sources.get(sourceKey);
       if (corpusListState !== listState || !source) {
         return;
       }
       const pageIndexes = [...source.pages.keys()];
-      listState.sources.delete(sourceKey);
+      listState.forget(sourceKey);
       renderCorpusList();
-      await Promise.all(pageIndexes.map((pageIndex) => loadCorpusPage(dictionary, sourceKey, pageIndex)));
+      await Promise.all(pageIndexes.map((pageIndex) => listState.load(sourceKey, pageIndex)));
     }).catch((error) => console.error(error));
   }
 
-  function moveCorpusItemBy(itemId, delta) {
+  function moveCorpusItemBy(itemId: string, delta: number) {
     queueCorpusMove(itemId, (index, total) => {
       const to = index + delta;
       return index >= 0 && to >= 0 && to < total ? { to } : null;
@@ -713,7 +765,7 @@ export default function createCorpusPage() {
   }
 
   // `slot` is the gap the item is dropped into, 0 being before the first item.
-  function dropCorpusItem(itemId, slot) {
+  function dropCorpusItem(itemId: string, slot: number) {
     queueCorpusMove(itemId, (index) => {
       if (index < 0 || slot === index || slot === index + 1) {
         return null;
@@ -724,12 +776,12 @@ export default function createCorpusPage() {
 
   // The gap under the pointer within the dragged item's group, or null outside
   // it. Offsets come from the virtual list, so rows not rendered count too.
-  function corpusDropSlot(clientY) {
+  function corpusDropSlot(drag: Drag, clientY: number) {
     const list = dom.itemList;
     const { offsets, indexByKey } = corpusVirtualList;
-    const name = corpusDrag.sourceKey.slice("group:".length);
+    const name = drag.sourceKey.slice("group:".length);
     const headerIndex = indexByKey.get(`group:${name}`);
-    const itemCount = corpusListState.groups?.find((group) => group.name === name)?.count;
+    const itemCount = corpusListState?.groups?.find((group) => group.name === name)?.count;
     if (headerIndex === undefined || !itemCount) {
       return null;
     }
@@ -747,25 +799,18 @@ export default function createCorpusPage() {
 
   const CORPUS_DRAG_EDGE = 40;
 
-  // The insertion line is a child of the list, so it scrolls with the rows; a
-  // list render removes it and the next dragover puts it back.
+  // The insertion line is a Vue sibling of the virtual spacers, in the
+  // same coordinate space as the row offsets.
   function updateCorpusDropMarker() {
     const drag = corpusDrag;
-    const list = dom.itemList;
-    const slot = corpusDropSlot(drag.clientY);
-    const source = corpusListState.sources.get(drag.sourceKey);
+    if (!drag) return;
+    const slot = corpusDropSlot(drag, drag.clientY);
+    const source = corpusListState?.sources.get(drag.sourceKey);
     const from = source ? corpusSourceIndexOf(source, drag.itemId) : -1;
     drag.slot = slot === null || slot === from || slot === from + 1 ? null : slot;
-    if (drag.slot === null) {
-      drag.marker.remove();
-      return;
-    }
-    const headerIndex = corpusVirtualList.indexByKey.get(`group:${drag.sourceKey.slice("group:".length)}`);
-    // Rows end with a 2px gap; the line sits in its middle.
-    drag.marker.style.top = `${corpusVirtualList.offsets[headerIndex + 1 + drag.slot] - 1}px`;
-    if (drag.marker.parentElement !== list) {
-      list.append(drag.marker);
-    }
+    const header = corpusVirtualList.indexByKey.get("group:" + drag.sourceKey.slice("group:".length));
+    shell.editor.view.marker = drag.slot === null || header === undefined
+      ? null : corpusVirtualList.offsets[header + 1 + drag.slot] - 1;
   }
 
   // Near the top or bottom edge the list scrolls, faster closer to the edge, so
@@ -802,24 +847,23 @@ export default function createCorpusPage() {
     }
     corpusDrag = null;
     cancelAnimationFrame(drag.scrollFrame);
-    drag.marker.remove();
+    drag.card.removeEventListener("dragend", finishCorpusDrag);
+    shell.editor.view.marker = null;
     shell.rows.update("item:" + drag.itemId, row => ({ ...row, dragging: false }));
   }
 
-  function startCorpusDrag(event) {
-    const card = event.target.closest?.(".corpus-item-card[draggable='true']");
-    if (!card) {
-      return;
-    }
-    const itemId = card.dataset.corpusItemId;
+  function startCorpusDrag(event: DragEvent) {
+    if (!(event.target instanceof Element) || !event.dataTransfer) return;
+    const card = event.target.closest<HTMLElement>(".corpus-item-card[draggable='true']");
+    const itemId = card?.dataset.corpusItemId;
+    if (!card || !itemId) return;
     const sourceKey = corpusGroupSourceKeyOf(itemId);
     if (!sourceKey) {
       event.preventDefault();
       return;
     }
-    const marker = document.createElement("div");
-    marker.className = "list-drop-marker";
-    corpusDrag = { itemId, sourceKey, slot: null, clientY: event.clientY, inside: true, marker, scrollFrame: 0 };
+    finishCorpusDrag();
+    corpusDrag = { card, itemId, sourceKey, slot: null, clientY: event.clientY, inside: true, scrollFrame: 0 };
     shell.rows.update("item:" + itemId, row => ({ ...row, dragging: true }));
     // The card can be recycled while the list scrolls; dragend still reaches it.
     card.addEventListener("dragend", finishCorpusDrag, { once: true });
@@ -829,7 +873,7 @@ export default function createCorpusPage() {
 
   // ---- Group menu ----
 
-  function openCorpusGroupMenu(name, position, returnFocus) {
+  function openCorpusGroupMenu(name: string, position: { clientX: number; clientY: number }, returnFocus: HTMLElement | null) {
     showContextMenu(position, formatText("corpusGroupActions", { group: shell.corpusGroupLabel(name) }), [
       {
         key: "copy-expex",
@@ -844,7 +888,7 @@ export default function createCorpusPage() {
     ], { returnFocus, scrollContainers: [dom.itemList] });
   }
 
-  function openCorpusItemMenu(itemId, event, returnFocus) {
+  function openCorpusItemMenu(itemId: string, event: MouseEvent, returnFocus: HTMLElement) {
     const item = cachedCorpusItem(itemId);
     if (!item) {
       return;
@@ -869,8 +913,8 @@ export default function createCorpusPage() {
     ], { returnFocus, scrollContainers: [dom.itemList] });
   }
 
-  function focusCorpusGroupMenuButton(name) {
-    const button = [...dom.itemList.querySelectorAll("[data-corpus-group-menu]")]
+  function focusCorpusGroupMenuButton(name: string) {
+    const button = [...dom.itemList.querySelectorAll<HTMLElement>("[data-corpus-group-menu]")]
       .find((element) => element.dataset.corpusGroupMenu === name);
     button?.focus({ preventScroll: true });
   }
@@ -878,16 +922,16 @@ export default function createCorpusPage() {
   // The clipboard write is started within the click, with a promise for the
   // text, because Safari only allows writes during a user action; an empty
   // group rejects that promise, so the clipboard keeps what it had.
-  async function copyCorpusGroupExpex(group) {
+  async function copyCorpusGroupExpex(group: string) {
     const dictionary = shell.activeDictionary();
     if (!dictionary) {
       return;
     }
     syncCorpusEditorToDraft();
     const draftState = corpusDraftState;
-    const unsaved = corpusFormIsDirty(dictionary)
+    const unsaved = draftState && corpusFormIsDirty(dictionary)
       && [draftState.saved.group, draftState.draft.group.trim()].includes(group);
-    const request = api(`${shell.corpusApiPath(dictionary, "/expex")}?${new URLSearchParams({ group })}`);
+    const request = shell.readCorpusExpex(dictionary.id, group);
     let result = null;
     try {
       if (typeof ClipboardItem === "function" && navigator.clipboard?.write) {
@@ -940,12 +984,12 @@ export default function createCorpusPage() {
 
   // Dialog buttons do not wrap, so a long name is shortened in the button; the
   // note above it names the group in full.
-  function shortCorpusGroupName(name) {
+  function shortCorpusGroupName(name: string) {
     const characters = Array.from(name);
     return characters.length > 10 ? `${characters.slice(0, 9).join("")}…` : name;
   }
 
-  function describeCorpusGroupRename(from, counts, value) {
+  function describeCorpusGroupRename(from: string, counts: GroupCounts, value: string) {
     const to = value.trim();
     const count = counts.get(from) || 0;
     if (to === from) {
@@ -967,11 +1011,11 @@ export default function createCorpusPage() {
   // auto-save changes are saved first, and while the request is in flight the
   // auto-save timer and the page-hide flush leave the corpus item alone. The
   // dialog stays busy until the result is in the draft and its saved baseline.
-  async function confirmCorpusGroupRename(dictionary, from, counts, value) {
+  async function confirmCorpusGroupRename(dictionary: Dictionary, from: string, counts: GroupCounts, value: string) {
     const instance = shell.activeDictionaryInstance();
     const to = value.trim();
     const queue = corpusDraftState?.queue;
-    if (queue?.failure?.kind === "unconfirmed") {
+    if (corpusDraftState && queue?.failure?.kind === "unconfirmed") {
       showToast(t(corpusUnconfirmedKey(corpusDraftState)));
       return false;
     }
@@ -986,14 +1030,15 @@ export default function createCorpusPage() {
       try {
         result = await shell.renameCorpusGroup(dictionary.id, from, to, Boolean(counts.get(to)));
       } catch (error) {
-        if (error.code === "corpus_group_rename_conflict") {
+        if (hasCode(error, "corpus_group_rename_conflict")) {
           // Not a failure: the dialog now describes the current target.
           showToast(t("apiErrorCorpusGroupRenameConflict"));
-          counts.set(to, error.details.count);
+          if (error instanceof Error && "details" in error && isPlainRecord(error.details)
+            && typeof error.details.count === "number") counts.set(to, error.details.count);
           return false;
         }
         showApiErrorToast(error, "saveFailed");
-        if (error.code === "corpus_group_not_found") {
+        if (hasCode(error, "corpus_group_not_found")) {
           await resetCorpusListData(dictionary);
           return true;
         }
@@ -1013,7 +1058,7 @@ export default function createCorpusPage() {
     }
   }
 
-  function applyCorpusGroupRenamed(instance, from, to, merged) {
+  function applyCorpusGroupRenamed(instance: DictionaryInstance, from: string, to: string, merged: boolean) {
     const draftState = corpusDraftState;
     if (draftState?.instance === instance && draftState.saved.group === from) {
       draftState.saved.group = to;
@@ -1036,7 +1081,7 @@ export default function createCorpusPage() {
     }
   }
 
-  async function renameCorpusGroup(from) {
+  async function renameCorpusGroup(from: string) {
     const dictionary = shell.activeDictionary();
     if (!dictionary || !corpusListState?.groups) {
       return;
@@ -1050,14 +1095,15 @@ export default function createCorpusPage() {
       describe: (value) => describeCorpusGroupRename(from, counts, value),
       confirm: (value) => confirmCorpusGroupRename(dictionary, from, counts, value),
     });
-    requestAnimationFrame(() => focusCorpusGroupMenuButton(typeof renamed === "string" ? renamed.trim() : from));
+    cancelAnimationFrame(menuFrame);
+    menuFrame = requestAnimationFrame(() => {
+      if (!disposed && shell.activeView() === "corpus") focusCorpusGroupMenuButton(renamed?.trim() ?? from);
+    });
   }
 
 
-  // Ctrl/Cmd+click on an item or word of the preview puts the caret at its
-  // start in the content box. A plain click or drag still selects text to copy.
   // The item being edited is copied as it is in the form.
-  async function copyCorpusExpex(item) {
+  async function copyCorpusExpex(item: Item) {
     syncCorpusEditorToDraft();
     const result = glossModel.glossToExpex(corpusShownItem(item).content, item.id);
     if (!result) {
@@ -1107,22 +1153,22 @@ export default function createCorpusPage() {
   }
 
   // The linked definition as a summary item, numbered by its place in the entry.
-  function corpusLinkSummaryItem(link) {
+  function corpusLinkSummaryItem(link: CorpusLink) {
     return { meaning: link.meaning, number: link.definitionPosition + 1, parts: shell.definitionOwnParts(link) };
   }
 
-  function corpusLinkText(link) {
+  function corpusLinkText(link: CorpusLink) {
     const { meaning, number, parts } = corpusLinkSummaryItem(link);
     return [link.lemma, `${number}.`, shell.definitionSummaryPartsText(parts), meaning].filter(Boolean).join(" ");
   }
 
   // Removes one definition's link to the open item; both stay. The item's own
   // text is not saved or changed.
-  async function unlinkCorpusDefinition(definitionId) {
+  async function unlinkCorpusDefinition(definitionId: string) {
     const dictionary = shell.activeDictionary();
     const draftState = corpusDraftState;
     const link = draftState?.links.find((candidate) => candidate.definitionId === definitionId);
-    if (!dictionary || !link) {
+    if (!dictionary || !link || !draftState) {
       return;
     }
     if (!(await appConfirm(formatText("unlinkCorpusDefinitionConfirm", { definition: corpusLinkText(link) }), {
@@ -1136,7 +1182,7 @@ export default function createCorpusPage() {
       result = await shell.unlinkCorpusDefinition(dictionary.id, draftState.itemId, definitionId);
     } catch (error) {
       showApiErrorToast(error, "saveFailed");
-      if (error.code === "corpus_link_not_found" && corpusDraftState === draftState) {
+      if (hasCode(error, "corpus_link_not_found") && corpusDraftState === draftState) {
         await loadCorpusItemLinks(dictionary, draftState);
       }
       return;
@@ -1147,18 +1193,12 @@ export default function createCorpusPage() {
     draftState.item = { ...draftState.item, linkCount: result.links.length };
     if (corpusListState?.instance === draftState.instance) {
       corpusListState.syncedUpdatedAt = result.updatedAt;
-      updateCachedCorpusItem(draftState.itemId, (item) => ({ ...item, linkCount: result.links.length }));
+      corpusListState.updateItem(draftState.itemId, (item) => ({ ...item, linkCount: result.links.length }));
       renderCorpusList();
     }
     if (corpusDraftState === draftState) {
       renderCorpusLinks();
     }
-  }
-
-  function updateCachedCorpusItem(itemId, change) {
-    corpusListState.sources.forEach((source) => source.pages.forEach((page) => {
-      page.items = page.items.map((item) => (item.id === itemId ? change(item) : item));
-    }));
   }
 
   function syncCorpusEditorToDraft() {
@@ -1167,13 +1207,13 @@ export default function createCorpusPage() {
   }
 
   function edited() {
-    opening = null;
+    opening = revealing = null;
     syncCorpusEditorToDraft();
     corpusDraftState?.queue.edited();
-    if (corpusPreviewFrame !== null) cancelAnimationFrame(corpusPreviewFrame);
+    if (corpusPreviewFrame) cancelAnimationFrame(corpusPreviewFrame);
     const owner = corpusDraftState;
     corpusPreviewFrame = requestAnimationFrame(() => {
-      corpusPreviewFrame = null;
+      corpusPreviewFrame = 0;
       if (!owner || owner !== corpusDraftState) return;
       shell.editor.view.preview = owner.draft.content;
       refreshCorpusDraftRow();
@@ -1185,6 +1225,7 @@ export default function createCorpusPage() {
   }
 
   function discardCorpusDraft() {
+    if (!corpusDraftState) return;
     const unconfirmed = corpusDraftState.queue.failure?.kind === "unconfirmed";
     corpusDraftState.queue.discard();
     if (unconfirmed) {
@@ -1206,7 +1247,7 @@ export default function createCorpusPage() {
 
   // Saved text goes back into every cached window; a new group changes the item
   // position, so the list is read again.
-  function applyCorpusItemSaved(draftState, result) {
+  function applyCorpusItemSaved(draftState: Draft, result: CorpusSaveResponse) {
     const created = !draftState.itemId;
     const groupChanged = draftState.saved.group !== result.item.group;
     draftState.itemId = result.item.id;
@@ -1221,13 +1262,13 @@ export default function createCorpusPage() {
         void resetCorpusListData(savedDictionary);
       } else {
         corpusListState.syncedUpdatedAt = result.updatedAt;
-        updateCachedCorpusItem(result.item.id, () => result.item);
+        corpusListState.updateItem(result.item.id, () => result.item, true);
         renderCorpusList();
       }
     }
   }
 
-  function corpusUnconfirmedKey(draft) {
+  function corpusUnconfirmedKey(draft: Draft) {
     return draft.itemId ? "draftSaveUnconfirmed" : "corpusCreationUnconfirmed";
   }
 
@@ -1244,7 +1285,7 @@ export default function createCorpusPage() {
       const returnFocus = document.activeElement;
       const confirmed = await appConfirm(t(corpusUnconfirmedKey(draft)), { confirmText: t("createEntryAgain") });
       if (corpusDraftState !== draft) return false;
-      if (dom.editor.contains(returnFocus)) returnFocus.focus({ preventScroll: true });
+      if (returnFocus instanceof HTMLElement && dom.editor.contains(returnFocus)) returnFocus.focus({ preventScroll: true });
       if (!confirmed) return false;
     }
     const changed = !draft.itemId || queue.dirty();
@@ -1258,8 +1299,9 @@ export default function createCorpusPage() {
   // sentence by sentence. The anchor is taken after the unsaved check: a new
   // draft saved by it is the anchor, and a discarded new draft passes its
   // anchor and group on. The item menu names the anchor itself.
-  async function startNewCorpusDraft({ after = null } = {}) {
+  async function startNewCorpusDraft({ after = null }: { after?: Item | null } = {}) {
     const dictionary = shell.activeDictionary();
+    revealing = null;
     const previousDraft = corpusDraftState;
     if (!dictionary || !(await resolveCorpusDraft())) {
       return;
@@ -1276,12 +1318,12 @@ export default function createCorpusPage() {
     viewState.query = "";
     viewState.collapsedGroups.delete(group);
     dom.searchInput.value = "";
-    setCorpusDraft(dictionary, { id: "", name: "", group, content: "" }, { anchorItemId });
+    const opened = setCorpusDraft(dictionary, { id: "", name: "", group, content: "", linkCount: 0 }, { anchorItemId });
     renderCorpusList();
-    await shell.editor.focus(corpusDraftState.key);
+    if (opened) await shell.editor.focus(opened.key);
   }
 
-  function corpusLinkSummary(links) {
+  function corpusLinkSummary(links: CorpusLink[]) {
     const shown = links.slice(0, 5).map(corpusLinkText);
     return links.length > shown.length
       ? formatText("corpusLinksMore", { links: shown.join("、"), count: links.length })
@@ -1290,10 +1332,10 @@ export default function createCorpusPage() {
 
   // Deletes the open item or, from the item menu, another one; then the open
   // item and its unsaved changes stay.
-  async function deleteCorpusItem(item) {
+  async function deleteCorpusItem(item?: Item) {
     const dictionary = shell.activeDictionary();
     const instance = shell.activeDictionaryInstance();
-    if (!instance || !item?.id) {
+    if (!dictionary || !instance || !item?.id) {
       return;
     }
     const name = shell.corpusItemLabel(corpusShownItem(item));
@@ -1301,7 +1343,7 @@ export default function createCorpusPage() {
       // Reading the links first means the confirmation can list them and the
       // delete never meets the server's 409 for a linked item; that rejection
       // only guards a link added in between.
-      const { links } = await api(corpusItemApiPath(dictionary, item.id, "/links"));
+      const { links } = await shell.readCorpusLinks(dictionary.id, item.id);
       if (shell.activeView() !== "corpus" || shell.activeDictionaryInstance() !== instance) return;
       const message = links.length
         ? formatText("deleteLinkedCorpusItemConfirm", { name, links: corpusLinkSummary(links) })
@@ -1312,7 +1354,7 @@ export default function createCorpusPage() {
       const result = await shell.deleteCorpusItem(dictionary.id, item.id, links.length > 0);
       const saved = shell.corpusChanged(instance, result);
       if (!saved) return;
-      const view = corpusViewStates.get(dictionary.id);
+      const view = corpusViewStates.get(instance);
       if (view?.selectedItemId === item.id) view.selectedItemId = "";
       if (corpusDraftState?.instance === instance && corpusDraftState.itemId === item.id) {
         corpusDraftState.queue.cancelTimer();
@@ -1330,6 +1372,8 @@ export default function createCorpusPage() {
 
   function renderCorpus(dictionary = shell.activeDictionary()) {
     if (!dictionary) {
+      corpusListState?.dispose();
+      corpusListState = null;
       corpusVirtualList.empty(dom.itemList, { title: "" });
       shell.editor.close();
       return;
@@ -1339,7 +1383,7 @@ export default function createCorpusPage() {
       corpusDraftState = null;
     }
     const stale = !corpusListState
-      || corpusListState.dictionaryId !== dictionary.id
+      || corpusListState.instance !== shell.activeDictionaryInstance()
       || corpusListState.syncedUpdatedAt !== (dictionary.updatedAt || "");
     const viewState = activeCorpusViewState();
     dom.searchInput.value = viewState.query;
@@ -1394,20 +1438,24 @@ export default function createCorpusPage() {
     exitAutosave: () => corpusDraftState?.queue.exit() ?? null,
     resumeAutosave: () => corpusDraftState?.queue.resume(),
     dispose() {
+      disposed = true;
+      corpusListState?.dispose();
       corpusVirtualList?.dispose();
       opening = revealing = null;
       finishCorpusDrag();
       clearTimeout(corpusSearchTimer);
+      cancelAnimationFrame(revealFrame);
+      cancelAnimationFrame(menuFrame);
       cancelAnimationFrame(corpusPreviewFrame);
       corpusDraftState?.queue.cancelTimer();
       corpusDraftState = corpusListState = null;
     },
     commands: {
       openItem: openCorpusItem,
-      search, edited, moveKey,
+      search, edited, moveKey, retry,
       toggle: toggleGroup,
       dragStart: startCorpusDrag,
-      dragOver(event) {
+      dragOver(event: DragEvent) {
         if (!corpusDrag) {
           return;
         }
@@ -1415,16 +1463,16 @@ export default function createCorpusPage() {
         corpusDrag.clientY = event.clientY;
         corpusDrag.inside = true;
         updateCorpusDropMarker();
-        event.dataTransfer.dropEffect = corpusDrag.slot === null ? "none" : "move";
+        if (event.dataTransfer) event.dataTransfer.dropEffect = corpusDrag.slot === null ? "none" : "move";
         runCorpusDragAutoScroll();
       },
-      dragLeave(event) {
-        if (corpusDrag && !dom.itemList.contains(event.relatedTarget)) {
+      dragLeave(event: DragEvent) {
+        if (corpusDrag && !(event.relatedTarget instanceof Node && dom.itemList.contains(event.relatedTarget))) {
           corpusDrag.inside = false;
-          corpusDrag.marker.remove();
+          shell.editor.view.marker = null;
         }
       },
-      drop(event) {
+      drop(event: DragEvent) {
         if (!corpusDrag) {
           return;
         }
@@ -1435,16 +1483,19 @@ export default function createCorpusPage() {
           dropCorpusItem(itemId, slot);
         }
       },
-      save: saveCorpus, select: selectCorpusItem,
+      save: saveCorpus, select: (id: string) => selectCorpusItem(id),
       create: () => startNewCorpusDraft(),
       syntax: () => appInfoDialog(t("corpusSyntaxTitle"), { topic: "corpus" }),
       remove: () => deleteCorpusItem(corpusDraftState?.item),
-      copy: () => copyCorpusExpex(corpusDraftState.item),
+      copy: () => corpusDraftState && copyCorpusExpex(corpusDraftState.item),
       unlink: unlinkCorpusDefinition,
-      openEntry: id => shell.navigateToEntryFromReport(id),
-      itemMenu: (id, event) => openCorpusItemMenu(id, event, event.currentTarget),
-      groupMenu(name, event) {
+      openEntry: (id: string) => shell.navigateToEntryFromReport(id),
+      itemMenu(id: string, event: MouseEvent) {
+        if (event.currentTarget instanceof HTMLElement) openCorpusItemMenu(id, event, event.currentTarget);
+      },
+      groupMenu(name: string, event: MouseEvent) {
         const control = event.currentTarget;
+        if (!(control instanceof HTMLElement)) return;
         if (event.type === "contextmenu") {
           openCorpusGroupMenu(name, event, control.querySelector("[data-corpus-group-menu]"));
         } else {
@@ -1454,17 +1505,19 @@ export default function createCorpusPage() {
       },
       refreshEditorLocale: refreshCorpusEditorLocale,
       cancelScheduledSave: () => corpusDraftState?.queue.cancelTimer(),
-      forgetViewState(dictionaryId) {
-        corpusViewStates.delete(dictionaryId);
+      forgetViewState(dictionaryId: string) {
+        const owner = corpusListState?.instance;
+        if (owner?.id === dictionaryId) corpusViewStates.delete(owner);
         if (corpusDraftState?.dictionaryId === dictionaryId) {
           corpusDraftState.queue.cancelTimer();
           corpusDraftState = null;
           shell.editor.close();
         }
         if (corpusListState?.dictionaryId === dictionaryId) {
+          corpusListState.dispose();
           corpusListState = null;
         }
       },
     },
-  };
+  } satisfies PageDescriptor;
 }

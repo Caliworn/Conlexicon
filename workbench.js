@@ -16,7 +16,11 @@ import {
 } from "./app/workspace/config-api.ts";
 import { createDraftSaves } from "./app/workspace/draft-saves.ts";
 import { createConfigBindings } from "./app/workspace/config-bindings.ts";
-import { deleteCorpusItem, moveCorpusItem, renameCorpusGroup, unlinkCorpusDefinition } from "./app/workspace/corpus-api.ts";
+import { createCorpusQuery, CORPUS_PAGE_SIZE } from "./app/workspace/corpus-query.ts";
+import {
+  deleteCorpusItem, moveCorpusItem, renameCorpusGroup, unlinkCorpusDefinition,
+  readCorpusItem, readCorpusLinks, readCorpusExpex,
+} from "./app/workspace/corpus-api.ts";
 import { readDictionaryIndex, readDictionaryWorkspace } from "./app/workspace/dictionary-api.ts";
 import { deleteEntry, readEntry } from "./app/workspace/entry-api.ts";
 import { createEntryFilters, qualitySelectorEntryCount } from "./app/workspace/entry-filters.ts";
@@ -34,7 +38,7 @@ import { GlossView } from "./app/components/gloss-view.ts";
 import createAnalysisPage from "./app/pages/analysis-page.ts";
 import { FilterActions } from "./app/components/filter-actions.ts";
 import { createAnalysisQueries } from "./app/workspace/analysis-api.ts";
-import createCorpusPage from "./app/pages/corpus-page.js";
+import createCorpusPage from "./app/pages/corpus-page.ts";
 import createDocsPage from "./app/pages/docs-page.ts";
 import createEditorPage from "./app/pages/editor-page.ts";
 import createIpaPage from "./app/pages/ipa-page.ts";
@@ -2404,10 +2408,6 @@ async function openTagEntries(tag) {
 
 // Corpus item paths and labels; the entry editor's example search and the quality page use
 // them as well as the corpus page.
-function corpusApiPath(dictionary, suffix = "") {
-  return `/api/dictionaries/${encodeURIComponent(dictionary.id)}/corpus${suffix}`;
-}
-
 function corpusItemLabel(item) {
   if (item.name) {
     return item.name;
@@ -3071,7 +3071,6 @@ function handleAppShortcut(event) {
       activeDictionaryInstance,
       isDictionaryLoaded: dictionaries.loaded,
       activeDictionary,
-      activeDictionaryId: () => state.activeDictionaryId,
       activeView: () => state.activeView,
       dictionarySettings,
       confirmUnsavedChanges,
@@ -3084,7 +3083,8 @@ function handleAppShortcut(event) {
       definitionOwnParts,
       definitionSummaryPartsText,
       navigateToEntryFromReport,
-      corpusApiPath,
+      createCorpusQuery, pageSize: CORPUS_PAGE_SIZE,
+      readCorpusItem, readCorpusLinks, readCorpusExpex,
       corpusItemLabel,
       corpusGroupLabel,
     });

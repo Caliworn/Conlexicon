@@ -138,9 +138,3 @@ export function createEntryList() {
     },
   };
 }
-
-export type CorpusRow =
-  | { kind: "group"; name: string; label: string; menu: string; collapsed: boolean; count: number }
-  | { kind: "placeholder" }
-  | { kind: "item"; id: string; selected: boolean; draggable: boolean; dragging: boolean;
-      label: string; issue: boolean; links: number; linkLabel: string };

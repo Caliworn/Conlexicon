@@ -179,7 +179,7 @@ export type CorpusMove =
   | { beforeItemId: string; afterItemId?: never }
   | { afterItemId: string; beforeItemId?: never };
 
-interface CorpusLink {
+export interface CorpusLink {
   entryId: string;
   lemma: string;
   definitionId: string;
@@ -414,6 +414,26 @@ export interface ApiEndpoints {
   "PUT /api/dictionaries/:id/docs": {
     body: Partial<LanguageDocs> | { docs: Partial<LanguageDocs> };
     response: DocsSaveResponse;
+  };
+  "GET /api/dictionaries/:id/corpus/groups": {
+    response: { groups: { name: string; count: number }[] };
+  };
+  "GET /api/dictionaries/:id/corpus/items": {
+    query: { q?: string; group?: string; offset?: string; limit?: string };
+    response: {
+      items: CorpusItemDetail[];
+      pageInfo: { total: number; limit: number; windowOffset: number; hasMore: boolean };
+    };
+  };
+  "GET /api/dictionaries/:id/corpus/items/:itemId": {
+    response: { item: CorpusItemDetail; location: { group: string; index: number } };
+  };
+  "GET /api/dictionaries/:id/corpus/items/:itemId/links": {
+    response: { links: CorpusLink[] };
+  };
+  "GET /api/dictionaries/:id/corpus/expex": {
+    query: { group: string };
+    response: { text: string; count: number; verbatimCount: number; emptyCount: number };
   };
   "POST /api/dictionaries/:id/corpus/items": {
     body: { item: CorpusWrite; afterItemId?: string };

@@ -1,0 +1,114 @@
+const { test, expect } = require("./support/fixtures");
+const { api, loadedCorpusCards, openView } = require("./support/app");
+
+const query = "tanasakuli";
+const path = /\/corpus\/items$/;
+const searches = url => path.test(url.pathname) && url.searchParams.get("q") === query;
+const found = page => page.waitForResponse(item => searches(new URL(item.url())));
+const search = page => page.locator("#corpusSearchInput");
+
+async function create(page, app) {
+  const { item } = await api(app, "POST", "/api/dictionaries/" + app.dictionaryId + "/corpus/items", {
+    item: { name: query, group: "", content: "unchanged" },
+  });
+  await openView(page, "corpus");
+  await loadedCorpusCards(page).first().waitFor();
+  return item;
+}
+
+async function rename(page) {
+  const name = page.locator('#corpusEditor [data-field="name"]');
+  const response = page.waitForResponse(item => item.request().method() === "PUT" &&
+    /\/corpus\/items\/[^/]+$/.test(new URL(item.url()).pathname) && item.ok());
+  await name.fill("akani");
+  await name.press("Control+s");
+  await (await response).finished();
+  await expect(name).toHaveValue("akani");
+  await expect(name).toBeFocused();
+}
+
+test("saving a corpus item rechecks membership without losing its editing session", async ({ page, app }) => {
+  const item = await create(page, app);
+  await search(page).fill(query);
+  const results = loadedCorpusCards(page);
+  await expect(results).toHaveCount(1);
+  await results.first().click();
+  const draft = page.locator("#corpusContentInput");
+  await draft.waitFor();
+  const input = await draft.elementHandle();
+  await rename(page);
+  expect((await api(app, "GET", "/api/dictionaries/" + app.dictionaryId + "/corpus/items?q=" + query)).items).toEqual([]);
+  await expect(page.locator("#corpusItemList")).toContainText("没有匹配的语料");
+  await expect(results).toHaveCount(0);
+  expect(await input.evaluate(node => node.isConnected)).toBe(true);
+  await search(page).fill("akani");
+  await expect(results.first()).toHaveAttribute("data-corpus-item-id", item.id);
+  await expect(results.first()).toHaveAttribute("aria-current", "true");
+});
+
+test("a delayed search must not restore an item that stopped matching during a save", async ({ page, app }) => {
+  await create(page, app);
+  await search(page).fill(query);
+  const results = loadedCorpusCards(page);
+  await expect(results).toHaveCount(1);
+  await results.first().click();
+  await page.locator("#corpusContentInput").waitFor();
+  const older = query.slice(0, -1);
+  let held;
+  await page.route(url => path.test(url.pathname) && url.searchParams.get("q") === older, async route => {
+    held = { route, response: await route.fetch() };
+  }, { times: 1 });
+  await search(page).fill(older);
+  await expect.poll(() => Boolean(held)).toBe(true);
+  expect((await held.response.json()).items).toHaveLength(1);
+  await rename(page);
+  await held.route.fulfill({ response: held.response });
+  await expect(page.locator("#corpusItemList")).toContainText("没有匹配的语料");
+  await expect(results).toHaveCount(0);
+});
+
+test.describe("recovering a failed corpus search", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 503 GET .*\/corpus\/items\b|^Error: corpus offline\b/] });
+  test("a failed query leaves loading and runs again on explicit repeat", async ({ page, app }) => {
+    const item = await create(page, app);
+    await page.route(searches, route => route.fulfill({
+      status: 503, json: { error: { message: "corpus offline" } },
+    }), { times: 1 });
+    const first = found(page);
+    await search(page).fill(query);
+    expect((await first).status()).toBe(503);
+    await expect(page.locator("#corpusItemList")).toContainText("无法读取语料");
+    await search(page).fill("");
+    await loadedCorpusCards(page).first().waitFor();
+    await search(page).fill(query);
+    await expect(loadedCorpusCards(page).first()).toHaveAttribute("data-corpus-item-id", item.id);
+  });
+});
+
+test.describe("recovering a failed group overview", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 503 GET .*\/corpus\/groups\b|^Error: groups offline\b/] });
+  test("explicit retry restores the list once and leaves the new item unchanged", async ({ page }) => {
+    let count = 0;
+    await page.route(/\/corpus\/groups$/, route => {
+      count++;
+      if (count > 1) return route.continue();
+      return route.fulfill({ status: 503, json: { error: { message: "groups offline" } } });
+    });
+    await openView(page, "corpus");
+    const retry = page.getByRole("button", { name: "重试读取语料" });
+    await expect(retry).toBeInViewport();
+    await expect(page.locator("#corpusItemList")).toContainText("无法读取语料");
+    await page.locator("#newCorpusItemButton").click();
+    const draft = page.locator("#corpusContentInput");
+    await draft.fill("draft before retry");
+    await draft.press("End");
+    await page.keyboard.insertText(" and after");
+    await retry.click();
+    await expect(retry).toHaveCount(0);
+    await expect(loadedCorpusCards(page).first()).toBeInViewport();
+    await expect(draft).toHaveValue("draft before retry and after");
+    await draft.press("Control+z");
+    await expect(draft).toHaveValue("draft before retry");
+    expect(count).toBe(2);
+  });
+});
