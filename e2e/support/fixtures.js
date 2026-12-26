@@ -10,11 +10,10 @@ const test = base.test.extend({
 
   app: async ({ entryCount }, use) => {
     const server = await startServer({ entryCount });
-    await use(server);
-    await server.stop();
+    try { await use(server); } finally { await server.stop(); }
   },
 
-  page: async ({ page, app, allowedConsoleErrors }, use) => {
+  page: async ({ page, app, entryCount, allowedConsoleErrors }, use) => {
     const errors = [];
     page.on("pageerror", (error) => {
       errors.push(`pageerror: ${error.stack || error.message}`);
@@ -36,7 +35,8 @@ const test = base.test.extend({
       errors.push(`console.error: ${text}`);
     });
     await page.goto(app.url);
-    await base.expect(page.locator("#entryList .entry-card").first()).toBeVisible();
+    if (entryCount !== 0) await base.expect(page.locator("#entryList .entry-card").first()).toBeVisible();
+    else await base.expect(page.locator("#emptyDictionaryNotice")).toBeVisible();
     await use(page);
     base.expect(errors, "The page logged no errors").toEqual([]);
   },

@@ -39,6 +39,7 @@ async function check(directory) {
     assert.equal(saved.status, 200);
     const workspace = await (await get(endpoint)).json();
     assert.equal(workspace.docs.markdown, markdown);
+    await app.restart();
     const exported = await (await get("/api/export?dictionaryId=" + app.dictionaryId)).json();
     assert.equal(exported.entries.length, 60);
     assert.equal(exported.docs.markdown, markdown);
@@ -51,7 +52,7 @@ async function main() {
   const directory = await prepareRuntime(os.tmpdir());
   try {
     await check(directory);
-    console.log("Offline package, static resources, SQLite update and export passed on " + process.version + ".");
+    console.log("Offline package, static resources, SQLite update, restart and export passed on " + process.version + ".");
   } finally {
     await fs.rm(directory, { recursive: true, force: true });
   }

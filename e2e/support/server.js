@@ -46,29 +46,53 @@ async function startServer({ entryCount, rootDir = ROOT, port = 0 }) {
   let child;
   let closed;
   let cleanup;
+  let url;
+  let restarting = false;
+  async function closeChild() {
+    if (!child) return;
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await closed;
+  }
   async function stop() {
     cleanup ??= (async () => {
-      if (child) {
-        if (child.exitCode === null && child.signalCode === null) child.kill();
-        await closed;
-      }
+      await closeChild();
       await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     })();
     return cleanup;
   }
-  try {
-    const start = performance.now();
-    await generateStressDictionary({ dataDir, entryCount });
-    const ready = performance.now();
+  async function launch() {
     child = spawn(process.execPath, ["server.js"], {
       cwd: rootDir,
       env: { ...process.env, PORT: String(port), CONLEXICON_DATA_DIR: dataDir, CONLEXICON_LAN_DEBUG: "" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     closed = new Promise((resolve) => child.once("close", resolve));
-    const url = await waitForListening(child);
+    url = await waitForListening(child);
+  }
+  // Start a different process against this fixture's same temporary files.
+  // Never reuse a port that is still held by the previous process.
+  async function restart() {
+    if (cleanup || restarting) throw new Error("Cannot restart a stopped or restarting test server");
+    restarting = true;
+    try {
+      await closeChild();
+      if (cleanup) throw new Error("Test server stopped");
+      await launch();
+    } finally {
+      restarting = false;
+    }
+  }
+  try {
+    const start = performance.now();
+    // Exactly zero exercises a true first run with an empty directory.
+    if (entryCount !== 0) await generateStressDictionary({ dataDir, entryCount });
+    const ready = performance.now();
+    await launch();
     const timings = { generate: ready - start, listen: performance.now() - ready };
-    return { url, dataDir, dictionaryId: DICTIONARY_ID, timings, closed, stop };
+    return {
+      get url() { return url; }, get closed() { return closed; },
+      dataDir, dictionaryId: entryCount === 0 ? "" : DICTIONARY_ID, timings, restart, stop,
+    };
   } catch (error) {
     await stop();
     throw error;
