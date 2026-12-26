@@ -9,5 +9,6 @@ Thumbs.db
 .claude/
 .tmp/
 
-# Vue experiment build output
+# Vue experiment build output and local TypeScript project state
 /dist/conlexicon/
+*.tsbuildinfo
