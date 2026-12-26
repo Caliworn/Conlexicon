@@ -129,7 +129,9 @@ export default function createCorpusPage() {
   let shell: Shell;
   let dom: Elements;
   let stackedMediaQuery: MediaQueryList;
-  let corpusSearchTimer: number | undefined;
+  // A composition holds the displayed query until it ends. Only a confirmed
+  // value gets a timer. Redraws during either phase keep the current window.
+  let pendingSearch: { view: State; timer?: number } | undefined;
   let corpusPreviewFrame = 0;
   let revealFrame = 0;
   let menuFrame = 0;
@@ -165,15 +167,23 @@ export default function createCorpusPage() {
     dom = shell.editor.elements();
   }
 
+  function cancelPendingSearch() {
+    clearTimeout(pendingSearch?.timer);
+    pendingSearch = undefined;
+  }
+
   function search(event: Event) {
-    if (event instanceof InputEvent && event.isComposing) return;
-    clearTimeout(corpusSearchTimer);
-    const instance = shell.activeDictionaryInstance();
+    cancelPendingSearch();
     revealing = null;
-    corpusSearchTimer = setTimeout(() => {
-      if (disposed || instance !== shell.activeDictionaryInstance()) return;
-      const viewState = activeCorpusViewState();
-      viewState.query = dom.searchInput.value;
+    const view = activeCorpusViewState();
+    pendingSearch = { view };
+    // Edge can finish with compositionend and no subsequent plain input.
+    if (event.type === "compositionstart" || (event instanceof InputEvent && event.isComposing)) return;
+    // Keep confirmed text across a page switch, but debounce the actual query.
+    view.query = dom.searchInput.value;
+    pendingSearch.timer = setTimeout(() => {
+      pendingSearch = undefined;
+      if (disposed || view !== activeCorpusViewState()) return;
       renderCorpusList();
     }, 250);
   }
@@ -238,7 +248,7 @@ export default function createCorpusPage() {
   function retry() {
     const list = corpusListState;
     if (!list) return;
-    const searchKey = corpusSearchKey(activeCorpusViewState());
+    const searchKey = corpusSearchKey(activeCorpusViewState(), list);
     if (!searchKey && list.status === "error") void list.loadGroups();
     for (const [key, source] of list.sources) {
       if (searchKey ? key === searchKey : key.startsWith("group:")) {
@@ -248,7 +258,8 @@ export default function createCorpusPage() {
     renderCorpusList();
   }
 
-  function corpusSearchKey(viewState: State) {
+  function corpusSearchKey(viewState: State, list: CorpusQuery) {
+    if (pendingSearch?.view === viewState) return list.searchKey;
     const query = viewState.query.trim();
     return query ? `search:${query}` : "";
   }
@@ -256,8 +267,7 @@ export default function createCorpusPage() {
   // Rows of the list: a header per group, also when every item is ungrouped,
   // so the group menu is always reachable, and a row per item; or the flat
   // results of a search.
-  function corpusListRows(viewState: State, list: CorpusQuery): CorpusListRow[] {
-    const searchKey = corpusSearchKey(viewState);
+  function corpusListRows(viewState: State, list: CorpusQuery, searchKey: string): CorpusListRow[] {
     if (searchKey) {
       const total = list.sources.get(searchKey)?.total ?? 0;
       return Array.from({ length: total }, (_, index) => ({ kind: "item", sourceKey: searchKey, index }));
@@ -335,11 +345,11 @@ export default function createCorpusPage() {
       return;
     }
     const viewState = activeCorpusViewState();
-    const searchKey = corpusSearchKey(viewState);
     const list = corpusListState;
+    const searchKey = corpusSearchKey(viewState, list);
     const listKey = "" + listVersion + "|" + searchKey;
     const source = list.searchFor(searchKey);
-    const rows = corpusListRows(viewState, list);
+    const rows = corpusListRows(viewState, list, searchKey);
     const failed = searchKey
       ? source?.pages.get(0)?.status === "error"
       : list.status === "error";
@@ -592,6 +602,7 @@ export default function createCorpusPage() {
     const location = known ?? (await shell.readCorpusItem(dictionary.id, itemId)).location;
     if (!current()) return;
     const viewState = activeCorpusViewState();
+    cancelPendingSearch();
     viewState.query = "";
     dom.searchInput.value = "";
     viewState.collapsedGroups.delete(location.group);
@@ -1392,6 +1403,7 @@ export default function createCorpusPage() {
     const group = (anchorItem?.group ?? (current || previousDraft)?.saved.group) || "";
     const viewState = activeCorpusViewState();
     viewState.selectedItemId = "";
+    cancelPendingSearch();
     viewState.query = "";
     viewState.collapsedGroups.delete(group);
     dom.searchInput.value = "";
@@ -1521,7 +1533,7 @@ export default function createCorpusPage() {
       || corpusListState.instance !== shell.activeDictionaryInstance()
       || corpusListState.syncedUpdatedAt !== (dictionary.updatedAt || "");
     const viewState = activeCorpusViewState();
-    dom.searchInput.value = viewState.query;
+    if (pendingSearch?.view !== viewState) dom.searchInput.value = viewState.query;
     if (stale) {
       void resetCorpusListData(dictionary);
     }
@@ -1556,7 +1568,7 @@ export default function createCorpusPage() {
     onEntryDeleted,
     onOtherPageShown() {
       opening = revealing = checkingDeletion = null;
-      clearTimeout(corpusSearchTimer);
+      cancelPendingSearch();
       finishCorpusDrag();
     },
     updateLayout: () => updateCorpusBrowserHeight(),
@@ -1578,7 +1590,7 @@ export default function createCorpusPage() {
       corpusVirtualList?.dispose();
       opening = revealing = null;
       finishCorpusDrag();
-      clearTimeout(corpusSearchTimer);
+      cancelPendingSearch();
       cancelAnimationFrame(revealFrame);
       cancelAnimationFrame(menuFrame);
       cancelAnimationFrame(corpusPreviewFrame);
@@ -1649,6 +1661,7 @@ export default function createCorpusPage() {
           shell.editor.close();
         }
         if (corpusListState?.dictionaryId === dictionaryId) {
+          cancelPendingSearch();
           corpusListState.dispose();
           corpusListState = null;
         }

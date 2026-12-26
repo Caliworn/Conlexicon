@@ -1322,7 +1322,8 @@ export function createWorkbench(
   // page. A first dictionary can be typed in while there is no active one.
   function hasUnsavedChangesOnExit() {
     const dictionary = activeDictionary();
-    return views.quick.hasDraft() || appPages.all().some((page) => page.hasUnsavedChangesOnExit?.(dictionary));
+    return views.draftComposition.changed() || views.quick.hasDraft()
+      || appPages.all().some((page) => page.hasUnsavedChangesOnExit?.(dictionary));
   }
 
   const draftSaves = createDraftSaves({

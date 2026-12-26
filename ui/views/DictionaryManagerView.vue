@@ -2,7 +2,7 @@
 import { useWorkbench } from "../application.ts";
 import BackendNotice from "../BackendNotice.vue";
 
-const { actions, tr, state, screen, views: { forms, manager } } = useWorkbench();
+const { actions, tr, state, screen, views: { forms, manager, draftComposition } } = useWorkbench();
 const { draft } = manager;
 const { configure, activate, exportDictionary, importData, remove, prepareNewDictionary } = actions.manager;
 </script>
@@ -46,7 +46,7 @@ const { configure, activate, exportDictionary, importData, remove, prepareNewDic
       </div>
 
       <section class="editor-panel" :aria-label="tr('dictionaryConfig')">
-        <form id="dictionaryForm" :ref="forms.manager" @submit.prevent="actions.manager.submit" autocomplete="off">
+        <form id="dictionaryForm" :ref="forms.manager" v-on="draftComposition.events" @submit.prevent="actions.manager.submit" autocomplete="off">
           <input id="dictionaryId" :value="draft.id" type="hidden">
           <div class="form-heading">
             <div>

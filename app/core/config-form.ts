@@ -61,7 +61,18 @@ export function configFormControls(form: HTMLFormElement, page: PagePosition) {
     active: () => !page.signal.aborted && Boolean(form.closest(".view.active")),
     blocked: () => page.signal.aborted || Boolean(form.closest("[inert]")),
     shortcut: (event: KeyboardEvent) => submitFormFromSaveShortcut(form, event),
-    focus(selector: string, index = 0) { form.querySelectorAll<HTMLElement>(selector)[index]?.focus(); },
+    focus(selector: string, index = 0) {
+      // Validation can fail before lock/unlock runs. Release the drawer's
+      // inert workspace before focusing the field that needs correction.
+      const target = form.querySelectorAll<HTMLElement>(selector)[index];
+      if (!target || !form.closest(".view.active") || appOverlays.top()?.trapFocus) return;
+      if (form.closest("[inert]")) {
+        page.closeMobileDrawers();
+        // Native focus can leave the field under the validation toast.
+        target.scrollIntoView({ block: "center", inline: "nearest" });
+      }
+      target.focus();
+    },
   };
 }
 

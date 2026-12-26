@@ -255,6 +255,7 @@ export function createCorpusQuery(
   return {
     dictionaryId: instance.id, instance, syncedUpdatedAt: updatedAt, moveEpoch: 0,
     get status() { return status; },
+    get searchKey() { return search; },
     get groups() { return groups; },
     sources, loadGroups, load, searchFor, retry, range, changedOrder, updateItem, forget, dispose,
   };

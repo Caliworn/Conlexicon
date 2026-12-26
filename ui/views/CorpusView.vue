@@ -30,7 +30,9 @@ const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, corpus
             <div class="corpus-browser-tools">
               <div class="corpus-search">
                 <div class="corpus-search-surface" aria-hidden="true"></div>
-                <input id="corpusSearchInput" :ref="corpus.searchInput" @input="actions.corpus.search" type="search" :placeholder="tr('corpusSearchPlaceholder')" :aria-label="tr('corpusSearchPlaceholder')">
+                <input id="corpusSearchInput" :ref="corpus.searchInput" type="search"
+                  @compositionstart="actions.corpus.search" @compositionend="actions.corpus.search" @input="actions.corpus.search"
+                  :placeholder="tr('corpusSearchPlaceholder')" :aria-label="tr('corpusSearchPlaceholder')">
               </div>
               <button class="secondary-button corpus-new-button" data-control-tone="accent" data-control-emphasis="outline" id="newCorpusItemButton" @click="actions.corpus.create" type="button" data-app-tooltip="always" :aria-label="tr('newCorpusItem')">
                 <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">

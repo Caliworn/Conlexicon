@@ -15,6 +15,7 @@ import { createViewport } from "./virtual.ts";
 import { createNetwork } from "./network.ts";
 import { createQuickEntry } from "./quick-entry.ts";
 import { createEditor } from "./editor.ts";
+import { createDraftComposition } from "./native.ts";
 import { createSettingsDraft } from "./settings.ts";
 import { createIpaDraft } from "./ipa.ts";
 import { createTags } from "./tags.ts";
@@ -65,6 +66,7 @@ function createViewState() {
   const docs = createDocsLayout();
   const views = {
     measurements: createMeasurements(), reading: createReading(),
+    draftComposition: createDraftComposition(),
     forms: {
       functions: shallowRef<HTMLFormElement>(), settings: shallowRef<HTMLFormElement>(),
       ipa: shallowRef<HTMLFormElement>(), manager: shallowRef<HTMLFormElement>(),

@@ -27,6 +27,46 @@ async function drawer(page) {
   await expect(panel).toBeVisible();
 }
 
+for (const [view, selector, invalid, correction, width, language] of [
+  ["ipa", "#ipaDefaultStressInput", "x", "2", 375, "zh"],
+  ["manager", "#dictionaryNameInput", "", "Updated name", 320, "en"],
+]) {
+  test("invalid " + view + " draft regains focus on save from the drawer", async ({ page, app }) => {
+    if (language === "en") {
+      await page.locator("#languageToggleButton").click();
+      await expect(page.locator("html")).toHaveAttribute("lang", language);
+    }
+    await openView(page, view);
+    const field = page.locator(selector);
+    await field.fill(invalid);
+    await page.setViewportSize({ width, height: 610 });
+    await drawer(page);
+    const prompt = page.locator("#confirmDialog");
+    await openView(page, "tags");
+    await expect(prompt).toBeVisible();
+    await page.keyboard.press("Control+s");
+    await expect(prompt).toBeHidden();
+    await expect(page.locator("#appNav")).toBeHidden();
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport();
+    const box = await field.boundingBox();
+    const notice = await page.locator("#toast").boundingBox();
+    expect(box.y + box.height).toBeLessThanOrEqual(notice.y);
+    await expect(field).toHaveValue(invalid);
+    expect(await exitPrompt(page)).toBe(true);
+    await page.keyboard.press("Control+a");
+    await page.keyboard.insertText(correction);
+    await expect(field).toHaveValue(correction);
+    await drawer(page);
+    await openView(page, "tags");
+    await prompt.locator("#confirmAcceptButton").click();
+    await expect(page.locator("#tagsView")).toBeVisible();
+    expect(await exitPrompt(page)).toBe(false);
+    const saved = await api(app, "GET", "/api/dictionaries/" + app.dictionaryId);
+    expect(view === "ipa" ? String(saved.settings.ipa.defaultStress) : saved.name).toBe(correction);
+  });
+}
+
 for (const form of forms) {
   test("the navigation drawer protects the " + form.page + " draft until the confirmed write", async ({ page, app }) => {
     await openView(page, form.page);

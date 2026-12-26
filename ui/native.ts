@@ -28,6 +28,22 @@ export const vDraft: ObjectDirective<NonNullable<TextField["input"]>, string> = 
   },
 };
 
+// v-model waits for compositionend. Protect the text still visible only
+// in a draft field during beforeunload, without saving a partial composition.
+export function createDraftComposition() {
+  let pending: { field: HTMLInputElement | HTMLTextAreaElement; initial: string } | undefined;
+  function start({ target }: CompositionEvent) {
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+      pending = { field: target, initial: target.value };
+    }
+  }
+  function finish() { pending = undefined; }
+  return {
+    events: { compositionstart: start, compositionend: finish, focusout: finish },
+    changed: () => !!pending && pending.field.isConnected && pending.field.value !== pending.initial,
+  };
+}
+
 // Read the input while dispatch is synchronous. Keep event targets and
 // native text ownership out of the model's draft operations.
 export function inputValue(event: Event) {

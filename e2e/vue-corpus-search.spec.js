@@ -27,6 +27,27 @@ async function rename(page) {
   await expect(name).toBeFocused();
 }
 
+test("leaving before the search delay preserves the text and runs the query on return", async ({ page, app }) => {
+  const item = await create(page, app);
+  const sent = [];
+  page.on("request", request => {
+    if (searches(new URL(request.url()))) sent.push(request.url());
+  });
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  await search(page).fill(query);
+  await openView(page, "docs");
+  await expect(page.locator("#docsView")).toBeVisible();
+  await page.clock.runFor(450);
+  expect(sent).toHaveLength(0);
+  await openView(page, "corpus");
+  await page.clock.resume();
+  await expect(search(page)).toHaveValue(query);
+  await expect(loadedCorpusCards(page)).toHaveCount(1);
+  await expect(loadedCorpusCards(page).first()).toHaveAttribute("data-corpus-item-id", item.id);
+  expect(sent).toHaveLength(1);
+});
+
 test("saving a corpus item rechecks membership without losing its editing session", async ({ page, app }) => {
   const item = await create(page, app);
   await search(page).fill(query);

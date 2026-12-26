@@ -5,7 +5,7 @@ import { vQuickInput } from "./quick-entry.ts";
 import { formatText } from "../app/core/i18n.ts";
 import QuickRecent from "./QuickRecent.vue";
 
-const { tr, views: { quick } } = useWorkbench();
+const { tr, views: { quick, draftComposition } } = useWorkbench();
 const { active, panel, scroller, fields, locked, showTags } = quick;
 function bindPanel(node: unknown) { panel.value = node instanceof HTMLElement ? node : undefined; }
 function bindScroller(node: unknown) { scroller.value = node instanceof HTMLElement ? node : undefined; }
@@ -20,7 +20,7 @@ function bindScroller(node: unknown) { scroller.value = node instanceof HTMLElem
       </div>
       <div class="quick-entry-body">
         <div class="quick-entry-main">
-          <div class="quick-entry-fields" id="quickEntryFields">
+          <div class="quick-entry-fields" id="quickEntryFields" v-on="draftComposition.events">
             <label v-for="(row, index) in fields" :key="row.input.key" class="quick-entry-row"
               :class="{ 'is-current': row.input === active?.current }">
               <span class="quick-entry-label">{{ row.label }}</span>

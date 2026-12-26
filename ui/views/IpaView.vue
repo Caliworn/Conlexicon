@@ -5,7 +5,7 @@ import { useWorkbench } from "../application.ts";
 import { nextTick, ref, onBeforeUnmount } from "vue";
 import { ruleFields } from "../ipa.ts";
 
-const { actions, tr, state, screen, views: { forms, measurements: { vSticky }, ipa } } = useWorkbench();
+const { actions, tr, state, screen, views: { forms, measurements: { vSticky }, ipa, draftComposition } } = useWorkbench();
 const vSortable = useSortable(".ipa-rule-card", ".ipa-rule-drag-handle");
 const { fields, preview } = ipa;
 const list = ref<HTMLElement>();
@@ -79,7 +79,7 @@ async function add() {
 
     <section class="editor-panel tool-config-panel" id="ipaPanel" :inert="screen.configLocked" :aria-busy="screen.configLocked || undefined" :hidden="!screen.online || !screen.hasDictionary">
       <div class="ipa-config-column">
-        <form id="ipaForm" :ref="forms.ipa" @submit.prevent="actions.ipa.submit" autocomplete="off" novalidate>
+        <form id="ipaForm" :ref="forms.ipa" v-on="draftComposition.events" @submit.prevent="actions.ipa.submit" autocomplete="off" novalidate>
         <section class="settings-section" data-surface="content-shell">
           <div class="form-heading compact-heading">
             <div>

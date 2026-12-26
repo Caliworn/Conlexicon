@@ -43,7 +43,8 @@ test("Gloss alignment, native source jumps and copied ExPex use the live corpus 
   await preview.getByText("<u>text</u>", { exact: true }).click({ modifiers: ["Control"] });
   expect(await input.evaluate(node => node.selectionStart)).toBe(malformed.indexOf("<u>"));
   await page.locator('[data-action="copy-corpus-expex"]').click();
-  await expect.poll(read).toBe(malformed);
+  // Windows can return CRLF for the LF text written to the system clipboard.
+  await expect.poll(async () => (await read()).replaceAll("\r\n", "\n")).toBe(malformed);
 });
 
 test("inline commands, pairing and undo stay inside a corpus draft", async ({ page }) => {
