@@ -221,7 +221,7 @@ test.describe("an incomplete entry overview", () => {
 
 // Manual scrolling revokes a pending location, but leaves the selected
 // detail intact. The user can explicitly request a new location afterwards.
-for (const [mode, root, method] of [["ordinary", false, "wheel"], ["root", true, "rail"], ["root", true, "PageDown"]]) {
+function manualNavigation(mode, root, method) {
   test("manual " + method + " while locating a distant " + mode + " entry keeps the new viewport", async ({ page, app }) => {
     await letters(page, app);
     await page.locator("#entrySortButton").click();
@@ -235,13 +235,27 @@ for (const [mode, root, method] of [["ordinary", false, "wheel"], ["root", true,
     const position = () => list(page).evaluate(node => node.scrollTop);
     if (method === "PageDown") {
       await list(page).locator('[data-entry-id="r-e299"]').press("PageDown");
+    } else if (method === "touch") {
+      const session = await page.context().newCDPSession(page);
+      const box = await list(page).boundingBox();
+      const finger = progress => [{ x: box.x + box.width / 2, y: box.y + box.height * (0.85 - 0.65 * progress) }];
+      try {
+        await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: finger(0) });
+        for (let i = 1; i <= 12; i++) {
+          await page.evaluate(() => new Promise(requestAnimationFrame));
+          await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: finger(1 - (1 - i / 12) ** 2) });
+        }
+        await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      } finally {
+        await session.detach();
+      }
     } else {
       await (method === "rail" ? page.locator(".list-navigator") : list(page)).hover();
       await page.mouse.wheel(0, 420);
     }
     await expect.poll(position).toBeGreaterThan(100);
     // Edge can animate keyboard scrolling. Sample the user's choice
-    // after the wheel/keyboard motion, while the location is still held.
+    // after the scroll motion, while the location is still held.
     await page.evaluate(async () => {
       const node = document.getElementById("entryList");
       let y = node.scrollTop;
@@ -272,3 +286,12 @@ for (const [mode, root, method] of [["ordinary", false, "wheel"], ["root", true,
     await expect(active(page)).toHaveAttribute("data-entry-id", "r-b000");
   });
 }
+
+manualNavigation("ordinary", false, "wheel");
+manualNavigation("root", true, "rail");
+manualNavigation("root", true, "PageDown");
+test.describe("touch gestures", () => {
+  test.use({ hasTouch: true });
+  manualNavigation("ordinary", false, "touch");
+  manualNavigation("root", true, "touch");
+});
