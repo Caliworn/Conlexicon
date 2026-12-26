@@ -74,6 +74,7 @@ const CHECK_GROUPS = [
       "check-morphology-acceptance.js",
       "check-generated-dictionaries.js",
       "check-default-repository.js",
+      "check-demo.js",
     ],
   },
 ];

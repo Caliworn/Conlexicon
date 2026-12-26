@@ -7,6 +7,7 @@
     "check:e2e": "npm run check:types && playwright test",
     "build": "vite build",
     "dev": "vite build --watch",
+    "demo": "node scripts/demo.js",
     "start": "node server.js"
   },
   "devDependencies": {

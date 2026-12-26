@@ -1,6 +1,6 @@
 // Browser checks (npm run check:e2e): each test starts its own server on a temporary data
-// directory (e2e/support/server.js). They drive the installed Microsoft Edge, so no browser is
-// downloaded; without Edge the run fails instead of skipping.
+// directory (e2e/support/server.js). Use installed Edge by default. A cloud
+// run can name its Chromium-family binary explicitly. Never download or skip.
 const { defineConfig } = require("@playwright/test");
 
 module.exports = defineConfig({
@@ -12,7 +12,9 @@ module.exports = defineConfig({
   workers: 4,
   reporter: "list",
   use: {
-    channel: "msedge",
+    ...(process.env.CONLEXICON_BROWSER_BIN
+      ? { launchOptions: { executablePath: process.env.CONLEXICON_BROWSER_BIN } }
+      : { channel: "msedge" }),
     headless: true,
     viewport: { width: 1280, height: 800 },
     trace: "retain-on-failure",
