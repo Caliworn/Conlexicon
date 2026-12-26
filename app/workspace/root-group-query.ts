@@ -277,12 +277,17 @@ export function createRootGroupQuery(
     env.located(entryId, "loaded", location.rootId);
   }
 
+  function discard() {
+    pages.invalidatePrefix(["root-groups", key(), ""].join("\u0000"));
+    reset();
+  }
+
   function dispose() {
     reset();
     lifetime.abort();
   }
 
-  return { current, start, reset, dispose, show, dropEntries, locate, abandonLocation, invalidateDictionary };
+  return { current, start, reset, discard, dispose, show, dropEntries, locate, abandonLocation, invalidateDictionary };
 }
 
 export type RootGroupQuery = ReturnType<typeof createRootGroupQuery>;

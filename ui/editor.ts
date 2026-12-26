@@ -135,17 +135,18 @@ export function createEditor() {
     entry: null as EntryDetail | null,
     partial: null as PartialEdit | null,
     full: null as Pick<EntryDetail, "lemma" | "id"> | null,
-    display: false, saving: false, status: "", symbols: [] as string[],
+    display: false, saving: false, status: "", failed: false, symbols: [] as string[],
     parts: [] as DetailTag[], tags: [] as DetailTag[],
     visible: [] as VisibleDefinition[], showEmpty: false, morphology: null as MorphologyDisplay,
     sources: [] as Related[], resolved: false, derived: [] as Related[],
     order: ["definitions", "etymology", "derived", "morphology", "notes"],
     controls: inputs(),
-    statusOnly(status: string) {
-      Object.assign(view, { entry: null, status, tags: [], parts: [], visible: [], sources: [], derived: [], morphology: null });
+    statusOnly(status: string, failed = false) {
+      Object.assign(view, { entry: null, status, failed, tags: [], parts: [], visible: [], sources: [], derived: [], morphology: null });
     },
     describe(entry: EntryDetail, settings: DictionarySettings, dictionary: DictionaryWorkspace) {
       Object.assign(view, describeEntry(entry, context), {
+        failed: false,
         order: settings.entrySectionOrder, showEmpty: settings.showEmptyEntrySections,
         morphology: context.morphology.display(entry, dictionary.morphology),
       });

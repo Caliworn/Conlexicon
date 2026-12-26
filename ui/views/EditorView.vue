@@ -13,7 +13,7 @@ import IpaKeyboard from "../IpaKeyboard.vue";
 import { useWorkbench } from "../application.ts";
 import BackendNotice from "../BackendNotice.vue";
 
-const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, shell, reading, morphology: { current }, editor, network } } = useWorkbench();
+const { actions, tr, local, state, screen, views: { measurements: { vEdgeFade }, shell, reading, morphology: { current }, editor, network } } = useWorkbench();
 const listRequest = reading.list.view, detailRequest = reading.detail.view;
 </script>
 
@@ -65,6 +65,9 @@ const listRequest = reading.list.view, detailRequest = reading.detail.view;
               <div class="chip-row" id="displayTags"><EntryTags :tags="editor.tags" /></div>
             </div>
             <div class="entry-display-actions">
+              <button v-if="editor.failed" type="button" class="secondary-button" data-control-tone="neutral" @click="actions.retryDetail">
+                {{ local("重新读取详情", "Retry details") }}
+              </button>
               <button class="secondary-button entry-list-focus-button" id="focusEntryListButton" :hidden="!editor.entry" data-control-tone="neutral" type="button" data-app-tooltip="always" :aria-label="tr('focusCurrentEntryInList')" @click="actions.onFocusEntryListButtonClick">
                 <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
                   <circle cx="12" cy="12" r="3"></circle>

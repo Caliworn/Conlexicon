@@ -18,6 +18,24 @@ const variant = (type, category, value = "", scope = "") => ({
   titleDescriptor: { key: category }, resultSource: { type, version: 1, options: {} }, category, value, scope, resultCount: 1,
 });
 
+// Change one field of a real HTTP success. The error belongs at the
+// transport boundary, before any cursor, layout or row can be cached.
+async function invalidWindow(read, corrupt, error = /^Error: Invalid list window/) {
+  const request = globalThis.fetch;
+  globalThis.fetch = async (...args) => {
+    const response = await request(...args);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    corrupt(result);
+    return Response.json(result);
+  };
+  try {
+    await assert.rejects(read, error);
+  } finally {
+    globalThis.fetch = request;
+  }
+}
+
 // Requires the caller's fetch to reach the server (scripts/entry-api-contract.js).
 async function checkListQueryApi() {
   const id = "dict-list-query";
@@ -47,6 +65,14 @@ async function checkListQueryApi() {
   assert.equal(located.cursor, first.cursor);
   assert.deepEqual([located.location.found, located.location.windowIndex, located.location.windowOffset], [true, 1, 200]);
   assert.equal(located.items[50].id, "e/250");
+  const plain = () => readEntryWindow(id, query(), start);
+  await invalidWindow(plain, result => { result.items.pop(); });
+  await invalidWindow(plain, result => { result.items[0].parts = {}; });
+  await invalidWindow(plain, result => { result.items[0].id = result.items[1].id; });
+  await invalidWindow(() => readEntryWindow(id, query(), { cursor: first.cursor, offset: 200 }),
+    result => { result.pageInfo.windowCursor = "another cursor"; });
+  await invalidWindow(() => readEntryLocation(id, query(), "e/250"), result => { result.location.windowIndex++; });
+  await invalidWindow(() => readEntryLocation(id, query(), "e/250"), result => { result.items[50].id = "elsewhere"; });
 
   conditions.setSort("lemmaDesc");
   assert.equal((await readEntryWindow(id, query(), start)).items[0].lemma, lemma(449));
@@ -152,12 +178,18 @@ async function checkRootGroupQueryApi() {
   assert.partialDeepStrictEqual(far.location, { found: true, rootId: "r/248", groupIndex: 248, windowIndex: 2, windowOffset: 200 });
   assert.deepEqual([far.cursor, far.items[48].root.id, far.metrics.length], [first.cursor, "r/248", 3]);
   assert.equal((await locate({ rootId: "r/248" })).location.rootId, "r/248");
+  await invalidWindow(() => locate({ near: 240 }), result => { result.location.rootId = "r/0"; });
+  await invalidWindow(() => locate({}), result => { result.location.groupIndex++; });
+  await invalidWindow(() => readRootGroupWindow(id, query(), start), result => { result.items[0].matchedDerivedCount = -1; });
 
   const entries = await readRootGroupEntries(id, query(), "r/0");
   assert.deepEqual(entries.map((entry) => entry.id), ["d/both", "d/one"]);
   conditions.setText("derived one");
   const searched = await readRootGroupWindow(id, query(), start);
   assert.deepEqual([searched.total, searched.items[0].matchedDerivedCount, searched.items[0].rootMatches], [1, 1, false]);
+  await invalidWindow(() => readRootGroupWindow(id, query(), start), result => { result.pageInfo.windowMetrics[0].groupCount++; });
+  await invalidWindow(() => readRootGroupEntries(id, query(), "r/0"), result => { result.items[0].rootGroupMatch = null; },
+    /^Error: Invalid derived entries/);
   const matching = await readRootGroupEntries(id, query(), "r/0");
   assert.deepEqual(matching.filter((entry) => entry.rootGroupMatch).map((entry) => entry.id), ["d/one"]);
   assert.equal((await locate({})).location.found, false);

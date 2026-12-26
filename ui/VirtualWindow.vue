@@ -3,13 +3,18 @@ import type { VisibleWindow } from "./virtual.ts";
 defineProps<{ view: VisibleWindow<T> }>();
 defineSlots<{
   default(props: { row: T }): unknown;
+  recovery?(): unknown;
   empty?(props: { title: string; body?: string }): unknown;
 }>();
 </script>
 <template>
   <template v-if="view.empty">
     <slot name="empty" v-bind="view.empty">
-      <div class="empty-state"><strong>{{ view.empty.title }}</strong><span v-if="view.empty.body">{{ view.empty.body }}</span></div>
+      <div class="empty-state">
+        <strong>{{ view.empty.title }}</strong>
+        <span v-if="view.empty.body">{{ view.empty.body }}</span>
+        <slot name="recovery" />
+      </div>
     </slot>
   </template>
   <template v-else>

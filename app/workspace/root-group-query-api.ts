@@ -1,5 +1,7 @@
 // Root mode's requests: windows of root groups, the entries under one root and
 // the window that holds an entry.
+import { nonEmpty, validCount } from "./receipts.ts";
+import { checkWindow, validCard } from "./list-response.ts";
 import { readDeadline, request } from "../core/api.ts";
 import type {
   DerivedEntry, RootGroup, RootGroupLocation, RootGroupWindow, RootWindowMetric, SearchSummary,
@@ -23,14 +25,34 @@ export interface RootGroupTarget { entryId: string; rootId: string; near: number
 
 const limit = String(ROOT_GROUP_WINDOW_SIZE);
 
-function results({ items, pageInfo, searchSummary }: RootGroupWindow): RootGroupResults {
+function results(response: RootGroupWindow, origin: WindowPosition | RootGroupLocation): RootGroupResults {
+  checkWindow(response, ROOT_GROUP_WINDOW_SIZE, origin);
+  const { items, pageInfo, searchSummary } = response;
+  if (!items.every(row => validCard(row?.root) && validCount(row.derivedCount)
+    && validCount(row.matchedDerivedCount) && row.matchedDerivedCount <= row.derivedCount && typeof row.rootMatches === "boolean")
+    || new Set(items.map(item => item.root.id)).size !== items.length) {
+    throw new Error("Invalid list window root groups");
+  }
+  if ("found" in origin && origin.found && (!nonEmpty(origin.rootId) || !validCount(origin.groupIndex)
+    || items[origin.groupIndex - origin.windowOffset]?.root.id !== origin.rootId)) {
+    throw new Error("Invalid list window root target");
+  }
+  const metrics = pageInfo.windowMetrics;
+  const full = "found" in origin ? origin.found : origin.offset === 0;
+  if (!Array.isArray(metrics) || metrics.length !== (full ? Math.ceil(pageInfo.total / ROOT_GROUP_WINDOW_SIZE) : 0)
+    || !metrics.every((row, i) => row?.groupCount === Math.min(ROOT_GROUP_WINDOW_SIZE, pageInfo.total - i * ROOT_GROUP_WINDOW_SIZE)
+      && validCount(row.derivedCount) && validCount(row.matchedGroupDerivedCount)
+      && row.matchedGroupDerivedCount <= row.derivedCount && validCount(row.matchedGroupCount)
+      && validCount(row.derivedGroupCount) && row.matchedGroupCount <= row.derivedGroupCount && row.derivedGroupCount <= row.groupCount)) {
+    throw new Error("Invalid list window root metrics");
+  }
   return { items, total: pageInfo.total, cursor: pageInfo.windowCursor, metrics: pageInfo.windowMetrics, searchSummary };
 }
 
 export async function readRootGroupWindow(id: string, query: RootGroupListQuery, { cursor, offset }: WindowPosition, signal?: AbortSignal) {
   return results(await request("GET /api/dictionaries/:id/root-groups", {
     signal: readDeadline(signal), params: { id }, query: { ...entryListParams(query), limit, ...(cursor && { cursor, windowOffset: String(offset) }) },
-  }));
+  }), { cursor, offset });
 }
 
 export async function readRootGroupLocation(
@@ -43,7 +65,7 @@ export async function readRootGroupLocation(
       ...(rootId ? { preferredRootId: rootId } : { nearGroupIndex: String(near) }),
     },
   });
-  return { ...results(result), location: result.location };
+  return { ...results(result, result.location), location: result.location };
 }
 
 // All of them at once: a group has no windows of its own.
@@ -51,5 +73,7 @@ export async function readRootGroupEntries(id: string, query: RootGroupListQuery
   const { items } = await request("GET /api/dictionaries/:id/root-groups/:rootId/entries", {
     signal: readDeadline(signal), params: { id, rootId }, query: entryListParams(query),
   });
+  if (!Array.isArray(items) || !items.every(item => validCard(item) && typeof item.rootGroupMatch === "boolean")
+    || new Set(items.map(item => item.id)).size !== items.length) throw new Error("Invalid derived entries");
   return items;
 }

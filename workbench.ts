@@ -632,6 +632,20 @@ function refreshEntryList() {
   renderEntries();
 }
 
+function retryList() {
+  if (!editorIsActive() || currentListQuery()?.status !== "error") return;
+  if (rootMode) rootGroupQuery.discard();
+  else entryQuery.discard();
+  // A retry only renews this query. Preserve drafts and the selection.
+  refreshEntryList();
+}
+
+function retryDetail() {
+  if (!editorIsActive() || editorSurfaceIsOpen() || entryReads.selectedDetail()?.status !== "error") return;
+  void entryReads.loadSelected();
+  renderEditorEntrySelection();
+}
+
 function renderEntries() {
   renderEntryListContent();
   renderEntryListStatus();
@@ -690,7 +704,7 @@ function renderEntryListWithoutResults(failure: string) {
   }
   reading.list.settled = false;
   entryVirtualList.empty(elements.entryList, failed
-    ? emptyState(failure, aText("请刷新或稍后重试。", "Refresh or try again later."))
+    ? emptyState(failure)
     : emptyState(aText("加载中", "Loading"), ""));
 }
 
@@ -2100,7 +2114,7 @@ function handleAppShortcut(event: KeyboardEvent) {
   }
 
   const actions = {
-    showView, reconnect: loadState, toggleRoot, applyTagFilter, showEntryContextMenu,
+    showView, reconnect: loadState, retryList, retryDetail, toggleRoot, applyTagFilter, showEntryContextMenu,
     registerSurface: (button: HTMLElement) => liquidGlassOpticalEngine.registerMappedSurface(button),
     unregisterSurface: (button: HTMLElement) => liquidGlassOpticalEngine.unregisterMappedSurface(button),
     functions: morphologyFunctionsPage.commands,

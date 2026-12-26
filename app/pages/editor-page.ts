@@ -33,7 +33,7 @@ export interface EditorSurface {
   display: boolean;
   saving: boolean;
   symbols: string[];
-  statusOnly(message: string): void;
+  statusOnly(message: string, failed?: boolean): void;
   describe(entry: EntryDetail, settings: DictionarySettings, dictionary: Dictionary): void;
   showSources(entry: EntryDetail, result?: EntryRelations): void;
   showDerived(derived: EntrySummary[]): void;
@@ -251,9 +251,10 @@ export default function createEditorPage() {
     if (!entry) {
       shell.detailRequest.settled = false;
       if (shell.selectedEntryId()) {
-        editor.statusOnly(status === "error"
+        const failed = status === "error";
+        editor.statusOnly(failed
           ? aText("无法加载词条详情", "Could not load entry details")
-          : aText("加载中", "Loading"));
+          : aText("加载中", "Loading"), failed);
       }
       return;
     }

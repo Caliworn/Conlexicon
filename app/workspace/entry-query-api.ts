@@ -1,5 +1,6 @@
 // The plain list's requests. A structure filter goes to the entries endpoint,
 // a filter by analysis or quality result to the endpoint of that result.
+import { checkWindow, validCard, type WindowOrigin } from "./list-response.ts";
 import { readDeadline, request } from "../core/api.ts";
 import type {
   EntryListParams, EntryLocation, FeatureSummary, ListedEntry, QualityIssue, QualitySummary, ResultSource,
@@ -45,9 +46,14 @@ export function entryListParams({ filter, search, sort }: EntryListQuery): Entry
 }
 
 function entryWindow(
-  { pageInfo, searchSummary }: WindowResponse<unknown>, items: ListEntry[],
+  response: WindowResponse<unknown>, items: ListEntry[], origin: WindowOrigin,
   resultSummary: EntryWindow["resultSummary"] = null,
 ): EntryWindow {
+  checkWindow(response, ENTRY_WINDOW_SIZE, origin);
+  if (!items.every(validCard) || new Set(items.map(item => item.id)).size !== items.length) {
+    throw new Error("Invalid list window cards");
+  }
+  const { pageInfo, searchSummary } = response;
   return { items, total: pageInfo.total, cursor: pageInfo.windowCursor, searchSummary, resultSummary };
 }
 
@@ -82,18 +88,24 @@ export async function readEntryWindow(id: string, query: EntryListQuery, positio
         ...(position.cursor && { cursor: position.cursor, windowOffset: String(position.offset) }),
       },
     });
-    return entryWindow(result, result.items);
+    return entryWindow(result, result.items, position);
   }
   if (filter.resultSource.type === QUALITY_SOURCE.type) {
     const result = await request("POST /api/dictionaries/:id/quality/query", { signal: readDeadline(signal), params, body: qualityQuery(filter, query, position) });
-    return qualityWindow(result);
+    return qualityWindow(result, position);
   }
   const result = await request("POST /api/dictionaries/:id/analysis/features/query", { signal: readDeadline(signal), params, body: featureQuery(filter, query, position) });
-  return entryWindow(result, result.items.map(({ entry }) => entry), result.summary);
+  return entryWindow(result, result.items.map(({ entry }) => entry), position, result.summary);
 }
 
-function qualityWindow(result: WindowResponse<{ entry: ListedEntry; issues: QualityIssue[] }> & { summary: QualitySummary }) {
-  return entryWindow(result, result.items.map(({ entry, issues }) => ({ ...entry, qualityIssues: issues })), result.summary);
+function qualityWindow(result: WindowResponse<{ entry: ListedEntry; issues: QualityIssue[] }> & { summary: QualitySummary }, origin: WindowOrigin) {
+  if (!result.items.every(row => Array.isArray(row.issues))) throw new Error("Invalid list window issues");
+  return entryWindow(result, result.items.map(({ entry, issues }) => ({ ...entry, qualityIssues: issues })), origin, result.summary);
+}
+
+function located(page: EntryWindow, location: EntryLocation, entryId: string) {
+  if (location.found && !page.items.some(item => item.id === entryId)) throw new Error("Invalid list window target");
+  return { ...page, location };
 }
 
 export async function readEntryLocation(
@@ -104,18 +116,18 @@ export async function readEntryLocation(
     const result = await request("GET /api/dictionaries/:id/entries/:entryId/location", {
       signal: readDeadline(signal), params: { id, entryId }, query: { ...entryListParams(query), limit: String(ENTRY_WINDOW_SIZE) },
     });
-    return { ...entryWindow(result, result.items), location: result.location };
+    return located(entryWindow(result, result.items, result.location), result.location, entryId);
   }
   if (filter.resultSource.type === QUALITY_SOURCE.type) {
     const result = await request("POST /api/dictionaries/:id/quality/location", {
       signal: readDeadline(signal), params: { id }, body: { ...qualityQuery(filter, query), entryId },
     });
-    return { ...qualityWindow(result), location: result.location };
+    return located(qualityWindow(result, result.location), result.location, entryId);
   }
   const result = await request("POST /api/dictionaries/:id/analysis/features/location", {
     signal: readDeadline(signal), params: { id }, body: { ...featureQuery(filter, query), entryId },
   });
-  return { ...entryWindow(result, result.items.map(({ entry }) => entry), result.summary), location: result.location };
+  return located(entryWindow(result, result.items.map(({ entry }) => entry), result.location, result.summary), result.location, entryId);
 }
 
 // Whether any entry matches each filter, without a search. At most
@@ -124,5 +136,9 @@ export async function readFilterFacts(id: string, filters: EntryFilter[], signal
   const { facts } = await request("POST /api/dictionaries/:id/entries/filter-facts", {
     signal: readDeadline(signal), params: { id }, body: { filters: filters.map((filter, index) => ({ id: `filter-${index}`, filter })) },
   });
-  return filters.map((_, index) => facts[`filter-${index}`].available);
+  return filters.map((_, index) => {
+    const value = facts?.[`filter-${index}`]?.available;
+    if (typeof value !== "boolean") throw new Error("Invalid filter availability");
+    return value;
+  });
 }
