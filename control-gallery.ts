@@ -408,7 +408,7 @@ function buildCompactFixtures(container: HTMLElement): void {
   });
 }
 
-// Special cases mirror the markup app.js and entry-sort-control.mts generate.
+// Special cases mirror the workbench controls in ui/ and ui/views/.
 function buildSpecials(container: HTMLElement): void {
   const cardStates: SpecimenState[] = [
     ["default", "默认", {}],

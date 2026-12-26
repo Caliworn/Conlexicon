@@ -12,9 +12,18 @@ export type SearchFields = EntrySearchSettings["fields"];
 
 const defaults = normalizeDictionarySettings().search;
 
-export function createEntryConditions(dictionary: () => Dictionary | null) {
-  let text = "";
-  let sort: EntryQuerySort = "lemmaAsc";
+// The caller may supply a shallow reactive object. The query and the
+// view then use exactly the same text and sort, including programmatic
+// changes made by report links and dictionary switches.
+export interface SearchSelection {
+  text: string;
+  sort: EntryQuerySort;
+}
+
+export function createEntryConditions(
+  dictionary: () => Dictionary | null,
+  selection: SearchSelection = { text: "", sort: "lemmaAsc" },
+) {
   const chosen = new Map<string, SearchFields>();
   let cached: { search: EntrySearchSettings; fields: SearchFields; options: SearchQueryOptions } | null = null;
 
@@ -55,7 +64,7 @@ export function createEntryConditions(dictionary: () => Dictionary | null) {
   }
 
   // What the search compares, empty when there is nothing to search for.
-  const normalizedText = () => options().normalizeText(text);
+  const normalizedText = () => options().normalizeText(selection.text);
 
   function fieldsKey() {
     const current = options();
@@ -63,18 +72,18 @@ export function createEntryConditions(dictionary: () => Dictionary | null) {
   }
 
   // Two lists with the same key and dictionary version have the same results.
-  const key = () => JSON.stringify([normalizedText(), sort, fieldsKey()]);
+  const key = () => JSON.stringify([normalizedText(), selection.sort, fieldsKey()]);
 
   function search(): EntrySearchQuery {
     const current = options();
-    return { text: text.trim(), fields: [...current.fields], fuzzyFields: [...current.fuzzyFields] };
+    return { text: selection.text.trim(), fields: [...current.fields], fuzzyFields: [...current.fuzzyFields] };
   }
 
   return {
-    text: () => text,
-    setText(value: string) { text = value; },
-    sort: () => sort,
-    setSort(value: EntryQuerySort) { sort = value; },
+    text: () => selection.text,
+    setText(value: string) { selection.text = value; },
+    sort: () => selection.sort,
+    setSort(value: EntryQuerySort) { selection.sort = value; },
     fields, setFields, resetFields, hasDefaultFields,
     forget(dictionaryId: string) { chosen.delete(dictionaryId); },
     options, normalizedText, fieldsKey, key, search,

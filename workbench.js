@@ -2,7 +2,7 @@
 // and supplies application state and the lifetime for these effects.
 import { QueryPageCache } from "./lib/query-page-cache.mts";
 import { aText, currentLanguage, formatText, t } from "./app/core/i18n.js";
-import { escapeHtml, initAutoHeightTextareas, initEdgeFades, isSaveShortcutEvent, scheduleEdgeFade, syncEdgeFades } from "./app/core/dom.js";
+import { initAutoHeightTextareas, initEdgeFades, isSaveShortcutEvent, scheduleEdgeFade, syncEdgeFades } from "./app/core/dom.js";
 import { handleSelectionKeydown } from "./app/core/selection.ts";
 import { appPages } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
@@ -17,7 +17,6 @@ import { createConfigSave } from "./app/workspace/config-save.ts";
 import { deleteCorpusItem, moveCorpusItem, renameCorpusGroup, unlinkCorpusDefinition } from "./app/workspace/corpus-api.ts";
 import { readDictionaryIndex, readDictionaryWorkspace } from "./app/workspace/dictionary-api.ts";
 import { deleteEntry, readEntry } from "./app/workspace/entry-api.ts";
-import { createEntryConditions } from "./app/workspace/entry-conditions.ts";
 import { createEntryFilters, qualitySelectorEntryCount } from "./app/workspace/entry-filters.ts";
 import { ENTRY_WINDOW_SIZE, QUALITY_SOURCE, entryListParams } from "./app/workspace/entry-query-api.ts";
 import { createEntryQuery } from "./app/workspace/entry-query.ts";
@@ -45,13 +44,10 @@ import { createQualityQueries } from "./app/workspace/quality-api.ts";
 import settingsPage from "./app/pages/settings-page.js";
 import tagsPage from "./app/pages/tags-page.ts";
 import * as dictionaryDataModel from "./lib/dictionary-data-model.mts";
-import { createEntrySortControl } from "./lib/entry-sort-control.mts";
-import { createEntryToolbarMenus } from "./lib/entry-toolbar-menus.mts";
 import { createEngine as createLiquidGlassEngine } from "./lib/liquid-glass-engine.mts";
 import * as listNavigator from "./lib/list-navigator.mts";
 import { createQueryWindowHeights } from "./lib/query-window-heights.mts";
 import * as rootGroupLayout from "./lib/root-group-layout.mts";
-import * as entrySearchModel from "./lib/entry-search-model.mts";
 import * as glossModel from "./lib/gloss-model.mts";
 import * as ipaModel from "./lib/ipa-model.mts";
 import * as morphologyModel from "./lib/morphology-model.mts";
@@ -77,11 +73,7 @@ PAGES.forEach((page) => appPages.register(page));
 export function createWorkbench(state, screen, views) {
 
 let backendAvailable = true;
-let entrySearchConfigOpen = false;
-let entryFilterMenuOpen = false;
-const ENTRY_SEARCH_DEBOUNCE_MS = 250;
-let entrySearchDebounceTimer = 0;
-const { appearance } = views;
+const { appearance, toolbar } = views;
 const preferences = appearance.current;
 const shellState = {
   navCollapsed: false,
@@ -99,7 +91,6 @@ const glassForcedColorsMediaQuery = window.matchMedia("(forced-colors: active)")
 const IPA_STRESS_MARKER = ipaModel.IPA_STRESS_MARKER;
 const DEFAULT_ENTRY_LIST_TAG_DISPLAY_LIMIT = 3;
 const NO_PART_FILTER_VALUE = "__conlexicon_no_part__";
-const ENTRY_SEARCH_FIELD_KEYS = entrySearchModel.ENTRY_SEARCH_FIELD_KEYS;
 
 const {
   ensureEntityId,
@@ -128,7 +119,13 @@ const rootToggledGroups = new Map();
 let rootNavigationContextId = "";
 // A filter was just opened or changed and its first result is to be selected.
 let selectFirstFilterResult = false;
-const entryConditions = createEntryConditions(activeDictionary);
+const entryConditions = toolbar.init({
+  dictionary: activeDictionary,
+  controls: renderPartFilter,
+  refresh: refreshEntryList,
+  applyFilter: applyEntryFilterDraft,
+  hideTooltip: hideAppTooltip,
+});
 const entryFilters = createEntryFilters({
   dictionary: activeDictionary,
   changed: renderPartFilter,
@@ -139,7 +136,6 @@ const entryQuery = createEntryQuery({
   started: () => beginStaleContentUpdate("list", entryListHasSettledContent),
   arrived: entryResultsArrived,
   failed() {
-    renderActiveFilterRefreshAvailability();
     renderEntries();
   },
   located: entryLocated,
@@ -541,8 +537,7 @@ function render(options = {}) {
   closeContextMenu();
   ensureValidAppState();
   if (state.activeView !== "editor") {
-    setEntrySearchConfigOpen(false);
-    entryToolbarMenus?.closeMenus();
+    toolbar.close();
   }
   applyLocale();
   applyAppearance();
@@ -646,16 +641,11 @@ function ensureValidAppState() {
 function applyLocale() {
   document.documentElement.lang = currentLanguage === "zh" ? "zh-CN" : "en";
   document.body.classList.toggle("english-locale", currentLanguage === "en");
-  entryToolbarMenus?.sync();
-  entrySortControl?.sync();
 }
 
 function refreshEditableSurfaceLocale() {
   appPages.get("corpus").commands.refreshEditorLocale();
 }
-
-let entryToolbarMenus;
-let entrySortControl;
 
 function applyAppearance() {
   const darkThemeActive = preferences.uiTheme === "dark";
@@ -666,20 +656,6 @@ function applyAppearance() {
     delete document.body.dataset.uiSkin;
   }
   applyUiDensity();
-  entryToolbarMenus ||= createEntryToolbarMenus(document, {
-    closeSort: () => entrySortControl?.close(),
-  });
-  entrySortControl ||= createEntrySortControl(document, {
-    translate: t,
-    onMenuOpen: () => {
-      hideAppTooltip();
-      setEntrySearchConfigOpen(false);
-      setEntryFilterMenuOpen(false);
-    },
-    positionMenu: (menu, trigger) => entryToolbarMenus?.positionMenu(menu, trigger),
-  });
-  entryToolbarMenus.sync();
-  entrySortControl.sync();
   liquidGlassOpticalEngine.setEnabled(preferences.uiSkin === "liquid-glass");
 }
 
@@ -895,7 +871,7 @@ function renderShellEntryBrowser() {
     elements.appShell.dataset.browserState = shellState.browserDrawerOpen ? "drawer" : "expanded";
     elements.contentGrid.dataset.browserState = "expanded";
     elements.entryBrowser.hidden = !canOpenDrawer || !shellState.browserDrawerOpen;
-    entryToolbarMenus?.syncVisibility();
+    if (elements.entryBrowser.hidden) toolbar.close();
     elements.mobileEntryListButton.setAttribute("aria-expanded", String(shellState.browserDrawerOpen));
     elements.mobileEntryListButton.setAttribute("aria-label", t(shellState.browserDrawerOpen ? "closeEntryList" : "openEntryList"));
     syncMobileDrawerBodyState();
@@ -911,7 +887,6 @@ function renderShellEntryBrowser() {
   elements.appShell.dataset.browserState = "expanded";
   elements.contentGrid.dataset.browserState = "expanded";
   elements.entryBrowser.hidden = false;
-  entryToolbarMenus?.syncVisibility();
   syncMobileDrawerBodyState();
   scheduleListSidebarHeightUpdate();
 }
@@ -1097,82 +1072,16 @@ function renderHeader() {
   screen.dictionaryMeta = dictionary ? dictionaryStatsText(dictionary) + language : "";
 }
 
-function entrySearchFieldLabel(field) {
-  const labels = {
-    lemma: "searchFieldLemma",
-    pronunciation: "searchFieldPronunciation",
-    tags: "searchFieldTags",
-    definitions: "searchFieldDefinitions",
-    examples: "searchFieldExamples",
-    notes: "searchFieldNotes",
-    etymology: "searchFieldEtymology",
-    morphology: "searchFieldMorphology",
-  };
-  return t(labels[field] || field);
-}
-
-function entrySearchFieldsSummary(searchFields) {
-  const enabledFields = ENTRY_SEARCH_FIELD_KEYS.filter((field) => searchFields[field].enabled);
-  const fuzzyCount = enabledFields.filter((field) => searchFields[field].fuzzy).length;
-  const fields = enabledFields.length === ENTRY_SEARCH_FIELD_KEYS.length
-    ? t("searchSettingsAllFields")
-    : (enabledFields.length === 1
-      ? entrySearchFieldLabel(enabledFields[0])
-      : formatText("searchSettingsFieldCount", { count: enabledFields.length }));
-  const matching = fuzzyCount === 0
-    ? t("searchSettingsStrictMatching")
-    : (fuzzyCount === enabledFields.length
-      ? t("searchSettingsFuzzyMatching")
-      : t("searchSettingsMixedMatching"));
-  return formatText("searchSettingsSummary", { fields, matching });
-}
-
-function setEntrySearchConfigOpen(open) {
-  entrySearchConfigOpen = Boolean(open);
-  elements.entrySearchConfigButton.setAttribute("aria-expanded", String(entrySearchConfigOpen));
-  elements.entrySearchConfigMenu.hidden = !entrySearchConfigOpen;
-  if (entrySearchConfigOpen) {
-    entrySortControl?.close();
-    setEntryFilterMenuOpen(false);
-    entryToolbarMenus?.positionMenu(elements.entrySearchConfigMenu, elements.entrySearchConfigButton);
-  }
-}
-
-function setEntryFilterMenuOpen(open) {
-  entryFilterMenuOpen = Boolean(open && activeDictionary());
-  if (entryFilterMenuOpen) {
-    entrySortControl?.close();
-    setEntrySearchConfigOpen(false);
-    setPartFilterDraft(currentEntryPartFilter());
-  }
-  elements.entryFilterButton.setAttribute("aria-expanded", String(entryFilterMenuOpen));
-  elements.entryFilterMenu.hidden = !entryFilterMenuOpen;
-  if (entryFilterMenuOpen) entryToolbarMenus?.positionMenu(elements.entryFilterMenu, elements.entryFilterButton);
-}
-
-function currentFilterDisplayTitle(dictionary = activeDictionary()) {
-  return activeFilterDisplayTitle(dictionary);
-}
-
-async function applyEntryFilterDraft() {
-  const dictionary = activeDictionary();
-  if (!dictionary) {
-    return;
-  }
-  const part = elements.partFilter.value || "";
-  if (!part) {
-    entryFilters.clear();
-    setRootMode(false);
-    setEntryFilterMenuOpen(false);
-    entryQuery.reset();
-    resumeEntryList();
-    revealEntryBrowserForResults();
-    render();
-    return;
-  }
-  if (await activateFilter(entryPartFilterAction(part))) {
-    setEntryFilterMenuOpen(false);
-  }
+async function applyEntryFilterDraft(part) {
+  if (!activeDictionary()) return false;
+  if (part) return activateFilter(entryPartFilterAction(part));
+  entryFilters.clear();
+  setRootMode(false);
+  entryQuery.reset();
+  resumeEntryList();
+  revealEntryBrowserForResults();
+  render({ preserveEditorSurface: editorSurfaceIsOpen() });
+  return true;
 }
 
 // What the list shows or waits for. Null when the conditions have changed since
@@ -1181,250 +1090,34 @@ function currentListQuery() {
   return (rootMode ? rootGroupQuery : entryQuery).current();
 }
 
-function currentEntrySearchSummary() {
-  if (!entryConditions.normalizedText()) {
-    return { status: "empty", summary: null };
-  }
-  const query = currentListQuery();
-  if (!query || query.status === "loading") {
-    return { status: "loading", summary: null };
-  }
-  if (query.status !== "success" || !query.searchSummary) {
-    return { status: "unavailable", summary: null };
-  }
-  return { status: "success", summary: query.searchSummary };
-}
-
-function renderEntrySearchConfig() {
-  const dictionary = activeDictionary();
-  const unavailable = !dictionary;
-  if (!dictionary) {
-    setEntrySearchConfigOpen(false);
-    elements.entrySearchConfigButton.disabled = true;
-    elements.entrySearchConfigFields.innerHTML = "";
-    return;
-  }
-
-  const fields = entryConditions.fields();
-  const matchState = currentEntrySearchSummary();
-  const countByField = new Map(
-    (matchState.summary?.fields || []).map((item) => [item.field, item.entryCount]),
-  );
-  const focusedControl = document.activeElement?.dataset.runtimeSearchEnabled
-    ? { type: "enabled", field: document.activeElement.dataset.runtimeSearchEnabled }
-    : (document.activeElement?.dataset.runtimeSearchFuzzy
-      ? { type: "fuzzy", field: document.activeElement.dataset.runtimeSearchFuzzy }
-      : null);
-  elements.entrySearchConfigFields.innerHTML = ENTRY_SEARCH_FIELD_KEYS.map((field) => {
-    const config = fields[field];
-    const label = entrySearchFieldLabel(field);
-    const hasCount = config.enabled && countByField.has(field);
-    const countText = hasCount ? String(countByField.get(field)) : "–";
-    const countLabel = hasCount
-      ? formatText("searchFieldMatchCount", { count: countText })
-      : (matchState.status === "loading" && config.enabled
-        ? t("searchFieldMatchLoading")
-        : t("searchFieldMatchUnavailable"));
-    return `
-      <div class="entry-search-config-field${config.enabled ? "" : " is-search-disabled"}" data-runtime-search-field="${escapeHtml(field)}">
-        <span class="entry-search-config-field-name">
-          <span>${escapeHtml(label)}</span>
-          <small aria-label="${escapeHtml(countLabel)}" title="${escapeHtml(countLabel)}">${matchState.status === "loading" && config.enabled ? "…" : escapeHtml(countText)}</small>
-        </span>
-        <label>
-          <span class="visually-hidden">${escapeHtml(`${label}: ${t("searchFieldEnabled")}`)}</span>
-          <input type="checkbox" data-runtime-search-enabled="${escapeHtml(field)}"${config.enabled ? " checked" : ""}>
-        </label>
-        <label>
-          <span class="visually-hidden">${escapeHtml(`${label}: ${t("searchFieldFuzzy")}`)}</span>
-          <input type="checkbox" data-runtime-search-fuzzy="${escapeHtml(field)}"${config.fuzzy ? " checked" : ""}${config.enabled ? "" : " disabled"}>
-        </label>
-      </div>
-    `;
-  }).join("");
-
-  const isDefault = entryConditions.hasDefaultFields();
-  const summary = entrySearchFieldsSummary(fields);
-  elements.entrySearchConfigButton.disabled = unavailable;
-  elements.entrySearchConfigButton.classList.toggle("active", !isDefault);
-  elements.entrySearchConfigButton.setAttribute("aria-label", summary);
-  elements.entrySearchDefaultButton.disabled = isDefault;
-  if (focusedControl) {
-    const attribute = focusedControl.type === "enabled"
-      ? "data-runtime-search-enabled"
-      : "data-runtime-search-fuzzy";
-    elements.entrySearchConfigFields
-      .querySelector(`[${attribute}="${focusedControl.field}"]:not(:disabled)`)
-      ?.focus();
-  }
-  if (unavailable) {
-    setEntrySearchConfigOpen(false);
-  } else {
-    setEntrySearchConfigOpen(entrySearchConfigOpen);
-  }
-}
-
 function renderPartFilter() {
   const dictionary = activeDictionary();
-  renderPartFilterControls(dictionary, tagUsagePartsForRender(dictionary));
-}
-
-function renderPartFilterChips() {
-  const chips = [...elements.partFilter.options].map((option) => {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "entry-filter-part-chip";
-    chip.setAttribute("role", "radio");
-    chip.dataset.partValue = option.value;
-    chip.textContent = option.textContent;
-    chip.disabled = elements.partFilter.disabled;
-    if (option.value && option.value !== NO_PART_FILTER_VALUE) {
-      // Same raw/replacement tooltip as entry list tags.
-      const chipClasses = ["chip", "part-chip", tagIsRedHighlighted(option.value) ? "highlight-tag" : ""].filter(Boolean).join(" ");
-      chip.dataset.appTooltip = "always";
-      chip.dataset.appTooltipWrap = "true";
-      chip.dataset.appTooltipVariant = "tag-info";
-      chip.dataset.appTooltipLabel = option.textContent;
-      views.tooltips.bindHint(chip, tagHint(option.value, chipClasses));
-    }
-    return chip;
-  });
-  elements.partFilterChips.replaceChildren(...chips);
-  syncPartFilterChips();
-}
-
-function syncPartFilterChips() {
-  const chips = [...elements.partFilterChips.children];
-  const checked = chips.find((chip) => chip.dataset.partValue === elements.partFilter.value) || chips[0];
-  for (const chip of chips) {
-    chip.setAttribute("aria-checked", String(chip === checked));
-    chip.tabIndex = chip === checked ? 0 : -1;
-  }
-}
-
-function setPartFilterDraft(value, { focus = false } = {}) {
-  elements.partFilter.value = value;
-  syncPartFilterChips();
-  if (focus) {
-    elements.partFilterChips.querySelector('[aria-checked="true"]')?.focus();
-  }
-}
-
-function renderPartFilterControls(dictionary, usedParts = null) {
   const current = currentEntryPartFilter();
-  const usageReady = Array.isArray(usedParts);
-  const pendingSelection = !usageReady && current && current !== NO_PART_FILTER_VALUE ? [current] : [];
-  const options = ["", NO_PART_FILTER_VALUE, ...(usageReady ? usedParts : pendingSelection)];
-
-  const rawTags = dictionarySettings(dictionary).filterMenuRawTagDisplay;
-  elements.partFilter.innerHTML = options
-    .map((part) => {
-      const label = part === NO_PART_FILTER_VALUE
-        ? t("noPart")
-        : (part
-          ? (rawTags ? part : tagIdentityText(activeTagDisplayIdentity(part, dictionary)))
-          : t("filterAny"));
-      return `<option value="${escapeHtml(part)}">${escapeHtml(label)}</option>`;
-    })
-    .join("");
-
-  elements.partFilter.value = options.includes(current) ? current : "";
-  elements.partFilter.disabled = !dictionary;
-  renderPartFilterChips();
-  elements.searchInput.disabled = !dictionary;
-  renderEntrySearchConfig();
-  const hasCurrentFilter = Boolean(entryFilters.current());
-  elements.entryFilterButton.disabled = !dictionary;
-  elements.entryFilterButton.classList.toggle("active", hasCurrentFilter);
-  elements.rootModeToggleButton.querySelector("span").textContent = t("rootMode");
-  elements.rootModeToggleButton.setAttribute("aria-pressed", String(rootMode));
-  elements.entryListStatus.toggleAttribute("data-filtered", hasCurrentFilter);
-  renderActiveFilterRefreshAvailability();
-  elements.activeFilterCycleButton.hidden = !entryFilters.canCycle();
-  const filterTitle = currentFilterDisplayTitle(dictionary);
-  elements.activeFilterLabel.innerHTML = filterTitle
-    ? `<span data-tooltip-overflow>${escapeHtml(filterTitle)}</span>`
-    : "";
-  if (filterTitle) {
-    elements.activeFilterLabel.setAttribute("aria-label", filterTitle);
-    elements.entryFilterButton.setAttribute("aria-label", `${t("filterEntries")}: ${filterTitle}`);
-  } else {
-    elements.activeFilterLabel.removeAttribute("aria-label");
-    elements.entryFilterButton.setAttribute("aria-label", t("filterEntries"));
-  }
-  renderRootModeControls();
-  entryToolbarMenus?.sync();
-  entrySortControl?.sync();
-}
-
-// The root-mode toggle stays in place and is disabled while a filter applies,
-// so applying a filter never shifts the toolbar under the pointer.
-// Expand/collapse only appear in root mode, in the row the filter status uses
-// otherwise.
-function renderRootModeControls() {
-  const filtered = Boolean(entryFilters.current());
-  const rootAvailable = rootMode && !filtered;
-  const hasRootSearch = Boolean(entryConditions.normalizedText());
-  const rootGroupsReady = rootMode && rootGroupQuery.current()?.status === "success";
-  if (filtered) {
-    elements.rootModeToggleButton.setAttribute("aria-disabled", "true");
-    elements.rootModeToggleButton.dataset.appTooltipLabel = `${t("rootMode")} · ${t("rootModeNeedsNoFilter")}`;
-  } else {
-    elements.rootModeToggleButton.removeAttribute("aria-disabled");
-    delete elements.rootModeToggleButton.dataset.appTooltipLabel;
-  }
-  // A search expands the matching groups itself, so neither button applies.
-  elements.expandAllRootsButton.hidden = !rootAvailable || hasRootSearch;
-  elements.collapseAllRootsButton.hidden = !rootAvailable || hasRootSearch;
-  elements.expandAllRootsButton.disabled = !rootGroupsReady
-    || (rootExpansionMode === "all" && !rootToggledGroups.size);
-  elements.collapseAllRootsButton.disabled = !rootGroupsReady
-    || (rootExpansionMode === "manual" && !rootToggledGroups.size);
+  const pending = current && current !== NO_PART_FILTER_VALUE ? [current] : [];
+  const parts = tagUsagePartsForRender(dictionary) ?? pending;
+  const raw = dictionarySettings(dictionary).filterMenuRawTagDisplay;
+  toolbar.configure({
+    owner: activeDictionaryInstance(),
+    part: parts.includes(current) || current === NO_PART_FILTER_VALUE ? current : "",
+    parts: [
+      { value: "", label: t("filterAny") },
+      { value: NO_PART_FILTER_VALUE, label: t("noPart") },
+      ...parts.map(value => ({
+        value, label: raw ? value : tagIdentityText(activeTagDisplayIdentity(value, dictionary)),
+        hint: tagHint(value, tagIsRedHighlighted(value) ? "chip part-chip highlight-tag" : "chip part-chip"),
+      })),
+    ],
+    title: activeFilterDisplayTitle(dictionary),
+    cycle: entryFilters.canCycle(),
+    filtered: Boolean(entryFilters.current()),
+  });
   renderEntryListStatus();
 }
 
-// The row under the list header: shown while a search, a filter or root mode
-// applies, with the number of results (root groups in root mode).
 function renderEntryListStatus() {
-  const dictionary = activeDictionary();
-  const filtered = Boolean(entryFilters.current());
-  const searching = Boolean(entryConditions.normalizedText());
-  const shown = Boolean(dictionary) && (rootMode || searching || filtered);
-  const count = elements.entryListStatusCount;
-  elements.entryListStatus.hidden = !shown;
-  if (!shown) {
-    count.textContent = "";
-    count.dataset.kind = "";
-    return;
-  }
-  const kind = rootMode ? "root" : "entries";
-  const query = currentListQuery();
-  if (query?.status !== "success") {
-    // While the next query loads, the previous count of the same kind stays, dimmed.
-    if (query?.status === "error" || count.dataset.kind !== kind) {
-      count.textContent = "";
-    }
-    count.toggleAttribute("data-stale", Boolean(count.textContent));
-    return;
-  }
-  const { total } = query;
-  const number = total.toLocaleString();
-  count.dataset.kind = kind;
-  count.removeAttribute("data-stale");
-  if (rootMode) {
-    count.textContent = searching
-      ? aText(`命中 ${number} 个词根组`, `${number} matching root ${total === 1 ? "group" : "groups"}`)
-      : aText(`${number} 个词根组`, `${number} root ${total === 1 ? "group" : "groups"}`);
-  } else if (filtered) {
-    count.textContent = aText(`${number} 条`, `${number} ${total === 1 ? "entry" : "entries"}`);
-  } else {
-    count.textContent = aText(`${number} 条结果`, `${number} ${total === 1 ? "result" : "results"}`);
-  }
-}
-
-// Results reload by themselves after a change, so only a failure offers a retry.
-function renderActiveFilterRefreshAvailability() {
-  elements.activeFilterRefreshButton.hidden = !entryFilters.current() || entryQuery.current()?.status !== "error";
+  toolbar.result(currentListQuery(), rootMode,
+    rootExpansionMode !== "all" || rootToggledGroups.size > 0,
+    rootExpansionMode !== "manual" || rootToggledGroups.size > 0);
 }
 
 function createVirtualListState(estimatedItemHeight, surface) {
@@ -2659,14 +2352,12 @@ function entryResultsArrived(first) {
     selectArrivedEntry();
     if (entryFilters.current()) renderPartFilter();
   }
-  renderEntrySearchConfig();
   renderEntries();
   flushPendingEntryCardScroll();
 }
 
 function rootGroupsArrived(first) {
   if (first) renderPartFilter();
-  renderEntrySearchConfig();
   renderEntries();
   flushPendingEntryCardScroll();
 }
@@ -3102,7 +2793,6 @@ async function activateFilter(action) {
   if (initialSearchText) {
     entryConditions.setText(initialSearchText);
   }
-  elements.searchInput.value = entryConditions.text();
   announcePageShown("editor");
   state.activeView = "editor";
   revealEntryBrowserForResults();
@@ -3144,7 +2834,7 @@ function clearActiveFilter() {
     return;
   }
   entryFilters.clear();
-  setEntryFilterMenuOpen(false);
+  toolbar.close();
   entryQuery.reset();
   resumeEntryList();
   // Refreshing, clearing or cycling the filter only changes the list; an open edit stays.
@@ -3608,8 +3298,7 @@ async function activateDictionary(dictionaryId) {
     rootNavigationContextId = "";
     abandonEntryCardScroll();
     entryConditions.setText("");
-    elements.searchInput.value = "";
-    setPartFilterDraft("");
+    toolbar.close();
     await refreshState(undefined, dictionary.id);
     showToast(`${t("switchedTo")} “${dictionary.name}”`);
   } catch (error) {
@@ -3793,8 +3482,7 @@ async function focusEntrySearch() {
   if (mobileShellMode()) {
     openMobileEntryBrowserDrawer();
   }
-  elements.searchInput.focus();
-  elements.searchInput.select();
+  await toolbar.focus();
 }
 
 function showShortcutHelp() {
@@ -3851,23 +3539,6 @@ function handleAppShortcut(event) {
       entryListUpdateFrame: document.querySelector("#entryListUpdateFrame"),
       entryListUpdateOverlay: document.querySelector("#entryListUpdateOverlay"),
       entryList: document.querySelector("#entryList"),
-      searchInput: document.querySelector("#searchInput"),
-      rootModeToggleButton: document.querySelector("#rootModeToggleButton"),
-      expandAllRootsButton: document.querySelector("#expandAllRootsButton"),
-      collapseAllRootsButton: document.querySelector("#collapseAllRootsButton"),
-      entryListStatus: document.querySelector("#entryListStatus"),
-      entryListStatusCount: document.querySelector("#entryListStatusCount"),
-      activeFilterLabel: document.querySelector("#activeFilterLabel"),
-      activeFilterRefreshButton: document.querySelector("#activeFilterRefreshButton"),
-      activeFilterCycleButton: document.querySelector("#activeFilterCycleButton"),
-      entryFilterButton: document.querySelector("#entryFilterButton"),
-      entryFilterMenu: document.querySelector("#entryFilterMenu"),
-      entrySearchConfigButton: document.querySelector("#entrySearchConfigButton"),
-      entrySearchConfigMenu: document.querySelector("#entrySearchConfigMenu"),
-      entrySearchConfigFields: document.querySelector("#entrySearchConfigFields"),
-      entrySearchDefaultButton: document.querySelector("#entrySearchDefaultButton"),
-      partFilter: document.querySelector("#partFilter"),
-      partFilterChips: document.querySelector("#partFilterChips"),
       entryDetailPanel: document.querySelector("#entryDetailPanel"),
       entryDetailUpdateOverlay: document.querySelector("#entryDetailUpdateOverlay"),
       entryDisplay: document.querySelector("#entryDisplay"),
@@ -3885,32 +3556,6 @@ function handleAppShortcut(event) {
     listen(window, "resize", measureScrollbarWidth);
     document.querySelectorAll(".top-bar[data-sticky-header]").forEach((header) => stickyViewHeaderObserver.observe(header));
     listen(document, "keydown", handleSelectionKeydown);
-    listen(document, "pointerdown", (event) => {
-      if (entrySearchConfigOpen
-        && !elements.entrySearchConfigButton.contains(event.target)
-        && !elements.entrySearchConfigMenu.contains(event.target)) {
-        setEntrySearchConfigOpen(false);
-      }
-      if (entryFilterMenuOpen
-        && !elements.entryFilterButton.contains(event.target)
-        && !elements.entryFilterMenu.contains(event.target)) {
-        setEntryFilterMenuOpen(false);
-      }
-    }, true);
-    listen(document, "keydown", (event) => {
-      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || appOverlays.top()) return;
-      if (entrySearchConfigOpen && event.key === "Escape") {
-        event.preventDefault();
-        setEntrySearchConfigOpen(false);
-        elements.entrySearchConfigButton.focus();
-        return;
-      }
-      if (entryFilterMenuOpen && event.key === "Escape") {
-        event.preventDefault();
-        setEntryFilterMenuOpen(false);
-        elements.entryFilterButton.focus();
-      }
-    });
     views.entries.init({
       entryConditions, dictionarySettings, activeDictionary, entryOwnPartText,
       entryDefinitionSummaryItems, definitionSummaryPartsText, entryListChips,
@@ -4372,7 +4017,7 @@ function handleAppShortcut(event) {
     analysisPage.commands.dispose();
     forgetAnalysisQueries();
     stickyViewHeaderObserver.disconnect();
-    window.clearTimeout(entrySearchDebounceTimer);
+    toolbar.dispose();
     cancelAnimationFrame(listSidebarHeightFrame);
     cancelAnimationFrame(listSidebarLayoutRefreshFrame);
     liquidGlassOpticalEngine.setEnabled(false);
@@ -4398,109 +4043,12 @@ function handleAppShortcut(event) {
     switchToEntry,
     manager: managerPage.commands,
     hideAppTooltip,
-    onSearchInputInput: (event) => {
-      entryConditions.setText(event.target.value);
-      renderPartFilter();
-      window.clearTimeout(entrySearchDebounceTimer);
-      entrySearchDebounceTimer = window.setTimeout(() => {
-        entrySearchDebounceTimer = 0;
-        refreshEntryList();
-      }, ENTRY_SEARCH_DEBOUNCE_MS);
-    },
-    onEntrySearchConfigButtonClick: () => {
-      if (elements.entrySearchConfigButton.disabled) {
-        return;
-      }
-      setEntrySearchConfigOpen(!entrySearchConfigOpen);
-      if (entrySearchConfigOpen) {
-        elements.entrySearchConfigMenu.querySelector("input:not(:disabled)")?.focus();
-      }
-    },
-    onEntryFilterButtonClick: () => {
-      if (elements.entryFilterButton.disabled) {
-        return;
-      }
-      setEntryFilterMenuOpen(!entryFilterMenuOpen);
-      if (entryFilterMenuOpen) {
-        setPartFilterDraft(elements.partFilter.value, { focus: true });
-      }
-    },
-    onEntryFilterCancelButtonClick: () => {
-      setEntryFilterMenuOpen(false);
-      elements.entryFilterButton.focus();
-    },
-    onEntryFilterResetButtonClick: () => {
-      setPartFilterDraft("", { focus: true });
-    },
-    onPartFilterChipsClick: (event) => {
-      const chip = event.target.closest("[data-part-value]");
-      if (chip && !chip.disabled) {
-        setPartFilterDraft(chip.dataset.partValue, { focus: true });
-      }
-    },
-    onPartFilterChipsKeydown: (event) => {
-      const chips = [...elements.partFilterChips.children].filter((chip) => !chip.disabled);
-      const index = chips.indexOf(document.activeElement);
-      const next = { ArrowRight: index + 1, ArrowDown: index + 1, ArrowLeft: index - 1, ArrowUp: index - 1,
-        Home: 0, End: chips.length - 1 }[event.key];
-      if (next === undefined || index < 0 || !chips.length) {
-        return;
-      }
-      event.preventDefault();
-      const target = chips[(next + chips.length) % chips.length];
-      setPartFilterDraft(target.dataset.partValue, { focus: true });
-    },
-    onEntryFilterApplyButtonClick: applyEntryFilterDraft,
-    onEntrySearchConfigFieldsChange: (event) => {
-      const dictionary = activeDictionary();
-      const enabledField = event.target.dataset.runtimeSearchEnabled;
-      const fuzzyField = event.target.dataset.runtimeSearchFuzzy;
-      const field = enabledField || fuzzyField;
-      if (!dictionary || !field || !ENTRY_SEARCH_FIELD_KEYS.includes(field)) {
-        return;
-      }
-      const current = entryConditions.fields();
-      if (enabledField
-        && !event.target.checked
-        && ENTRY_SEARCH_FIELD_KEYS.filter((key) => current[key].enabled).length === 1) {
-        event.target.checked = true;
-        showToast(t("searchFieldRequired"));
-        return;
-      }
-      const fields = Object.fromEntries(ENTRY_SEARCH_FIELD_KEYS.map((key) => [
-        key,
-        { ...current[key] },
-      ]));
-      if (enabledField) {
-        fields[field].enabled = event.target.checked;
-      } else {
-        fields[field].fuzzy = event.target.checked;
-      }
-      entryConditions.setFields(fields);
-      window.clearTimeout(entrySearchDebounceTimer);
-      entrySearchDebounceTimer = 0;
-      resumeEntryList();
-      renderPartFilter();
-      renderEntries();
-    },
-    onEntrySearchDefaultButtonClick: () => {
-      const dictionary = activeDictionary();
-      if (!dictionary) {
-        return;
-      }
-      entryConditions.resetFields();
-      window.clearTimeout(entrySearchDebounceTimer);
-      entrySearchDebounceTimer = 0;
-      resumeEntryList();
-      renderPartFilter();
-      renderEntries();
-    },
     onRootModeToggleButtonClick: () => {
       if (entryFilters.current()) {
         return;
       }
       setRootMode(!rootMode);
-      setEntryFilterMenuOpen(false);
+      toolbar.close();
       rootNavigationContextId = "";
       resumeEntryList();
       renderPartFilter();
@@ -4527,10 +4075,6 @@ function handleAppShortcut(event) {
       resetRootExpansionState();
       renderPartFilter();
       renderEntries();
-    },
-    onSortSelectChange: (event) => {
-      entryConditions.setSort(event.target.value);
-      refreshEntryList();
     },
     onEntryListPointerover: (event) => {
       const issue = event.target instanceof Element ? event.target.closest(".entry-quality-issue") : null;

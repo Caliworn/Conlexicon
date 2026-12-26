@@ -36,10 +36,17 @@ const app = sources.filter(name => /\.(?:vue|ts)$/.test(name)).map(ui).join("\n"
   .map((file) => fs.readFileSync(file, "utf8"))
   .join("\n");
 
+const sorting = ui("EntrySort.vue");
+const filtering = ui("EntryFilter.vue");
 assert(
-  /<select id="sortSelect"[^>]* hidden/.test(index)
-    && /<select id="partFilter"[^>]* hidden>/.test(index),
-  "Sort and part-of-speech choices use the app's own controls in every skin; the native selects only hold state",
+  !/<select\b/.test(sorting + filtering)
+    && sorting.includes('role="menuitemradio"') && sorting.includes(':aria-checked="row.selected"')
+    && filtering.includes('role="radiogroup"') && filtering.includes('role="radio"')
+    && filtering.includes(':aria-checked="draft === row.value"')
+    && [sorting, filtering, ui("EntrySearch.vue")].every(panel =>
+      panel.includes('<Teleport to="body">') && panel.includes('entry-workspace-menu')
+      && panel.includes(':aria-expanded="expanded"') && panel.includes('@keydown="navigate"')),
+  "Custom sort, search and part menus must share keyboard, selection and layer semantics across skins",
 );
 for (const methodName of [
   "normalizeSurfaceOptions",
@@ -489,8 +496,9 @@ for (const id of ["rootModeToggleButton"]) {
   assert(markup.includes("data-control-selection") && markup.includes("aria-pressed="),
     id + " must opt into the shared toggle selection resolver");
 }
-assert(app.includes('elements.rootModeToggleButton.setAttribute("aria-pressed", String(rootMode));')
-  && app.includes('elements.rootModeToggleButton.querySelector("span").textContent = t("rootMode");'),
+assert(ui("EntryToolbar.vue").includes(':aria-pressed="control.root"')
+  && ui("EntryToolbar.vue").includes(`:aria-label="tr('rootMode')"`)
+  && ui("EntryToolbar.vue").includes(`<span>{{ tr('rootMode') }}</span>`),
   "Root mode uses a stable setting name and application-owned pressed state in every layout");
 const rootToggle = ui("EntryRows.vue").match(/<button[^>]*root-toggle-button[^>]*>/)?.[0] || "";
 assert(rootToggle.includes('data-control-tone="neutral"')

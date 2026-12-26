@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EntryToolbar from "../EntryToolbar.vue";
 import EntryMorphology from "../EntryMorphology.vue";
 import SourceField from "../SourceField.vue";
 import EntryRows from "../EntryRows.vue";
@@ -38,75 +39,7 @@ const { actions, tr, state, screen, views: { morphology: { current }, editor, ne
     <section class="content-grid" id="editorContentGrid" data-browser-state="expanded" :hidden="!screen.online || !screen.hasDictionary">
       <div class="entry-browser-slot" id="entryBrowserSlot">
         <section class="entry-browser view-browser" id="entryBrowser" :aria-label="tr('entryBrowser')">
-      <div class="entry-list-toolbar">
-          <div class="entry-search-control" id="entrySearchControl">
-            <div class="entry-mail-search-surface" aria-hidden="true"></div>
-            <svg class="nav-icon entry-mail-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4 4"></path></svg>
-            <input id="searchInput" type="search" aria-keyshortcuts="Control+K Meta+K" :placeholder="tr('searchPlaceholder')" @input="actions.onSearchInputInput">
-            <button class="secondary-button entry-mail-clear" id="entrySearchClearButton" data-control-tone="neutral" type="button" :aria-label="tr('clearSearch')" hidden><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"></path></svg></button>
-            <button class="secondary-button entry-search-config-button" id="entrySearchConfigButton" data-control-tone="neutral" type="button" aria-controls="entrySearchConfigMenu" aria-expanded="false" data-app-tooltip="always" :aria-label="tr('currentSearchSettings')" @click="actions.onEntrySearchConfigButtonClick">
-              <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M4 7h10M18 7h2M14 5v4M4 17h2M10 17h10M10 15v4M4 12h5M13 12h7M9 10v4"></path>
-              </svg>
-            </button>
-          </div>
-          <div class="entry-mail-tools" id="entryMailTools">
-            <div class="entry-mail-primary-tools" id="entryMailPrimaryTools">
-              <div class="entry-sort-control" id="entrySortControl">
-                <button class="secondary-button entry-sort-button" id="entrySortButton" data-control-tone="neutral" type="button" aria-haspopup="menu" aria-controls="entrySortMenu" aria-expanded="false"></button>
-                <select id="sortSelect" hidden :aria-label="tr('entrySortLabel')" @change="actions.onSortSelectChange">
-                  <option value="lemmaAsc">{{ tr('sortLemmaAsc') }}</option>
-                  <option value="lemmaDesc">{{ tr('sortLemmaDesc') }}</option>
-                  <option value="updatedAsc">{{ tr('sortUpdatedAsc') }}</option>
-                  <option value="updatedDesc">{{ tr('sortUpdatedDesc') }}</option>
-                  <option value="createdAsc">{{ tr('sortCreatedAsc') }}</option>
-                  <option value="createdDesc">{{ tr('sortCreatedDesc') }}</option>
-                </select>
-              </div>
-              <div class="entry-filter-control" id="entryFilterControl">
-                <button class="secondary-button entry-filter-button" id="entryFilterButton" data-control-tone="neutral" type="button" aria-controls="entryFilterMenu" aria-expanded="false" data-app-tooltip="always" :aria-label="tr('filterEntries')" @click="actions.onEntryFilterButtonClick">
-                  <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M4 5h16l-6 7v5l-4 2v-7L4 5z"></path>
-                  </svg>
-                </button>
-              </div>
-              <button class="secondary-button" id="rootModeToggleButton" data-control-tone="neutral" data-control-selection aria-pressed="false" type="button" data-app-tooltip="always" :aria-label="tr('rootMode')" @click="actions.onRootModeToggleButtonClick"><svg class="nav-icon entry-mail-root-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v7M5 20v-5h14v5M12 11v9"></path><circle cx="12" cy="4" r="2"></circle></svg><span>{{ tr('rootMode') }}</span></button>
-              <span class="entry-mail-divider" aria-hidden="true"></span>
-              <button class="secondary-button entry-list-new-button" data-control-tone="accent" data-control-emphasis="outline" id="entryListNewEntryButton" :disabled="!screen.online || !screen.hasDictionary" type="button" data-app-tooltip="always" :aria-label="screen.newEntryLabel" :aria-description="screen.shiftHint"
-        :data-app-tooltip-label="screen.newEntryLabel + ' · ' + screen.shiftHint" data-app-tooltip-wrap="true" @click="actions.onEntryListNewEntryButtonClick">
-                <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M12 5v14M5 12h14"></path>
-                </svg>
-              </button>
-            </div>
-          </div>
-          <div class="entry-list-status" id="entryListStatus" hidden>
-            <svg class="filter-status-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 5h16l-6 7v5l-4 2v-7L4 5z"></path>
-            </svg>
-            <span class="active-filter-label" id="activeFilterLabel" data-app-tooltip="overflow" data-app-tooltip-wrap="true" tabindex="0"></span>
-            <span class="entry-list-status-count" id="entryListStatusCount" aria-live="polite"></span>
-            <button class="secondary-button entry-list-status-button" id="expandAllRootsButton" data-control-tone="neutral" type="button" data-app-tooltip="always" :aria-label="tr('expandAll')" hidden @click="actions.onExpandAllRootsButtonClick"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 5 6 6 6-6M6 13l6 6 6-6"></path></svg></button>
-            <button class="secondary-button entry-list-status-button" id="collapseAllRootsButton" data-control-tone="neutral" type="button" data-app-tooltip="always" :aria-label="tr('collapseAll')" hidden @click="actions.onCollapseAllRootsButtonClick"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 11 6-6 6 6M6 19l6-6 6 6"></path></svg></button>
-            <button class="secondary-button active-filter-icon-button" data-control-tone="accent" data-control-emphasis="outline" id="activeFilterRefreshButton" type="button" data-app-tooltip="always" :aria-label="tr('retryActiveFilter')" @click="actions.onActiveFilterRefreshButtonClick">
-              <svg class="active-filter-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M20 6v5h-5"></path>
-                <path d="M19 11a7 7 0 1 0-2.05 4.95"></path>
-              </svg>
-            </button>
-            <button class="secondary-button active-filter-icon-button" data-control-tone="accent" data-control-emphasis="outline" id="activeFilterCycleButton" type="button" data-app-tooltip="always" :aria-label="tr('cycleActiveFilter')" hidden @click="actions.onActiveFilterCycleButtonClick">
-              <svg class="active-filter-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M8 7h11m0 0-3-3m3 3-3 3"></path>
-                <path d="M16 17H5m0 0 3 3m-3-3 3-3"></path>
-              </svg>
-            </button>
-            <button class="secondary-button active-filter-icon-button filter-clear-button" data-control-tone="danger" data-control-emphasis="outline" id="activeFilterExitButton" type="button" data-app-tooltip="always" :aria-label="tr('clearFilter')" @click="actions.onActiveFilterExitButtonClick">
-              <svg class="active-filter-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M6 6l12 12M18 6 6 18"></path>
-              </svg>
-            </button>
-          </div>
-        </div>
+          <EntryToolbar />
         <div class="content-update-frame entry-list-update-frame" id="entryListUpdateFrame">
           <div class="entry-list" id="entryList" data-edge-fade @pointerover="actions.onEntryListPointerover" @scroll.passive="actions.onEntryListScroll"><EntryRows /></div>
           <div class="content-update-overlay entry-list-update-overlay" id="entryListUpdateOverlay" role="status" aria-live="polite" hidden>

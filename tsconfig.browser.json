@@ -31,8 +31,6 @@
     "lib/search-normalization-model.mts",
     "lib/source-reference-model.mts",
     "lib/tag-model.mts",
-    "lib/entry-sort-control.mts",
-    "lib/entry-toolbar-menus.mts",
     "lib/list-navigator.mts",
     "lib/query-window-heights.mts",
     "lib/root-group-layout.mts",

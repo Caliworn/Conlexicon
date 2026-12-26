@@ -70,7 +70,10 @@ for (const rootMode of [false, true]) {
         ? route.fulfill({ status: 500, json: { error: { code: "test_failure", message: "Test failure" } } })
         : route.continue()));
       if (rootMode) await page.locator("#rootModeToggleButton").click();
-      else await page.locator("#sortSelect").selectOption("lemmaDesc", { force: true });
+      else {
+        await page.locator("#entrySortButton").click();
+        await page.getByRole("menuitemradio", { name: "Z → A" }).click();
+      }
       await expect(list(page)).toContainText("无法加载");
       const reads = countReads(page, path);
       await redraw(page);

@@ -9,8 +9,6 @@
   "files": ["server.js"],
   "include": ["lib/*.js", "lib/*.mts", "scripts/type-tests/server/**/*.mts"],
   "exclude": [
-    "lib/entry-sort-control.mts",
-    "lib/entry-toolbar-menus.mts",
     "lib/list-navigator.mts",
     "lib/query-window-heights.mts",
     "lib/root-group-layout.mts",
