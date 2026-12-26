@@ -6,7 +6,6 @@ import { appConfirm, appEditSwitchPrompt, showToast } from "../core/dialogs.js";
 import { appOverlays } from "../core/overlays.ts";
 import { closeContextMenu } from "../core/context-menu.js";
 import { showApiErrorToast } from "../core/api.ts";
-import { LexicalNetwork } from "../components/lexical-network.js";
 import { MorphologyView } from "../components/morphology-view.js";
 import { SourceEditor } from "../components/source-editor.js";
 
@@ -683,14 +682,14 @@ export default (() => {
       shell.renderEntries();
       if (!options.preserveEditorSurface) {
         renderDetail();
-        LexicalNetwork.render();
+        shell.network.render();
       }
     },
     renderLocale() {
       shell.renderPartFilter();
       shell.renderEntries();
       renderDetail();
-      LexicalNetwork.render();
+      shell.network.render();
     },
     handleSaveShortcut,
     formIsDirty: entryFormIsDirty,

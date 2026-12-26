@@ -29,9 +29,7 @@ import { createDictionaries } from "./app/workspace/dictionaries.ts";
 import { openQuickEntrySession } from "./app/workspace/quick-entry.ts";
 import { closeContextMenu, showContextMenu } from "./app/core/context-menu.js";
 import { GlossView } from "./app/components/gloss-view.js";
-import { LexicalNetwork } from "./app/components/lexical-network.js";
 import { MorphologyView } from "./app/components/morphology-view.js";
-import { QuickEntry } from "./app/components/quick-entry.js";
 import { SourceEditor } from "./app/components/source-editor.js";
 import analysisPage from "./app/pages/analysis-page.js";
 import corpusPage from "./app/pages/corpus-page.js";
@@ -3806,7 +3804,7 @@ function resumeEditorView() {
   resumeEntryList();
   if (editorSurfaceIsOpen()) return;
   entryReads.resumeSelection();
-  LexicalNetwork.resumeRelations();
+  views.network.resumeRelations();
 }
 
 // A write-back dropped what the entry page had read. Its receipt can arrive after
@@ -3825,7 +3823,7 @@ function renderEditorEntrySelection() {
   closeContextMenu();
   renderEntryListSelection();
   editorCommands().refreshDetail();
-  LexicalNetwork.render();
+  views.network.render();
   scheduleListSidebarHeightUpdate();
 }
 
@@ -4505,7 +4503,7 @@ function refreshEntryRelationConsumers(entryId) {
   if (entry?.id === entryId) {
     editorCommands().relationLoaded(entry);
   }
-  LexicalNetwork.relationLoaded(entryId);
+  views.network.relationLoaded(entryId);
 }
 
 function renderNetworkMeaningHtml(entry, { rawParts = false } = {}) {
@@ -5182,7 +5180,7 @@ function announcePageShown(view) {
 // page. A first dictionary can be typed in while there is no active one.
 function hasUnsavedChangesOnExit() {
   const dictionary = activeDictionary();
-  return QuickEntry.hasDraft() || appPages.all().some((page) => page.hasUnsavedChangesOnExit?.(dictionary));
+  return views.quick.hasDraft() || appPages.all().some((page) => page.hasUnsavedChangesOnExit?.(dictionary));
 }
 
 const draftSaves = createDraftSaves({
@@ -5241,7 +5239,7 @@ async function startNewEntry(fullEditor) {
     return;
   }
   if (!fullEditor) {
-    await QuickEntry.open();
+    await views.quick.open();
     return;
   }
   if (state.activeView !== "editor") {
@@ -5457,6 +5455,7 @@ function handleAppShortcut(event) {
     });
     appPages.get("editor").init({
       editor: views.editor,
+      network: views.network,
       afterUpdate: views.afterUpdate,
       entrySummaryTooltipHtml,
       activeView: () => state.activeView,
@@ -5606,8 +5605,7 @@ function handleAppShortcut(event) {
       rememberProcessScroll();
       scheduleListSidebarHeightUpdate();
     }, { passive: true });
-    QuickEntry.init({
-      activeDictionary,
+    views.quick.init({
       activeDictionaryInstance,
       isChangingDictionary: appPages.get("manager").commands.isChangingDictionary,
       activeView: () => state.activeView,
@@ -5616,7 +5614,6 @@ function handleAppShortcut(event) {
       showView,
       closeMobileDrawers,
       confirmUnsavedChanges,
-      ENTRY_WINDOW_SIZE,
       parseTagListText,
       serializeTagList,
       arrangedTags,
@@ -5633,12 +5630,13 @@ function handleAppShortcut(event) {
       beginNewEntry: (readDraft) => editorCommands().beginNewEntry(readDraft),
       focusLemmaInput: () => editorCommands().focusLemmaInput(),
       switchToEntry,
-      definitionSummaryItemHtml,
+      definitionSummaryPartsText,
       entryDefinitionSummaryItems,
       entryOwnPartText,
     });
-    LexicalNetwork.init({
-      activeDictionary,
+    views.network.init({
+      activeDictionaryInstance,
+      isEditor: () => state.activeView === "editor",
       selectedEntry,
       closePendingEditsForPageSwitch,
       setDisplayMode: () => editorCommands().closeEditor(),
@@ -5657,7 +5655,6 @@ function handleAppShortcut(event) {
       relationState,
       entryPartText,
       entrySummaryTooltipHtml,
-      activeAppTooltipTarget: () => activeAppTooltipTarget,
       hideAppTooltip,
     });
     appPages.get("docs").init({
@@ -5955,7 +5952,7 @@ function handleAppShortcut(event) {
       renderMobileAppBar();
       syncUiDensity();
       scheduleListSidebarLayoutRefresh(120);
-      LexicalNetwork.scheduleLayout();
+      views.network.scheduleLayout();
     });
     hydrateInitialUiPreferences();
     applyLocale();
@@ -5964,6 +5961,8 @@ function handleAppShortcut(event) {
 
   function dispose() {
     lifetime.abort();
+    views.quick.dispose();
+    views.network.dispose();
     stickyViewHeaderObserver.disconnect();
     window.clearTimeout(entrySearchDebounceTimer);
     cancelAnimationFrame(listSidebarHeightFrame);

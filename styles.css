@@ -5167,6 +5167,11 @@ span.pending-source {
   gap: 12px;
 }
 
+.tag-row,
+.tag-tile {
+  scroll-margin-block-start: calc(var(--sticky-header-height, 0px) + 10px);
+}
+
 .tag-row {
   display: grid;
   grid-template-columns: 32px minmax(120px, 1fr) clamp(120px, 28%, 220px) 56px auto 40px;
@@ -8843,7 +8848,8 @@ body:has(> :is(.modal-overlay, .network-overlay):not([hidden])) .app-nav {
   position: relative;
   min-width: 0;
   min-height: 0;
-  height: min(72vh, 760px);
+  height: auto;
+  max-height: 100%;
   overflow: auto;
   scrollbar-gutter: stable;
 }
@@ -8891,6 +8897,16 @@ body:has(> :is(.modal-overlay, .network-overlay):not([hidden])) .app-nav {
   transform-origin: center;
   transition: transform 300ms cubic-bezier(0.22, 0.75, 0.25, 1), opacity 180ms ease;
   outline: none;
+}
+
+.network-motion-enter-from,
+.network-motion-leave-to {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.network-svg-node:is(.network-motion-enter-from, .network-motion-leave-to) {
+  transform: var(--network-center);
 }
 
 .network-svg-node rect {

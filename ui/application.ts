@@ -1,3 +1,5 @@
+import { createNetwork } from "./network.ts";
+import { createQuickEntry } from "./quick-entry.ts";
 import { createEditor } from "./editor.ts";
 import { createSettingsDraft } from "./settings.ts";
 import { createIpaDraft } from "./ipa.ts";
@@ -45,7 +47,7 @@ export function createApplication() {
   });
   const functions = reactive({ leftV: "", rightV: "" });
   const docs = shallowReactive({ mode: "split", narrow: false, auto: false });
-  const views = { editor: createEditor(), settings: createSettingsDraft(), ipa: createIpaDraft(), manager, tags, functions, docs, afterUpdate: nextTick };
+  const views = { network: createNetwork(), quick: createQuickEntry(tr), editor: createEditor(), settings: createSettingsDraft(), ipa: createIpaDraft(), manager, tags, functions, docs, afterUpdate: nextTick };
   const controller = createWorkbench(state, screen, views);
   return { state, screen, views, tr, ...controller };
 }

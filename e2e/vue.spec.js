@@ -1,6 +1,6 @@
 // Run against the built application, including real SQLite commits before held replies.
 const { test, expect } = require("./support/fixtures");
-const { holdRequests, openView, api } = require("./support/app");
+const { holdRequests, openView, api, putPreferences, reloadApp } = require("./support/app");
 
 test("adding a tag preserves a later draft and its selection across the reply and a layout change", async ({ page, app }) => {
   await openView(page, "tags");
@@ -113,5 +113,54 @@ for (const partial of [false, true]) {
     expect(await node.evaluate(input => [input.isConnected, input.selectionStart, input.selectionEnd])).toEqual([true, 1, 3]);
     await meaning.press("Control+z");
     await expect(meaning).toHaveValue(before);
+  });
+}
+
+for (const uiSkin of ["classic", "layered-glass", "liquid-glass"]) {
+  test("the last network node stays reachable in a short window with " + uiSkin, async ({ page, app }) => {
+    await page.setViewportSize({ width: 1280, height: 610 });
+    await putPreferences(app, { uiSkin, uiTheme: "light", uiLanguage: "zh" });
+    const path = `/api/dictionaries/${app.dictionaryId}/entries`;
+    const { entry } = await api(app, "POST", path, { entry: { lemma: "a".repeat(80) } });
+    for (let i = 0; i < 9; i++) {
+      await api(app, "POST", path, {
+        entry: { lemma: "networkleaf" + i, etymology: { sources: [{ entryId: entry.id, text: entry.lemma }] } },
+      });
+    }
+    await reloadApp(page);
+    await page.locator(`#entryList [data-entry-id="${entry.id}"]`).click();
+    await expect(page.locator("#displayLemma")).toHaveText(entry.lemma);
+    await page.locator("#openLexicalNetworkButton").click();
+    const nodes = page.locator(".network-svg-node.derived");
+    await expect(nodes).toHaveCount(9);
+    const viewport = page.locator("#networkViewport");
+    await viewport.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await expect(nodes.last()).toBeInViewport({ ratio: 1 });
+    const bottom = await viewport.evaluate(el => el.getBoundingClientRect().bottom);
+    expect(bottom).toBeLessThanOrEqual(await page.locator("#lexicalNetworkPanel").evaluate(el => el.getBoundingClientRect().bottom));
+    const label = await nodes.last().locator(".network-node-lemma").textContent();
+    await nodes.last().click();
+    await expect(page.locator("#networkTitle")).toHaveText(label);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#displayLemma")).toHaveText(label);
+  });
+}
+
+for (const width of [375, 1280]) {
+  test("Home in tags clears the sticky header at " + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 610 });
+    if (width < 800) await page.locator("#mobileNavButton").click();
+    await openView(page, "tags");
+    for (const mode of ["list", "compact"]) {
+      await page.locator(`[data-tag-view="${mode}"]`).click();
+      const rows = page.locator('[data-tag-zone="general"] [data-tag]');
+      await rows.first().focus();
+      await page.keyboard.press("End");
+      await expect(rows.last()).toBeFocused();
+      await page.keyboard.press("Home");
+      await expect(rows.first()).toBeFocused();
+      await expect.poll(() => rows.first().evaluate(el => el.getBoundingClientRect().top -
+        document.querySelector("#tagsView [data-sticky-header]").getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(-1);
+    }
   });
 }

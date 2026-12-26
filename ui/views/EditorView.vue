@@ -7,7 +7,7 @@ import DefinitionList from "../DefinitionList.vue";
 import IpaKeyboard from "../IpaKeyboard.vue";
 import { useWorkbench } from "../application.ts";
 
-const { actions, tr, state, screen, views: { editor } } = useWorkbench();
+const { actions, tr, state, screen, views: { editor, network } } = useWorkbench();
 </script>
 
 <template>
@@ -132,7 +132,7 @@ const { actions, tr, state, screen, views: { editor } } = useWorkbench();
                   <path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>
                 </svg>
               </button>
-              <button class="secondary-button" id="openLexicalNetworkButton" :hidden="!editor.entry" data-control-tone="neutral" type="button" data-i18n="lexicalNetwork">{{ tr('lexicalNetwork') }}</button>
+              <button class="secondary-button" id="openLexicalNetworkButton" :ref="network.bindTrigger" @click="network.open" :hidden="!editor.entry" data-control-tone="neutral" type="button" data-i18n="lexicalNetwork">{{ tr('lexicalNetwork') }}</button>
               <button class="secondary-button" id="editEntryButton" @click="actions.editor.beginEditEntry" :hidden="!editor.entry" data-control-tone="neutral" type="button" aria-keyshortcuts="Control+E Meta+E" data-i18n="editEntry">{{ tr('editEntry') }}</button>
             </div>
             <PartialEdit v-if="editor.partial?.section === 'basic'" :key="editor.partial.key" />
