@@ -2,8 +2,7 @@
 // and a general zone, every change saved at once, and the tag display preferences. The usage
 // counts are shared with the entry filter menu and stay in the shell
 // (docs/APP_SHELL_SPEC.md 5.3).
-import { currentLanguage, formatText, t } from "../core/i18n.js";
-import { escapeHtml } from "../core/dom.js";
+import { formatText, t } from "../core/i18n.js";
 import { appConfirm, hideSideDrawer, showSideDrawer } from "../core/dialogs.js";
 import { request, showApiErrorToast } from "../core/api.ts";
 import { showContextMenu } from "../core/context-menu.js";
@@ -14,7 +13,6 @@ import * as tagModel from "../../lib/tag-model.mts";
 import type {
   TagMove,
   TagRegistryChange,
-  TagRegistryRow,
   TagUsageRow,
 } from "../../lib/api-contract.mts";
 
@@ -53,14 +51,27 @@ interface DropTarget {
   beforeRow: HTMLElement | null;
 }
 
-// What app.js passes to init().
+export interface TagTable {
+  rows: TagUsageRow[] | null;
+  visible: TagUsageRow[];
+  active: { part: string; general: string };
+  compact: boolean;
+  searching: boolean;
+  adding: boolean;
+  addError: string;
+  highlighted: ReadonlySet<string>;
+  error: boolean;
+  generation: number;
+}
+
 interface TagsShell {
   activeDictionary: () => Dictionary | null;
   activeDictionaryInstance: () => DictionaryInstance | undefined;
   isDictionaryLoaded: (instance: DictionaryInstance) => boolean;
   dictionarySettings: (dictionary?: Dictionary | null) => TagDisplaySettings;
   normalize: (value: string) => string;
-  stableJson: (value: unknown) => string;
+  table: TagTable;
+  afterUpdate: (callback: () => void) => void;
   tagUsage: () => TagUsage;
   startTagUsageCheck: (dictionary: Dictionary | null) => void;
   retryTagUsage: () => void;
@@ -81,7 +92,6 @@ function requiredElement<T extends Element>(selector: string, type: { new (): T;
 function queryDom() {
   return {
     zones: requiredElement("#tagManagerZones", HTMLElement),
-    summary: requiredElement("#tagManagerSummary", HTMLElement),
     searchInput: requiredElement("#tagManagerSearchInput", HTMLInputElement),
     viewControl: requiredElement("#tagManagerViewControl", HTMLElement),
     addButton: requiredElement("#tagManagerAddButton", HTMLButtonElement),
@@ -120,7 +130,7 @@ export default (() => {
     pendingReveal: "",
     view: "list" as "list" | "compact",
   };
-  let tagManagerRenderedSignature = "";
+  let owner: DictionaryInstance | undefined;
   // Keep the rows behind the visible controls during a usage refresh. A
   // blur or menu action still belongs to these rows until the result arrives.
   let displayedRows: TagUsageRow[] | null = null;
@@ -134,7 +144,8 @@ export default (() => {
     marked?: HTMLElement | null;
     markedClass?: string;
   } | null = null;
-  let rebuildingTagRows = false;
+  let addRevision = 0;
+  let submittingRevision = -1;
 
   function init(shellApi: TagsShell) {
     shell = shellApi;
@@ -235,14 +246,13 @@ export default (() => {
         setActiveTagRow(row);
       }
     });
+    dom.zones.addEventListener("input", (event) => {
+      if (eventElement(event).matches("[data-tag-add]")) addRevision++;
+    });
     dom.zones.addEventListener("focusout", (event) => {
       const target = eventElement(event);
       if (target.dataset.tagControl === "label") {
-        // A rebuild removes the focused input and puts what was typed into the new one,
-        // so the focus has not left the field.
-        if (!rebuildingTagRows) {
-          commitTagLabel(target as HTMLInputElement);
-        }
+        commitTagLabel(target as HTMLInputElement);
       } else if (target.matches("[data-tag-add]") && !(target as HTMLInputElement).value.trim()) {
         closeTagAddRow();
       }
@@ -307,197 +317,48 @@ export default (() => {
     ));
   }
 
-  function tagManagerActiveTag(rows: TagUsageRow[], partOfSpeech: boolean): string | undefined {
-    const zoneRows = rows.filter((row) => row.partOfSpeech === partOfSpeech);
-    const active = tagManagerState.activeTags[partOfSpeech ? "part" : "general"];
-    return zoneRows.some((row) => row.tag === active) ? active : zoneRows[0]?.tag;
-  }
-
-  function tagShownText(row: TagRegistryRow): string {
-    return row.displayLabel || row.tag;
-  }
-
-  function tagChipClasses(row: TagRegistryRow): string {
-    return ["chip", row.partOfSpeech ? "part-chip" : "", row.color === "red" ? "highlight-tag" : ""]
-      .filter(Boolean)
-      .join(" ");
-  }
-
-  function tagRowHtml(row: TagUsageRow, rows: TagUsageRow[], activeTag: string | undefined): string {
-    const active = row.tag === activeTag;
-    const controlTabIndex = active ? "" : ' tabindex="-1"';
-    const tag = escapeHtml(row.tag);
-    const conflicts = row.displayAmbiguous
-      ? rows.filter((other) => other !== row && tagShownText(other) === tagShownText(row))
-      : [];
-    const rowClasses = [
-      "tag-row",
-      row.entryCount ? "" : "is-unused",
-      tagManagerState.highlighted.has(row.tag) ? "is-highlighted" : "",
-    ].filter(Boolean).join(" ");
-    const dragDisabled = Boolean(tagManagerState.query);
-    return `
-      <li class="${rowClasses}" data-tag="${tag}" tabindex="${active ? 0 : -1}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
-        <button class="ipa-rule-drag-handle tag-drag-handle" type="button" data-tag-control="handle"${dragDisabled ? ' aria-disabled="true"' : ' draggable="true"'}${controlTabIndex} data-app-tooltip="always" aria-label="${escapeHtml(t(dragDisabled ? "tagManagerDragDisabled" : "tagManagerDrag"))}">⋮⋮</button>
-        <span class="tag-row-chip"><span class="${tagChipClasses(row)}" data-app-tooltip="overflow" aria-label="${tag}"><span>${escapeHtml(tagShownText(row))}</span>${row.displayLabel ? `<small class="tag-identity-raw">${tag}</small>` : ""}</span></span>
-        <input class="tag-label-input" type="text" data-tag-control="label" value="${escapeHtml(row.displayLabel)}" placeholder="${tag}"${controlTabIndex} aria-label="${escapeHtml(formatText("tagManagerLabelFor", { tag: row.tag }))}">
-        <button class="secondary-button tag-count-button" type="button" data-control-tone="neutral" data-tag-control="count"${row.entryCount ? "" : " disabled"}${controlTabIndex} aria-label="${escapeHtml(formatText("tagManagerCountFor", { tag: row.tag, count: row.entryCount }))}">${row.entryCount}</button>
-        <label class="switch-label tag-color-switch"><input class="switch" type="checkbox" role="switch" data-tag-control="color"${row.color === "red" ? " checked" : ""}${controlTabIndex}><span>${escapeHtml(t("tagManagerRed"))}</span></label>
-        <button class="secondary-button icon-button tag-more-button" type="button" data-control-tone="neutral" data-tag-control="more" aria-haspopup="menu"${controlTabIndex} data-app-tooltip="always" aria-label="${escapeHtml(formatText("tagManagerMoreFor", { tag: row.tag }))}">⋯</button>
-        ${conflicts.length ? `<p class="tag-row-note">${conflicts.map((other) => `<button type="button" data-tag-control="conflict" data-tag-target="${escapeHtml(other.tag)}"${controlTabIndex}>${escapeHtml(formatText("tagManagerSameDisplay", { tag: other.tag }))}</button>`).join("")}</p>` : ""}
-      </li>
-    `;
-  }
-
-  // The compact view is for ordering. The tile is the row: it takes the row's
-  // focus, drag and menu, so those paths need not know which view is showing.
-  function tagTileHtml(row: TagUsageRow, activeTag: string | undefined): string {
-    const tag = escapeHtml(row.tag);
-    const classes = [
-      tagChipClasses(row),
-      "tag-tile",
-      row.entryCount ? "" : "is-unused",
-      tagManagerState.highlighted.has(row.tag) ? "is-highlighted" : "",
-    ].filter(Boolean).join(" ");
-    return `
-      <li class="tag-tile-item">
-        <button class="${classes}" type="button" data-tag="${tag}" data-tag-control="more" tabindex="${row.tag === activeTag ? 0 : -1}"${tagManagerState.query ? "" : ' draggable="true"'} aria-haspopup="menu" aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" aria-label="${escapeHtml(formatText("tagManagerMoreFor", { tag: row.tag }))}" data-app-tooltip="overflow" data-app-tooltip-label="${tag}"><span class="chip-label" data-tooltip-overflow>${tag}</span></button>
-      </li>
-    `;
-  }
-
-  function tagZoneHtml(partOfSpeech: boolean, rows: TagUsageRow[], visibleRows: TagUsageRow[]): string {
-    const compact = tagManagerState.view === "compact";
-    const zoneRows = visibleRows.filter((row) => row.partOfSpeech === partOfSpeech);
-    const activeTag = tagManagerActiveTag(zoneRows, partOfSpeech);
-    const addRow = !partOfSpeech && tagManagerState.adding
-      ? `
-        <li class="tag-row tag-add-row">
-          <input id="tagManagerAddInput" type="text" data-tag-add placeholder="${escapeHtml(t("tagManagerAddPlaceholder"))}" aria-label="${escapeHtml(t("tagManagerAdd"))}" aria-describedby="tagManagerAddError">
-          <p class="tag-row-note" id="tagManagerAddError" role="status">${escapeHtml(tagManagerState.addError)}</p>
-        </li>
-      `
-      : "";
-    const empty = !zoneRows.length && !addRow
-      ? `<p class="tag-zone-empty">${escapeHtml(t(tagManagerState.query ? "tagManagerNoMatch" : (partOfSpeech ? "tagManagerPartZoneEmpty" : "tagManagerGeneralZoneEmpty")))}</p>`
-      : "";
-    return `
-      <section class="settings-section tag-zone" data-surface="content-shell" data-tag-zone="${partOfSpeech ? "part" : "general"}">
-        <div class="tag-zone-heading">
-          <h3>${escapeHtml(t(partOfSpeech ? "tagManagerPartZone" : "tagManagerGeneralZone"))}</h3>
-          <p class="field-help">${escapeHtml(t(partOfSpeech ? "tagManagerPartZoneHelp" : "tagManagerGeneralZoneHelp"))}</p>
-        </div>
-        ${empty}
-        <ul class="tag-zone-list${compact ? " is-compact" : ""}">${zoneRows.map((row) => (compact ? tagTileHtml(row, activeTag) : tagRowHtml(row, rows, activeTag))).join("")}${addRow}</ul>
-      </section>
-    `;
-  }
-
-  function renderTagManagerSummary(rows: TagUsageRow[]) {
-    const unused = rows.filter((row) => !row.entryCount).length;
-    dom.summary.textContent = formatText("tagManagerSummary", { count: rows.length, unused });
-  }
-
-  function tagManagerZonesSignature() {
-    const { view, query, adding, addError, highlighted, activeTags } = tagManagerState;
-    return shell.stableJson({
-      currentLanguage,
-      rows: tagManagerRows().map(({ entryCount: _count, ...row }) => row),
-      view,
-      query,
-      adding,
-      addError,
-      highlighted: [...highlighted],
-      activeTags,
-    });
-  }
-
-  // A rebuild keeps the focused control, and what was typed in it. Rows change
-  // from elsewhere too: focus leaving a display name saves it after Tab has
-  // already moved on.
-  // Inside the zones the focus is on a row or one of its controls; value is the display name's.
-  function focusedTagControl() {
-    const active = document.activeElement as HTMLInputElement | null;
-    const row = active && dom.zones.contains(active) ? active.closest<HTMLElement>("[data-tag]") : null;
-    return row && active
-      ? { tag: row.dataset.tag!, control: active.dataset.tagControl || "", value: active.value }
-      : null;
-  }
-
-  function restoreTagControlFocus(focused: ReturnType<typeof focusedTagControl>) {
-    const row = focused ? tagRowElement(focused.tag) : null;
-    if (!focused || !row) {
-      return;
-    }
-    const control = focused.control ? row.querySelector<HTMLInputElement>(`[data-tag-control="${focused.control}"]`) : row;
-    (control || row).focus({ preventScroll: true });
-    if (focused.control === "label") {
-      (control as HTMLInputElement).value = focused.value;
-    }
-  }
-
   function tagRowElement(tag: string): HTMLElement | null {
     return [...dom.zones.querySelectorAll<HTMLElement>("[data-tag]")].find((row) => row.dataset.tag === tag) || null;
   }
 
-  // Changing usage alone must leave the edit controls, selection and
-  // browser undo stack in place. Compact tiles only show the unused state.
-  function refreshTagCounts(rows: TagUsageRow[]) {
-    const counts = new Map(rows.map((row) => [row.tag, row.entryCount]));
-    for (const node of dom.zones.querySelectorAll<HTMLElement>("[data-tag]")) {
-      const tag = node.dataset.tag!;
-      const count = counts.get(tag)!;
-      node.classList.toggle("is-unused", !count);
-      const button = node.querySelector<HTMLButtonElement>('[data-tag-control="count"]');
-      if (button && button.textContent !== String(count)) {
-        button.textContent = String(count);
-        button.disabled = !count;
-        button.setAttribute("aria-label", formatText("tagManagerCountFor", { tag, count }));
-      }
-    }
-  }
-
   function renderTagManagerZones() {
     const usage = shell.tagUsage();
-    const previous = displayedRows;
+    const instance = shell.activeDictionaryInstance();
+    const table = shell.table;
+    if (owner !== instance) {
+      owner = instance;
+      table.generation++;
+      displayedRows = null;
+      tagManagerState.activeTags = { part: "", general: "" };
+      tagManagerState.adding = false;
+      tagManagerState.addError = "";
+      addRevision++;
+    }
     if (usage.status === "success") displayedRows = usage.rows;
-    if (!displayedRows) {
-      tagManagerRenderedSignature = "";
-      dom.summary.replaceChildren();
-      dom.zones.replaceChildren();
-    } else {
-      const rows = displayedRows;
-      const signature = tagManagerZonesSignature();
-      if (signature !== tagManagerRenderedSignature) {
-        tagManagerRenderedSignature = signature;
-        const focused = focusedTagControl();
-        const visibleRows = tagManagerVisibleRows(rows);
-        renderTagManagerSummary(rows);
-        rebuildingTagRows = true;
-        dom.zones.innerHTML = `${tagZoneHtml(true, rows, visibleRows)}${tagZoneHtml(false, rows, visibleRows)}`;
-        rebuildingTagRows = false;
-        restoreTagControlFocus(focused);
-      } else if (rows !== previous) {
-        renderTagManagerSummary(rows);
-        refreshTagCounts(rows);
+    table.rows = displayedRows;
+    table.visible = tagManagerVisibleRows();
+    table.active = { ...tagManagerState.activeTags };
+    table.error = usage.status === "error";
+    table.compact = tagManagerState.view === "compact";
+    table.searching = Boolean(tagManagerState.query);
+    table.highlighted = tagManagerState.highlighted;
+    table.adding = tagManagerState.adding;
+    table.addError = tagManagerState.addError;
+    if (!displayedRows || !(tagManagerState.pendingReveal || tagManagerState.focusAdd)) return;
+    shell.afterUpdate(() => {
+      if (instance !== shell.activeDictionaryInstance() || !displayedRows) return;
+      if (tagManagerState.pendingReveal) {
+        const row = tagRowElement(tagManagerState.pendingReveal);
+        if (row) {
+          tagManagerState.pendingReveal = "";
+          row.scrollIntoView({ block: "center" });
+        }
       }
-    }
-    dom.zones.querySelector(".tag-zone-error")?.remove();
-    if (usage.status === "error") {
-      dom.zones.insertAdjacentHTML("afterbegin", `<div class="tag-zone-error"><p class="muted-text">${escapeHtml(t("tagManagerLoadFailed"))}</p><button class="secondary-button" type="button" data-control-tone="neutral" data-tag-retry>${escapeHtml(t("sourceCandidatesRetry"))}</button></div>`);
-    }
-    if (!displayedRows) return;
-    if (tagManagerState.pendingReveal) {
-      const row = tagRowElement(tagManagerState.pendingReveal);
-      if (row) {
-        tagManagerState.pendingReveal = "";
-        row.scrollIntoView({ block: "center" });
+      if (tagManagerState.adding && tagManagerState.focusAdd) {
+        tagManagerState.focusAdd = false;
+        dom.zones.querySelector<HTMLInputElement>("[data-tag-add]")?.focus();
       }
-    }
-    if (tagManagerState.adding && tagManagerState.focusAdd) {
-      tagManagerState.focusAdd = false;
-      document.querySelector<HTMLInputElement>("#tagManagerAddInput")?.focus();
-    }
+    });
   }
 
   function fillTagDisplayPanel(dictionary: Dictionary | null) {
@@ -627,7 +488,6 @@ export default (() => {
     const moved = await changeTagRegistry({ op: "move", ...change });
     if (moved) {
       tagManagerState.activeTags[change.partOfSpeech ? "part" : "general"] = change.tag;
-      tagManagerRenderedSignature = "";
       renderTagManagerZones();
     }
   }
@@ -640,18 +500,7 @@ export default (() => {
       return;
     }
     tagManagerState.activeTags[zoneKey] = row.dataset.tag!;
-    zone.querySelectorAll<HTMLElement>("[data-tag]").forEach((item) => {
-      const active = item === row;
-      item.tabIndex = active ? 0 : -1;
-      item.querySelectorAll<HTMLElement>("[data-tag-control]").forEach((control) => {
-        if (active) {
-          control.removeAttribute("tabindex");
-        } else {
-          control.tabIndex = -1;
-        }
-      });
-    });
-    tagManagerRenderedSignature = tagManagerZonesSignature();
+    shell.table.active = { ...tagManagerState.activeTags };
   }
 
   function focusTagRow(tag: string) {
@@ -738,6 +587,7 @@ export default (() => {
   }
 
   function closeTagAddRow() {
+    addRevision++;
     tagManagerState.adding = false;
     tagManagerState.addError = "";
     renderTagManagerZones();
@@ -751,10 +601,8 @@ export default (() => {
     }
     if (tagModel.tagHasSeparator(tag)) {
       tagManagerState.addError = t("tagManagerAddSeparator");
-      const value = input.value;
       tagManagerState.focusAdd = true;
       renderTagManagerZones();
-      requiredElement("#tagManagerAddInput", HTMLInputElement).value = value;
       return;
     }
     if (tagManagerRows().some((row) => row.tag === tag)) {
@@ -763,10 +611,17 @@ export default (() => {
       return;
     }
     tagManagerState.addError = "";
-    if (await changeTagRegistry({ op: "add", tag, partOfSpeech: false })) {
-      tagManagerState.focusAdd = true;
-      tagManagerRenderedSignature = "";
-      renderTagManagerZones();
+    const submitted = addRevision;
+    if (submittingRevision === submitted) return;
+    submittingRevision = submitted;
+    try {
+      const added = await changeTagRegistry({ op: "add", tag, partOfSpeech: false });
+      if (added && addRevision === submitted && input.isConnected && input.value.trim() === tag) {
+        input.value = "";
+        addRevision++;
+      }
+    } finally {
+      if (submittingRevision === submitted) submittingRevision = -1;
     }
   }
 

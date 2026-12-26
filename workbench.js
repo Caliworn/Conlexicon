@@ -1,6 +1,5 @@
-// The shell: startup, navigation, switching dictionaries, entry selection, the entry list and
-// filters, and the detail and relation caches (docs/APP_SHELL_SPEC.md 5.1). It is the one module
-// index.html loads; it imports the core, the components and the pages, and registers the pages.
+// Existing editing, query, persistence and layout controllers. Vue owns the view tree
+// and supplies application state and the lifetime for these effects.
 import { QueryPageCache } from "./lib/query-page-cache.mts";
 import { aText, currentLanguage, formatText, setCurrentLanguage, t } from "./app/core/i18n.js";
 import { escapeHtml, initAutoHeightTextareas, initEdgeFades, isSaveShortcutEvent, scheduleEdgeFade, syncEdgeFades } from "./app/core/dom.js";
@@ -77,16 +76,7 @@ const PAGES = [
 ];
 PAGES.forEach((page) => appPages.register(page));
 
-let state = {
-  activeDictionaryId: "",
-  selectedEntryId: "",
-  selectedDictionaryConfigId: "",
-  activeView: "editor",
-  uiLanguage: "zh",
-  uiTheme: "light",
-  uiSkin: "classic",
-  uiDensity: "auto",
-};
+export function createWorkbench(state, screen, views) {
 
 let backendAvailable = true;
 let backendMessage = "";
@@ -380,129 +370,7 @@ const SHORTCUT_HELP_GROUPS = Object.freeze([
   },
 ]);
 
-const elements = {
-  appShell: document.querySelector("#appShell"),
-  workspace: document.querySelector(".workspace"),
-  mobileAppBar: document.querySelector("#mobileAppBar"),
-  mobileNavButton: document.querySelector("#mobileNavButton"),
-  mobileCurrentViewLabel: document.querySelector("#mobileCurrentViewLabel"),
-  mobileEntryListButton: document.querySelector("#mobileEntryListButton"),
-  mobileNewEntryButton: document.querySelector("#mobileNewEntryButton"),
-  mobileDrawerBackdrop: document.querySelector("#mobileDrawerBackdrop"),
-  appNav: document.querySelector("#appNav"),
-  navCollapseButton: document.querySelector("#navCollapseButton"),
-  appTooltip: document.querySelector("#appTooltip"),
-  editorView: document.querySelector("#editorView"),
-  editorTopBar: document.querySelector("#editorTopBar"),
-  entryBrowserSlot: document.querySelector("#entryBrowserSlot"),
-  entryBrowser: document.querySelector("#entryBrowser"),
-  dictionaryManagerView: document.querySelector("#dictionaryManagerView"),
-  analysisView: document.querySelector("#analysisView"),
-  qualityView: document.querySelector("#qualityView"),
-  settingsView: document.querySelector("#settingsView"),
-  docsView: document.querySelector("#docsView"),
-  corpusView: document.querySelector("#corpusView"),
-  morphologyFunctionsView: document.querySelector("#morphologyFunctionsView"),
-  morphologyTablesView: document.querySelector("#morphologyTablesView"),
-  ipaView: document.querySelector("#ipaView"),
-  batchIpaAllButton: document.querySelector("#batchIpaAllButton"),
-  batchIpaMissingButton: document.querySelector("#batchIpaMissingButton"),
-  addDictionaryButton: document.querySelector("#addDictionaryButton"),
-  themeToggleButton: document.querySelector("#themeToggleButton"),
-  themeToggleLabel: document.querySelector("#themeToggleLabel"),
-  skinToggleButton: document.querySelector("#skinToggleButton"),
-  skinToggleLabel: document.querySelector("#skinToggleLabel"),
-  skinPickerMenu: document.querySelector("#skinPickerMenu"),
-  languageToggleButton: document.querySelector("#languageToggleButton"),
-  brandEyebrow: document.querySelector("#brandEyebrow"),
-  brandTitle: document.querySelector('[data-i18n="appTitle"]'),
-  toolList: document.querySelector(".tool-list"),
-  toolButtons: document.querySelectorAll(".tool-button"),
-  dictionaryMeta: document.querySelector("#dictionaryMeta"),
-  dictionaryTitle: document.querySelector("#dictionaryTitle"),
-  entryListUpdateFrame: document.querySelector("#entryListUpdateFrame"),
-  entryListUpdateOverlay: document.querySelector("#entryListUpdateOverlay"),
-  entryList: document.querySelector("#entryList"),
-  searchInput: document.querySelector("#searchInput"),
-  rootModeToggleButton: document.querySelector("#rootModeToggleButton"),
-  expandAllRootsButton: document.querySelector("#expandAllRootsButton"),
-  collapseAllRootsButton: document.querySelector("#collapseAllRootsButton"),
-  entryListStatus: document.querySelector("#entryListStatus"),
-  entryListStatusCount: document.querySelector("#entryListStatusCount"),
-  activeFilterLabel: document.querySelector("#activeFilterLabel"),
-  activeFilterRefreshButton: document.querySelector("#activeFilterRefreshButton"),
-  activeFilterCycleButton: document.querySelector("#activeFilterCycleButton"),
-  activeFilterExitButton: document.querySelector("#activeFilterExitButton"),
-  entryFilterButton: document.querySelector("#entryFilterButton"),
-  entryFilterMenu: document.querySelector("#entryFilterMenu"),
-  entryFilterResetButton: document.querySelector("#entryFilterResetButton"),
-  entryFilterCancelButton: document.querySelector("#entryFilterCancelButton"),
-  entryFilterApplyButton: document.querySelector("#entryFilterApplyButton"),
-  entrySearchConfigButton: document.querySelector("#entrySearchConfigButton"),
-  entrySearchConfigMenu: document.querySelector("#entrySearchConfigMenu"),
-  entrySearchConfigFields: document.querySelector("#entrySearchConfigFields"),
-  entrySearchDefaultButton: document.querySelector("#entrySearchDefaultButton"),
-  partFilter: document.querySelector("#partFilter"),
-  partFilterChips: document.querySelector("#partFilterChips"),
-  sortSelect: document.querySelector("#sortSelect"),
-  entryListNewEntryButton: document.querySelector("#entryListNewEntryButton"),
-  importInput: document.querySelector("#importInput"),
-  entryDetailPanel: document.querySelector("#entryDetailPanel"),
-  entryDetailUpdateOverlay: document.querySelector("#entryDetailUpdateOverlay"),
-  entryDisplay: document.querySelector("#entryDisplay"),
-  focusEntryListButton: document.querySelector("#focusEntryListButton"),
-  backendNotice: document.querySelector("#backendNotice"),
-  backendNoticeText: document.querySelector("#backendNoticeText"),
-  managerBackendNotice: document.querySelector("#managerBackendNotice"),
-  managerBackendNoticeText: document.querySelector("#managerBackendNoticeText"),
-  emptyDictionaryNotice: document.querySelector("#emptyDictionaryNotice"),
-  emptyCreateDictionaryButton: document.querySelector("#emptyCreateDictionaryButton"),
-  settingsNoDictionaryNotice: document.querySelector("#settingsNoDictionaryNotice"),
-  settingsPanel: document.querySelector("#settingsPanel"),
-  analysisNoDictionaryNotice: document.querySelector("#analysisNoDictionaryNotice"),
-  analysisOpenDictionaryManagerButton: document.querySelector("#analysisOpenDictionaryManagerButton"),
-  analysisPanel: document.querySelector("#analysisPanel"),
-  analysisHeaderTools: document.querySelector("#analysisHeaderTools"),
-  qualityNoDictionaryNotice: document.querySelector("#qualityNoDictionaryNotice"),
-  qualityOpenDictionaryManagerButton: document.querySelector("#qualityOpenDictionaryManagerButton"),
-  qualityPanel: document.querySelector("#qualityPanel"),
-  qualityHeaderTools: document.querySelector("#qualityHeaderTools"),
-  docsNoDictionaryNotice: document.querySelector("#docsNoDictionaryNotice"),
-  docsPanel: document.querySelector("#docsPanel"),
-  docsHeaderTools: document.querySelector("#docsHeaderTools"),
-  corpusNoDictionaryNotice: document.querySelector("#corpusNoDictionaryNotice"),
-  corpusOpenDictionaryManagerButton: document.querySelector("#corpusOpenDictionaryManagerButton"),
-  corpusPanel: document.querySelector("#corpusPanel"),
-  morphologyFunctionsNoDictionaryNotice: document.querySelector("#morphologyFunctionsNoDictionaryNotice"),
-  morphologyFunctionsPanel: document.querySelector("#morphologyFunctionsPanel"),
-  morphologyTablesNoDictionaryNotice: document.querySelector("#morphologyTablesNoDictionaryNotice"),
-  morphologyTablesOpenDictionaryManagerButton: document.querySelector("#morphologyTablesOpenDictionaryManagerButton"),
-  morphologyTablesPanel: document.querySelector("#morphologyTablesPanel"),
-  morphologyTablesHeaderTools: document.querySelector("#morphologyTablesHeaderTools"),
-  morphologyTablesInfoButton: document.querySelector("#morphologyTablesInfoButton"),
-  ipaNoDictionaryNotice: document.querySelector("#ipaNoDictionaryNotice"),
-  ipaPanel: document.querySelector("#ipaPanel"),
-  ipaSandboxRow: document.querySelector("#ipaSandboxRow"),
-  tagsView: document.querySelector("#tagsView"),
-  tagsPanel: document.querySelector("#tagsPanel"),
-  tagsNoDictionaryNotice: document.querySelector("#tagsNoDictionaryNotice"),
-  tagsOpenDictionaryManagerButton: document.querySelector("#tagsOpenDictionaryManagerButton"),
-  contentGrid: document.querySelector(".content-grid"),
-  managerGrid: document.querySelector("#managerGrid"),
-};
-initDialogs({ tooltip: elements.appTooltip, hideTooltip: hideAppTooltip });
-initEdgeFades();
-initAutoHeightTextareas();
-MorphologyView.init({ activeDictionary });
-SourceEditor.init({
-  activeDictionary,
-  applyEntrySummaryTooltip,
-  lastPointerPosition: () => lastPointerPosition,
-  serializeTagList,
-  arrangedTags,
-  tagIdentityText,
-  activeTagDisplayIdentity,
-});
+let elements;
 
 function staleContentUpdateElements(surface) {
   return surface === "detail"
@@ -694,7 +562,7 @@ async function loadState() {
 
 async function applyServerState(source, signal) {
   await dictionaries.refresh(source, signal);
-  state = {
+  Object.assign(state, {
     activeDictionaryId: source.activeDictionaryId || "",
     selectedEntryId: source.selectedEntryId || "",
     selectedDictionaryConfigId: source.selectedDictionaryConfigId || source.activeDictionaryId || "",
@@ -703,7 +571,7 @@ async function applyServerState(source, signal) {
     uiTheme: source.uiTheme,
     uiSkin: source.uiSkin,
     uiDensity: source.uiDensity,
-  };
+  });
   ensureValidAppState();
 }
 
@@ -880,7 +748,6 @@ function render(options = {}) {
   applyLocale();
   applyAppearance();
   renderShellNav();
-  renderView();
   renderAvailability();
   renderShellEntryBrowser();
   renderMobileAppBar();
@@ -1011,6 +878,7 @@ function ensureValidAppState() {
 }
 
 function applyLocale(root = document) {
+  screen.language = currentLanguage;
   document.documentElement.lang = currentLanguage === "zh" ? "zh-CN" : "en";
   root.querySelectorAll("[data-i18n]").forEach((node) => {
     node.textContent = t(node.dataset.i18n);
@@ -1029,7 +897,6 @@ function applyLocale(root = document) {
   });
   document.body.classList.toggle("english-locale", currentLanguage === "en");
   elements.brandEyebrow.hidden = currentLanguage === "en";
-  elements.brandTitle.textContent = currentLanguage === "en" ? "CONLEXICON" : t("appTitle");
   elements.languageToggleButton.textContent = currentLanguage === "zh" ? "EN" : "中";
   const themeToggleLabel = t("darkMode");
   elements.themeToggleLabel.textContent = themeToggleLabel;
@@ -1693,13 +1560,10 @@ function measureScrollbarWidth() {
   document.documentElement.style.setProperty("--scrollbar-width", `${probe.offsetWidth - probe.clientWidth}px`);
   probe.remove();
 }
-measureScrollbarWidth();
-window.addEventListener("resize", measureScrollbarWidth);
 
 const stickyViewHeaderObserver = new ResizeObserver((entries) => {
   for (const { target } of entries) measureStickyViewHeader(target);
 });
-document.querySelectorAll(".top-bar[data-sticky-header]").forEach((header) => stickyViewHeaderObserver.observe(header));
 
 function updateEntryBrowserHeight() {
   const browser = elements.entryBrowser;
@@ -1816,46 +1680,22 @@ function syncEntryVirtualListAfterBrowserLayoutChange(options = {}) {
 
 function renderAvailability() {
   const hasDictionary = Boolean(activeDictionary());
+  screen.online = backendAvailable;
+  screen.hasDictionary = hasDictionary;
   elements.backendNotice.hidden = backendAvailable;
   elements.managerBackendNotice.hidden = backendAvailable;
-  elements.emptyDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "editor";
-  elements.settingsNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "settings";
-  elements.settingsPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "settings";
-  elements.analysisNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "analysis";
-  elements.analysisPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "analysis";
-  elements.analysisHeaderTools.hidden = elements.analysisPanel.hidden;
-  elements.qualityNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "quality";
-  elements.qualityPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "quality";
-  elements.qualityHeaderTools.hidden = elements.qualityPanel.hidden;
-  elements.docsNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "docs";
-  elements.docsPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "docs";
-  elements.docsHeaderTools.hidden = elements.docsPanel.hidden;
-  elements.corpusNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "corpus";
-  elements.corpusPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "corpus";
-  elements.morphologyFunctionsNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "morphology-functions";
-  elements.morphologyFunctionsPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "morphology-functions";
-  elements.morphologyTablesNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "morphology-tables";
-  elements.morphologyTablesPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "morphology-tables";
-  elements.morphologyTablesHeaderTools.hidden = elements.morphologyTablesPanel.hidden;
-  elements.ipaNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "ipa";
-  elements.ipaPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "ipa";
-  elements.ipaSandboxRow.hidden = elements.ipaPanel.hidden;
-  elements.tagsNoDictionaryNotice.hidden = !backendAvailable || hasDictionary || state.activeView !== "tags";
-  elements.tagsPanel.hidden = !backendAvailable || !hasDictionary || state.activeView !== "tags";
+
   // A dictionary change can still be loading when a configuration
   // page opens. Its old values must not be editable for the new ID.
   const changing = appPages.get("manager").commands.changingWorkspace();
   for (const panel of [elements.settingsPanel, elements.ipaPanel, elements.morphologyFunctionsPanel]) {
-    panel.inert = changing && !panel.hidden;
+    panel.inert = changing && hasDictionary && backendAvailable;
     if (panel.inert) panel.setAttribute("aria-busy", "true");
     else panel.removeAttribute("aria-busy");
   }
   elements.batchIpaAllButton.disabled = !backendAvailable || !hasDictionary || changing;
   elements.batchIpaMissingButton.disabled = !backendAvailable || !hasDictionary || changing;
-  elements.editorTopBar.hidden = !backendAvailable || !hasDictionary;
-  elements.contentGrid.hidden = !backendAvailable || !hasDictionary;
-  elements.toolList.hidden = !backendAvailable;
-  elements.managerGrid.hidden = !backendAvailable;
+
   elements.managerGrid.inert = changing;
   elements.addDictionaryButton.disabled = !backendAvailable || changing;
   elements.importInput.disabled = !backendAvailable || changing;
@@ -1867,31 +1707,8 @@ function renderAvailability() {
   }
 }
 
-function renderView() {
-  elements.editorView.classList.toggle("active", state.activeView === "editor");
-  elements.dictionaryManagerView.classList.toggle("active", state.activeView === "manager");
-  elements.analysisView.classList.toggle("active", state.activeView === "analysis");
-  elements.qualityView.classList.toggle("active", state.activeView === "quality");
-  elements.settingsView.classList.toggle("active", state.activeView === "settings");
-  elements.docsView.classList.toggle("active", state.activeView === "docs");
-  elements.corpusView.classList.toggle("active", state.activeView === "corpus");
-  elements.morphologyFunctionsView.classList.toggle("active", state.activeView === "morphology-functions");
-  elements.morphologyTablesView.classList.toggle("active", state.activeView === "morphology-tables");
-  elements.ipaView.classList.toggle("active", state.activeView === "ipa");
-  elements.tagsView.classList.toggle("active", state.activeView === "tags");
-}
-
 function renderToolNav() {
-  const order = dictionarySettings().toolNavOrder;
-  order.forEach((view) => {
-    const button = [...elements.toolButtons].find((item) => item.dataset.view === view);
-    if (button) {
-      elements.toolList.append(button);
-    }
-  });
-  elements.toolButtons.forEach((button) => {
-    button.classList.toggle("active", button.dataset.view === state.activeView);
-  });
+  screen.order = dictionarySettings().toolNavOrder;
 }
 
 // The setting swaps what a click and Shift+click on "+" do, so the name always
@@ -4186,6 +4003,7 @@ async function switchToEntry(entryId, options = {}) {
   keepSelectedEntry();
   abandonEntryCardScroll();
   editorCommands().closeEditor();
+  const scrollTicket = entryCardScrollRequestId;
   const navigationOptions = prepareRootModeEntryNavigation(entryId, options);
   const pending = entryReads.loadSelected();
   renderEditorEntrySelection();
@@ -4199,8 +4017,13 @@ async function switchToEntry(entryId, options = {}) {
     showToast(t("apiErrorEntryNotFound"));
     return false;
   }
-  scheduleEntryCardScroll(entryId, navigationOptions);
-  closeMobileEntryBrowserDrawer();
+  if (scrollTicket === entryCardScrollRequestId && state.activeView === "editor") {
+    scheduleEntryCardScroll(entryId, navigationOptions);
+    if (shellState.browserDrawerOpen) {
+      closeMobileEntryBrowserDrawer();
+      if (previousEntryId !== entryId) scrollPageTo(0);
+    }
+  }
   return true;
 }
 
@@ -4305,7 +4128,6 @@ function rootGroupLocated(entryId, outcome, rootId) {
   entryLocated(entryId, outcome);
 }
 
-
 // The editor page's commands; the page registers itself from its own file.
 function editorCommands() {
   return appPages.get("editor").commands;
@@ -4391,8 +4213,6 @@ function clearActiveFilter() {
   render({ preserveEditorSurface: editorSurfaceIsOpen() });
 }
 
-
-
 function activeFilterDisplayTitle(dictionary = activeDictionary()) {
   const filter = entryFilters.current();
   return filter ? activeFilterTitleText(filter.titleDescriptor, dictionary) : "";
@@ -4468,8 +4288,6 @@ function entryPartFilterAction(part) {
   return entryFilterAction(titleDescriptor, { part: normalizedPart });
 }
 
-
-
 function refreshActiveFilter() {
   if (!entryFilters.current()) {
     return;
@@ -4491,7 +4309,6 @@ function cycleActiveFilterVariant() {
   revealEntryBrowserForResults();
   render({ preserveEditorSurface: editorSurfaceIsOpen() });
 }
-
 
 function dictionaryStatsText(dictionary) {
   if (!dictionary) {
@@ -4707,7 +4524,6 @@ function renderNetworkMeaningHtml(entry, { rawParts = false } = {}) {
   `).join("")}</div>`;
 }
 
-
 function entryListTagItems(entry, { includePartTags = true, dictionary = activeDictionary() } = {}) {
   return entryEffectiveTags(entry, dictionary)
     .map((tag, index) => ({ tag, index }))
@@ -4770,7 +4586,6 @@ function renderTagTooltipRow(label, value, chipClasses) {
     </span>
   `;
 }
-
 
 // The analysis pages differ only in the request they send, the cache key and
 // the page that shows the result; everything else is shared.
@@ -4914,7 +4729,6 @@ function handleSelectionKeydown(event) {
   items[next].focus();
   if (item.getAttribute("role") === "radio") items[next].click();
 }
-document.addEventListener("keydown", handleSelectionKeydown);
 
 function morphologyFeatureVariant(category, value, titleDescriptor, resultCount, scope = "") {
   return {
@@ -5021,7 +4835,6 @@ function entryFilterAction(titleDescriptor, filter, options = {}) {
     variants,
   };
 }
-
 
 function featureResultActiveFilterAction(source, variants, activeCategory, activeValue = "", activeScope = "") {
   const normalizedVariants = (variants || []).map((variant) => ({
@@ -5173,7 +4986,7 @@ function firstSlotPast(slots, isPastPointer) {
 // positions are read once when a drag starts, so each dragover only compares numbers
 // and touches the page when the target changes. Offsets are from the list's corner,
 // which stays right if the page scrolls. Alt+Up/Down on a focused handle moves one place.
-function setupListDragSort(root, { item, handle = item, onMove }) {
+function setupListDragSort(root, { item, handle = item, onMove, reorder }) {
   const marker = document.createElement("div");
   marker.className = "list-drop-marker";
   let drag = null;
@@ -5255,6 +5068,10 @@ function setupListDragSort(root, { item, handle = item, onMove }) {
     finishDrag();
     const before = rows[index] || null;
     if (index !== null && card.nextElementSibling !== before) {
+      if (reorder) {
+        reorder([...list.children].filter(row => row.matches(item)).indexOf(card), index);
+        return;
+      }
       list.insertBefore(card, before);
       onMove?.(card);
     }
@@ -5271,6 +5088,17 @@ function setupListDragSort(root, { item, handle = item, onMove }) {
     const up = event.key === "ArrowUp";
     const neighbor = rows[rows.indexOf(card) + (up ? -1 : 1)];
     if (!neighbor) {
+      return;
+    }
+    if (reorder) {
+      const focused = event.target;
+      reorder(rows.indexOf(card), rows.indexOf(neighbor));
+      hideAppTooltip();
+      views.afterUpdate(() => {
+        if (!focused.isConnected) return;
+        if (document.activeElement === document.body) focused.focus({ preventScroll: true });
+        focused.scrollIntoView({ block: "nearest" });
+      });
       return;
     }
     // The neighbor moves instead of the card, so the card never loses focus.
@@ -5451,10 +5279,13 @@ async function showView(view) {
     closeMobileDrawers();
     return;
   }
+  const changed = state.activeView !== view;
+  if (changed) abandonEntryCardScroll();
   state.activeView = view;
   resumeEditorView();
   render();
   closeMobileDrawers();
+  if (changed && !["analysis", "quality", "docs"].includes(view)) scrollPageTo(0);
 }
 
 // Every way off the active page (the navigation, page jumps, filters opened from a report)
@@ -5524,781 +5355,6 @@ function resumeAutomaticModuleSaves() {
   for (const page of appPages.all()) page.resumeAutosave?.(dictionary);
 }
 
-elements.searchInput.addEventListener("input", (event) => {
-  entryConditions.setText(event.target.value);
-  renderPartFilter();
-  window.clearTimeout(entrySearchDebounceTimer);
-  entrySearchDebounceTimer = window.setTimeout(() => {
-    entrySearchDebounceTimer = 0;
-    refreshEntryList();
-  }, ENTRY_SEARCH_DEBOUNCE_MS);
-});
-
-elements.entrySearchConfigButton.addEventListener("click", () => {
-  if (elements.entrySearchConfigButton.disabled) {
-    return;
-  }
-  setEntrySearchConfigOpen(!entrySearchConfigOpen);
-  if (entrySearchConfigOpen) {
-    elements.entrySearchConfigMenu.querySelector("input:not(:disabled)")?.focus();
-  }
-});
-
-elements.entryFilterButton.addEventListener("click", () => {
-  if (elements.entryFilterButton.disabled) {
-    return;
-  }
-  setEntryFilterMenuOpen(!entryFilterMenuOpen);
-  if (entryFilterMenuOpen) {
-    setPartFilterDraft(elements.partFilter.value, { focus: true });
-  }
-});
-
-elements.entryFilterCancelButton.addEventListener("click", () => {
-  setEntryFilterMenuOpen(false);
-  elements.entryFilterButton.focus();
-});
-
-elements.entryFilterResetButton.addEventListener("click", () => {
-  setPartFilterDraft("", { focus: true });
-});
-
-elements.partFilterChips.addEventListener("click", (event) => {
-  const chip = event.target.closest("[data-part-value]");
-  if (chip && !chip.disabled) {
-    setPartFilterDraft(chip.dataset.partValue, { focus: true });
-  }
-});
-
-elements.partFilterChips.addEventListener("keydown", (event) => {
-  const chips = [...elements.partFilterChips.children].filter((chip) => !chip.disabled);
-  const index = chips.indexOf(document.activeElement);
-  const next = { ArrowRight: index + 1, ArrowDown: index + 1, ArrowLeft: index - 1, ArrowUp: index - 1,
-    Home: 0, End: chips.length - 1 }[event.key];
-  if (next === undefined || index < 0 || !chips.length) {
-    return;
-  }
-  event.preventDefault();
-  const target = chips[(next + chips.length) % chips.length];
-  setPartFilterDraft(target.dataset.partValue, { focus: true });
-});
-
-elements.entryFilterApplyButton.addEventListener("click", applyEntryFilterDraft);
-
-elements.entrySearchConfigFields.addEventListener("change", (event) => {
-  const dictionary = activeDictionary();
-  const enabledField = event.target.dataset.runtimeSearchEnabled;
-  const fuzzyField = event.target.dataset.runtimeSearchFuzzy;
-  const field = enabledField || fuzzyField;
-  if (!dictionary || !field || !ENTRY_SEARCH_FIELD_KEYS.includes(field)) {
-    return;
-  }
-  const current = entryConditions.fields();
-  if (enabledField
-    && !event.target.checked
-    && ENTRY_SEARCH_FIELD_KEYS.filter((key) => current[key].enabled).length === 1) {
-    event.target.checked = true;
-    showToast(t("searchFieldRequired"));
-    return;
-  }
-  const fields = Object.fromEntries(ENTRY_SEARCH_FIELD_KEYS.map((key) => [
-    key,
-    { ...current[key] },
-  ]));
-  if (enabledField) {
-    fields[field].enabled = event.target.checked;
-  } else {
-    fields[field].fuzzy = event.target.checked;
-  }
-  entryConditions.setFields(fields);
-  window.clearTimeout(entrySearchDebounceTimer);
-  entrySearchDebounceTimer = 0;
-  resumeEntryList();
-  renderPartFilter();
-  renderEntries();
-});
-
-elements.entrySearchDefaultButton.addEventListener("click", () => {
-  const dictionary = activeDictionary();
-  if (!dictionary) {
-    return;
-  }
-  entryConditions.resetFields();
-  window.clearTimeout(entrySearchDebounceTimer);
-  entrySearchDebounceTimer = 0;
-  resumeEntryList();
-  renderPartFilter();
-  renderEntries();
-});
-
-document.addEventListener("pointerdown", (event) => {
-  if (skinPickerOpen
-    && !elements.skinPickerMenu.contains(event.target)
-    && !elements.skinToggleButton.contains(event.target)) {
-    setSkinPickerOpen(false);
-  }
-  if (entrySearchConfigOpen
-    && !elements.entrySearchConfigButton.contains(event.target)
-    && !elements.entrySearchConfigMenu.contains(event.target)) {
-    setEntrySearchConfigOpen(false);
-  }
-  if (entryFilterMenuOpen
-    && !elements.entryFilterButton.contains(event.target)
-    && !elements.entryFilterMenu.contains(event.target)) {
-    setEntryFilterMenuOpen(false);
-  }
-}, true);
-
-document.addEventListener("keydown", (event) => {
-  if (skinPickerOpen && event.key === "Escape") {
-    event.preventDefault();
-    setSkinPickerOpen(false);
-    elements.skinToggleButton.focus();
-    return;
-  }
-  if (entrySearchConfigOpen && event.key === "Escape") {
-    event.preventDefault();
-    setEntrySearchConfigOpen(false);
-    elements.entrySearchConfigButton.focus();
-    return;
-  }
-  if (entryFilterMenuOpen && event.key === "Escape") {
-    event.preventDefault();
-    setEntryFilterMenuOpen(false);
-    elements.entryFilterButton.focus();
-  }
-});
-
-elements.rootModeToggleButton.addEventListener("click", () => {
-  if (entryFilters.current()) {
-    return;
-  }
-  setRootMode(!rootMode);
-  setEntryFilterMenuOpen(false);
-  rootNavigationContextId = "";
-  resumeEntryList();
-  renderPartFilter();
-  renderEntries();
-});
-
-elements.expandAllRootsButton.addEventListener("click", () => {
-  if (
-    !rootMode
-    || entryConditions.normalizedText()
-    || rootGroupQuery.current()?.status !== "success"
-  ) {
-    return;
-  }
-  rootExpansionMode = "all";
-  rootToggledGroups.clear();
-  rootWindowHeights.reset();
-  renderPartFilter();
-  renderEntries();
-});
-
-elements.collapseAllRootsButton.addEventListener("click", () => {
-  if (!rootMode || entryConditions.normalizedText()) {
-    return;
-  }
-  resetRootExpansionState();
-  renderPartFilter();
-  renderEntries();
-});
-
-elements.sortSelect.addEventListener("change", (event) => {
-  entryConditions.setSort(event.target.value);
-  refreshEntryList();
-});
-
-elements.toolButtons.forEach((button) => {
-  button.addEventListener("click", () => {
-    if (button.dataset.view) {
-      showView(button.dataset.view);
-      return;
-    }
-    showToast(t("switchToolPlanned"));
-  });
-});
-
-appPages.get("editor").init({
-  activeView: () => state.activeView,
-  selectedEntryId: () => state.selectedEntryId,
-  setSelectedEntryId: (entryId) => {
-    state.selectedEntryId = entryId;
-  },
-  detailStatus: () => entryReads.selectedDetail()?.status,
-  setEntryDetailHasSettledContent: (value) => {
-    entryDetailHasSettledContent = value;
-  },
-  syncGlassSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
-  openCorpusItem: (itemId) => appPages.get("corpus").commands.openItem(itemId),
-  renderPartFilter,
-  renderEntries,
-  refreshEntryList,
-  activeDictionary,
-  activeTagDisplayIdentity,
-  adjacentLoadedEntryId,
-  applyEntrySummaryTooltip,
-  applyTagFilter,
-  arrangedTags,
-  beginEntryDeletion: dictionaries.entries.beginDeletion,
-  notifyEntryDeleted: (entryId) => appPages.get(state.activeView).onEntryDeleted?.(activeDictionary(), entryId),
-  deleteEntry,
-  closeMobileDrawers,
-  activeDictionaryInstance,
-  openEntryEdit: (opening, form) => openEntryEdit({
-    dictionary: activeDictionaryInstance(),
-    activeDictionary: activeDictionaryInstance,
-    selectedEntryId: () => state.selectedEntryId,
-    settings: dictionarySettings,
-    writes: dictionaries.entries,
-  }, opening, form),
-  dictionarySettings,
-  emptyState,
-  loadSelectedDetail: entryReads.loadSelected,
-  entryEffectiveTags,
-  entryPartText,
-  relationState,
-  requirementMessage,
-  entrySearchQueryOptions: entryConditions.options,
-  finishStaleContentUpdate,
-  generateIpaFromLemma,
-  keepSelectedEntry,
-  highlightSearchText,
-  pageScrollTop,
-  parseTagListText,
-  prepareRootModeEntryNavigation,
-  refreshAfterEntryChange,
-  scheduleEntryCardScroll,
-  scrollPageTo,
-  selectedEntry,
-  serializeTagList,
-  showView,
-  staleContentUpdateRetainsContent,
-  switchToEntry,
-  tagIdentityText,
-  tagIsPart,
-  tagIsRedHighlighted,
-  tagRegistry,
-});
-
-elements.entryList.addEventListener("pointerover", (event) => {
-  const issue = event.target instanceof Element ? event.target.closest(".entry-quality-issue") : null;
-  if (!issue || !elements.entryList.contains(issue)) {
-    return;
-  }
-  updateEntryQualityIssueTooltipPlacement(issue);
-});
-elements.entryList.addEventListener("scroll", updateHoveredEntryQualityIssueTooltipPlacement, { passive: true });
-// Scrolling by hand cancels a tick press still waiting for its window.
-["wheel", "touchstart", "keydown"].forEach((type) => {
-  elements.entryList.addEventListener(type, () => {
-    entryListPendingJump = null;
-  }, { passive: true });
-});
-syncEdgeFades();
-
-document.addEventListener("pointerover", (event) => {
-  const target = appTooltipTargetFromEvent(event);
-  if (!target || activeAppTooltipTarget === target) {
-    return;
-  }
-  showAppTooltip(target);
-});
-document.addEventListener("pointerout", (event) => {
-  const target = appTooltipTargetFromEvent(event);
-  if (!target || activeAppTooltipTarget !== target) {
-    return;
-  }
-  if (event.relatedTarget instanceof Node && target.contains(event.relatedTarget)) {
-    return;
-  }
-  if (!appTooltipTargetHasKeyboardFocus(target)) {
-    hideAppTooltip();
-  }
-});
-document.addEventListener("pointermove", syncAppTooltipVisibility, { passive: true });
-document.addEventListener("pointerdown", () => {
-  document.body.dataset.inputModality = "pointer";
-}, { capture: true, passive: true });
-document.addEventListener("keydown", () => {
-  delete document.body.dataset.inputModality;
-}, { capture: true });
-document.addEventListener("pointercancel", hideAppTooltip);
-document.addEventListener("mouseleave", hideAppTooltip);
-window.addEventListener("blur", hideAppTooltip);
-window.addEventListener("resize", () => {
-  hideAppTooltip();
-  setSkinPickerOpen(false);
-});
-window.addEventListener("scroll", hideAppTooltip, { passive: true });
-document.addEventListener("scroll", (event) => {
-  if (skinPickerOpen && !elements.skinPickerMenu.contains(event.target)) {
-    setSkinPickerOpen(false);
-  }
-}, { capture: true, passive: true });
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) {
-    hideAppTooltip();
-    setSkinPickerOpen(false);
-  }
-});
-[
-  glassReducedTransparencyMediaQuery,
-  glassForcedColorsMediaQuery,
-].forEach((mediaQuery) => mediaQuery.addEventListener("change", () => {
-  liquidGlassOpticalEngine.setEnabled(currentSkin === "liquid-glass");
-}));
-// Runs after element handlers, so they can compare against the previous position.
-document.addEventListener("pointermove", (event) => {
-  lastPointerPosition = `${event.clientX},${event.clientY}`;
-});
-document.addEventListener("focusin", (event) => {
-  if (skinPickerOpen
-    && !elements.skinPickerMenu.contains(event.target)
-    && !elements.skinToggleButton.contains(event.target)) {
-    setSkinPickerOpen(false);
-  }
-  const target = appTooltipTargetFromEvent(event);
-  if (target) {
-    showAppTooltip(target);
-  }
-});
-document.addEventListener("focusout", (event) => {
-  const target = appTooltipTargetFromEvent(event);
-  if (!target || activeAppTooltipTarget !== target) {
-    return;
-  }
-  if (!target.matches(":hover")) {
-    hideAppTooltip();
-  }
-});
-elements.toolList.addEventListener("scroll", hideAppTooltip);
-elements.navCollapseButton.addEventListener("click", () => {
-  if (!wideNavMediaQuery.matches) {
-    return;
-  }
-  shellState.wideNavCollapsed = !shellState.wideNavCollapsed;
-  renderShellNav();
-  scheduleListSidebarLayoutRefresh();
-});
-elements.mobileNavButton.addEventListener("click", () => {
-  if (shellState.navDrawerOpen) {
-    closeMobileDrawers();
-    return;
-  }
-  openMobileNavDrawer();
-});
-elements.mobileEntryListButton.addEventListener("click", () => {
-  if (shellState.browserDrawerOpen) {
-    closeMobileEntryBrowserDrawer();
-    return;
-  }
-  openMobileEntryBrowserDrawer();
-});
-elements.mobileNewEntryButton.addEventListener("click", handleNewEntryButtonClick);
-elements.mobileDrawerBackdrop.addEventListener("click", closeMobileDrawers);
-elements.emptyCreateDictionaryButton.addEventListener("click", () => showView("manager"));
-elements.analysisOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
-elements.qualityOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
-elements.corpusOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
-elements.morphologyTablesOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
-elements.tagsOpenDictionaryManagerButton.addEventListener("click", () => showView("manager"));
-elements.entryListNewEntryButton.addEventListener("click", handleNewEntryButtonClick);
-elements.activeFilterRefreshButton.addEventListener("click", refreshActiveFilter);
-elements.activeFilterCycleButton.addEventListener("click", cycleActiveFilterVariant);
-elements.activeFilterExitButton.addEventListener("click", clearActiveFilter);
-elements.focusEntryListButton.addEventListener("click", focusCurrentEntryInBrowser);
-document.addEventListener("beforeinput", GlossView.handleBraceInput);
-window.addEventListener("scroll", () => {
-  rememberProcessScroll();
-  scheduleListSidebarHeightUpdate();
-}, { passive: true });
-elements.workspace.addEventListener("scroll", scheduleListSidebarHeightUpdate, { passive: true });
-QuickEntry.init({
-  activeDictionary,
-  activeDictionaryInstance,
-  isChangingDictionary: appPages.get("manager").commands.isChangingDictionary,
-  activeView: () => state.activeView,
-  backendAvailable: () => backendAvailable,
-  dictionarySettings,
-  showView,
-  closeMobileDrawers,
-  confirmUnsavedChanges,
-  ENTRY_WINDOW_SIZE,
-  parseTagListText,
-  serializeTagList,
-  arrangedTags,
-  generateIpaFromLemma,
-  requirementMessage,
-  openQuickEntrySession: (read) => openQuickEntrySession({
-    dictionary: activeDictionaryInstance(),
-    activeDictionary: activeDictionaryInstance,
-    settings: dictionarySettings,
-    writes: dictionaries.entries,
-  }, read),
-  // A full or partial edit stays open while an entry is created through the overlay.
-  renderAfterEntryCreated: refreshAfterEntryChange,
-  beginNewEntry: (readDraft) => editorCommands().beginNewEntry(readDraft),
-  focusLemmaInput: () => editorCommands().focusLemmaInput(),
-  switchToEntry,
-  definitionSummaryItemHtml,
-  entryDefinitionSummaryItems,
-  entryOwnPartText,
-});
-LexicalNetwork.init({
-  activeDictionary,
-  selectedEntry,
-  closePendingEditsForPageSwitch,
-  setDisplayMode: () => editorCommands().closeEditor(),
-  // Closing the network leaves the detail on the entry it last showed.
-  selectEntryForDisplay: (entryId) => {
-    state.selectedEntryId = entryId;
-    keepSelectedEntry();
-    editorCommands().closeEditor();
-  },
-  prepareRootModeEntryNavigation,
-  loadSelectedDetail: entryReads.loadSelected,
-  waitForDetailFocus: (pending) => editorCommands().waitForDetailFocus(pending),
-  renderEditorEntrySelection,
-  scheduleEntryCardScroll,
-  loadRelations: entryReads.loadRelations,
-  relationState,
-  entryPartText,
-  entrySummaryTooltipHtml,
-  activeAppTooltipTarget: () => activeAppTooltipTarget,
-  hideAppTooltip,
-});
-appPages.get("docs").init({
-  openDocsQueue: draftSaves.docs,
-  reportDraftFailure,
-  activeDictionaryInstance,
-  isDictionaryLoaded: dictionaries.loaded,
-  readSavedDocs: async (id) => {
-    const { docs, updatedAt } = await readDictionaryWorkspace(id);
-    return { id, docs, updatedAt };
-  },
-  dictionarySettings,
-  moduleSaved: dictionaries.moduleSaved,
-  confirmUnsavedChanges,
-  showView,
-});
-appPages.get("morphology-functions").init({
-  bindModuleForm,
-  prepareSave: prepareFunctionsSave,
-  activeDictionary,
-  showView,
-  normalizeMorphology,
-});
-appPages.get("ipa").init({
-  bindModuleForm,
-  prepareSave: prepareIpaSave,
-  prepareIpaBatch,
-  activeDictionary,
-  dictionarySettings,
-  showView,
-  activeDictionaryInstance,
-  beginIpaBatch: dictionaries.beginIpaBatch,
-  stableJson,
-  setupListDragSort,
-  stickyViewHeaderObserver,
-});
-appPages.get("settings").init({
-  bindModuleForm,
-  prepareSave: prepareSettingsSave,
-  activeDictionary,
-  dictionarySettings,
-  showView,
-  renderToolNav,
-  stableJson,
-  setupListDragSort,
-  setupMasonryLayout,
-  toolNavLabel,
-  entrySectionLabel,
-  cancelScheduledDocsSave: () => appPages.get("docs").commands.cancelScheduledSave(),
-  cancelScheduledCorpusSave: () => appPages.get("corpus").commands.cancelScheduledSave(),
-});
-appPages.get("manager").init({
-  bindConfigForm,
-  renderAvailability,
-  prepareSave: prepareDictionarySave,
-  readDictionaryIndex,
-  dictionaries: dictionaries.list,
-  activeDictionaryId: () => state.activeDictionaryId,
-  selectedDictionaryConfigId: () => state.selectedDictionaryConfigId,
-  selectDictionaryConfig: (dictionaryId) => {
-    state.selectedDictionaryConfigId = dictionaryId;
-  },
-  dictionaryStatsText,
-  dictionaryEntryCount,
-  emptyState,
-  stableJson,
-  refreshState,
-  profileSaved: dictionaries.profileSaved,
-  activateDictionary,
-  adoptCreatedDictionary,
-  forgetDeletedDictionary,
-  resetAfterImport,
-});
-appPages.get("tags").init({
-  activeDictionary,
-  activeDictionaryInstance,
-  isDictionaryLoaded: dictionaries.loaded,
-  dictionarySettings,
-  normalize,
-  stableJson,
-  tagUsage: () => tagUsageState,
-  startTagUsageCheck,
-  retryTagUsage() {
-    resetTagUsageState();
-    startTagUsageCheck(activeDictionary());
-  },
-  tagsChanged: dictionaries.tagsChanged,
-  tagPreferencesSaved: dictionaries.tagPreferencesSaved,
-  showView,
-  openTagEntries,
-  firstSlotPast,
-});
-appPages.get("analysis").init({
-  activeDictionary,
-  activeDictionaryId: () => state.activeDictionaryId,
-  NO_PART_FILTER_VALUE,
-  analysisQueryStateFor,
-  loadAnalysisQuery,
-  activateFilter,
-  entryFilterAction,
-  featureResultActiveFilterAction,
-  morphologyFeatureVariant,
-  activeFilterTitleDescriptor,
-  activeFilterTitleText,
-  activeFilterValueTitleDescriptor,
-  activeTagDisplayIdentity,
-  tagIsPart,
-  navigateToEntryFromReport,
-  openTagManager: (tags) => appPages.get("tags").commands.open(tags),
-  openTemplateTable: (tableId) => appPages.get("morphology-tables").commands.openTable(tableId),
-  rememberProcessScroll,
-  restoreProcessScroll,
-  setupMasonryLayout,
-  disconnectMasonryLayoutsWithin,
-  syncOpticalSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
-});
-appPages.get("quality").init({
-  activeDictionary,
-  activeDictionaryId: () => state.activeDictionaryId,
-  activeView: () => state.activeView,
-  stableJson,
-  QUALITY_SOURCE,
-  QUALITY_SEVERITY_SUBPAGES,
-  QUALITY_MODULE_SUBPAGES,
-  qualityIssueText,
-  qualitySelectorEntryCount,
-  activateFilter,
-  activeFilterTitleDescriptor,
-  featureResultActiveFilterAction,
-  navigateToEntryFromReport,
-  corpusItemLabel,
-  openCorpusItem: (itemId) => appPages.get("corpus").commands.openItem(itemId),
-  openTagManager: (tags) => appPages.get("tags").commands.open(tags),
-  rememberProcessScroll,
-  restoreProcessScroll,
-  setupMasonryLayout,
-  disconnectMasonryLayoutsWithin,
-  syncOpticalSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
-});
-appPages.get("corpus").init({
-  openCorpusQueue: draftSaves.corpus,
-  deleteCorpusItem,
-  moveCorpusItem,
-  renameCorpusGroup,
-  unlinkCorpusDefinition,
-  reportDraftFailure,
-  activeDictionaryInstance,
-  isDictionaryLoaded: dictionaries.loaded,
-  activeDictionary,
-  activeDictionaryId: () => state.activeDictionaryId,
-  activeView: () => state.activeView,
-  dictionarySettings,
-  confirmUnsavedChanges,
-  showView,
-  corpusChanged: dictionaries.corpusChanged,
-  createVirtualListState,
-  renderVirtualList,
-  renderVirtualListEmpty,
-  scrollVirtualListItemIntoView,
-  virtualListIndexAt,
-  measureStickySidebarHeights,
-  definitionOwnParts,
-  definitionSummaryItemHtml,
-  definitionSummaryPartsText,
-  UNLINK_ICON_HTML,
-  navigateToEntryFromReport,
-  corpusApiPath,
-  corpusItemLabel,
-  corpusGroupLabel,
-});
-appPages.get("morphology-tables").init({
-  activeDictionary,
-  activeDictionaryInstance,
-  readEntry,
-  activeView: () => state.activeView,
-  showView,
-  confirmUnsavedChanges,
-  activateFilter,
-  activeFilterValueTitleDescriptor,
-  featureResultActiveFilterAction,
-  morphologyFeatureVariant,
-  navigateToEntryFromReport,
-  moduleSaved: dictionaries.moduleSaved,
-  analysisQueryStateFor,
-  loadAnalysisQuery,
-  startTagUsageCheck,
-  loadedTagUsageRows,
-  measureStickySidebarHeights,
-  measureStickyViewHeader,
-  mobileShellMode,
-  firstSlotPast,
-  parseTagListText,
-  serializeTagList,
-  stableJson,
-});
-elements.morphologyTablesInfoButton.addEventListener("click", () => {
-  appInfoDialog(t("morphologyTablesInfoTitle"), {
-    html: morphologyTablesInfoHtml(),
-  });
-});
-elements.themeToggleButton.addEventListener("click", async () => {
-  if (themeChangePending) return;
-  themeChangePending = true;
-  const previousTheme = currentTheme;
-  const nextTheme = currentTheme === "dark" ? "light" : "dark";
-  try {
-    const appearance = changeThemeAppearance(nextTheme, true);
-    const save = Promise.resolve(appearance?.applied).then(async () => {
-      if (!backendAvailable) return nextTheme;
-      const saved = await api("/api/preferences", {
-        method: "PUT",
-        body: JSON.stringify({ uiTheme: nextTheme }),
-      });
-      return normalizeUiTheme(saved.uiTheme);
-    });
-    // Reconcile the saved preference after the shared transition releases its paint scope.
-    const [saveResult] = await Promise.allSettled([save, appearance?.finished]);
-    if (saveResult.status === "rejected") {
-      changeThemeAppearance(previousTheme);
-      showApiErrorToast(saveResult.reason, "themeSaveFailed");
-    } else if (saveResult.value !== currentTheme) {
-      changeThemeAppearance(saveResult.value);
-    }
-  } finally {
-    themeChangePending = false;
-  }
-});
-elements.skinToggleButton.addEventListener("click", () => {
-  if (elements.skinToggleButton.disabled) {
-    return;
-  }
-  setSkinPickerOpen(!skinPickerOpen, !skinPickerOpen);
-});
-
-elements.skinPickerMenu.addEventListener("click", (event) => {
-  const option = event.target.closest("[data-skin-option]");
-  if (option && !option.disabled) {
-    selectUiSkin(option.dataset.skinOption);
-    return;
-  }
-  const densityOption = event.target.closest("[data-density-option]");
-  if (densityOption && !densityOption.disabled) {
-    selectUiDensity(densityOption.dataset.densityOption);
-  }
-});
-
-elements.skinPickerMenu.addEventListener("keydown", (event) => {
-  const options = Array.from(elements.skinPickerMenu.querySelectorAll(":is([data-skin-option], [data-density-option]):not(:disabled)"));
-  const currentIndex = options.indexOf(document.activeElement);
-  let nextIndex = -1;
-  if (event.key === "ArrowDown") {
-    nextIndex = (currentIndex + 1) % options.length;
-  } else if (event.key === "ArrowUp") {
-    nextIndex = (currentIndex - 1 + options.length) % options.length;
-  } else if (event.key === "Home") {
-    nextIndex = 0;
-  } else if (event.key === "End") {
-    nextIndex = options.length - 1;
-  }
-  if (nextIndex >= 0) {
-    event.preventDefault();
-    options.forEach((option, index) => {
-      option.tabIndex = index === nextIndex ? 0 : -1;
-    });
-    options[nextIndex].focus();
-  }
-});
-elements.languageToggleButton.addEventListener("click", async () => {
-  const previousLanguage = currentLanguage;
-  const nextLanguage = currentLanguage === "zh" ? "en" : "zh";
-  setCurrentLanguage(nextLanguage);
-  state.uiLanguage = nextLanguage;
-  renderLocaleChange();
-  if (!backendAvailable) {
-    return;
-  }
-  elements.languageToggleButton.disabled = true;
-  try {
-    const saved = await api("/api/preferences", {
-      method: "PUT",
-      body: JSON.stringify({ uiLanguage: nextLanguage }),
-    });
-    setCurrentLanguage(normalizeUiLanguage(saved.uiLanguage));
-    state.uiLanguage = currentLanguage;
-  } catch (error) {
-    setCurrentLanguage(previousLanguage);
-    state.uiLanguage = previousLanguage;
-    renderLocaleChange();
-    showApiErrorToast(error, "languageSaveFailed");
-  } finally {
-    elements.languageToggleButton.disabled = false;
-  }
-});
-
-DefinitionForm.init({
-  activeDictionary,
-  dictionarySettings,
-  selectedEntryLemma: () => selectedEntry()?.lemma || "",
-  arrangedTags,
-  parseTagListText,
-  serializeTagList,
-  corpusApiPath,
-  corpusItemLabel,
-  corpusGroupLabel,
-  openCorpusItem: (itemId) => appPages.get("corpus").commands.openItem(itemId),
-  setupListDragSort,
-  UNLINK_ICON_HTML,
-});
-
-document.addEventListener("beforeinput", (event) => {
-  if (!event.target.matches?.("textarea.ipa-single-line")) {
-    return;
-  }
-  if (event.inputType === "insertLineBreak" || event.inputType === "insertParagraph") {
-    event.preventDefault();
-  }
-});
-
-document.addEventListener("input", (event) => {
-  const field = event.target;
-  if (!field.matches?.("textarea.ipa-single-line") || !/[\r\n]/.test(field.value)) {
-    return;
-  }
-  const start = field.selectionStart ?? field.value.length;
-  const end = field.selectionEnd ?? start;
-  const normalizeLineBreaks = (value) => value.replace(/[\r\n]+/g, " ");
-  const nextStart = normalizeLineBreaks(field.value.slice(0, start)).length;
-  const nextEnd = normalizeLineBreaks(field.value.slice(0, end)).length;
-  field.value = normalizeLineBreaks(field.value);
-  field.setSelectionRange(nextStart, nextEnd);
-}, true);
-
 function isEditableShortcutTarget(target) {
   return Boolean(target?.closest?.("input, textarea, select, [contenteditable='true'], [contenteditable=''], [role='textbox']"));
 }
@@ -6362,8 +5418,6 @@ function handleNewEntryShortcut(event) {
   return true;
 }
 
-window.addEventListener("keydown", handleNewEntryShortcut, { capture: true });
-
 async function focusEntrySearch() {
   if (state.activeView !== "editor") {
     await showView("editor");
@@ -6404,94 +5458,947 @@ function handleAppShortcut(event) {
   event.preventDefault();
   if (!event.repeat) {
     closeContextMenu();
+    if (letter === "e") closeMobileDrawers();
     Promise.resolve(action()).catch((error) => console.error(error));
   }
   return true;
 }
 
-document.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented) {
-    return;
+  const lifetime = new AbortController();
+  function listen(target, event, handler, options) {
+    target.addEventListener(event, handler, { ...options, signal: lifetime.signal });
   }
 
-  if (event.target.matches?.("textarea.ipa-single-line") && event.key === "Enter" && !event.isComposing) {
-    event.preventDefault();
-    event.target.form?.requestSubmit();
-    return;
+  function connect() {
+    elements = {
+      appShell: document.querySelector("#appShell"),
+      workspace: document.querySelector(".workspace"),
+      mobileAppBar: document.querySelector("#mobileAppBar"),
+      mobileNavButton: document.querySelector("#mobileNavButton"),
+      mobileCurrentViewLabel: document.querySelector("#mobileCurrentViewLabel"),
+      mobileEntryListButton: document.querySelector("#mobileEntryListButton"),
+      mobileNewEntryButton: document.querySelector("#mobileNewEntryButton"),
+      mobileDrawerBackdrop: document.querySelector("#mobileDrawerBackdrop"),
+      appNav: document.querySelector("#appNav"),
+      navCollapseButton: document.querySelector("#navCollapseButton"),
+      appTooltip: document.querySelector("#appTooltip"),
+      entryBrowserSlot: document.querySelector("#entryBrowserSlot"),
+      entryBrowser: document.querySelector("#entryBrowser"),
+      batchIpaAllButton: document.querySelector("#batchIpaAllButton"),
+      batchIpaMissingButton: document.querySelector("#batchIpaMissingButton"),
+      addDictionaryButton: document.querySelector("#addDictionaryButton"),
+      themeToggleButton: document.querySelector("#themeToggleButton"),
+      themeToggleLabel: document.querySelector("#themeToggleLabel"),
+      skinToggleButton: document.querySelector("#skinToggleButton"),
+      skinToggleLabel: document.querySelector("#skinToggleLabel"),
+      skinPickerMenu: document.querySelector("#skinPickerMenu"),
+      languageToggleButton: document.querySelector("#languageToggleButton"),
+      brandEyebrow: document.querySelector("#brandEyebrow"),
+      brandTitle: document.querySelector('[data-i18n="appTitle"]'),
+      dictionaryMeta: document.querySelector("#dictionaryMeta"),
+      dictionaryTitle: document.querySelector("#dictionaryTitle"),
+      entryListUpdateFrame: document.querySelector("#entryListUpdateFrame"),
+      entryListUpdateOverlay: document.querySelector("#entryListUpdateOverlay"),
+      entryList: document.querySelector("#entryList"),
+      searchInput: document.querySelector("#searchInput"),
+      rootModeToggleButton: document.querySelector("#rootModeToggleButton"),
+      expandAllRootsButton: document.querySelector("#expandAllRootsButton"),
+      collapseAllRootsButton: document.querySelector("#collapseAllRootsButton"),
+      entryListStatus: document.querySelector("#entryListStatus"),
+      entryListStatusCount: document.querySelector("#entryListStatusCount"),
+      activeFilterLabel: document.querySelector("#activeFilterLabel"),
+      activeFilterRefreshButton: document.querySelector("#activeFilterRefreshButton"),
+      activeFilterCycleButton: document.querySelector("#activeFilterCycleButton"),
+      entryFilterButton: document.querySelector("#entryFilterButton"),
+      entryFilterMenu: document.querySelector("#entryFilterMenu"),
+      entrySearchConfigButton: document.querySelector("#entrySearchConfigButton"),
+      entrySearchConfigMenu: document.querySelector("#entrySearchConfigMenu"),
+      entrySearchConfigFields: document.querySelector("#entrySearchConfigFields"),
+      entrySearchDefaultButton: document.querySelector("#entrySearchDefaultButton"),
+      partFilter: document.querySelector("#partFilter"),
+      partFilterChips: document.querySelector("#partFilterChips"),
+      entryListNewEntryButton: document.querySelector("#entryListNewEntryButton"),
+      importInput: document.querySelector("#importInput"),
+      entryDetailPanel: document.querySelector("#entryDetailPanel"),
+      entryDetailUpdateOverlay: document.querySelector("#entryDetailUpdateOverlay"),
+      entryDisplay: document.querySelector("#entryDisplay"),
+      backendNotice: document.querySelector("#backendNotice"),
+      backendNoticeText: document.querySelector("#backendNoticeText"),
+      managerBackendNotice: document.querySelector("#managerBackendNotice"),
+      managerBackendNoticeText: document.querySelector("#managerBackendNoticeText"),
+      settingsPanel: document.querySelector("#settingsPanel"),
+      morphologyFunctionsPanel: document.querySelector("#morphologyFunctionsPanel"),
+      ipaPanel: document.querySelector("#ipaPanel"),
+      contentGrid: document.querySelector(".content-grid"),
+      managerGrid: document.querySelector("#managerGrid"),
+    };
+    initDialogs({ tooltip: elements.appTooltip, hideTooltip: hideAppTooltip });
+    initEdgeFades();
+    initAutoHeightTextareas();
+    MorphologyView.init({ activeDictionary });
+    SourceEditor.init({
+      activeDictionary,
+      applyEntrySummaryTooltip,
+      lastPointerPosition: () => lastPointerPosition,
+      serializeTagList,
+      arrangedTags,
+      tagIdentityText,
+      activeTagDisplayIdentity,
+    });
+    measureScrollbarWidth();
+    listen(window, "resize", measureScrollbarWidth);
+    document.querySelectorAll(".top-bar[data-sticky-header]").forEach((header) => stickyViewHeaderObserver.observe(header));
+    listen(document, "keydown", handleSelectionKeydown);
+    listen(document, "pointerdown", (event) => {
+      if (skinPickerOpen
+        && !elements.skinPickerMenu.contains(event.target)
+        && !elements.skinToggleButton.contains(event.target)) {
+        setSkinPickerOpen(false);
+      }
+      if (entrySearchConfigOpen
+        && !elements.entrySearchConfigButton.contains(event.target)
+        && !elements.entrySearchConfigMenu.contains(event.target)) {
+        setEntrySearchConfigOpen(false);
+      }
+      if (entryFilterMenuOpen
+        && !elements.entryFilterButton.contains(event.target)
+        && !elements.entryFilterMenu.contains(event.target)) {
+        setEntryFilterMenuOpen(false);
+      }
+    }, true);
+    listen(document, "keydown", (event) => {
+      if (skinPickerOpen && event.key === "Escape") {
+        event.preventDefault();
+        setSkinPickerOpen(false);
+        elements.skinToggleButton.focus();
+        return;
+      }
+      if (entrySearchConfigOpen && event.key === "Escape") {
+        event.preventDefault();
+        setEntrySearchConfigOpen(false);
+        elements.entrySearchConfigButton.focus();
+        return;
+      }
+      if (entryFilterMenuOpen && event.key === "Escape") {
+        event.preventDefault();
+        setEntryFilterMenuOpen(false);
+        elements.entryFilterButton.focus();
+      }
+    });
+    appPages.get("editor").init({
+      activeView: () => state.activeView,
+      selectedEntryId: () => state.selectedEntryId,
+      setSelectedEntryId: (entryId) => {
+        state.selectedEntryId = entryId;
+      },
+      detailStatus: () => entryReads.selectedDetail()?.status,
+      setEntryDetailHasSettledContent: (value) => {
+        entryDetailHasSettledContent = value;
+      },
+      syncGlassSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
+      openCorpusItem: (itemId) => appPages.get("corpus").commands.openItem(itemId),
+      renderPartFilter,
+      renderEntries,
+      refreshEntryList,
+      activeDictionary,
+      activeTagDisplayIdentity,
+      adjacentLoadedEntryId,
+      applyEntrySummaryTooltip,
+      applyTagFilter,
+      arrangedTags,
+      beginEntryDeletion: dictionaries.entries.beginDeletion,
+      notifyEntryDeleted: (entryId) => appPages.get(state.activeView).onEntryDeleted?.(activeDictionary(), entryId),
+      deleteEntry,
+      closeMobileDrawers,
+      activeDictionaryInstance,
+      openEntryEdit: (opening, form) => openEntryEdit({
+        dictionary: activeDictionaryInstance(),
+        activeDictionary: activeDictionaryInstance,
+        selectedEntryId: () => state.selectedEntryId,
+        settings: dictionarySettings,
+        writes: dictionaries.entries,
+      }, opening, form),
+      dictionarySettings,
+      emptyState,
+      loadSelectedDetail: entryReads.loadSelected,
+      entryEffectiveTags,
+      entryPartText,
+      relationState,
+      requirementMessage,
+      entrySearchQueryOptions: entryConditions.options,
+      finishStaleContentUpdate,
+      generateIpaFromLemma,
+      keepSelectedEntry,
+      highlightSearchText,
+      pageScrollTop,
+      parseTagListText,
+      prepareRootModeEntryNavigation,
+      refreshAfterEntryChange,
+      scheduleEntryCardScroll,
+      scrollPageTo,
+      selectedEntry,
+      serializeTagList,
+      showView,
+      staleContentUpdateRetainsContent,
+      switchToEntry,
+      tagIdentityText,
+      tagIsPart,
+      tagIsRedHighlighted,
+      tagRegistry,
+    });
+    // Scrolling by hand cancels a tick press still waiting for its window.
+    ["wheel", "touchstart", "keydown"].forEach((type) => {
+      elements.entryList.addEventListener(type, () => {
+        entryListPendingJump = null;
+      }, { passive: true });
+    });
+    syncEdgeFades();
+    listen(document, "pointerover", (event) => {
+      const target = appTooltipTargetFromEvent(event);
+      if (!target || activeAppTooltipTarget === target) {
+        return;
+      }
+      showAppTooltip(target);
+    });
+    listen(document, "pointerout", (event) => {
+      const target = appTooltipTargetFromEvent(event);
+      if (!target || activeAppTooltipTarget !== target) {
+        return;
+      }
+      if (event.relatedTarget instanceof Node && target.contains(event.relatedTarget)) {
+        return;
+      }
+      if (!appTooltipTargetHasKeyboardFocus(target)) {
+        hideAppTooltip();
+      }
+    });
+    listen(document, "pointermove", syncAppTooltipVisibility, { passive: true });
+    listen(document, "pointerdown", () => {
+      document.body.dataset.inputModality = "pointer";
+    }, { capture: true, passive: true });
+    listen(document, "keydown", () => {
+      delete document.body.dataset.inputModality;
+    }, { capture: true });
+    listen(document, "pointercancel", hideAppTooltip);
+    listen(document, "mouseleave", hideAppTooltip);
+    listen(window, "blur", hideAppTooltip);
+    listen(window, "resize", () => {
+      hideAppTooltip();
+      setSkinPickerOpen(false);
+    });
+    listen(window, "scroll", hideAppTooltip, { passive: true });
+    listen(document, "scroll", (event) => {
+      if (skinPickerOpen && !elements.skinPickerMenu.contains(event.target)) {
+        setSkinPickerOpen(false);
+      }
+    }, { capture: true, passive: true });
+    listen(document, "visibilitychange", () => {
+      if (document.hidden) {
+        hideAppTooltip();
+        setSkinPickerOpen(false);
+      }
+    });
+    [
+      glassReducedTransparencyMediaQuery,
+      glassForcedColorsMediaQuery,
+    ].forEach((mediaQuery) => mediaQuery.addEventListener("change", () => {
+      liquidGlassOpticalEngine.setEnabled(currentSkin === "liquid-glass");
+    }));
+    // Runs after element handlers, so they can compare against the previous position.
+    listen(document, "pointermove", (event) => {
+      lastPointerPosition = `${event.clientX},${event.clientY}`;
+    });
+    listen(document, "focusin", (event) => {
+      if (skinPickerOpen
+        && !elements.skinPickerMenu.contains(event.target)
+        && !elements.skinToggleButton.contains(event.target)) {
+        setSkinPickerOpen(false);
+      }
+      const target = appTooltipTargetFromEvent(event);
+      if (target) {
+        showAppTooltip(target);
+      }
+    });
+    listen(document, "focusout", (event) => {
+      const target = appTooltipTargetFromEvent(event);
+      if (!target || activeAppTooltipTarget !== target) {
+        return;
+      }
+      if (!target.matches(":hover")) {
+        hideAppTooltip();
+      }
+    });
+    listen(document, "beforeinput", GlossView.handleBraceInput);
+    listen(window, "scroll", () => {
+      rememberProcessScroll();
+      scheduleListSidebarHeightUpdate();
+    }, { passive: true });
+    QuickEntry.init({
+      activeDictionary,
+      activeDictionaryInstance,
+      isChangingDictionary: appPages.get("manager").commands.isChangingDictionary,
+      activeView: () => state.activeView,
+      backendAvailable: () => backendAvailable,
+      dictionarySettings,
+      showView,
+      closeMobileDrawers,
+      confirmUnsavedChanges,
+      ENTRY_WINDOW_SIZE,
+      parseTagListText,
+      serializeTagList,
+      arrangedTags,
+      generateIpaFromLemma,
+      requirementMessage,
+      openQuickEntrySession: (read) => openQuickEntrySession({
+        dictionary: activeDictionaryInstance(),
+        activeDictionary: activeDictionaryInstance,
+        settings: dictionarySettings,
+        writes: dictionaries.entries,
+      }, read),
+      // A full or partial edit stays open while an entry is created through the overlay.
+      renderAfterEntryCreated: refreshAfterEntryChange,
+      beginNewEntry: (readDraft) => editorCommands().beginNewEntry(readDraft),
+      focusLemmaInput: () => editorCommands().focusLemmaInput(),
+      switchToEntry,
+      definitionSummaryItemHtml,
+      entryDefinitionSummaryItems,
+      entryOwnPartText,
+    });
+    LexicalNetwork.init({
+      activeDictionary,
+      selectedEntry,
+      closePendingEditsForPageSwitch,
+      setDisplayMode: () => editorCommands().closeEditor(),
+      // Closing the network leaves the detail on the entry it last showed.
+      selectEntryForDisplay: (entryId) => {
+        state.selectedEntryId = entryId;
+        keepSelectedEntry();
+        editorCommands().closeEditor();
+      },
+      prepareRootModeEntryNavigation,
+      loadSelectedDetail: entryReads.loadSelected,
+      waitForDetailFocus: (pending) => editorCommands().waitForDetailFocus(pending),
+      renderEditorEntrySelection,
+      scheduleEntryCardScroll,
+      loadRelations: entryReads.loadRelations,
+      relationState,
+      entryPartText,
+      entrySummaryTooltipHtml,
+      activeAppTooltipTarget: () => activeAppTooltipTarget,
+      hideAppTooltip,
+    });
+    appPages.get("docs").init({
+      display: views.docs,
+      afterUpdate: views.afterUpdate,
+      lifetime: lifetime.signal,
+      openDocsQueue: draftSaves.docs,
+      reportDraftFailure,
+      activeDictionaryInstance,
+      isDictionaryLoaded: dictionaries.loaded,
+      readSavedDocs: async (id) => {
+        const { docs, updatedAt } = await readDictionaryWorkspace(id);
+        return { id, docs, updatedAt };
+      },
+      dictionarySettings,
+      moduleSaved: dictionaries.moduleSaved,
+      confirmUnsavedChanges,
+      showView,
+    });
+    appPages.get("morphology-functions").init({
+      draft: views.functions,
+      bindModuleForm,
+      prepareSave: prepareFunctionsSave,
+      activeDictionary,
+      showView,
+      normalizeMorphology,
+    });
+    appPages.get("ipa").init({
+      draft: views.ipa,
+      signal: lifetime.signal,
+      bindModuleForm,
+      prepareSave: prepareIpaSave,
+      prepareIpaBatch,
+      activeDictionary,
+      dictionarySettings,
+      showView,
+      activeDictionaryInstance,
+      beginIpaBatch: dictionaries.beginIpaBatch,
+      stableJson,
+      setupListDragSort,
+      stickyViewHeaderObserver,
+    });
+    appPages.get("settings").init({
+      draft: views.settings,
+      afterUpdate: views.afterUpdate,
+      bindModuleForm,
+      prepareSave: prepareSettingsSave,
+      activeDictionary,
+      dictionarySettings,
+      showView,
+      renderToolNav,
+      stableJson,
+      setupListDragSort,
+      setupMasonryLayout,
+      toolNavLabel,
+      entrySectionLabel,
+      cancelScheduledDocsSave: () => appPages.get("docs").commands.cancelScheduledSave(),
+      cancelScheduledCorpusSave: () => appPages.get("corpus").commands.cancelScheduledSave(),
+    });
+    appPages.get("manager").init({
+      manager: views.manager,
+      bindConfigForm,
+      renderAvailability,
+      prepareSave: prepareDictionarySave,
+      readDictionaryIndex,
+      dictionaries: dictionaries.list,
+      activeDictionaryId: () => state.activeDictionaryId,
+      selectedDictionaryConfigId: () => state.selectedDictionaryConfigId,
+      selectDictionaryConfig: (dictionaryId) => {
+        state.selectedDictionaryConfigId = dictionaryId;
+      },
+      dictionaryStatsText,
+      dictionaryEntryCount,
+      emptyState,
+      stableJson,
+      refreshState,
+      profileSaved: dictionaries.profileSaved,
+      activateDictionary,
+      adoptCreatedDictionary,
+      forgetDeletedDictionary,
+      resetAfterImport,
+    });
+    appPages.get("tags").init({
+      table: views.tags,
+      afterUpdate: views.afterUpdate,
+      activeDictionary,
+      activeDictionaryInstance,
+      isDictionaryLoaded: dictionaries.loaded,
+      dictionarySettings,
+      normalize,
+      stableJson,
+      tagUsage: () => tagUsageState,
+      startTagUsageCheck,
+      retryTagUsage() {
+        resetTagUsageState();
+        startTagUsageCheck(activeDictionary());
+      },
+      tagsChanged: dictionaries.tagsChanged,
+      tagPreferencesSaved: dictionaries.tagPreferencesSaved,
+      showView,
+      openTagEntries,
+      firstSlotPast,
+    });
+    appPages.get("analysis").init({
+      activeDictionary,
+      activeDictionaryId: () => state.activeDictionaryId,
+      NO_PART_FILTER_VALUE,
+      analysisQueryStateFor,
+      loadAnalysisQuery,
+      activateFilter,
+      entryFilterAction,
+      featureResultActiveFilterAction,
+      morphologyFeatureVariant,
+      activeFilterTitleDescriptor,
+      activeFilterTitleText,
+      activeFilterValueTitleDescriptor,
+      activeTagDisplayIdentity,
+      tagIsPart,
+      navigateToEntryFromReport,
+      openTagManager: (tags) => appPages.get("tags").commands.open(tags),
+      openTemplateTable: (tableId) => appPages.get("morphology-tables").commands.openTable(tableId),
+      rememberProcessScroll,
+      restoreProcessScroll,
+      setupMasonryLayout,
+      disconnectMasonryLayoutsWithin,
+      syncOpticalSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
+    });
+    appPages.get("quality").init({
+      activeDictionary,
+      activeDictionaryId: () => state.activeDictionaryId,
+      activeView: () => state.activeView,
+      stableJson,
+      QUALITY_SOURCE,
+      QUALITY_SEVERITY_SUBPAGES,
+      QUALITY_MODULE_SUBPAGES,
+      qualityIssueText,
+      qualitySelectorEntryCount,
+      activateFilter,
+      activeFilterTitleDescriptor,
+      featureResultActiveFilterAction,
+      navigateToEntryFromReport,
+      corpusItemLabel,
+      openCorpusItem: (itemId) => appPages.get("corpus").commands.openItem(itemId),
+      openTagManager: (tags) => appPages.get("tags").commands.open(tags),
+      rememberProcessScroll,
+      restoreProcessScroll,
+      setupMasonryLayout,
+      disconnectMasonryLayoutsWithin,
+      syncOpticalSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
+    });
+    appPages.get("corpus").init({
+      openCorpusQueue: draftSaves.corpus,
+      deleteCorpusItem,
+      moveCorpusItem,
+      renameCorpusGroup,
+      unlinkCorpusDefinition,
+      reportDraftFailure,
+      activeDictionaryInstance,
+      isDictionaryLoaded: dictionaries.loaded,
+      activeDictionary,
+      activeDictionaryId: () => state.activeDictionaryId,
+      activeView: () => state.activeView,
+      dictionarySettings,
+      confirmUnsavedChanges,
+      showView,
+      corpusChanged: dictionaries.corpusChanged,
+      createVirtualListState,
+      renderVirtualList,
+      renderVirtualListEmpty,
+      scrollVirtualListItemIntoView,
+      virtualListIndexAt,
+      measureStickySidebarHeights,
+      definitionOwnParts,
+      definitionSummaryItemHtml,
+      definitionSummaryPartsText,
+      UNLINK_ICON_HTML,
+      navigateToEntryFromReport,
+      corpusApiPath,
+      corpusItemLabel,
+      corpusGroupLabel,
+    });
+    appPages.get("morphology-tables").init({
+      activeDictionary,
+      activeDictionaryInstance,
+      readEntry,
+      activeView: () => state.activeView,
+      showView,
+      confirmUnsavedChanges,
+      activateFilter,
+      activeFilterValueTitleDescriptor,
+      featureResultActiveFilterAction,
+      morphologyFeatureVariant,
+      navigateToEntryFromReport,
+      moduleSaved: dictionaries.moduleSaved,
+      analysisQueryStateFor,
+      loadAnalysisQuery,
+      startTagUsageCheck,
+      loadedTagUsageRows,
+      measureStickySidebarHeights,
+      measureStickyViewHeader,
+      mobileShellMode,
+      firstSlotPast,
+      parseTagListText,
+      serializeTagList,
+      stableJson,
+    });
+    DefinitionForm.init({
+      activeDictionary,
+      dictionarySettings,
+      selectedEntryLemma: () => selectedEntry()?.lemma || "",
+      arrangedTags,
+      parseTagListText,
+      serializeTagList,
+      corpusApiPath,
+      corpusItemLabel,
+      corpusGroupLabel,
+      openCorpusItem: (itemId) => appPages.get("corpus").commands.openItem(itemId),
+      setupListDragSort,
+      UNLINK_ICON_HTML,
+    });
+    listen(document, "beforeinput", (event) => {
+      if (!event.target.matches?.("textarea.ipa-single-line")) {
+        return;
+      }
+      if (event.inputType === "insertLineBreak" || event.inputType === "insertParagraph") {
+        event.preventDefault();
+      }
+    });
+    listen(document, "input", (event) => {
+      const field = event.target;
+      if (!field.matches?.("textarea.ipa-single-line") || !/[\r\n]/.test(field.value)) {
+        return;
+      }
+      const start = field.selectionStart ?? field.value.length;
+      const end = field.selectionEnd ?? start;
+      const normalizeLineBreaks = (value) => value.replace(/[\r\n]+/g, " ");
+      const nextStart = normalizeLineBreaks(field.value.slice(0, start)).length;
+      const nextEnd = normalizeLineBreaks(field.value.slice(0, end)).length;
+      field.value = normalizeLineBreaks(field.value);
+      field.setSelectionRange(nextStart, nextEnd);
+    }, true);
+    listen(window, "keydown", handleNewEntryShortcut, { capture: true });
+    listen(document, "keydown", (event) => {
+      if (event.defaultPrevented) {
+        return;
+      }
+
+      if (event.target.matches?.("textarea.ipa-single-line") && event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        event.target.form?.requestSubmit();
+        return;
+      }
+
+      // An open dialog, drawer or the lexical network takes Tab and Escape before the page does.
+      if (appOverlays.handleKeydown(event)) {
+        return;
+      }
+
+      if (event.key === "Escape" && closeMobileDrawers()) {
+        return;
+      }
+
+      if (event.key === "Escape" && editorCommands().handleEscape(event)) {
+        return;
+      }
+
+      if (GlossView.handleFormatShortcut(event) || handleNewEntryShortcut(event) || handleAppShortcut(event)) {
+        return;
+      }
+
+      if (!isSaveShortcutEvent(event) || appOverlays.blocksShortcut("pageSave", event)) {
+        return;
+      }
+
+      appPages.get(state.activeView).handleSaveShortcut?.(event);
+    });
+    listen(window, "beforeunload", (event) => {
+      flushAutomaticModuleSaves();
+      if (!hasUnsavedChangesOnExit()) {
+        return;
+      }
+      event.preventDefault();
+      event.returnValue = "";
+    });
+    listen(window, "pagehide", flushAutomaticModuleSaves);
+    listen(window, "pageshow", (event) => {
+      if (event.persisted) resumeAutomaticModuleSaves();
+    });
+    listen(document, "visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        flushAutomaticModuleSaves();
+      } else {
+        resumeAutomaticModuleSaves();
+      }
+    });
+    listen(desktopNavMediaQuery, "change", () => {
+      renderShellNav();
+      renderShellEntryBrowser();
+      renderMobileAppBar();
+      scheduleListSidebarLayoutRefresh();
+    });
+    listen(wideNavMediaQuery, "change", () => {
+      renderShellNav();
+      renderMobileAppBar();
+      scheduleListSidebarLayoutRefresh();
+    });
+    // Like the navigation, "auto" follows both the media query and resize.
+    listen(compactDensityMediaQuery, "change", syncUiDensity);
+    listen(window, "resize", () => {
+      renderShellNav();
+      renderMobileAppBar();
+      syncUiDensity();
+      scheduleListSidebarLayoutRefresh(120);
+      LexicalNetwork.scheduleLayout();
+    });
+    hydrateInitialUiPreferences();
+    applyLocale();
+    applyAppearance();
   }
 
-  // An open dialog, drawer or the lexical network takes Tab and Escape before the page does.
-  if (appOverlays.handleKeydown(event)) {
-    return;
+  function dispose() {
+    lifetime.abort();
+    stickyViewHeaderObserver.disconnect();
+    window.clearTimeout(entrySearchDebounceTimer);
+    cancelAnimationFrame(listSidebarHeightFrame);
+    cancelAnimationFrame(listSidebarLayoutRefreshFrame);
+    liquidGlassOpticalEngine.setEnabled(false);
   }
 
-  if (event.key === "Escape" && closeMobileDrawers()) {
-    return;
-  }
-
-  if (event.key === "Escape" && editorCommands().handleEscape(event)) {
-    return;
-  }
-
-  if (GlossView.handleFormatShortcut(event) || handleNewEntryShortcut(event) || handleAppShortcut(event)) {
-    return;
-  }
-
-  if (!isSaveShortcutEvent(event) || appOverlays.blocksShortcut("pageSave", event)) {
-    return;
-  }
-
-  appPages.get(state.activeView).handleSaveShortcut?.(event);
-});
-
-window.addEventListener("beforeunload", (event) => {
-  flushAutomaticModuleSaves();
-  if (!hasUnsavedChangesOnExit()) {
-    return;
-  }
-  event.preventDefault();
-  event.returnValue = "";
-});
-
-window.addEventListener("pagehide", flushAutomaticModuleSaves);
-window.addEventListener("pageshow", (event) => {
-  if (event.persisted) resumeAutomaticModuleSaves();
-});
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") {
-    flushAutomaticModuleSaves();
-  } else {
-    resumeAutomaticModuleSaves();
-  }
-});
-
-desktopNavMediaQuery.addEventListener("change", () => {
-  renderShellNav();
-  renderShellEntryBrowser();
-  renderMobileAppBar();
-  scheduleListSidebarLayoutRefresh();
-});
-wideNavMediaQuery.addEventListener("change", () => {
-  renderShellNav();
-  renderMobileAppBar();
-  scheduleListSidebarLayoutRefresh();
-});
-// Like the navigation, "auto" follows both the media query and resize.
-compactDensityMediaQuery.addEventListener("change", syncUiDensity);
-window.addEventListener("resize", () => {
-  renderShellNav();
-  renderMobileAppBar();
-  syncUiDensity();
-  scheduleListSidebarLayoutRefresh(120);
-  LexicalNetwork.scheduleLayout();
-});
-elements.appShell.addEventListener("transitionend", (event) => {
-  if (event.propertyName === "grid-template-columns") {
-    scheduleListSidebarHeightUpdate();
-  }
-});
-
-hydrateInitialUiPreferences();
-applyLocale();
-applyAppearance();
-loadState();
+  const actions = {
+    showView,
+    ipa: ipaPage.commands,
+    docs: docsPage.commands,
+    manager: managerPage.commands,
+    hideAppTooltip,
+    onSearchInputInput: (event) => {
+      entryConditions.setText(event.target.value);
+      renderPartFilter();
+      window.clearTimeout(entrySearchDebounceTimer);
+      entrySearchDebounceTimer = window.setTimeout(() => {
+        entrySearchDebounceTimer = 0;
+        refreshEntryList();
+      }, ENTRY_SEARCH_DEBOUNCE_MS);
+    },
+    onEntrySearchConfigButtonClick: () => {
+      if (elements.entrySearchConfigButton.disabled) {
+        return;
+      }
+      setEntrySearchConfigOpen(!entrySearchConfigOpen);
+      if (entrySearchConfigOpen) {
+        elements.entrySearchConfigMenu.querySelector("input:not(:disabled)")?.focus();
+      }
+    },
+    onEntryFilterButtonClick: () => {
+      if (elements.entryFilterButton.disabled) {
+        return;
+      }
+      setEntryFilterMenuOpen(!entryFilterMenuOpen);
+      if (entryFilterMenuOpen) {
+        setPartFilterDraft(elements.partFilter.value, { focus: true });
+      }
+    },
+    onEntryFilterCancelButtonClick: () => {
+      setEntryFilterMenuOpen(false);
+      elements.entryFilterButton.focus();
+    },
+    onEntryFilterResetButtonClick: () => {
+      setPartFilterDraft("", { focus: true });
+    },
+    onPartFilterChipsClick: (event) => {
+      const chip = event.target.closest("[data-part-value]");
+      if (chip && !chip.disabled) {
+        setPartFilterDraft(chip.dataset.partValue, { focus: true });
+      }
+    },
+    onPartFilterChipsKeydown: (event) => {
+      const chips = [...elements.partFilterChips.children].filter((chip) => !chip.disabled);
+      const index = chips.indexOf(document.activeElement);
+      const next = { ArrowRight: index + 1, ArrowDown: index + 1, ArrowLeft: index - 1, ArrowUp: index - 1,
+        Home: 0, End: chips.length - 1 }[event.key];
+      if (next === undefined || index < 0 || !chips.length) {
+        return;
+      }
+      event.preventDefault();
+      const target = chips[(next + chips.length) % chips.length];
+      setPartFilterDraft(target.dataset.partValue, { focus: true });
+    },
+    onEntryFilterApplyButtonClick: applyEntryFilterDraft,
+    onEntrySearchConfigFieldsChange: (event) => {
+      const dictionary = activeDictionary();
+      const enabledField = event.target.dataset.runtimeSearchEnabled;
+      const fuzzyField = event.target.dataset.runtimeSearchFuzzy;
+      const field = enabledField || fuzzyField;
+      if (!dictionary || !field || !ENTRY_SEARCH_FIELD_KEYS.includes(field)) {
+        return;
+      }
+      const current = entryConditions.fields();
+      if (enabledField
+        && !event.target.checked
+        && ENTRY_SEARCH_FIELD_KEYS.filter((key) => current[key].enabled).length === 1) {
+        event.target.checked = true;
+        showToast(t("searchFieldRequired"));
+        return;
+      }
+      const fields = Object.fromEntries(ENTRY_SEARCH_FIELD_KEYS.map((key) => [
+        key,
+        { ...current[key] },
+      ]));
+      if (enabledField) {
+        fields[field].enabled = event.target.checked;
+      } else {
+        fields[field].fuzzy = event.target.checked;
+      }
+      entryConditions.setFields(fields);
+      window.clearTimeout(entrySearchDebounceTimer);
+      entrySearchDebounceTimer = 0;
+      resumeEntryList();
+      renderPartFilter();
+      renderEntries();
+    },
+    onEntrySearchDefaultButtonClick: () => {
+      const dictionary = activeDictionary();
+      if (!dictionary) {
+        return;
+      }
+      entryConditions.resetFields();
+      window.clearTimeout(entrySearchDebounceTimer);
+      entrySearchDebounceTimer = 0;
+      resumeEntryList();
+      renderPartFilter();
+      renderEntries();
+    },
+    onRootModeToggleButtonClick: () => {
+      if (entryFilters.current()) {
+        return;
+      }
+      setRootMode(!rootMode);
+      setEntryFilterMenuOpen(false);
+      rootNavigationContextId = "";
+      resumeEntryList();
+      renderPartFilter();
+      renderEntries();
+    },
+    onExpandAllRootsButtonClick: () => {
+      if (
+        !rootMode
+        || entryConditions.normalizedText()
+        || rootGroupQuery.current()?.status !== "success"
+      ) {
+        return;
+      }
+      rootExpansionMode = "all";
+      rootToggledGroups.clear();
+      rootWindowHeights.reset();
+      renderPartFilter();
+      renderEntries();
+    },
+    onCollapseAllRootsButtonClick: () => {
+      if (!rootMode || entryConditions.normalizedText()) {
+        return;
+      }
+      resetRootExpansionState();
+      renderPartFilter();
+      renderEntries();
+    },
+    onSortSelectChange: (event) => {
+      entryConditions.setSort(event.target.value);
+      refreshEntryList();
+    },
+    onEntryListPointerover: (event) => {
+      const issue = event.target instanceof Element ? event.target.closest(".entry-quality-issue") : null;
+      if (!issue || !elements.entryList.contains(issue)) {
+        return;
+      }
+      updateEntryQualityIssueTooltipPlacement(issue);
+    },
+    onEntryListScroll: updateHoveredEntryQualityIssueTooltipPlacement,
+    onNavCollapseButtonClick: () => {
+      if (!wideNavMediaQuery.matches) {
+        return;
+      }
+      shellState.wideNavCollapsed = !shellState.wideNavCollapsed;
+      renderShellNav();
+      scheduleListSidebarLayoutRefresh();
+    },
+    onMobileNavButtonClick: () => {
+      if (shellState.navDrawerOpen) {
+        closeMobileDrawers();
+        return;
+      }
+      openMobileNavDrawer();
+    },
+    onMobileEntryListButtonClick: () => {
+      if (shellState.browserDrawerOpen) {
+        closeMobileEntryBrowserDrawer();
+        return;
+      }
+      openMobileEntryBrowserDrawer();
+    },
+    onMobileNewEntryButtonClick: handleNewEntryButtonClick,
+    onMobileDrawerBackdropClick: closeMobileDrawers,
+    onEmptyCreateDictionaryButtonClick: () => showView("manager"),
+    onAnalysisOpenDictionaryManagerButtonClick: () => showView("manager"),
+    onQualityOpenDictionaryManagerButtonClick: () => showView("manager"),
+    onCorpusOpenDictionaryManagerButtonClick: () => showView("manager"),
+    onMorphologyTablesOpenDictionaryManagerButtonClick: () => showView("manager"),
+    onTagsOpenDictionaryManagerButtonClick: () => showView("manager"),
+    onEntryListNewEntryButtonClick: handleNewEntryButtonClick,
+    onActiveFilterRefreshButtonClick: refreshActiveFilter,
+    onActiveFilterCycleButtonClick: cycleActiveFilterVariant,
+    onActiveFilterExitButtonClick: clearActiveFilter,
+    onFocusEntryListButtonClick: focusCurrentEntryInBrowser,
+    onWorkspaceScroll: scheduleListSidebarHeightUpdate,
+    onMorphologyTablesInfoButtonClick: () => {
+      appInfoDialog(t("morphologyTablesInfoTitle"), {
+        html: morphologyTablesInfoHtml(),
+      });
+    },
+    onThemeToggleButtonClick: async () => {
+      if (themeChangePending) return;
+      themeChangePending = true;
+      const previousTheme = currentTheme;
+      const nextTheme = currentTheme === "dark" ? "light" : "dark";
+      try {
+        const appearance = changeThemeAppearance(nextTheme, true);
+        const save = Promise.resolve(appearance?.applied).then(async () => {
+          if (!backendAvailable) return nextTheme;
+          const saved = await api("/api/preferences", {
+            method: "PUT",
+            body: JSON.stringify({ uiTheme: nextTheme }),
+          });
+          return normalizeUiTheme(saved.uiTheme);
+        });
+        // Reconcile the saved preference after the shared transition releases its paint scope.
+        const [saveResult] = await Promise.allSettled([save, appearance?.finished]);
+        if (saveResult.status === "rejected") {
+          changeThemeAppearance(previousTheme);
+          showApiErrorToast(saveResult.reason, "themeSaveFailed");
+        } else if (saveResult.value !== currentTheme) {
+          changeThemeAppearance(saveResult.value);
+        }
+      } finally {
+        themeChangePending = false;
+      }
+    },
+    onSkinToggleButtonClick: () => {
+      if (elements.skinToggleButton.disabled) {
+        return;
+      }
+      setSkinPickerOpen(!skinPickerOpen, !skinPickerOpen);
+    },
+    onSkinPickerMenuClick: (event) => {
+      const option = event.target.closest("[data-skin-option]");
+      if (option && !option.disabled) {
+        selectUiSkin(option.dataset.skinOption);
+        return;
+      }
+      const densityOption = event.target.closest("[data-density-option]");
+      if (densityOption && !densityOption.disabled) {
+        selectUiDensity(densityOption.dataset.densityOption);
+      }
+    },
+    onSkinPickerMenuKeydown: (event) => {
+      const options = Array.from(elements.skinPickerMenu.querySelectorAll(":is([data-skin-option], [data-density-option]):not(:disabled)"));
+      const currentIndex = options.indexOf(document.activeElement);
+      let nextIndex = -1;
+      if (event.key === "ArrowDown") {
+        nextIndex = (currentIndex + 1) % options.length;
+      } else if (event.key === "ArrowUp") {
+        nextIndex = (currentIndex - 1 + options.length) % options.length;
+      } else if (event.key === "Home") {
+        nextIndex = 0;
+      } else if (event.key === "End") {
+        nextIndex = options.length - 1;
+      }
+      if (nextIndex >= 0) {
+        event.preventDefault();
+        options.forEach((option, index) => {
+          option.tabIndex = index === nextIndex ? 0 : -1;
+        });
+        options[nextIndex].focus();
+      }
+    },
+    onLanguageToggleButtonClick: async () => {
+      const previousLanguage = currentLanguage;
+      const nextLanguage = currentLanguage === "zh" ? "en" : "zh";
+      setCurrentLanguage(nextLanguage);
+      state.uiLanguage = nextLanguage;
+      renderLocaleChange();
+      if (!backendAvailable) {
+        return;
+      }
+      elements.languageToggleButton.disabled = true;
+      try {
+        const saved = await api("/api/preferences", {
+          method: "PUT",
+          body: JSON.stringify({ uiLanguage: nextLanguage }),
+        });
+        setCurrentLanguage(normalizeUiLanguage(saved.uiLanguage));
+        state.uiLanguage = currentLanguage;
+      } catch (error) {
+        setCurrentLanguage(previousLanguage);
+        state.uiLanguage = previousLanguage;
+        renderLocaleChange();
+        showApiErrorToast(error, "languageSaveFailed");
+      } finally {
+        elements.languageToggleButton.disabled = false;
+      }
+    },
+    onAppShellTransitionend: (event) => {
+      if (event.propertyName === "grid-template-columns") {
+        scheduleListSidebarHeightUpdate();
+      }
+    },
+  };
+  return { connect, dispose, actions, start: loadState };
+}

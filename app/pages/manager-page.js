@@ -3,7 +3,7 @@
 // dictionaries. Switching and what creating, deleting or importing changes in the rest of the
 // workspace stay in the shell (docs/APP_SHELL_SPEC.md 5.3).
 import { formatText, t } from "../core/i18n.js";
-import { escapeHtml, submitFormFromSaveShortcut } from "../core/dom.js";
+import { submitFormFromSaveShortcut } from "../core/dom.js";
 import { appConfirm, refreshConfirmMessage, showToast } from "../core/dialogs.js";
 import { api, showApiErrorToast } from "../core/api.ts";
 
@@ -58,19 +58,10 @@ export default (() => {
   function init(shellApi) {
     shell = shellApi;
     Object.assign(dom, {
-      managerList: document.querySelector("#dictionaryManagerList"),
       form: document.querySelector("#dictionaryForm"),
-      id: document.querySelector("#dictionaryId"),
-      mode: document.querySelector("#dictionaryMode"),
-      formTitle: document.querySelector("#dictionaryFormTitle"),
       nameInput: document.querySelector("#dictionaryNameInput"),
-      languageInput: document.querySelector("#dictionaryLanguageInput"),
-      descriptionInput: document.querySelector("#dictionaryDescriptionInput"),
-      deleteButton: document.querySelector("#deleteDictionaryButton"),
-      addButton: document.querySelector("#addDictionaryButton"),
       importInput: document.querySelector("#importInput"),
     });
-    dom.addButton.addEventListener("click", prepareNewDictionary);
     config = shell.bindConfigForm(dom.form, {
       target: () => profile,
       dirty: dictionaryFormIsDirty,
@@ -81,8 +72,6 @@ export default (() => {
       reviewCreation,
       recover: shell.refreshState,
     });
-    dom.deleteButton.addEventListener("click", () => withDictionaryChange(deleteSelectedDictionary));
-    dom.importInput.addEventListener("change", importData);
   }
 
   function selectedDictionaryConfig() {
@@ -107,68 +96,32 @@ export default (() => {
   }
 
   function renderDictionaryManager() {
-    dom.managerList.innerHTML = "";
-
-    if (listReview && !listReview.dictionaries) {
-      dom.managerList.append(shell.emptyState(t(listReview.status)));
-      return;
-    }
     const dictionaries = listReview ? listReview.dictionaries : shell.dictionaries();
-    if (!dictionaries.length) {
-      dom.managerList.append(shell.emptyState(t("noDictionary")));
-      return;
-    }
-
-    dictionaries.forEach((dictionary) => {
-      const card = document.createElement("article");
-      const isActive = dictionary.id === shell.activeDictionaryId();
-      const isSelected = dictionary.id === shell.selectedDictionaryConfigId();
-      card.className = `dictionary-manager-card${isSelected ? " selected" : ""}`;
-      card.dataset.dictionaryId = dictionary.id;
-      card.innerHTML = `
-        <div>
-          <strong>${escapeHtml(dictionary.name)}</strong>
-          <small>${escapeHtml(shell.dictionaryStatsText(dictionary))}</small>
-        </div>
-        <p>${escapeHtml(dictionary.description || t("noDescription"))}</p>
-        <div class="card-actions">
-          <button class="secondary-button" type="button" data-control-tone="neutral" data-action="config">${escapeHtml(t("config"))}</button>
-          <button class="secondary-button" type="button" data-control-tone="neutral" data-action="export">${escapeHtml(t("exportJson"))}</button>
-          ${isActive
-            ? `<button class="primary-button current-dictionary-button" data-control-tone="accent" data-control-emphasis="solid" type="button" aria-current="true" disabled>${escapeHtml(t("current"))}</button>`
-            : `<button class="secondary-button" type="button" data-control-tone="neutral" data-action="activate">${escapeHtml(t("setCurrent"))}</button>`}
-        </div>
-      `;
-      card.querySelector('[data-action="config"]').addEventListener("click", async () => {
-        if (changingDictionary) return;
-        if (dictionary.id === shell.selectedDictionaryConfigId()) {
-          if (config.dirty()) return;
-        } else if (!(await config.leave())) {
-          return;
-        }
-        shell.selectDictionaryConfig(dictionary.id);
-        fillDictionaryForm(selectedDictionaryConfig());
-        renderDictionaryManager();
-      });
-      card.querySelector('[data-action="activate"]')?.addEventListener("click", async () => {
-        if (changingDictionary || !(await config.leave())) {
-          return;
-        }
-        await withDictionaryChange(() => shell.activateDictionary(dictionary.id));
-      });
-      card.querySelector('[data-action="export"]').addEventListener("click", () => exportDictionary(dictionary.id));
-      dom.managerList.append(card);
-    });
+    shell.manager.cards = (dictionaries || []).map(dictionary => ({
+      id: dictionary.id, name: dictionary.name, description: dictionary.description,
+      stats: shell.dictionaryStatsText(dictionary),
+    }));
+    shell.manager.message = dictionaries?.length ? "" : t(dictionaries ? "noDictionary" : listReview.status);
   }
 
-  function renderCounts(dictionary) {
-    // The deletion prompt can already be open.
+  async function configure(id) {
+    if (changingDictionary) return;
+    if (id === shell.selectedDictionaryConfigId()) {
+      if (config.dirty()) return;
+    } else if (!(await config.leave())) return;
+    shell.selectDictionaryConfig(id);
+    fillDictionaryForm(selectedDictionaryConfig());
+    renderDictionaryManager();
+  }
+
+  async function activate(id) {
+    if (changingDictionary || !(await config.leave())) return;
+    await withDictionaryChange(() => shell.activateDictionary(id));
+  }
+
+  function renderCounts() {
     refreshConfirmMessage();
-    // The separate list for reviewing a missing creation receipt is a
-    // snapshot. Do not mix it with the local index or refill the form.
-    if (listReview) return;
-    const card = dom.managerList.querySelector(`[data-dictionary-id="${CSS.escape(dictionary.id)}"] small`);
-    if (card) card.textContent = shell.dictionaryStatsText(dictionary);
+    if (!listReview) renderDictionaryManager();
   }
 
   function fillDictionaryForm(dictionary) {
@@ -178,22 +131,16 @@ export default (() => {
     // without replacing the open profile.
     profile = isExisting ? { id: dictionary.id } : "";
 
-    dom.mode.textContent = isExisting ? t("config") : t("new");
-    dom.formTitle.textContent = isExisting ? dictionary.name : t("newDictionary");
-    dom.id.value = dictionary?.id || "";
-    dom.nameInput.value = dictionary?.name || "";
-    dom.languageInput.value = dictionary?.language || "";
-    dom.descriptionInput.value = dictionary?.description || "";
-    dom.deleteButton.hidden = !isExisting;
+    shell.manager.title = dictionary?.name || "";
+    Object.assign(shell.manager.draft, {
+      id: dictionary?.id || "", name: dictionary?.name || "",
+      language: dictionary?.language || "", description: dictionary?.description || "",
+    });
   }
 
   function dictionaryFormSnapshot() {
-    return {
-      id: dom.id.value,
-      name: dom.nameInput.value.trim(),
-      language: dom.languageInput.value.trim(),
-      description: dom.descriptionInput.value.trim(),
-    };
+    const { id, name, language, description } = shell.manager.draft;
+    return { id, name: name.trim(), language: language.trim(), description: description.trim() };
   }
 
   function savedDictionarySnapshot(dictionary = selectedDictionaryConfig()) {
@@ -232,7 +179,7 @@ export default (() => {
   }
 
   async function applyDictionarySave(saved, signal) {
-    if (dom.id.value) {
+    if (shell.manager.draft.id) {
       shell.profileSaved(saved);
     } else {
       shell.adoptCreatedDictionary(saved);
@@ -389,6 +336,8 @@ export default (() => {
     id: "manager",
     init,
     commands: {
+      configure, activate, exportDictionary, prepareNewDictionary, importData,
+      remove: () => withDictionaryChange(deleteSelectedDictionary),
       changingWorkspace,
       isChangingDictionary: () => changingWorkspace() || config.saving,
       ensureWorkspace: () => !pendingRefresh || withDictionaryChange(() => refreshAfterChange(pendingRefresh)),
@@ -399,14 +348,7 @@ export default (() => {
     },
     onEntryDeleted: renderCounts,
     renderCounts,
-    renderLocale() {
-      const configuredDictionary = selectedDictionaryConfig();
-      dom.mode.textContent = configuredDictionary ? t("config") : t("new");
-      if (!configuredDictionary) {
-        dom.formTitle.textContent = t("newDictionary");
-      }
-      renderDictionaryManager();
-    },
+    renderLocale: renderDictionaryManager,
     formIsDirty: () => changingWorkspace() || config.dirty(),
     confirmLeave,
     // The locked form still shows the values from before the import or deletion.

@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.browser.json",
+  "compilerOptions": { "strict": true, "checkJs": false },
+  "include": ["ui/**/*.ts", "ui/**/*.vue", "app/**/*", "scripts/type-tests/browser/**/*.ts"]
+}

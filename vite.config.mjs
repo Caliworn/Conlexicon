@@ -4,7 +4,7 @@ import vue from "@vitejs/plugin-vue";
 
 // Leave the parser-blocking preferences and acrylic scripts in place. The labs and
 // the product share the same explicitly served local CSS, fonts and worker.
-const entry = "app.js";
+const entry = "ui/main.ts";
 export default defineConfig({
   publicDir: false,
   plugins: [

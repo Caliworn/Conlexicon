@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // File shapes of the front end (docs/APP_SHELL_SPEC.md 5.7). Before the first paint index.html runs
 // two classic scripts, lib/layered-acrylic.ts and boot.ts; it then loads the vendored libraries and
-// app.js, the one module, which imports everything under app/. The helper pages load their own
+// workbench.js, the one module, which imports everything under app/. The helper pages load their own
 // module, named after the page, and the Layered Acrylic Lab the acrylic script before it; no page
 // has an inline script. Loading a module only declares: without a DOM every app/ module loads, a
-// component exports the namespace named after its file and a page exports its descriptor. app.js
+// component exports the namespace named after its file and a page exports its descriptor. workbench.js
 // registers the pages from one list, which holds every file in app/pages/. Names, imports and their
 // direction, and that classic scripts neither import nor export, are checked by npm run check:types
 // (scripts/check-types.mjs).
@@ -42,7 +42,7 @@ function pageScripts(page) {
 const served = new Set(PUBLIC_STATIC_FILES);
 const FIRST_PAINT = ["classic lib/layered-acrylic.ts", "classic boot.ts"];
 const PAGE_SCRIPTS = {
-  "index.html": [...FIRST_PAINT, "classic lib/vendor/markdown-it.min.js", "module app.js"],
+  "index.html": [...FIRST_PAINT, "classic lib/vendor/markdown-it.min.js", "module ui/main.ts"],
   "liquid-glass-lab.html": ["module liquid-glass-lab.ts"],
   "control-gallery.html": ["module control-gallery.ts"],
   "layered-acrylic-lab.html": ["classic lib/layered-acrylic.ts", "module layered-acrylic-lab.ts"],
@@ -52,18 +52,18 @@ for (const [page, expected] of Object.entries(PAGE_SCRIPTS)) {
   assert.deepEqual(scripts, expected, `${page} loads its scripts in this order and format`);
   for (const script of scripts) {
     const file = script.split(" ")[1];
-    if (file === "app.js") continue;
+    if (file === "ui/main.ts") continue;
     assert.ok(served.has(file), `${page}: ${file} is in the public static file list`);
   }
 }
 // The first-paint scripts run before the shell's markup, so the theme, skin and acrylic filters
 // apply to the first frame.
 const html = read("index.html");
-assert.ok(html.indexOf('src="boot.ts"') < html.indexOf('id="appShell"'), "boot.ts runs before the app shell's markup");
+assert.ok(html.indexOf('src="boot.ts"') < html.indexOf('id="conlexicon"'), "boot.ts runs before the app shell's markup");
 const classicScripts = PAGE_SCRIPTS["index.html"].filter((script) => script.startsWith("classic lib/")).map((script) => script.split(" ")[1]);
 
 // app/package.json marks app/ as modules for Node; the browser takes the type from the script tag.
-assert(!served.has("app.js"), "the shell is only served from the Vite build");
+assert(!served.has("workbench.js"), "the shell is only served from the Vite build");
 const files = appFiles("app").filter((file) => file !== "app/package.json");
 assert.deepEqual(JSON.parse(read("app/package.json")), { type: "module" }, "app/package.json only sets the module type");
 for (const file of files) {
@@ -74,19 +74,19 @@ for (const file of files) {
 const components = files.filter((file) => file.startsWith("app/components/"));
 const pages = files.filter((file) => file.startsWith("app/pages/"));
 
-// The page list in app.js: every name in it is a default import from app/pages/, and together
+// The page list in workbench.js: every name in it is a default import from app/pages/, and together
 // they are the files in that folder.
-const app = read("app.js");
+const app = read("workbench.js");
 const pageImports = new Map([...app.matchAll(/^import (\w+) from "\.\/(app\/pages\/[^"]+)";$/gm)].map((match) => [match[1], match[2]]));
 const list = app.match(/^const PAGES = \[\n((?:  \w+,\n)+)\];\nPAGES\.forEach\(\(page\) => appPages\.register\(page\)\);$/m);
-assert.ok(list, "app.js lists the pages in const PAGES = [ … ] and registers each of them");
+assert.ok(list, "workbench.js lists the pages in const PAGES = [ … ] and registers each of them");
 const listed = list[1].trim().split(/,\s*/).filter(Boolean);
 for (const name of listed) {
   assert.ok(pageImports.has(name), `${name} in the page list is a default import from app/pages/`);
 }
-assert.deepEqual(listed.map((name) => pageImports.get(name)).sort(), [...pages].sort(), "the page list in app.js holds every file in app/pages/");
+assert.deepEqual(listed.map((name) => pageImports.get(name)).sort(), [...pages].sort(), "the page list in workbench.js holds every file in app/pages/");
 
-// The globals the lib/ classic scripts leave, as the browser has them before app.js runs. There
+// The globals the lib/ classic scripts leave, as the browser has them before workbench.js runs. There
 // is no document, so a module that touches the DOM while loading throws.
 async function loadModules() {
   globalThis.window = globalThis;

@@ -62,27 +62,15 @@ export default (() => {
       input: document.querySelector("#docsMarkdownInput"),
       mirror: document.querySelector("#docsEditorMirror"),
       preview: document.querySelector("#docsPreview"),
-      saveButton: document.querySelector("#saveDocsButton"),
     });
-    document.querySelector("#docsOpenDictionaryManagerButton").addEventListener("click", () => shell.showView("manager"));
-    dom.input.addEventListener("input", handleDocsInput);
-    dom.input.addEventListener("scroll", () => handlePaneScroll("editor"), { passive: true });
-    dom.preview.addEventListener("scroll", () => handlePaneScroll("preview"), { passive: true });
-    // Load events do not bubble; images change the preview's height when they arrive.
-    dom.preview.addEventListener("load", handlePreviewLoad, true);
     const resizeObserver = new ResizeObserver(handlePaneResize);
     resizeObserver.observe(dom.input);
     resizeObserver.observe(dom.preview);
     narrowQuery.addEventListener("change", handleBreakpointChange);
-    dom.saveButton.addEventListener("click", () => saveLanguageDocs().catch((error) => console.error(error)));
-    dom.modeControl.addEventListener("click", (event) => {
-      const button = event.target.closest("[data-doc-mode]");
-      if (!button) {
-        return;
-      }
-      docsViewMode = button.dataset.docMode;
-      applyDocsMode();
-    });
+    shell.lifetime.addEventListener("abort", () => {
+      resizeObserver.disconnect();
+      narrowQuery.removeEventListener("change", handleBreakpointChange);
+    }, { once: true });
   }
 
   function renderLanguageDocs(dictionary) {
@@ -91,7 +79,7 @@ export default (() => {
       scrollDictionaryId = dictionary?.id ?? null;
       resetScrollState();
     }
-    dom.saveButton.hidden = shell.dictionarySettings(dictionary).docsAutoSave && !docsDraftState?.queue.failure;
+    shell.display.auto = shell.dictionarySettings(dictionary).docsAutoSave && !docsDraftState?.queue.failure;
     applyDocsMode();
     syncPreviewContent();
   }
@@ -134,7 +122,7 @@ export default (() => {
   }
 
   function currentDocsMode() {
-    return dom.panel.dataset.mode;
+    return shell.display.mode;
   }
 
   function visiblePanes() {
@@ -151,38 +139,30 @@ export default (() => {
   // anchor's source line at the top of the panes that are now visible.
   function applyDocsMode() {
     const mode = effectiveDocsMode();
-    renderModeControl(mode);
+    shell.display.narrow = narrowQuery.matches;
     if (currentDocsMode() === mode) {
       return false;
     }
-    dom.panel.dataset.mode = mode;
+    shell.display.mode = mode;
     // Split mode starts led by the editor; a single pane leads itself.
     anchor.pane = mode === "preview" ? "preview" : "editor";
     stale.editor = true;
     stale.preview = true;
     syncPreviewContent();
-    restoreToAnchor();
+    shell.afterUpdate(() => {
+      if (currentDocsMode() === mode) restoreToAnchor();
+    });
     return true;
   }
 
-  // Up to 980px the split option is hidden, disabled and out of the tab order, so the radio
-  // group's arrow keys skip it.
-  function renderModeControl(mode) {
-    dom.modeControl.querySelectorAll("[data-doc-mode]").forEach((button) => {
-      const checked = button.dataset.docMode === mode;
-      const unavailable = narrowQuery.matches && button.dataset.docMode === "split";
-      button.hidden = unavailable;
-      button.disabled = unavailable;
-      button.classList.toggle("active", checked);
-      button.setAttribute("aria-checked", String(checked));
-      button.tabIndex = checked ? 0 : -1;
-    });
-  }
-
   function handleBreakpointChange() {
-    const focusInGroup = dom.modeControl.contains(document.activeElement);
-    if (applyDocsMode() && focusInGroup) {
-      dom.modeControl.querySelector('[aria-checked="true"]').focus();
+    const focused = document.activeElement;
+    if (applyDocsMode() && dom.modeControl.contains(focused)) {
+      shell.afterUpdate(() => {
+        if (document.activeElement === focused || document.activeElement === document.body) {
+          dom.modeControl.querySelector('[aria-checked="true"]').focus();
+        }
+      });
     }
   }
 
@@ -656,7 +636,7 @@ export default (() => {
           else detachedDocs.delete(instance);
           return;
         }
-        dom.saveButton.hidden = !problem && shell.dictionarySettings().docsAutoSave;
+        shell.display.auto = !problem && shell.dictionarySettings().docsAutoSave;
         if (problem) shell.reportDraftFailure(draft.queue, "draftSaveUnconfirmed");
       },
     });
@@ -815,6 +795,15 @@ export default (() => {
     exitAutosave: () => docsDraftState?.queue.exit() ?? null,
     resumeAutosave: () => docsDraftState?.queue.resume(),
     commands: {
+      edit: handleDocsInput,
+      scrollEditor: () => handlePaneScroll("editor"),
+      scrollPreview: () => handlePaneScroll("preview"),
+      imageLoaded: handlePreviewLoad,
+      save: saveLanguageDocs,
+      selectMode(mode) {
+        docsViewMode = mode;
+        applyDocsMode();
+      },
       restorePaneScroll,
       cancelScheduledSave: () => docsDraftState?.queue.cancelTimer(),
       forgetDraft,

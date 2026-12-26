@@ -17,7 +17,7 @@
 //     import node: built-ins; CommonJS require() is left to Node's rules;
 //   - an import against the layers, type-only imports included: core imports core; the workspace
 //     uses core, shared models and itself; pages and components can refer to workspace types but
-//     get its operations from the shell. Nothing imports app.js. The other front-end layers
+//     get its operations from the shell. Nothing imports workbench.js. The other front-end layers
 //     and the helper pages may import the shared, browser and geometry modules. Shared
 //     modules import only each other; browser modules import shared, browser and geometry ones;
 //     geometry imports only geometry; the worker imports geometry; server.js and the server
@@ -139,7 +139,7 @@ function readConfig(config) {
 
 // The layers of the lib/ modules, from the configs that list them, and of the pages' scripts, from
 // their script tags: own scripts without type="module" are classic, the module entries other than
-// app.js are the helper pages'.
+// workbench.js are the helper pages'.
 function readLayers(browser, worker, server) {
   const lib = (files) => new Set(files.filter((file) => /^lib\/[^/]+\.m?ts$/.test(file)));
   const browserLib = lib(browser.files);
@@ -151,7 +151,7 @@ function readLayers(browser, worker, server) {
   const classic = new Set(scripts.filter((script) => !script.module).map(({ src }) => src));
   const layers = {
     classic,
-    helper: new Set(scripts.filter((script) => script.module && script.src !== "app.js").map(({ src }) => src)),
+    helper: new Set(scripts.filter((script) => script.module && script.src !== "ui/main.ts").map(({ src }) => src)),
     shared: new Set([...browserLib].filter((file) => serverFiles.has(file))),
     geometry: new Set([...browserLib].filter((file) => workerLib.has(file))),
     worker: new Set([...workerLib].filter((file) => !browserLib.has(file))),
@@ -188,7 +188,7 @@ export function checkTypes({ root, files, readFile, exists, layers, options }) {
   host.directoryExists = ((directoryExists) => (dir) => ownDirs.has(path.normalize(dir)) || (directoryExists ? directoryExists(dir) : fs.existsSync(dir)))(host.directoryExists);
 
   const layerOf = (file) => {
-    if (file === "app.js") return "shell";
+    if (file === "workbench.js") return "shell";
     if (file.startsWith("scripts/type-tests/browser/")) return "browserTest";
     if (file.startsWith("scripts/type-tests/server/")) return "serverTest";
     const listed = LISTED_LAYERS.find((name) => layers[name].has(file));
@@ -260,8 +260,8 @@ export function checkTypes({ root, files, readFile, exists, layers, options }) {
       if (!isOwn(absolute(target))) problems.push(`${file}: imports ${target} outside this project's root files`);
       const from = layerOf(file);
       const to = layerOf(target);
-      if (target === "app.js") {
-        problems.push(`${file}: imports app.js; the shell passes what others need through init(shell)`);
+      if (target === "workbench.js") {
+        problems.push(`${file}: imports workbench.js; the shell passes what others need through init(shell)`);
       } else if (target === "lib/api-contract.mts" && kind !== "type") {
         problems.push(`${file}: the API contract is type-only; use import type`);
       } else if (to === "workspace" && (from === "page" || from === "component")) {
@@ -338,7 +338,7 @@ const COUNTER_EXAMPLES = [
   ["the workspace importing a component type", { "app/components/c.ts": "export type Form = string;", "app/workspace/w.ts": 'export type { Form } from "../components/c.ts";' }, /a workspace module imports the component module/],
   ["the workspace importing a browser module", { ...BROWSER_LIB, "app/workspace/w.ts": 'export { b } from "../../lib/b.mts";' }, /a workspace module imports the browser module/],
   ["a runtime import of the API contract", { "lib/api-contract.mts": "export type Id = string;", "app/core/a.ts": 'import "../../lib/api-contract.mts";' }, /the API contract is type-only/],
-  ["a worker URL missing from the worker project", { "app.js": 'export const options = { workerUrl: "lib/unlisted.mts" };' }, /lib\/unlisted.mts must be a worker entry/],
+  ["a worker URL missing from the worker project", { "workbench.js": 'export const options = { workerUrl: "lib/unlisted.mts" };' }, /lib\/unlisted.mts must be a worker entry/],
   ["a computed worker URL", { "lab.ts": 'const url = "lib/w.mts"; export const options = { workerUrl: url };' }, /workerUrl requires a literal worker entry/],
   ["wrong cache transform in a variable", { ...CACHE, "app/core/b.ts": `
     import { QueryPageCache } from "../../lib/s.mts";
@@ -364,7 +364,7 @@ const COUNTER_EXAMPLES = [
   ["a page importing a page", { ...CORE, "app/pages/q.js": "export default {};\n", "app/pages/p.js": 'import q from "./q.js";\nexport default q;\n' }, /a page module imports the page module app\/pages\/q.js/],
   ["a multi-line import against the layers", { ...CORE, "app/components/c.js": "export const C = {};\n", "app/core/b.js": 'import {\n  // the component\n  C,\n} from "../components/c.js";\nexport const b = C;\n' }, /a core module imports the component module/],
   ["a re-export against the layers", { ...CORE, "app/pages/q.js": "export default {};\n", "app/core/b.js": 'export { default } from "../pages/q.js";\n' }, /a core module imports the page module app\/pages\/q.js/],
-  ["importing app.js", { ...CORE, "app.js": "export const shell = 1;\n", "app/components/c.js": 'import { shell } from "../../app.js";\nexport const C = shell;\n' }, /imports app.js/],
+  ["importing workbench.js", { ...CORE, "workbench.js": "export const shell = 1;\n", "app/components/c.js": 'import { shell } from "../../workbench.js";\nexport const C = shell;\n' }, /imports workbench.js/],
   ["an import cycle", { "app/core/a.js": 'import { b } from "./b.js";\nexport const a = () => b;\n', "app/core/b.js": 'import { a } from "./a.js";\nexport const b = () => a;\n' }, /import cycle: app\/core\/([ab]).js -> app\/core\/(?!\1)[ab].js -> app\/core\/\1.js/],
   ["a type error in TypeScript", { ...TYPES, "app/pages/p.ts": 'import { a } from "../core/a.ts";\nexport default { id: a.toUpperCase() };\n' }, /Property 'toUpperCase' does not exist on type '1'/],
   ["an implicit any in TypeScript", { "app/core/b.ts": "export function f(value) {\n  return value;\n}\n" }, /Parameter 'value' implicitly has an 'any' type/],
@@ -428,7 +428,7 @@ const ACCEPTED = [
     "app/workspace/w.ts": 'import { a } from "../core/a.ts"; import type { Id } from "../../lib/s.mts"; export const load = (id: Id) => id + a;',
     "app/pages/p.ts": 'import type { load } from "../workspace/w.ts"; export type Read = typeof load;',
     "app/components/c.ts": 'export type Read = typeof import("../workspace/w.ts").load;',
-    "app.js": 'import { load } from "./app/workspace/w.ts"; export const config = { load, workerUrl: "lib/w.mts" };',
+    "workbench.js": 'import { load } from "./app/workspace/w.ts"; export const config = { load, workerUrl: "lib/w.mts" };',
   }],
   ["cache loads with and without a transform", { ...CACHE, "app/core/b.ts": `
     import { QueryPageCache } from "../../lib/s.mts";
@@ -525,7 +525,7 @@ const readFile = (file) => {
     throw error;
   }
 };
-const coverage = checkCoverage(sourceFiles(), browser, worker, server, ["app.js", ...layers.classic, ...layers.helper]);
+const coverage = checkCoverage(sourceFiles(), browser, worker, server, ["workbench.js", ...layers.classic, ...layers.helper]);
 const problems = [...coverage, ...[browser, worker, server].flatMap(({ options, files }) => checkTypes({
   root: ROOT_DIR, files, readFile, exists: existsExactly, layers, options,
 }))];

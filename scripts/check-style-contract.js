@@ -12,7 +12,7 @@ const liquidGlassEnginePath = path.join(ROOT_DIR, "lib", "liquid-glass-engine.mt
 const liquidGlassLabPath = path.join(ROOT_DIR, "liquid-glass-lab.html");
 const stylesPath = path.join(ROOT_DIR, "styles.css");
 const indexPath = path.join(ROOT_DIR, "index.html");
-const appPath = path.join(ROOT_DIR, "app.js");
+const appPath = path.join(ROOT_DIR, "workbench.js");
 const classic = fs.readFileSync(classicPath, "utf8");
 const layeredGlass = fs.readFileSync(layeredGlassPath, "utf8");
 const liquidGlass = fs.readFileSync(liquidGlassPath, "utf8");
@@ -22,8 +22,11 @@ const liquidGlassLabScript = fs.readFileSync(path.join(ROOT_DIR, "liquid-glass-l
 const liquidGlassGeometryApi = require(liquidGlassGeometryPath);
 const liquidGlassEngineApi = require(liquidGlassEnginePath);
 const styles = fs.readFileSync(stylesPath, "utf8");
-const index = fs.readFileSync(indexPath, "utf8");
-// The front-end scripts: app.js and every file under app/, whose components and pages build
+const templates = fs.readdirSync(path.join(ROOT_DIR, "ui"), { recursive: true })
+  .filter(name => name.endsWith(".vue"))
+  .map(name => fs.readFileSync(path.join(ROOT_DIR, "ui", name), "utf8")).join("\n");
+const index = fs.readFileSync(indexPath, "utf8") + templates;
+// The front-end scripts: workbench.js and every file under app/, whose components and pages build
 // their own controls.
 const app = [appPath, ...["core", "components", "pages"].flatMap((layer) => fs.readdirSync(path.join(ROOT_DIR, "app", layer))
   .sort()
@@ -32,7 +35,7 @@ const app = [appPath, ...["core", "components", "pages"].flatMap((layer) => fs.r
   .join("\n");
 
 assert(
-  /<select id="sortSelect" hidden/.test(index)
+  /<select id="sortSelect"[^>]* hidden/.test(index)
     && /<select id="partFilter"[^>]* hidden>/.test(index),
   "Sort and part-of-speech choices use the app's own controls in every skin; the native selects only hold state",
 );
@@ -394,7 +397,7 @@ const classicDefinitions = new Set(classicLightTokenValues.keys());
   const vm = require("node:vm");
   const context = vm.createContext({});
   vm.runInContext(app.slice(app.indexOf("function handleSelectionKeydown("),
-    app.indexOf('document.addEventListener("keydown", handleSelectionKeydown)')), context);
+    app.indexOf('function morphologyFeatureVariant(')), context);
   for (const role of ["tab", "radio"]) {
     let focused = -1;
     let clicked = -1;
@@ -1263,8 +1266,8 @@ for (const [name, source] of [["classic", classic], ["layered glass", layeredGla
   assert.deepEqual(declared, [], `The ${name} skin must feed density through --skin-* inputs, not declare ${declared.join(", ")}`);
 }
 // The viewer can force either density, so compact rules key on the body
-// attribute app.js sets; a rule keyed on the window height would ignore the
-// preference. "auto" resolves through app.js's media query.
+// attribute workbench.js sets; a rule keyed on the window height would ignore the
+// preference. "auto" resolves through workbench.js's media query.
 assert(
   !/@media[^{]*max-height:\s*920px/.test(styles),
   "Compact density rules must key on body[data-density], not on the window height",
@@ -1272,7 +1275,7 @@ assert(
 assert(
   app.includes('window.matchMedia("(min-width: 800px) and (max-height: 920px)")')
     && /document\.body\.dataset\.density = resolvedUiDensity\(\);/.test(app),
-  "app.js must resolve the \"auto\" density with the compact media query and set body[data-density]",
+  "workbench.js must resolve the \"auto\" density with the compact media query and set body[data-density]",
 );
 // Navigation rows shrink with the window down to --nav-item-min-height, so a
 // coarse pointer must raise that floor at every size; the utility row is only

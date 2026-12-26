@@ -1389,8 +1389,8 @@ export const { t, formatText, aText } = (() => {
   i18n.zh.addDefinitionNote = "添加释义备注";
   i18n.zh.createSourceEntry = "新建来源词条：{source}";
 
-  function t(key) {
-    return i18n[currentLanguage][key] || i18n.zh[key] || key;
+  function t(key, language = currentLanguage) {
+    return i18n[language][key] || i18n.zh[key] || key;
   }
 
   function formatText(key, values = {}) {

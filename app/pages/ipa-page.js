@@ -1,10 +1,9 @@
 // The "IPA" page: the rules that turn a lemma into its pronunciation, a sandbox that runs the
 // rules being edited, and the batch generation of pronunciations (docs/APP_SHELL_SPEC.md 5.3).
 import { t } from "../core/i18n.js";
-import { escapeHtml, submitFormFromSaveShortcut } from "../core/dom.js";
+import { submitFormFromSaveShortcut } from "../core/dom.js";
 import { appConfirm, appInfoDialog, showToast } from "../core/dialogs.js";
 import { showApiErrorToast } from "../core/api.ts";
-import * as ipaModel from "../../lib/ipa-model.mts";
 
 export default (() => {
   let shell;
@@ -17,19 +16,14 @@ export default (() => {
     shell = shellApi;
     // Each node is kept under its element ID.
     for (const id of [
-      "ipaPanel", "ipaHeader", "ipaSandboxRow", "ipaSandboxPanel", "ipaSandboxToggle",
-      "ipaSandboxInput", "ipaSandboxMapped", "ipaSandboxSyllables", "ipaSandboxFinal",
-      "ipaForm", "ipaMappingList", "addIpaMappingButton", "ipaMappingHelpButton", "ipaSyllableHelpButton",
-      "ipaVowelsInput", "ipaSyllableSeparatorInput", "ipaOnsetClustersInput", "ipaCodaClustersInput",
-      "ipaComplexPhonemesInput", "ipaDefaultStressInput", "ipaUnstressMonosyllablesInput", "ipaKeyboardInput",
-      "batchIpaAllButton", "batchIpaMissingButton", "ipaOpenDictionaryManagerButton",
+      "ipaPanel", "ipaHeader", "ipaSandboxRow", "ipaSandboxPanel", "ipaSandboxInput",
+      "ipaForm", "ipaMappingList", "ipaDefaultStressInput",
     ]) {
       dom[id] = document.querySelector(`#${id}`);
     }
     stackedIpaMediaQuery = window.matchMedia("(max-width: 980px)");
     placeIpaSandbox();
-    stackedIpaMediaQuery.addEventListener("change", placeIpaSandbox);
-    dom.ipaOpenDictionaryManagerButton.addEventListener("click", () => shell.showView("manager"));
+    stackedIpaMediaQuery.addEventListener("change", placeIpaSandbox, { signal: shell.signal });
     config = shell.bindModuleForm(dom.ipaForm, {
       module: "settings",
       promptKey: "unsavedIpaConfirm",
@@ -38,51 +32,8 @@ export default (() => {
       prepare: prepareIpaSettings,
       fill: renderIpa,
     });
-    [
-      dom.ipaVowelsInput,
-      dom.ipaOnsetClustersInput,
-      dom.ipaCodaClustersInput,
-      dom.ipaComplexPhonemesInput,
-    ].forEach((input) => {
-      input.addEventListener("blur", () => {
-        // Inert also blurs the field. Keep the exact text for a refused save.
-        if (!dom.ipaForm.inert) input.value = ipaModel.splitSymbolList(input.value).join(" ");
-      });
-    });
-    dom.ipaMappingHelpButton.addEventListener("click", () => {
-      appInfoDialog(t("ipaMappingHelpTitle"), {
-        text: t("ipaMappingHelpBody"),
-      });
-    });
-    dom.ipaSyllableHelpButton.addEventListener("click", () => {
-      appInfoDialog(t("ipaSyllableHelpTitle"), {
-        text: t("ipaSyllableHelpBody"),
-      });
-    });
-    dom.batchIpaAllButton.addEventListener("click", () => batchGenerateIpa("all"));
-    dom.batchIpaMissingButton.addEventListener("click", () => batchGenerateIpa("missing"));
-    dom.addIpaMappingButton.addEventListener("click", () => {
-      addIpaRule(dom.ipaMappingList);
-      renderIpaSandbox();
-    });
     shell.setupListDragSort(dom.ipaMappingList, {
-      item: ".ipa-rule-card",
-      handle: ".ipa-rule-drag-handle",
-      onMove: renderIpaSandbox,
-    });
-    dom.ipaSandboxInput.addEventListener("input", renderIpaSandbox);
-    dom.ipaSandboxToggle.addEventListener("click", () => {
-      const expanded = dom.ipaSandboxToggle.getAttribute("aria-expanded") !== "true";
-      dom.ipaSandboxToggle.setAttribute("aria-expanded", String(expanded));
-    });
-    dom.ipaForm.addEventListener("input", renderIpaSandbox);
-    dom.ipaForm.addEventListener("click", (event) => {
-      const button = event.target.closest('[data-action="remove-ipa-rule"]');
-      if (!button) {
-        return;
-      }
-      button.closest(".ipa-rule-card").remove();
-      renderIpaSandbox();
+      item: ".ipa-rule-card", handle: ".ipa-rule-drag-handle", reorder: shell.draft.reorder,
     });
   }
 
@@ -110,65 +61,8 @@ export default (() => {
     focused?.focus({ preventScroll: true });
   }
 
-  function fillIpaForm(dictionary) {
-    const ipa = shell.dictionarySettings(dictionary).ipa;
-    renderIpaRuleList(dom.ipaMappingList, ipa.mappings);
-    dom.ipaVowelsInput.value = ipa.syllable.vowels.join(" ");
-    dom.ipaSyllableSeparatorInput.value = ipa.syllable.separator;
-    dom.ipaOnsetClustersInput.value = ipa.syllable.onsetClusters.join(" ");
-    dom.ipaCodaClustersInput.value = ipa.syllable.codaClusters.join(" ");
-    dom.ipaComplexPhonemesInput.value = ipa.syllable.complexPhonemes.join(" ");
-    dom.ipaDefaultStressInput.value = ipa.defaultStress;
-    dom.ipaUnstressMonosyllablesInput.checked = ipa.unstressMonosyllables;
-    dom.ipaKeyboardInput.value = shell.dictionarySettings(dictionary).ipaKeyboard.join(" ");
-  }
-
-  function renderIpaRuleList(container, rules) {
-    container.innerHTML = "";
-    rules.forEach((rule) => {
-      container.append(createIpaRuleCard(rule));
-    });
-  }
-
-  function createIpaRuleCard(rule = ipaModel.normalizeIpaRule()) {
-    const card = document.createElement("article");
-    card.className = "ipa-rule-card";
-    card.innerHTML = `
-      <div class="ipa-rule-grid">
-        <button class="ipa-rule-drag-handle" type="button" draggable="true" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" data-app-tooltip="always" data-i18n-aria-label="reorderIpaRule" aria-label="${escapeHtml(t("reorderIpaRule"))}">⋮⋮</button>
-        <textarea class="ipa-single-line" rows="1" data-field="from" data-i18n-aria-label="ruleFrom" data-i18n-placeholder="ruleFrom" aria-label="${escapeHtml(t("ruleFrom"))}" placeholder="${escapeHtml(t("ruleFrom"))}">${escapeHtml(rule.from)}</textarea>
-        <textarea class="ipa-single-line" rows="1" data-field="to" data-i18n-aria-label="ruleTo" data-i18n-placeholder="ruleTo" aria-label="${escapeHtml(t("ruleTo"))}" placeholder="${escapeHtml(t("ruleTo"))}">${escapeHtml(rule.to)}</textarea>
-        <textarea class="ipa-single-line" rows="1" data-field="before" data-i18n-aria-label="ruleBefore" data-i18n-placeholder="ruleBefore" aria-label="${escapeHtml(t("ruleBefore"))}" placeholder="${escapeHtml(t("ruleBefore"))}">${escapeHtml(rule.before)}</textarea>
-        <textarea class="ipa-single-line" rows="1" data-field="after" data-i18n-aria-label="ruleAfter" data-i18n-placeholder="ruleAfter" aria-label="${escapeHtml(t("ruleAfter"))}" placeholder="${escapeHtml(t("ruleAfter"))}">${escapeHtml(rule.after)}</textarea>
-        <button class="icon-danger-button" data-control-tone="danger" data-control-emphasis="tinted" type="button" data-action="remove-ipa-rule" data-app-tooltip="always" data-i18n-aria-label="removeRule" aria-label="${escapeHtml(t("removeRule"))}">🗑</button>
-      </div>
-    `;
-    return card;
-  }
-
-  function collectIpaRuleList(container) {
-    return [...container.querySelectorAll(".ipa-rule-card")]
-      .map((card) => ipaModel.normalizeIpaRule({
-        from: card.querySelector('[data-field="from"]').value.trim(),
-        to: card.querySelector('[data-field="to"]').value.trim(),
-        before: card.querySelector('[data-field="before"]').value.trim(),
-        after: card.querySelector('[data-field="after"]').value.trim(),
-      }))
-      .filter((rule) => rule.from || rule.to || rule.before || rule.after);
-  }
-
-  function addIpaRule(container) {
-    container.append(createIpaRuleCard());
-    container.querySelector('.ipa-rule-card:last-child [data-field="from"]')?.focus();
-  }
-
-  function ipaFormSnapshot() {
-    const defaultStress = dom.ipaDefaultStressInput.value.trim();
-    return {
-      ...ipaSettingsFromForm(defaultStress),
-      defaultStress,
-      ipaKeyboard: ipaModel.normalizeIpaKeyboard(dom.ipaKeyboardInput.value),
-    };
+  function renderIpa(dictionary) {
+    shell.draft.open(shell.dictionarySettings(dictionary));
   }
 
   function savedIpaSnapshot(dictionary = shell.activeDictionary()) {
@@ -182,15 +76,8 @@ export default (() => {
     };
   }
 
-  function ipaFormIsDirty(snapshot = ipaFormSnapshot()) {
+  function ipaFormIsDirty(snapshot = shell.draft.snapshot()) {
     return shell.stableJson(snapshot) !== shell.stableJson(savedIpaSnapshot());
-  }
-
-  function parseDefaultStress(value) {
-    if (!/^[+-]?\d+$/.test(value)) {
-      return null;
-    }
-    return Number.parseInt(value, 10);
   }
 
   function prepareIpaSettings(signal, unconfirmed) {
@@ -200,8 +87,8 @@ export default (() => {
       return "invalid";
     }
 
-    const snapshot = ipaFormSnapshot();
-    const defaultStress = parseDefaultStress(snapshot.defaultStress);
+    const snapshot = shell.draft.snapshot();
+    const defaultStress = shell.draft.parseStress(snapshot.defaultStress);
     if (!Number.isInteger(defaultStress)) {
       showToast(t("ipaDefaultStressInvalid"));
       dom.ipaDefaultStressInput.focus();
@@ -212,41 +99,13 @@ export default (() => {
     return shell.prepareSave(dictionary.id, { ...snapshot, defaultStress }, signal);
   }
 
-  function ipaSettingsFromForm(stress = dom.ipaDefaultStressInput.value.trim()) {
-    const defaultStress = parseDefaultStress(stress);
-    return ipaModel.normalizeIpaSettings({
-      mappings: collectIpaRuleList(dom.ipaMappingList),
-      syllable: {
-        vowels: dom.ipaVowelsInput.value,
-        separator: dom.ipaSyllableSeparatorInput.value.trim() || ".",
-        onsetClusters: ipaModel.normalizeClusterList(dom.ipaOnsetClustersInput.value),
-        codaClusters: ipaModel.normalizeClusterList(dom.ipaCodaClustersInput.value),
-        complexPhonemes: ipaModel.normalizeClusterList(dom.ipaComplexPhonemesInput.value),
-      },
-      defaultStress: Number.isInteger(defaultStress) ? defaultStress : -2,
-      unstressMonosyllables: dom.ipaUnstressMonosyllablesInput.checked,
-    });
-  }
-
-  function renderIpaSandbox() {
-    const preview = ipaModel.ipaPipelinePreview(dom.ipaSandboxInput.value, ipaSettingsFromForm());
-    dom.ipaSandboxMapped.textContent = preview.mapped || "—";
-    dom.ipaSandboxSyllables.textContent = preview.syllables || "—";
-    dom.ipaSandboxFinal.textContent = preview.final || "—";
-  }
-
-  function renderIpa(dictionary) {
-    fillIpaForm(dictionary);
-    renderIpaSandbox();
-  }
-
   async function batchGenerateIpa(mode) {
     if (batch || config.saving || config.deciding) return;
     if (!shell.activeDictionary()) {
       showToast(t("createDictionaryFirstToast"));
       return;
     }
-    if (!Number.isInteger(parseDefaultStress(dom.ipaDefaultStressInput.value.trim()))) {
+    if (!Number.isInteger(shell.draft.parseStress(shell.draft.fields.stress.trim()))) {
       showToast(t("ipaDefaultStressInvalid"));
       dom.ipaDefaultStressInput.focus();
       return;
@@ -308,7 +167,10 @@ export default (() => {
     id: "ipa",
     init,
     render: renderIpa,
-    renderLocale: () => renderIpaSandbox(),
+    commands: {
+      batchGenerateIpa,
+      help: topic => appInfoDialog(t(topic + "HelpTitle"), { text: t(topic + "HelpBody") }),
+    },
     onOtherPageShown() {
       batch = null;
     },

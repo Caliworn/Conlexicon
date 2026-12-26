@@ -14,10 +14,7 @@ export default (() => {
     shell = shellApi;
     Object.assign(dom, {
       form: document.querySelector("#morphologyFunctionsForm"),
-      leftVInput: document.querySelector("#morphologyLeftVObjectsInput"),
-      rightVInput: document.querySelector("#morphologyRightVObjectsInput"),
     });
-    document.querySelector("#morphologyFunctionsOpenDictionaryManagerButton").addEventListener("click", () => shell.showView("manager"));
     config = shell.bindModuleForm(dom.form, {
       module: "morphology",
       promptKey: "unsavedMorphologyConfirm",
@@ -33,8 +30,8 @@ export default (() => {
 
   function collectMorphologyFunctions() {
     return morphologyModel.normalizeMorphologyFunctions({
-      leftV: dom.leftVInput.value,
-      rightV: dom.rightVInput.value,
+      leftV: shell.draft.leftV,
+      rightV: shell.draft.rightV,
     });
   }
 
@@ -45,8 +42,8 @@ export default (() => {
 
   function fillMorphologyFunctionsForm(dictionary) {
     const functions = savedFunctions(dictionary);
-    dom.leftVInput.value = functions.leftV.join("，");
-    dom.rightVInput.value = functions.rightV.join("，");
+    shell.draft.leftV = functions.leftV.join("，");
+    shell.draft.rightV = functions.rightV.join("，");
   }
 
   function prepareFunctions(signal, unconfirmed) {

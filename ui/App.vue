@@ -1,0 +1,43 @@
+<script setup lang="ts">
+import EditorView from "./views/EditorView.vue";
+import DictionaryManagerView from "./views/DictionaryManagerView.vue";
+import AnalysisView from "./views/AnalysisView.vue";
+import QualityView from "./views/QualityView.vue";
+import SettingsView from "./views/SettingsView.vue";
+import DocsView from "./views/DocsView.vue";
+import CorpusView from "./views/CorpusView.vue";
+import MorphologyFunctionsView from "./views/MorphologyFunctionsView.vue";
+import MorphologyTablesView from "./views/MorphologyTablesView.vue";
+import TagsView from "./views/TagsView.vue";
+import IpaView from "./views/IpaView.vue";
+import Navigation from "./Navigation.vue";
+import NetworkOverlay from "./NetworkOverlay.vue";
+import QuickEntry from "./QuickEntry.vue";
+import Overlays from "./Overlays.vue";
+import { useWorkbench } from "./application.ts";
+
+const { actions } = useWorkbench();
+</script>
+
+<template>
+  <div class="app-shell" id="appShell" data-nav-state="expanded" data-browser-state="expanded" data-nav-drawer="closed" data-browser-drawer="closed" @transitionend="actions.onAppShellTransitionend">
+    <Navigation />
+    <main class="workspace" @scroll.passive="actions.onWorkspaceScroll">
+      <EditorView />
+      <DictionaryManagerView />
+      <AnalysisView />
+      <QualityView />
+      <SettingsView />
+      <DocsView />
+      <CorpusView />
+      <MorphologyFunctionsView />
+      <MorphologyTablesView />
+      <TagsView />
+      <IpaView />
+    </main>
+  </div>
+
+  <NetworkOverlay />
+  <QuickEntry />
+  <Overlays />
+</template>

@@ -8,7 +8,7 @@
   },
   "files": [
     "boot.ts",
-    "app.js",
+    "workbench.js",
     "liquid-glass-lab.ts",
     "control-gallery.ts",
     "layered-acrylic-lab.ts",

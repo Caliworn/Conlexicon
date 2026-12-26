@@ -1,0 +1,58 @@
+import { createSettingsDraft } from "./settings.ts";
+import { createIpaDraft } from "./ipa.ts";
+import type { TagTable } from "../app/pages/tags-page.ts";
+import { nextTick, reactive, inject, shallowReactive, type InjectionKey } from "vue";
+import { createWorkbench } from "../workbench.js";
+import { t } from "../app/core/i18n.js";
+
+export const labels = {
+  "editor": "entryEditor",
+  "docs": "languageDocs",
+  "corpus": "corpus",
+  "analysis": "analysis",
+  "quality": "qualityCheck",
+  "ipa": "ipaConfig",
+  "tags": "tagManager",
+  "morphology-functions": "morphologyFunctions",
+  "morphology-tables": "morphologyTables",
+  "settings": "otherSettings",
+  "manager": "dictionaryManager",
+};
+export type View = keyof typeof labels;
+
+export function createApplication() {
+  const state = shallowReactive({
+    activeDictionaryId: "", selectedEntryId: "", selectedDictionaryConfigId: "",
+    activeView: "editor" as View, uiLanguage: "zh", uiTheme: "light", uiSkin: "classic", uiDensity: "auto",
+  });
+  const screen = shallowReactive({
+    online: true, hasDictionary: false, language: "zh",
+    order: Object.keys(labels) as View[],
+  });
+  function tr(key: string): string {
+    // Translation tables use the same locale as the shared formatting functions.
+    return t(key, screen.language);
+  }
+  const manager = shallowReactive({
+    cards: [] as { id: string; name: string; stats: string; description: string }[],
+    message: "", title: "",
+    draft: reactive({ id: "", name: "", language: "", description: "" }),
+  });
+  const tags = shallowReactive<TagTable>({
+    rows: null, visible: [], active: { part: "", general: "" }, compact: false,
+    searching: false, adding: false, addError: "", highlighted: new Set(), error: false, generation: 0,
+  });
+  const functions = reactive({ leftV: "", rightV: "" });
+  const docs = shallowReactive({ mode: "split", narrow: false, auto: false });
+  const views = { settings: createSettingsDraft(), ipa: createIpaDraft(), manager, tags, functions, docs, afterUpdate: nextTick };
+  const controller = createWorkbench(state, screen, views);
+  return { state, screen, views, tr, ...controller };
+}
+
+export const application: InjectionKey<ReturnType<typeof createApplication>> = Symbol("Conlexicon");
+
+export function useWorkbench() {
+  const app = inject(application);
+  if (!app) throw new Error("Missing application provider");
+  return app;
+}
