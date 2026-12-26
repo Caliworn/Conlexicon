@@ -1,3 +1,4 @@
+import type { EntryHint } from "./tooltips.ts";
 import { shallowReactive } from "vue";
 import { request } from "../app/core/api.ts";
 import { t } from "../app/core/i18n.js";
@@ -9,7 +10,7 @@ export interface Source { entryId: string; text: string }
 interface SourceContext {
   activeDictionaryInstance(): DictionaryInstance | undefined;
   parts(summary: EntrySummary): string;
-  entrySummaryTooltipHtml(summary: EntrySummary): string;
+  entrySummaryHint(summary: EntrySummary): EntryHint;
   lastPointerPosition(): string;
 }
 
@@ -50,7 +51,7 @@ export function createSourceField(context: SourceContext, picker = false) {
   const view = shallowReactive({
     sources: [] as Source[],
     candidates: [] as EntrySummary[],
-    cards: [] as { id: string; lemma: string; detail: string; label: string; tooltip: string }[],
+    cards: [] as { id: string; lemma: string; detail: string; label: string; tooltip: EntryHint | null }[],
     total: 0, stale: true, loading: false, error: false, focused: false, composing: false,
     active: -1, query: "", key: "", dismissed: "",
   });
@@ -98,7 +99,7 @@ export function createSourceField(context: SourceContext, picker = false) {
       const detail = homographDetail(context, summary, peers);
       return {
         id: source.entryId, lemma, label: [lemma, detail?.spoken].filter(Boolean).join(" "),
-        detail: detail?.visible ?? "", tooltip: summary ? context.entrySummaryTooltipHtml(summary) : "",
+        detail: detail?.visible ?? "", tooltip: summary ? context.entrySummaryHint(summary) : null,
       };
     });
   }
@@ -259,7 +260,7 @@ export function createSources() {
   let context: SourceContext;
   const access: SourceContext = {
     activeDictionaryInstance: () => context.activeDictionaryInstance(),
-    entrySummaryTooltipHtml: entry => context.entrySummaryTooltipHtml(entry),
+    entrySummaryHint: entry => context.entrySummaryHint(entry),
     parts: entry => context.parts(entry),
     lastPointerPosition: () => context.lastPointerPosition(),
   };

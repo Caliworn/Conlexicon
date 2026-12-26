@@ -1,3 +1,4 @@
+import type { EntryHint } from "./tooltips.ts";
 import type { MorphologyDisplay } from "./morphology.ts";
 import type { Highlight } from "./highlights.ts";
 import { describeEntry, sourceLinks, derivedLinks } from "./detail.ts";
@@ -40,7 +41,7 @@ export interface Related {
   lemma: string;
   label: string;
   detail: string;
-  tooltip: string;
+  tooltip: EntryHint | null;
 }
 interface PartialEdit {
   key: symbol;

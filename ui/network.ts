@@ -1,3 +1,4 @@
+import type { EntryHint } from "./tooltips.ts";
 import { nextTick, ref, shallowRef } from "vue";
 import { appOverlays, type Layer } from "../app/core/overlays.ts";
 import type { DictionaryInstance } from "../app/workspace/entry-writes.ts";
@@ -21,7 +22,7 @@ interface NetworkContext {
   loadRelations: EntryReads["loadRelations"];
   relationState: EntryReads["relationState"];
   entryPartText(entry: NetworkEntry): string;
-  entrySummaryTooltipHtml(entry: NetworkEntry): string;
+  entrySummaryHint(entry: NetworkEntry): EntryHint;
   hideAppTooltip(): void;
 }
 
@@ -67,7 +68,7 @@ function describe(shell: NetworkContext, current: Graph, width: number, relation
     return {
       id, box, role, lemmaY, pronunciationY, partY,
       label: [entry.lemma, entry.pronunciation, part].filter(Boolean).join(", "),
-      tooltip: shell.entrySummaryTooltipHtml(entry),
+      tooltip: shell.entrySummaryHint(entry),
       lemma: truncate(entry.lemma, box.width, focus ? 24 : 16),
       pronunciation: truncate(entry.pronunciation, box.width, 12),
       part: truncate(part, box.width, 12),

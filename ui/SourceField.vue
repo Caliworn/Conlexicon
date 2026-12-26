@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vHint } from "./tooltips.ts";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useWorkbench } from "./application.ts";
 import { formatText } from "../app/core/i18n.js";
@@ -141,7 +142,7 @@ function allowDrag(event: PointerEvent) {
         aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown" :aria-label="card.label"
         :data-app-tooltip="card.tooltip ? 'always' : undefined" :data-app-tooltip-wrap="card.tooltip ? 'true' : undefined"
         :data-app-tooltip-variant="card.tooltip ? 'rich' : undefined" :data-app-tooltip-label="card.label"
-        :data-app-tooltip-html="card.tooltip || undefined" @keydown.self="reorder($event, i)" @pointerdown="allowDrag"
+        v-hint="card.tooltip || undefined" @keydown.self="reorder($event, i)" @pointerdown="allowDrag"
         @dragstart="start($event, card.id)" @dragend="finish">
         <span class="source-reference-label">{{ card.lemma }}<template v-if="card.detail"> <span
           class="source-reference-detail">{{ card.detail }}</span></template></span>

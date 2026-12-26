@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vHint } from "./tooltips.ts";
 import MeaningSummary from "./MeaningSummary.vue";
 import SearchSnippets from "./SearchSnippets.vue";
 import { useWorkbench } from "./application.ts";
@@ -43,11 +44,11 @@ function activate(event: MouseEvent) {
           :data-entry-tag-index="card.filterByTag ? chip.index : undefined"
           :data-entry-tag-value="card.filterByTag ? chip.tag : undefined"
           data-app-tooltip="always" data-app-tooltip-wrap="true" data-app-tooltip-variant="tag-info"
-          :data-app-tooltip-html="chip.tooltip" :aria-label="chip.text">
+          v-hint="chip.tooltip" :aria-label="chip.text">
           <span class="chip-label"><MarkedText :value="chip.label" /><small v-if="chip.rawLabel" class="tag-identity-raw">{{ chip.rawLabel }}</small></span>
         </span>
         <span v-if="card.hiddenTitle" class="chip ellipsis-chip" data-app-tooltip="always" data-app-tooltip-wrap="true"
-          data-app-tooltip-variant="chip-list" :data-app-tooltip-html="card.hiddenTooltip" tabindex="0" :aria-label="card.hiddenTitle">...</span>
+          data-app-tooltip-variant="chip-list" v-hint="card.hiddenTooltip" tabindex="0" :aria-label="card.hiddenTitle">...</span>
       </div>
       <div v-if="card.badges.length" class="entry-quality-issues" :aria-label="card.issuesLabel">
         <span v-for="issue in card.badges" :key="issue.id" class="entry-quality-issue" :class="issue.severity">

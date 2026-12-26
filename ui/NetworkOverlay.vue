@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vHint } from "./tooltips.ts";
 import { useWorkbench } from "./application.ts";
 
 const { actions, tr, views: { network } } = useWorkbench();
@@ -53,7 +54,7 @@ function retire(node: Element) {
               :transform="'translate(' + node.box.x + ' ' + node.box.y + ')'" tabindex="0" role="button"
               data-network-active="true" :data-entry-id="node.id" :aria-label="node.label"
               data-app-tooltip="always" data-app-tooltip-wrap="true" data-app-tooltip-variant="rich"
-              :data-app-tooltip-html="node.tooltip" @click="network.navigate(node.id)"
+              v-hint="node.tooltip" @click="network.navigate(node.id)"
               @keydown.enter.prevent="network.navigate(node.id)" @keydown.space.prevent="network.navigate(node.id)">
               <rect rx="10" ry="10" :x="-node.box.width / 2" :y="-node.box.height / 2"
                 :width="node.box.width" :height="node.box.height"></rect>

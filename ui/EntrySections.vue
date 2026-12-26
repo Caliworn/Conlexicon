@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vHint } from "./tooltips.ts";
 import MorphologyTables from "./MorphologyTables.vue";
 import { useWorkbench } from "./application.ts";
 import { GlossView } from "../app/components/gloss-view.js";
@@ -63,7 +64,7 @@ const sections: Record<string, { id: string; label: string; visible: () => boole
           <button v-else-if="row.id" type="button" class="source-link" data-control-tone="accent"
             data-control-emphasis="tinted" :aria-label="row.detail ? row.label : undefined"
             :data-app-tooltip="row.tooltip ? 'always' : undefined" data-app-tooltip-wrap="true"
-            data-app-tooltip-variant="rich" :data-app-tooltip-label="row.label" :data-app-tooltip-html="row.tooltip"
+            data-app-tooltip-variant="rich" :data-app-tooltip-label="row.label" v-hint="row.tooltip"
             @click="actions.switchToEntry(row.id)">{{ row.lemma }}<template v-if="row.detail"> <span
               class="source-reference-detail">{{ row.detail }}</span></template></button>
           <button v-else type="button" class="source-link pending-source" data-control-tone="accent"

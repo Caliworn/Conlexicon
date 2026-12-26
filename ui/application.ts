@@ -1,3 +1,4 @@
+import { createTooltips } from "./tooltips.ts";
 import { createEntryMorphology } from "./entry-morphology.ts";
 import { createTemplatePage } from "./templates.ts";
 import { createSources } from "./sources.ts";
@@ -56,7 +57,7 @@ export function createApplication() {
   const functions = reactive({ leftV: "", rightV: "" });
   const docs = shallowReactive({ mode: "split", narrow: false, auto: false });
   const views = {
-    sources: createSources(),
+    tooltips: createTooltips(), sources: createSources(),
     morphology: createEntryMorphology(),
     tables: createTemplatePage(),
     analysis: shallowRef<AnalysisReport | null>(null),

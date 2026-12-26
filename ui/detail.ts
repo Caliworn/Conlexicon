@@ -1,3 +1,4 @@
+import type { EntryHint } from "./tooltips.ts";
 import type { Highlight } from "./highlights.ts";
 import type { EntryDetail, EntryRelations, EntrySummary } from "../lib/api-contract.mts";
 import * as tags from "../lib/tag-model.mts";
@@ -13,7 +14,7 @@ interface DetailContext {
   tagIsRedHighlighted(tag: string): boolean;
   highlightSearchText(text: string, fuzzy: boolean): Highlight;
   entrySearchQueryOptions(): { fields: ReadonlySet<string>; fuzzyFields: ReadonlySet<string> };
-  entrySummaryTooltipHtml(summary: EntrySummary): string;
+  entrySummaryHint(summary: EntrySummary): EntryHint;
   entryPartText(summary: EntrySummary): string;
 }
 const stateKeys: Record<string, string> = {
@@ -51,7 +52,7 @@ export function describeEntry(entry: EntryDetail, context: DetailContext) {
 
 export function sourceLinks(entry: EntryDetail, relation: EntryRelations | undefined, context: DetailContext): Related[] {
   if (!relation) return entry.etymology.sources.map(({ text }) => ({
-    id: "", lemma: text, label: text, detail: "", tooltip: "",
+    id: "", lemma: text, label: text, detail: "", tooltip: null,
   }));
   return relation.sources.map(row => {
     const { matchedEntry: summary, matchedEntryId: id } = row;
@@ -62,7 +63,7 @@ export function sourceLinks(entry: EntryDetail, relation: EntryRelations | undef
     return {
       id, lemma, detail: detail?.visible ?? "",
       label: id ? [lemma, detail?.spoken].filter(Boolean).join(" ") : formatText("createSourceEntry", { source: lemma }),
-      tooltip: summary ? context.entrySummaryTooltipHtml(summary) : "",
+      tooltip: summary ? context.entrySummaryHint(summary) : null,
     };
   });
 }
@@ -71,7 +72,7 @@ export function derivedLinks(entries: EntrySummary[], context: DetailContext): R
     const detail = context.entryPartText(row);
     return {
       id: row.id, lemma: row.lemma, detail, label: [row.lemma, detail].filter(Boolean).join(" "),
-      tooltip: context.entrySummaryTooltipHtml(row),
+      tooltip: context.entrySummaryHint(row),
     };
   });
 }

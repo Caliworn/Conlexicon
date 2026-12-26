@@ -5,6 +5,7 @@ import { appOverlays } from "../app/core/overlays.ts";
 import { useWorkbench } from "./application.ts";
 import { vDraft } from "./native.ts";
 import HelpContents from "./HelpContents.vue";
+import AppTooltip from "./AppTooltip.vue";
 import ContextMenu from "./ContextMenu.vue";
 
 const { actions, tr } = useWorkbench();
@@ -98,7 +99,7 @@ onBeforeUnmount(() => {
       </article>
     </section>
     <ContextMenu />
-    <div class="app-tooltip" id="appTooltip" role="tooltip" hidden></div>
+    <AppTooltip />
     <div class="toast" id="toast" role="status" aria-live="polite" :class="{ show: visible }">{{ toast }}</div>
   </Teleport>
 </template>

@@ -94,7 +94,7 @@ const shellState = {
   navDrawerOpen: false,
   browserDrawerOpen: false,
 };
-let activeAppTooltipTarget = null;
+const { hide: hideAppTooltip, sync: syncAppTooltipVisibility } = views.tooltips;
 const desktopNavMediaQuery = window.matchMedia("(min-width: 800px)");
 const wideNavMediaQuery = window.matchMedia("(min-width: 1280px)");
 // The "auto" density is compact in desktop windows up to 920px tall.
@@ -604,12 +604,6 @@ function entryListTagDisplayIdentity(tag, dictionary = activeDictionary()) {
 
 function tagIdentityText(identity) {
   return identity.rawLabel ? `${identity.label} (${identity.rawLabel})` : identity.label;
-}
-
-function tagIdentityHtml(identity) {
-  return `<span>${escapeHtml(identity.label)}</span>${identity.rawLabel
-    ? `<small class="tag-identity-raw">${escapeHtml(identity.rawLabel)}</small>`
-    : ""}`;
 }
 
 function tagIsRedHighlighted(tag, dictionary = activeDictionary()) {
@@ -1230,138 +1224,6 @@ function renderShellNav() {
   syncMobileDrawerBodyState();
 }
 
-function appTooltipEnabledFor(target) {
-  if (!target) {
-    return false;
-  }
-  if (target.dataset.appTooltip === "always") {
-    return true;
-  }
-  if (target.dataset.appTooltip === "overflow") {
-    return appTooltipTargetOverflows(target);
-  }
-  return elements.appNav.contains(target)
-    && (shellState.navCollapsed || target.classList.contains("icon-button") || navLabelHidden(target));
-}
-
-// The compact density hides the utility buttons' labels while the navigation
-// stays expanded (styles.css), so their names move to the tooltip.
-function navLabelHidden(target) {
-  const label = target.querySelector(".utility-label");
-  return Boolean(label) && label.getClientRects().length === 0;
-}
-
-function appTooltipTargetOverflows(target) {
-  const content = target.querySelector("[data-tooltip-overflow]") || target;
-  return content.scrollWidth > content.clientWidth + 1
-    || content.scrollHeight > content.clientHeight + 1;
-}
-
-function appTooltipLabelFor(target) {
-  return target.dataset.appTooltipLabel || target.getAttribute("aria-label") || "";
-}
-
-function appTooltipHtmlFor(target) {
-  return target.dataset.appTooltipHtml || "";
-}
-
-function appTooltipTargetIsVisible(target) {
-  return Boolean(target)
-    && target.isConnected
-    && !target.hidden
-    && target.getClientRects().length > 0;
-}
-
-function appTooltipTargetHasKeyboardFocus(target) {
-  return document.activeElement === target && target.matches(":focus-visible");
-}
-
-function appTooltipTargetFromEvent(event) {
-  return event.target instanceof Element
-    ? event.target.closest("#appNav button, [data-app-tooltip]")
-    : null;
-}
-
-function showAppTooltip(target) {
-  if (!appTooltipEnabledFor(target) || target.hidden) {
-    return;
-  }
-  const label = appTooltipLabelFor(target);
-  if (!label) {
-    return;
-  }
-  hideAppTooltip();
-  activeAppTooltipTarget = target;
-  const html = appTooltipHtmlFor(target);
-  if (html) {
-    elements.appTooltip.innerHTML = html;
-  } else {
-    elements.appTooltip.textContent = label;
-  }
-  elements.appTooltip.classList.toggle("wrap", target.dataset.appTooltipWrap === "true");
-  elements.appTooltip.classList.toggle("chip-list-tooltip", target.dataset.appTooltipVariant === "chip-list");
-  elements.appTooltip.classList.toggle("tag-info-tooltip", target.dataset.appTooltipVariant === "tag-info");
-  elements.appTooltip.classList.toggle("rich-tooltip", target.dataset.appTooltipVariant === "rich");
-  elements.appTooltip.hidden = false;
-  target.setAttribute("aria-describedby", "appTooltip");
-  requestAnimationFrame(() => {
-    if (activeAppTooltipTarget !== target || elements.appTooltip.hidden) {
-      return;
-    }
-    if (!appTooltipTargetIsVisible(target)) {
-      hideAppTooltip();
-      return;
-    }
-    const targetRect = target.getBoundingClientRect();
-    const tooltipRect = elements.appTooltip.getBoundingClientRect();
-    const isNavTarget = elements.appNav.contains(target);
-    let left;
-    let top;
-    if (isNavTarget) {
-      left = targetRect.right + 10;
-      top = targetRect.top + (targetRect.height - tooltipRect.height) / 2;
-    } else {
-      left = targetRect.left + (targetRect.width - tooltipRect.width) / 2;
-      top = targetRect.bottom + 8;
-      if (top + tooltipRect.height > window.innerHeight - 8) {
-        top = targetRect.top - tooltipRect.height - 8;
-      }
-    }
-    left = Math.max(8, Math.min(window.innerWidth - tooltipRect.width - 8, left));
-    top = Math.max(8, Math.min(window.innerHeight - tooltipRect.height - 8, top));
-    elements.appTooltip.style.left = `${left}px`;
-    elements.appTooltip.style.top = `${top}px`;
-  });
-}
-
-function hideAppTooltip() {
-  if (activeAppTooltipTarget) {
-    activeAppTooltipTarget.removeAttribute("aria-describedby");
-  }
-  activeAppTooltipTarget = null;
-  elements.appTooltip.classList.remove("wrap");
-  elements.appTooltip.classList.remove("chip-list-tooltip");
-  elements.appTooltip.classList.remove("tag-info-tooltip");
-  elements.appTooltip.classList.remove("rich-tooltip");
-  elements.appTooltip.textContent = "";
-  elements.appTooltip.hidden = true;
-}
-
-function syncAppTooltipVisibility() {
-  const target = activeAppTooltipTarget;
-  if (!target) {
-    return;
-  }
-  if (!appTooltipTargetIsVisible(target) || !appTooltipEnabledFor(target)) {
-    hideAppTooltip();
-    return;
-  }
-  if (target.matches(":hover") || appTooltipTargetHasKeyboardFocus(target)) {
-    return;
-  }
-  hideAppTooltip();
-}
-
 function renderShellEntryBrowser() {
   hideAppTooltip();
   if (mobileShellMode()) {
@@ -1811,7 +1673,7 @@ function renderPartFilterChips() {
       chip.dataset.appTooltipWrap = "true";
       chip.dataset.appTooltipVariant = "tag-info";
       chip.dataset.appTooltipLabel = option.textContent;
-      chip.dataset.appTooltipHtml = renderEntryListTagTooltipHtml(option.value, chipClasses);
+      views.tooltips.bindHint(chip, tagHint(option.value, chipClasses));
     }
     return chip;
   });
@@ -3417,12 +3279,6 @@ function updateHoveredEntryQualityIssueTooltipPlacement() {
   }
 }
 
-function entryDefinitionMeanings(entry) {
-  return entryDefinitionItems(entry)
-    .map((definition) => String(definition.meaning || "").trim())
-    .filter(Boolean);
-}
-
 function entryDefinitionItems(entry = {}) {
   if (Array.isArray(entry.definitions)) {
     return entry.definitions;
@@ -3453,14 +3309,6 @@ function entryDefinitionSummaryItems(entry, dictionary = activeDictionary()) {
 
 function definitionSummaryPartsText(parts, rawParts = false) {
   return parts.map((part) => partLabelText(part, rawParts)).join("/");
-}
-
-function definitionSummaryItemHtml({ meaning, number, parts }, { meaningHtml = escapeHtml, rawParts = false } = {}) {
-  return [
-    number ? `${number}.` : "",
-    parts.length ? `<span class="definition-summary-parts">${escapeHtml(definitionSummaryPartsText(parts, rawParts))}</span>` : "",
-    meaningHtml(meaning),
-  ].filter(Boolean).join(" ");
 }
 
 // Resolves to whether the entry ended up selected; false when the switch was cancelled, the
@@ -3779,17 +3627,15 @@ function dictionaryRootCountSummary(dictionary) {
 
 // The single entry hover card shared by the lexical network, source links,
 // source cards and derived-entry cards.
-function entrySummaryTooltipHtml(entry) {
-  const rawParts = dictionarySettings().entryHoverCardRawTagDisplay;
-  const partText = entryOwnPartText(entry, undefined, { raw: rawParts });
-  return `
-    <div class="network-tooltip-content">
-      <b>${escapeHtml(entry.lemma || "")}</b>
-      ${entry.pronunciation ? `<span>${escapeHtml(entry.pronunciation)}</span>` : ""}
-      ${partText ? `<span>${escapeHtml(partText)}</span>` : ""}
-      ${renderNetworkMeaningHtml(entry, { rawParts })}
-    </div>
-  `;
+function entrySummaryHint(entry) {
+  const raw = dictionarySettings().entryHoverCardRawTagDisplay;
+  return {
+    kind: "entry", lemma: entry.lemma || "", pronunciation: entry.pronunciation || "",
+    parts: entryOwnPartText(entry, undefined, { raw }),
+    meanings: entryDefinitionSummaryItems(entry).map(({ number, parts, meaning }) => ({
+      number, meaning, parts: definitionSummaryPartsText(parts, raw),
+    })),
+  };
 }
 
 function refreshEntryRelationConsumers(entryId) {
@@ -3798,20 +3644,6 @@ function refreshEntryRelationConsumers(entryId) {
     editorCommands().relationLoaded(entry);
   }
   views.network.relationLoaded(entryId);
-}
-
-function renderNetworkMeaningHtml(entry, { rawParts = false } = {}) {
-  const meanings = entryDefinitionMeanings(entry);
-  const preview = entryDefinitionItems(entry).map((definition) => definition.meaning).find(Boolean) || "";
-  if (!meanings.length && preview) {
-    return `<div class="network-definition-list"><p>${escapeHtml(preview)}</p></div>`;
-  }
-  if (!meanings.length) {
-    return "";
-  }
-  return `<div class="network-definition-list">${entryDefinitionSummaryItems(entry).map((item) => `
-    <p>${definitionSummaryItemHtml(item, { rawParts })}</p>
-  `).join("")}</div>`;
 }
 
 function entryListTagItems(entry, { includePartTags = true, dictionary = activeDictionary() } = {}) {
@@ -3827,42 +3659,29 @@ function entryListChips(entry) {
   const visibleLimit = hasHiddenTags ? Math.max(1, limit - 1) : limit;
   const visible = tags.slice(0, visibleLimit).map(({ tag, index }) => {
     const identity = entryListTagDisplayIdentity(tag);
-    const classes = ["chip", tagIsPart(tag) ? "part-chip" : "", tagIsRedHighlighted(tag) ? "highlight-tag" : ""].filter(Boolean).join(" ");
+    const classes = tagChipClasses(tag);
     return {
-      index, tag, ...identity, classes, text: tagIdentityText(identity), tooltip: renderEntryListTagTooltipHtml(tag, classes),
+      index, tag, ...identity, classes, text: tagIdentityText(identity), tooltip: tagHint(tag, classes),
     };
   });
   const hiddenTagTitle = hasHiddenTags
     ? tags.slice(visibleLimit).map(({ tag }) => tagIdentityText(entryListTagDisplayIdentity(tag))).join(", ")
     : "";
-  const hiddenTagTooltipHtml = hasHiddenTags
-    ? `<span class="app-tooltip-chip-list">${tags.slice(visibleLimit).map(({ tag }) => {
-      const classes = ["chip", tagIsPart(tag) ? "part-chip" : "", tagIsRedHighlighted(tag) ? "highlight-tag" : ""].filter(Boolean).join(" ");
-      return `<span class="${classes}">${tagIdentityHtml(entryListTagDisplayIdentity(tag))}</span>`;
-    }).join("")}</span>`
-    : "";
-  return { visible, hiddenTagTitle, hiddenTagTooltipHtml };
+  const hiddenHints = hasHiddenTags ? {
+    kind: "chips",
+    chips: tags.slice(visibleLimit).map(({ tag }) => ({
+      ...entryListTagDisplayIdentity(tag), classes: tagChipClasses(tag),
+    })),
+  } : null;
+  return { visible, hiddenTagTitle, hiddenHints };
 }
 
-function renderEntryListTagTooltipHtml(tag, chipClasses) {
-  const raw = String(tag || "");
-  const replacement = displayTag(raw);
-  const rows = [
-    renderTagTooltipRow(t("tagTooltipRawTag"), raw, chipClasses),
-  ];
-  if (replacement !== raw) {
-    rows.push(renderTagTooltipRow(t("tagTooltipDisplayReplacement"), replacement, chipClasses));
-  }
-  return `<span class="app-tooltip-tag-info">${rows.join("")}</span>`;
+function tagChipClasses(tag) {
+  return ["chip", tagIsPart(tag) ? "part-chip" : "", tagIsRedHighlighted(tag) ? "highlight-tag" : ""].filter(Boolean).join(" ");
 }
 
-function renderTagTooltipRow(label, value, chipClasses) {
-  return `
-    <span class="tag-tooltip-row">
-      <span class="tag-tooltip-label">${escapeHtml(label)}</span>
-      <span class="${chipClasses}">${escapeHtml(value)}</span>
-    </span>
-  `;
+function tagHint(raw, classes) {
+  return { kind: "tag", raw, classes, replacement: displayTag(raw) };
 }
 
 const { load: loadAnalysisQuery, state: analysisQueryStateFor, forget: forgetAnalysisQueries } = createAnalysisQueries({
@@ -4416,7 +4235,6 @@ function handleAppShortcut(event) {
       mobileDrawerBackdrop: document.querySelector("#mobileDrawerBackdrop"),
       appNav: document.querySelector("#appNav"),
       navCollapseButton: document.querySelector("#navCollapseButton"),
-      appTooltip: document.querySelector("#appTooltip"),
       entryBrowserSlot: document.querySelector("#entryBrowserSlot"),
       entryBrowser: document.querySelector("#entryBrowser"),
       batchIpaAllButton: document.querySelector("#batchIpaAllButton"),
@@ -4470,7 +4288,7 @@ function handleAppShortcut(event) {
     initEdgeFades();
     initAutoHeightTextareas();
     views.sources.init({
-      activeDictionaryInstance, entrySummaryTooltipHtml,
+      activeDictionaryInstance, entrySummaryHint,
       lastPointerPosition: () => lastPointerPosition,
       parts: (summary) => serializeTagList(arrangedTags(summary.parts || [])
         .map(part => tagIdentityText(activeTagDisplayIdentity(part)))),
@@ -4526,7 +4344,7 @@ function handleAppShortcut(event) {
       editor: views.editor,
       network: views.network,
       afterUpdate: views.afterUpdate,
-      entrySummaryTooltipHtml,
+      entrySummaryHint,
       activeView: () => state.activeView,
       selectedEntryId: () => state.selectedEntryId,
       setSelectedEntryId: (entryId) => {
@@ -4592,40 +4410,13 @@ function handleAppShortcut(event) {
       listen(elements.entryList, type, cancelSegmentJump, { passive: true });
     });
     syncEdgeFades();
-    listen(document, "pointerover", (event) => {
-      const target = appTooltipTargetFromEvent(event);
-      if (!target || activeAppTooltipTarget === target) {
-        return;
-      }
-      showAppTooltip(target);
-    });
-    listen(document, "pointerout", (event) => {
-      const target = appTooltipTargetFromEvent(event);
-      if (!target || activeAppTooltipTarget !== target) {
-        return;
-      }
-      if (event.relatedTarget instanceof Node && target.contains(event.relatedTarget)) {
-        return;
-      }
-      if (!appTooltipTargetHasKeyboardFocus(target)) {
-        hideAppTooltip();
-      }
-    });
-    listen(document, "pointermove", syncAppTooltipVisibility, { passive: true });
     listen(document, "pointerdown", () => {
       document.body.dataset.inputModality = "pointer";
     }, { capture: true, passive: true });
     listen(document, "keydown", () => {
       delete document.body.dataset.inputModality;
     }, { capture: true });
-    listen(document, "pointercancel", hideAppTooltip);
-    listen(document, "mouseleave", hideAppTooltip);
-    listen(window, "blur", hideAppTooltip);
-    listen(window, "resize", () => {
-      hideAppTooltip();
-      setSkinPickerOpen(false);
-    });
-    listen(window, "scroll", hideAppTooltip, { passive: true });
+    listen(window, "resize", () => setSkinPickerOpen(false));
     listen(document, "scroll", (event) => {
       if (skinPickerOpen && !elements.skinPickerMenu.contains(event.target)) {
         setSkinPickerOpen(false);
@@ -4652,19 +4443,6 @@ function handleAppShortcut(event) {
         && !elements.skinPickerMenu.contains(event.target)
         && !elements.skinToggleButton.contains(event.target)) {
         setSkinPickerOpen(false);
-      }
-      const target = appTooltipTargetFromEvent(event);
-      if (target) {
-        showAppTooltip(target);
-      }
-    });
-    listen(document, "focusout", (event) => {
-      const target = appTooltipTargetFromEvent(event);
-      if (!target || activeAppTooltipTarget !== target) {
-        return;
-      }
-      if (!target.matches(":hover")) {
-        hideAppTooltip();
       }
     });
     listen(document, "beforeinput", GlossView.handleBraceInput);
@@ -4721,7 +4499,7 @@ function handleAppShortcut(event) {
       loadRelations: entryReads.loadRelations,
       relationState,
       entryPartText,
-      entrySummaryTooltipHtml,
+      entrySummaryHint,
       hideAppTooltip,
     });
     appPages.get("docs").init({

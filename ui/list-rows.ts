@@ -1,3 +1,4 @@
+import type { ChipHint, TagHint } from "./tooltips.ts";
 import type { EntryConditions } from "../app/workspace/entry-conditions.ts";
 import type { ListEntry } from "../app/workspace/entry-query-api.ts";
 import type { QualityIssue, RootGroup } from "../lib/api-contract.mts";
@@ -17,8 +18,8 @@ interface EntryListContext {
   entryDefinitionSummaryItems(entry: ListEntry): { number: number; meaning: string; parts: string[] }[];
   definitionSummaryPartsText(parts: string[], rawParts: boolean): string;
   entryListChips(entry: ListEntry): {
-    visible: { index: number; tag: string; label: string; rawLabel?: string; text: string; classes: string; tooltip: string }[];
-    hiddenTagTitle: string; hiddenTagTooltipHtml: string;
+    visible: { index: number; tag: string; label: string; rawLabel?: string; text: string; classes: string; tooltip: TagHint }[];
+    hiddenTagTitle: string; hiddenHints: ChipHint | null;
   };
   qualityIssueText(issue: QualityIssue): { title: string; detail: string };
   qualityIssueModuleLabel(name: string): string;
@@ -89,7 +90,7 @@ function card(context: EntryListContext, entry: ListEntry, derived = false, issu
   const footer = Boolean(badges.length || chips.length || tags?.hiddenTagTitle);
   return {
     entry, lemma: mark("lemma", entry.lemma), subtitle, meanings, hints, chips, badges,
-    hiddenTitle: tags?.hiddenTagTitle, hiddenTooltip: tags?.hiddenTagTooltipHtml,
+    hiddenTitle: tags?.hiddenTagTitle, hiddenTooltip: tags?.hiddenHints,
     filterByTag: settings.entryListTagFiltering, compact, footer, issuesLabel: aText("质量问题", "Quality issues"),
   };
 }

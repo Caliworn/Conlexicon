@@ -98,3 +98,38 @@ test("Edge commits a CJK composition in place with one undo step and persists co
   expect(saved.lemma).toBe(original + "词形");
   expect(saved.pronunciation.normalize("NFD")).toBe("t͡s.ã".normalize("NFD"));
 });
+
+test("entry and tag hints show markup-shaped data literally and retire old descriptions", async ({ page, app }) => {
+  const { api, getEntry, putSettings, reloadApp } = require("./support/app");
+  const selected = page.locator("#entryList .entry-card.active");
+  const entry = await getEntry(app, await selected.getAttribute("data-entry-id"));
+  const text = '<em class="literal">A & B</em> {{ value }}';
+  const tags = ["n", "v", "loan", "body", "other", "<b>raw</b>"];
+  const updated = {
+    ...entry, pronunciation: "ã", tags,
+    definitions: [{ ...entry.definitions[0], meaning: text }, { meaning: "another <br> line", tags: ["n"] }],
+  };
+  await api(app, "PUT", "/api/dictionaries/" + app.dictionaryId + "/entries/" + entry.id, updated);
+  await putSettings(app, { entryListTagDisplayLimit: 2, entryListTagsIncludeParts: true });
+  await reloadApp(page);
+  const tip = page.locator("#appTooltip");
+  const chip = selected.locator(".chip:not(.ellipsis-chip)").first();
+  await chip.hover();
+  await expect(tip.locator(".tag-tooltip-row").first()).toBeVisible();
+  await expect(chip).toHaveAttribute("aria-describedby", "appTooltip");
+  const more = selected.locator(".ellipsis-chip");
+  await more.hover();
+  await expect(tip.locator(".app-tooltip-chip-list")).toContainText("<b>raw</b>");
+  await expect(tip.locator("b")).toHaveCount(0);
+  await expect(chip).not.toHaveAttribute("aria-describedby", "appTooltip");
+  await page.locator("#openLexicalNetworkButton").click();
+  const node = page.locator('#networkNodes [data-entry-id="' + entry.id + '"]');
+  await node.focus();
+  await expect(tip.locator(".network-tooltip-content")).toContainText(text);
+  await expect(tip.locator(".network-definition-list p")).toHaveCount(2);
+  await expect(tip.locator(".literal,br")).toHaveCount(0);
+  await expect(tip).toContainText("another <br> line");
+  await page.keyboard.press("Escape");
+  await expect(tip.locator(".network-tooltip-content")).toHaveCount(0);
+  await expect(more).not.toHaveAttribute("aria-describedby", "appTooltip");
+});
