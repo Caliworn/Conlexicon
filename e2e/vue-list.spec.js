@@ -5,11 +5,17 @@ const { holdRequests, openView, replaceFixture } = require("./support/app");
 const list = page => page.locator("#entryList");
 const active = page => list(page).locator(".entry-card.active");
 
-async function letters(page, app) {
+async function letters(page, app, withDerived = false) {
   const entries = Array.from("bcde").flatMap(letter => Array.from({ length: 300 }, (_, i) => {
     const lemma = letter + String(i).padStart(3, "0");
     return { id: "r-" + lemma, lemma };
   }));
+  if (withDerived) {
+    entries.push(...entries.map(parent => ({
+      id: "x-" + parent.lemma, lemma: "x" + parent.lemma,
+      etymology: { sources: [{ entryId: parent.id, text: parent.lemma }] },
+    })));
+  }
   await replaceFixture(page, app, { id: app.dictionaryId, name: "Letters", entries });
   await expect(page.locator("#displayLemma")).toHaveText("b000");
 }
@@ -139,6 +145,50 @@ for (const root of [false, true]) {
 
 for (const root of [false, true]) {
   const name = root ? "root" : "entry";
+  test("a paused " + name + " drag reads the visible page and defers its neighbours until release", async ({ page, app }) => {
+    await letters(page, app, root);
+    if (root) {
+      await toggle(page, true);
+      await page.locator("#expandAllRootsButton").click();
+      await expect(list(page).locator(".derived-entry-row").first()).toBeVisible();
+    }
+    const nav = page.locator(".list-navigator");
+    await nav.hover();
+    await expect(nav.locator(".list-navigator-label").first()).toBeVisible();
+    await settle(page);
+    const box = await nav.boundingBox();
+    const offsets = [];
+    const path = root ? "/root-groups" : "/entries";
+    page.on("request", item => {
+      const url = new URL(item.url());
+      if (url.pathname.endsWith(path)) offsets.push(Number(url.searchParams.get("windowOffset")));
+    });
+    const move = ratio => page.mouse.move(box.x + box.width / 2, box.y + ratio * box.height);
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 1000);
+    await move(0.01);
+    await page.mouse.down();
+    await move(0.54);
+    await page.clock.runFor(64);
+    await expect.poll(() => offsets).toContain(600);
+    await page.clock.resume();
+    await settle(page);
+    await expect(nav).toHaveClass(/\bdragging\b/);
+    await expect(list(page).locator('[data-entry-id^="r-d"]').first()).toBeVisible();
+    if (root) {
+      // A paused drag may need a second fetch for the open groups inside
+      // the new window. That is a visible read, not a neighbour prefetch.
+      await expect(list(page).locator('.derived-entry-row[data-entry-id^="x-d"]').first()).toBeVisible();
+    }
+    expect(offsets).toEqual([600]);
+    const step = root ? 100 : 200;
+    await page.mouse.up();
+    await expect(nav).not.toHaveClass(/\bdragging\b/);
+    await expect.poll(() => offsets.length).toBe(3);
+    await settle(page);
+    expect(offsets.slice().sort((a, b) => a - b)).toEqual([600 - step, 600, 600 + step]);
+    await expect(page.locator("#displayLemma")).toHaveText("b000");
+  });
   test("the " + name + " navigator holds intermediate windows, reads on a pause and loads the release", async ({ page, app }) => {
     await letters(page, app);
     if (root) await toggle(page, true);

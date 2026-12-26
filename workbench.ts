@@ -637,7 +637,9 @@ export function createWorkbench(
         onRangeChange(range) {
           if (state.activeView !== "editor" || currentListQuery() !== query) return;
           const windows = new Set(range.items.map(row => row.windowPageIndex));
-          const read = { load: !rail.holding, prefetch: !editorCommands().isSaving() };
+          // A pause during a drag may need the visible window and its
+          // expanded groups. Wait for release before loading neighbours.
+          const read = { load: !rail.holding, prefetch: !rail.dragging && !editorCommands().isSaving() };
           if ("metrics" in query) rootGroupQuery.show(windows, { ...read, open: EntryRowLayout.openGroups(range.items) });
           else entryQuery.show(windows, read);
         },

@@ -222,6 +222,7 @@ function create<V>(list: VirtualController<EntryRow, V>, options: Options) {
     show() { setActive(true); align(); },
     hide() { cancel(); setActive(false); },
     get holding() { return holding; },
+    get dragging() { return rail?.dragging ?? false; },
   };
 }
 

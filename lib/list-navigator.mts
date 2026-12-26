@@ -67,6 +67,8 @@ export interface ListNavigatorOptions<B extends OverviewBucket = OverviewBucket>
 }
 
 export interface ListNavigator<B extends OverviewBucket = OverviewBucket> {
+  // Remains true during an in-place pause after the load hold ends.
+  readonly dragging: boolean;
   setActive(next: boolean): void;
   setOverview(next: NavigatorOverview<B> | null): void;
   update(): void;
@@ -548,6 +550,7 @@ function createListNavigator<B extends OverviewBucket = OverviewBucket>({
   }
 
   return {
+    get dragging() { return drag !== null; },
     setActive(next) {
       active = Boolean(next);
       frame.classList.toggle("has-list-navigator", active);

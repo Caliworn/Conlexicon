@@ -112,7 +112,13 @@ test("disposing a live navigator removes the rail and its scroll events and canc
   class Element extends EventTarget {
     children = [];
     style = { removeProperty() {} };
-    classList = { toggle() {}, remove() {} };
+    classList = { toggle() {}, remove() {}, add() {} };
+    clientHeight = 200;
+    scrollTop = 0;
+    scrollHeight = 1000;
+    setPointerCapture() {}
+    contains(item) { return item === this; }
+    getBoundingClientRect() { return { top: 0 }; }
     setAttribute() {}
     append(...elements) { this.children.push(...elements); }
     remove() { this.removed = true; }
@@ -131,12 +137,33 @@ test("disposing a live navigator removes the rail and its scroll events and canc
   globalThis.requestAnimationFrame = fn => { pending.set(++id, fn); return id; };
   globalThis.cancelAnimationFrame = key => pending.delete(key);
   let reads = 0;
-  const nav = createListNavigator({ frame, list, requestOverview: () => reads++ });
+  const holds = [], renders = [];
+  const nav = createListNavigator({
+    frame, list, requestOverview: () => reads++,
+    getLayout: () => ({ rows: [{ start: 0, count: 100 }], offsets: [0, 1000], total: 100 }),
+    setLoadsHeld: held => holds.push(held),
+    renderWindow: () => renders.push(nav.dragging),
+  });
   nav.setActive(true);
   frame.children[0].dispatchEvent(new Event("pointerenter"));
   assert.equal(reads, 1);
   assert.equal(pending.size, 1);
+  const press = () => frame.children[0].dispatchEvent(Object.assign(new Event("pointerdown"), {
+    button: 0, clientY: 100, pointerId: 1,
+  }));
+  assert.equal(nav.dragging, false);
+  press();
+  assert.equal(nav.dragging, true);
+  frame.children[0].dispatchEvent(new Event("pointercancel"));
+  assert.equal(nav.dragging, false);
+  assert.deepEqual(holds, [true, false]);
+  assert.deepEqual(renders, [true, false], "apply the pending move before checking neighbours");
+  press();
+  assert.equal(nav.dragging, true);
   nav.dispose();
+  assert.equal(nav.dragging, false);
+  assert.deepEqual(holds, [true, false, true, false]);
+  assert.deepEqual(renders, [true, false], "disposal cannot start another read");
   assert.equal(pending.size, 0);
   assert.equal(frame.children.length, 3);
   assert.ok(frame.children.every(node => node.removed));
