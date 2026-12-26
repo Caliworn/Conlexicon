@@ -10,7 +10,7 @@ const commands = actions.analysis;
 </script>
 
 <template>
-  <section class="view" id="analysisView" :class="{ active: state.activeView === 'analysis' }" data-steady-scrollbar :aria-label="tr('analysis')">
+  <section :inert="screen.editorsLocked" :aria-busy="screen.editorsLocked || undefined" class="view" id="analysisView" :class="{ active: state.activeView === 'analysis' }" data-steady-scrollbar :aria-label="tr('analysis')">
     <section class="top-bar">
       <div>
         <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name :hidden="!screen.hasDictionary">{{ screen.dictionaryName }}</p>

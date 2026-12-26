@@ -1,6 +1,6 @@
 // Check the production request builders and the data available to write-back.
 import { request } from "../../../app/core/api.ts";
-import { readDictionaryIndex, readDictionaryWorkspace } from "../../../app/workspace/dictionary-api.ts";
+import { changeDictionary, readDictionaryIndex, readDictionaryWorkspace } from "../../../app/workspace/dictionary-api.ts";
 import { deleteEntry } from "../../../app/workspace/entry-api.ts";
 import { deleteCorpusItem, moveCorpusItem, renameCorpusGroup, unlinkCorpusDefinition } from "../../../app/workspace/corpus-api.ts";
 
@@ -13,6 +13,13 @@ export async function checkDictionaryRequests(id: string, itemId: string, defini
   index.dictionaries[0].settings;
   // @ts-expect-error The workspace does not load every entry.
   dictionary.entries;
+  const signal = AbortSignal.timeout(30_000);
+  await changeDictionary({ kind: "activate", id }, signal);
+  await changeDictionary({ kind: "import", id, mode: "overwrite", body: { id } }, signal);
+  // @ts-expect-error Deleting a profile cannot overwrite another one.
+  await changeDictionary({ kind: "delete", id, mode: "overwrite" }, signal);
+  // @ts-expect-error An import requires an explicit ID handling choice.
+  await changeDictionary({ kind: "import", id, body: { id } }, signal);
   const imported = await request("POST /api/import", { params: {}, query: { overwrite: "true" }, body: { id } });
   imported.dictionaries[0].summary.rootCount;
   // @ts-expect-error Overwriting is an explicit URL flag, not a boolean.

@@ -7,7 +7,7 @@ const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, corpus
 </script>
 
 <template>
-  <section class="view" id="corpusView" :class="{ active: state.activeView === 'corpus' }" data-steady-scrollbar :aria-label="tr('corpus')">
+  <section :inert="screen.editorsLocked" :aria-busy="screen.editorsLocked || undefined" class="view" id="corpusView" :class="{ active: state.activeView === 'corpus' }" data-steady-scrollbar :aria-label="tr('corpus')">
     <section class="top-bar">
       <div>
         <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name :hidden="!screen.hasDictionary">{{ screen.dictionaryName }}</p>

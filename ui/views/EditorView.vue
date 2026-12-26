@@ -43,7 +43,7 @@ const listRequest = reading.list.view, detailRequest = reading.detail.view;
         <section class="entry-browser view-browser" id="entryBrowser" :ref="shell.entries"
           :hidden="shell.ui.mobile && shell.ui.drawer !== 'entries'" :aria-label="tr('entryBrowser')">
           <EntryToolbar />
-          <div class="content-update-frame entry-list-update-frame" id="entryListUpdateFrame" :ref="shell.listFrame"
+          <div class="content-update-frame entry-list-update-frame" id="entryListUpdateFrame" :inert="screen.editorsLocked" :ref="shell.listFrame"
             :class="{ 'content-updating': listRequest.showing }" :aria-busy="listRequest.pending">
             <div class="entry-list" id="entryList" :ref="shell.entryList" v-edge-fade data-edge-fade @pointerover="actions.onEntryListPointerover" @scroll.passive="actions.onEntryListScroll"><EntryRows /></div>
             <div class="content-update-overlay entry-list-update-overlay" id="entryListUpdateOverlay" role="status" aria-live="polite" :hidden="!listRequest.showing">
@@ -57,7 +57,7 @@ const listRequest = reading.list.view, detailRequest = reading.detail.view;
         :class="{ 'content-updating': detailRequest.showing }" :aria-busy="detailRequest.pending"
         @focusin="actions.editor.rememberFocus" @click.capture="actions.editor.guardEdit"
         @keydown.capture="actions.editor.guardEdit" @dragstart.capture="actions.editor.guardEdit" @drop.capture="actions.editor.guardEdit" tabindex="-1" :aria-label="tr('entryDetail')">
-        <article class="entry-display" data-surface="content-shell" id="entryDisplay" :inert="detailRequest.retained" :hidden="!editor.display" @contextmenu="actions.editor.editSection">
+        <article class="entry-display" data-surface="content-shell" id="entryDisplay" :inert="screen.editorsLocked || detailRequest.retained" :hidden="!editor.display" @contextmenu="actions.editor.editSection">
           <div class="entry-display-header" data-edit-section="basic" :class="{ 'partial-editing': editor.partial?.section === 'basic' }">
             <div>
               <div class="entry-title-row">

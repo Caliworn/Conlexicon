@@ -5,6 +5,8 @@ import type { DictionarySettings } from "../../lib/dictionary-data-model.mts";
 import type { IpaSettings } from "../../lib/ipa-model.mts";
 import type { Morphology } from "../../lib/morphology-model.mts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
+import { identifies } from "./receipts.ts";
+import { validRegistry } from "./tag-api.ts";
 import { prepareRequest } from "../core/api.ts";
 
 // A 2xx without the module would refill the form from the previous
@@ -18,7 +20,7 @@ function configWrite<T extends { id: string; updatedAt: string }>(
     ...request,
     async send() {
       const saved = await request.send();
-      if (!saved?.id || !saved.updatedAt || (id && saved.id !== id) || !hasData(saved)) {
+      if (!identifies(saved, id || undefined) || !hasData(saved)) {
         throw new Error("Missing or mismatched configuration receipt");
       }
       return saved;
@@ -71,5 +73,5 @@ export function prepareDictionarySave(id: string, fields: DictionaryFields & { i
   }
   const request = prepareRequest("POST /api/dictionaries", { params: {}, body: fields, signal });
   return configWrite(id, request, (saved) => profile(saved) && isPlainRecord(saved.settings)
-    && isPlainRecord(saved.docs) && isPlainRecord(saved.morphology) && Array.isArray(saved.tagRegistry));
+    && isPlainRecord(saved.docs) && isPlainRecord(saved.morphology) && validRegistry(saved.tagRegistry));
 }

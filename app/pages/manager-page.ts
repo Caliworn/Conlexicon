@@ -7,18 +7,20 @@ import type { ConfigForm } from "../core/config-form.ts";
 import type { PageDescriptor } from "../core/page-registry.ts";
 import type { ApiResponse, DictionaryFields, DictionaryIndexRow } from "../../lib/api-contract.mts";
 import type { prepareDictionarySave } from "../workspace/config-api.ts";
-import type { readDictionaryIndex } from "../workspace/dictionary-api.ts";
+import type { DictionaryChange, changeDictionary, readDictionaryIndex } from "../workspace/dictionary-api.ts";
 import type { Dictionaries } from "../workspace/dictionaries.ts";
 import type { ConfigBindings, FormSession } from "../workspace/config-bindings.ts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
 import { appConfirm, refreshConfirmMessage, showToast } from "../core/dialogs.ts";
-import { request, showApiErrorToast } from "../core/api.ts";
+import { showApiErrorToast, writeRefused } from "../core/api.ts";
 
 type Profile = ApiResponse<"PUT /api/dictionaries/:id/meta">;
 type Created = ApiResponse<"POST /api/dictionaries">;
 type Review = { status: string; dictionaries?: DictionaryIndexRow[] };
-type Change = "import" | "delete";
-type Deletion = { confirmed: Promise<boolean>; leaving: boolean };
+type Index = ApiResponse<"GET /api/state">;
+type Refresh = { kind: DictionaryChange["kind"]; id: string; confirmed: boolean; keepDraft: boolean };
+type Outcome = "refused" | "confirmed" | "unconfirmed" | "locked";
+type Deletion = { result: Promise<Outcome>; leaving: boolean };
 interface ManagerShell {
   controls: ConfigForm;
   manager: {
@@ -37,9 +39,11 @@ interface ManagerShell {
   dictionaryStatsText(dictionary: DictionaryIndexRow): string;
   dictionaryEntryCount(dictionary: DictionaryIndexRow | null): number | null;
   stableJson(value: unknown): string;
-  refreshState(signal?: AbortSignal): Promise<void>;
+  changeDictionary: typeof changeDictionary;
+  refreshState(signal?: AbortSignal, reconcile?: (index: Index) => void): Promise<void>;
   profileSaved: Dictionaries["profileSaved"];
-  activateDictionary(id: string): Promise<void>;
+  activeDictionaryId(): string;
+  resetAfterActivation(): void;
   adoptCreatedDictionary(saved: Created): void;
   forgetDeletedDictionary(id: string): void;
   resetAfterImport(id: string, overwrite: boolean): void;
@@ -56,10 +60,15 @@ export default function createManagerPage() {
   let profile: { id: string } | "" = "";
   let listReview: Review | null = null;
   let changingDictionary = false;
-  let pendingRefresh: Change | "" = "";
-  // From a confirmed import or deletion until the workspace has reloaded.
-  let awaitingReload = false;
-  // The deletion request, until the server confirms or refuses it.
+  // A confirmed overwrite can be in flight while an old instance is still
+  // open. Existing editors may finish their own writes until the response.
+  // Never unlock a quick entry, profile or configuration across this boundary.
+  let overwriting = false;
+  // Only a failed read blocks subsequent navigation. A switch cannot
+  // destroy the displayed workspace and can leave it usable on read failure.
+  let pendingRefresh: Refresh | null = null;
+  let reloading: Refresh | null = null;
+  // A deletion happens before asking about the selected profile draft.
   let deletion: Deletion | null = null;
 
   function changingWorkspace() {
@@ -80,21 +89,73 @@ export default function createManagerPage() {
     }
   }
 
-  // An import can replace a dictionary without changing its ID. Until a
-  // fresh read succeeds, even a correctly addressed write may undo it.
-  async function refreshAfterChange(action: Change) {
-    awaitingReload = true;
-    try {
-      await shell.refreshState();
-      pendingRefresh = "";
-      awaitingReload = false;
-      showToast(t(action === "import" ? "imported" : "dictionaryDeleted"));
-      return true;
-    } catch (error) {
-      pendingRefresh = action;
-      showApiErrorToast(error, action === "import" ? "importRefreshFailed" : "deleteRefreshFailed");
-      return false;
+  function changeNotice(change: Refresh, active: string) {
+    if (change.kind === "activate") {
+      if (!change.confirmed) return t(active === change.id ? "dictionarySwitchUnconfirmed" : "dictionarySwitchFailed");
+      const dictionary = shell.dictionaries().find(item => item.id === active);
+      return dictionary?.id === change.id ? `${t("switchedTo")} “${dictionary.name}”` : t("dictionarySwitchUnconfirmed");
     }
+    if (!change.confirmed) return t(change.kind === "import" ? "importUnconfirmed" : "deleteUnconfirmed");
+    return t(change.kind === "import" ? "imported" : "dictionaryDeleted");
+  }
+
+  // A possibly committed overwrite retires the old instance before any
+  // read, even if neither ID nor timestamp changes. A possibly refused
+  // deletion keeps the draft until a usable index proves the row is gone.
+  async function refreshAfterChange(change: Refresh) {
+    reloading = change;
+    try {
+      await shell.refreshState(AbortSignal.timeout(30_000), index => {
+        if (change.kind === "activate") {
+          if (shell.activeDictionaryId() !== index.activeDictionaryId) shell.resetAfterActivation();
+          shell.selectDictionaryConfig(index.activeDictionaryId);
+        } else if (change.kind === "delete" && !change.confirmed && !index.dictionaries.some(row => row.id === change.id)) {
+          change.keepDraft = false;
+          shell.forgetDeletedDictionary(change.id);
+        }
+      });
+      pendingRefresh = null;
+      showToast(changeNotice(change, shell.activeDictionaryId()));
+      return !change.keepDraft;
+    } catch (error) {
+      if (change.kind !== "activate") pendingRefresh = change;
+      const key = change.kind === "activate" ? "dictionarySwitchRefreshFailed"
+        : !change.confirmed ? "dictionaryChangeCheckFailed"
+        : change.kind === "import" ? "importRefreshFailed" : "deleteRefreshFailed";
+      showApiErrorToast(error, key);
+      return false;
+    } finally {
+      reloading = null;
+    }
+  }
+
+  async function submitChange(change: DictionaryChange): Promise<Outcome> {
+    const { kind, id } = change;
+    let confirmed = true;
+    overwriting = change.kind === "import" && change.mode === "overwrite";
+    if (overwriting) shell.renderAvailability();
+    try {
+      await shell.changeDictionary(change, AbortSignal.timeout(30_000));
+    } catch (error) {
+      if (writeRefused(error)) {
+        const key = kind === "import" ? "importFailed" : kind === "delete" ? "dictionaryDeleteFailed" : "dictionarySwitchFailed";
+        showApiErrorToast(error, key);
+        return "refused";
+      }
+      confirmed = false;
+      console.error(error);
+    } finally {
+      if (overwriting) {
+        overwriting = false;
+        shell.renderAvailability();
+      }
+    }
+
+    if (change.kind === "import") shell.resetAfterImport(id, change.mode === "overwrite");
+    if (kind === "delete" && confirmed) shell.forgetDeletedDictionary(id);
+    const keepDraft = !confirmed && kind === "delete" && config.dirty();
+    const refreshed = await refreshAfterChange({ kind, id, confirmed, keepDraft });
+    return !confirmed ? "unconfirmed" : refreshed ? "confirmed" : "locked";
   }
 
   function init(shellApi: ManagerShell) {
@@ -123,7 +184,6 @@ export default function createManagerPage() {
     renderDictionaryManager();
     try {
       const index = await shell.readDictionaryIndex(AbortSignal.timeout(30_000));
-      if (!Array.isArray(index?.dictionaries)) throw new Error("Missing dictionary list");
       review.dictionaries = index.dictionaries;
     } catch (error) {
       review.status = "dictionaryListLoadFailed";
@@ -153,7 +213,7 @@ export default function createManagerPage() {
 
   async function activate(id: string) {
     if (changingDictionary || !(await config.leave())) return;
-    await withDictionaryChange(() => shell.activateDictionary(id));
+    await withDictionaryChange(() => submitChange({ kind: "activate", id }));
   }
 
   function renderCounts() {
@@ -240,18 +300,12 @@ export default function createManagerPage() {
       return;
     }
 
+    const result = submitChange({ kind: "delete", id: dictionary.id });
+    deletion = { result, leaving: false };
     try {
-      const pending = request("DELETE /api/dictionaries/:id", { params: { id: dictionary.id } });
-      deletion = { confirmed: pending.then(() => true, () => false), leaving: false };
-      try {
-        await pending;
-      } finally {
-        deletion = null;
-      }
-      shell.forgetDeletedDictionary(dictionary.id);
-      await refreshAfterChange("delete");
-    } catch (error) {
-      showApiErrorToast(error, "dictionaryDeleteFailed");
+      await result;
+    } finally {
+      deletion = null;
     }
   }
 
@@ -261,7 +315,8 @@ export default function createManagerPage() {
     if (deletion && config.dirty()) {
       if (deletion.leaving) return false;
       deletion.leaving = true;
-      if (!(await deletion.confirmed)) return config.leave();
+      const outcome = await deletion.result;
+      return outcome === "refused" ? config.leave() : outcome === "confirmed";
     }
     return changingWorkspace() || config.leave();
   }
@@ -339,12 +394,10 @@ export default function createManagerPage() {
             return;
           }
         }
-        await request("POST /api/import", {
-          params: {}, body: imported,
-          query: overwrite ? { overwrite: "true" } : regenerateId ? { regenerateId: "true" } : {},
+        await submitChange({
+          kind: "import", id: dictionaryId, body: imported,
+          mode: overwrite ? "overwrite" : regenerateId ? "regenerate" : "create",
         });
-        shell.resetAfterImport(dictionaryId, overwrite);
-        await refreshAfterChange("import");
       } catch (error) {
         showApiErrorToast(error, "importFailed");
       } finally {
@@ -361,6 +414,7 @@ export default function createManagerPage() {
       configure, activate, exportDictionary, prepareNewDictionary, importData,
       remove: () => withDictionaryChange(deleteSelectedDictionary),
       changingWorkspace,
+      overwriting: () => overwriting,
       isChangingDictionary: () => changingWorkspace() || config.saving,
       ensureWorkspace() {
         const action = pendingRefresh;
@@ -368,7 +422,7 @@ export default function createManagerPage() {
       },
     },
     render() {
-      fillDictionaryForm(selectedDictionaryConfig());
+      if (!reloading?.keepDraft) fillDictionaryForm(selectedDictionaryConfig());
       renderDictionaryManager();
     },
     onEntryDeleted: renderCounts,
@@ -377,7 +431,7 @@ export default function createManagerPage() {
     formIsDirty: () => changingWorkspace() || config.dirty(),
     confirmLeave,
     // The locked form still shows the values from before the import or deletion.
-    hasUnsavedChangesOnExit: () => !awaitingReload && config.protectExit(),
+    hasUnsavedChangesOnExit: () => (reloading ?? pendingRefresh)?.keepDraft !== false && config.protectExit(),
     handleSaveShortcut: event => shell.controls.shortcut(event),
   } satisfies PageDescriptor;
 }

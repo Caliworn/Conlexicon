@@ -33,7 +33,8 @@ function createViewState() {
     activeView: "editor" as View,
   });
   const screen = shallowReactive({
-    online: true, hasDictionary: false, changing: false,
+    online: true, hasDictionary: false, changing: false, overwriting: false,
+    get editorsLocked(): boolean { return this.changing && !this.overwriting; },
     get language() { return appearance.current.uiLanguage; },
     get configLocked(): boolean { return this.changing && this.online && this.hasDictionary; },
     get backendMessage(): string {

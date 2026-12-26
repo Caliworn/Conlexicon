@@ -21,7 +21,7 @@ import { createPageRegistry, labels } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
 import { configFormControls } from "./app/core/config-form.ts";
 import { appEditSwitchPrompt, appInfoDialog, showToast } from "./app/core/dialogs.ts";
-import { request, apiErrorToastMessage, showApiErrorToast } from "./app/core/api.ts";
+import { apiErrorToastMessage, showApiErrorToast } from "./app/core/api.ts";
 import {
   prepareDictionarySave, prepareFunctionsSave, prepareIpaBatch, prepareIpaSave, prepareSettingsSave, previewAssignment,
 } from "./app/workspace/config-api.ts";
@@ -33,7 +33,7 @@ import {
   deleteCorpusItem, moveCorpusItem, renameCorpusGroup, unlinkCorpusDefinition,
   readCorpusItem, readCorpusLinks, readCorpusExpex, readCorpusPage,
 } from "./app/workspace/corpus-api.ts";
-import { readDictionaryIndex, readDictionaryWorkspace } from "./app/workspace/dictionary-api.ts";
+import { changeDictionary, readDictionaryIndex, readDictionaryWorkspace } from "./app/workspace/dictionary-api.ts";
 import { deleteEntry, readEntry } from "./app/workspace/entry-api.ts";
 import { createEntryFilters, qualitySelectorEntryCount } from "./app/workspace/entry-filters.ts";
 import { ENTRY_WINDOW_SIZE, QUALITY_SOURCE } from "./app/workspace/entry-query-api.ts";
@@ -80,7 +80,7 @@ interface ScrollOptions {
   reportMissing?: boolean;
 }
 type LocationOutcome = "loaded" | "missing" | "failed";
-type ActiveIndex = ApiResponse<"GET /api/state"> & { selectedEntryId: string; selectedDictionaryConfigId: string };
+type ActiveIndex = ApiResponse<"GET /api/state">;
 type ToggledGroup = rootGroupLayout.ToggledRootGroup & { queryKey: string; queryId: number };
 type ConfirmActions = { save?(): Promise<boolean> | false; discard?(): Promise<boolean> | void | boolean };
 type EntryCard = ReturnType<ViewState["views"]["entries"]["project"]>;
@@ -298,11 +298,7 @@ async function loadState() {
     const serverState = await readDictionaryIndex();
     backendAvailable = true;
     appearance.accept(ticket, serverState);
-    await applyServerState({
-      ...serverState,
-      selectedEntryId: state.selectedEntryId,
-      selectedDictionaryConfigId: state.selectedDictionaryConfigId || serverState.activeDictionaryId,
-    });
+    await applyServerState(serverState);
   } catch (error) {
     backendAvailable = false;
     console.error(error);
@@ -313,13 +309,13 @@ async function loadState() {
   finishAppBoot();
 }
 
-async function applyServerState(source: ActiveIndex, signal?: AbortSignal) {
+async function applyServerState(source: ActiveIndex, signal?: AbortSignal, reconcile?: (index: ActiveIndex) => void) {
   await dictionaries.refresh(source, signal);
-  Object.assign(state, {
-    activeDictionaryId: source.activeDictionaryId || "",
-    selectedEntryId: source.selectedEntryId || "",
-    selectedDictionaryConfigId: source.selectedDictionaryConfigId || source.activeDictionaryId || "",
-  });
+  // Only publish the change after all reads have succeeded. Reconciliation
+  // can still compare the outgoing selection with the incoming index.
+  reconcile?.(source);
+  state.activeDictionaryId = source.activeDictionaryId;
+  state.selectedDictionaryConfigId ||= source.activeDictionaryId;
   ensureValidAppState();
 }
 
@@ -686,6 +682,7 @@ function renderAvailability() {
   screen.hasDictionary = Boolean(activeDictionary());
   // Never allow the previous dictionary's form to be edited during a switch.
   screen.changing = managerPage.commands.changingWorkspace();
+  screen.overwriting = managerPage.commands.overwriting();
 }
 
 function renderToolNav() {
@@ -1688,43 +1685,25 @@ function resetAfterImport(dictionaryId: string, overwrite: boolean) {
   editorCommands().closeEditor();
 }
 
-async function activateDictionary(dictionaryId: string) {
-  const dictionary = dictionaries.get(dictionaryId);
-  if (!dictionary) {
-    return;
-  }
-
-  let activated = false;
-  try {
-    await request("POST /api/dictionaries/:id/activate", { params: { id: dictionaryId } });
-    activated = true;
-    resetRootExpansionState();
-    state.selectedEntryId = "";
-    entryReads.resetDetail();
-    editorCommands().closeEditor();
-    entryFilters.clear();
-    setRootMode(false);
-    rootNavigationContextId = "";
-    abandonEntryCardScroll();
-    entryConditions.setText("");
-    toolbar.close();
-    await refreshState(undefined, dictionary.id);
-    showToast(`${t("switchedTo")} “${dictionary.name}”`);
-  } catch (error) {
-    showApiErrorToast(error, activated ? "dictionarySwitchRefreshFailed" : "dictionarySwitchFailed");
-  }
+function resetAfterActivation() {
+  resetRootExpansionState();
+  state.selectedEntryId = "";
+  entryReads.resetDetail();
+  editorCommands().closeEditor();
+  entryFilters.clear();
+  setRootMode(false);
+  rootNavigationContextId = "";
+  abandonEntryCardScroll();
+  entryConditions.setText("");
+  toolbar.close();
 }
 
-async function refreshState(signal?: AbortSignal, selectedId = state.selectedDictionaryConfigId) {
+async function refreshState(signal?: AbortSignal, reconcile?: (index: ActiveIndex) => void) {
   const ticket = appearance.startRead();
   const serverState = await readDictionaryIndex(signal);
   backendAvailable = true;
   appearance.accept(ticket, serverState);
-  await applyServerState({
-    ...serverState,
-    selectedEntryId: state.selectedEntryId,
-    selectedDictionaryConfigId: selectedId || serverState.activeDictionaryId,
-  }, signal);
+  await applyServerState(serverState, signal, reconcile);
   entryQuery.reset();
   tagUsage.reset();
   resumeEditorView();
@@ -1744,6 +1723,7 @@ async function showView(view: View) {
   }
   const changed = state.activeView !== view;
   if (changed) abandonEntryCardScroll();
+  if (changed && screen.overwriting && view !== "manager") showToast(t("overwritePending"));
   state.activeView = view;
   resumeEditorView();
   render();
@@ -1840,6 +1820,7 @@ async function startNewEntry(fullEditor: boolean) {
   if (!backendAvailable) {
     return;
   }
+  if (fullEditor && managerPage.commands.isChangingDictionary()) return;
   if (!fullEditor) {
     await views.quick.open();
     return;
@@ -1914,7 +1895,7 @@ function handleAppShortcut(event: KeyboardEvent) {
   const modifier = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
   const letter = modifier ? event.key.toLocaleLowerCase() : "";
   const action = letter === "k" && backendAvailable && activeDictionary() ? focusEntrySearch
-    : letter === "e" && !editable && state.activeView === "editor" && editorCommands().mode() !== "edit" ? editorCommands().beginEditEntry
+    : letter === "e" && !screen.editorsLocked && !editable && state.activeView === "editor" && editorCommands().mode() !== "edit" ? editorCommands().beginEditEntry
     : event.key === "?" && !event.ctrlKey && !event.metaKey && !event.altKey && !editable ? showShortcutHelp
     : null;
   if (!action) {
@@ -2155,7 +2136,9 @@ function handleAppShortcut(event: KeyboardEvent) {
       stableJson,
       refreshState,
       profileSaved: dictionaries.profileSaved,
-      activateDictionary,
+      changeDictionary,
+      activeDictionaryId: () => state.activeDictionaryId,
+      resetAfterActivation,
       adoptCreatedDictionary,
       forgetDeletedDictionary,
       resetAfterImport,
@@ -2317,6 +2300,10 @@ function handleAppShortcut(event: KeyboardEvent) {
         return;
       }
 
+      if (screen.editorsLocked && isSaveShortcutEvent(event)) {
+        event.preventDefault();
+        return;
+      }
       if (!isSaveShortcutEvent(event) || appOverlays.blocksShortcut("pageSave", event)) {
         return;
       }

@@ -7,6 +7,7 @@ import type {
 import { ensureEntityId, normalizeDictionarySettings, normalizeDocs } from "../../lib/dictionary-data-model.mts";
 import { normalizeMorphology } from "../../lib/morphology-model.mts";
 import { t } from "../core/i18n.ts";
+import { validCounts } from "./receipts.ts";
 import { readDictionaryIndex, readDictionaryWorkspace } from "./dictionary-api.ts";
 import type { TagPreferences } from "./tag-api.ts";
 import type { EntryReads } from "./entry-reads.ts";
@@ -85,7 +86,7 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace,
       const row = records.get(token.id);
       if (row?.instance !== token || row.snapshot.summary !== before || recounts.get(token) !== request) return;
       const summary = index.dictionaries.find(item => item.id === token.id)?.summary;
-      if (!summary || !Number.isSafeInteger(summary.entryCount) || !Number.isSafeInteger(summary.rootCount)) return;
+      if (!summary || !validCounts(summary)) return;
       row.snapshot = { ...row.snapshot, summary };
       reads.renderCounts(row.snapshot);
     } catch (error) {

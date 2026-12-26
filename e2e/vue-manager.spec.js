@@ -1,0 +1,198 @@
+// A 5xx can be delivered before or after a transaction. Only route.fetch()
+// actually commits here, and a separate client reads the resulting index.
+const { test, expect } = require("./support/fixtures");
+const { api, exitPrompt, holdRequests, openView, reloadApp } = require("./support/app");
+
+const index = app => api(app, "GET", "/api/state");
+const name = page => page.locator("#dictionaryNameInput");
+const notice = page => page.locator("#toast");
+const dialog = page => page.getByRole("dialog", { name: "确认操作" });
+const current = page => page.locator("#dictionaryManagerList .dictionary-manager-card")
+  .filter({ has: page.getByRole("button", { name: "当前", exact: true }) });
+const committed = async route => {
+  const response = await route.fetch();
+  expect(response.ok()).toBe(true);
+  return response.json();
+};
+
+async function overwrite(page, app) {
+  const entry = page.locator("#entryList .entry-card.active").first();
+  await expect(page.locator("#editEntryButton")).toBeVisible();
+  const id = await entry.getAttribute("data-entry-id");
+  const file = await api(app, "GET", "/api/export?dictionaryId=" + app.dictionaryId);
+  file.entries.find(item => item.id === id).notes = "verified from the replacement";
+  file.settings.allowEmptyPronunciation = false;
+  await openView(page, "manager");
+  const changes = await holdRequests(page, "POST", /\/api\/import$/);
+  await page.locator("#importInput").setInputFiles({
+    name: "same.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await page.getByRole("button", { name: "导入并覆盖" }).click();
+  await changes.reach(1);
+  const receipt = await committed(changes.route(0));
+  expect((await index(app)).dictionaries[0].updatedAt).toBe(file.updatedAt);
+  return { changes, receipt };
+}
+
+async function verifyReplacement(page, changes) {
+  await openView(page, "editor");
+  await expect(page.locator("#displayEntryNotes")).toHaveText("verified from the replacement");
+  await page.locator("#editEntryButton").click();
+  await expect(page.locator("#notesInput")).toHaveValue("verified from the replacement");
+  await page.locator("#pronunciationInput").fill("");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator("#pronunciationInput")).toBeFocused();
+  expect(changes.count()).toBe(1);
+}
+
+test.describe("an import without a valid receipt", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 500 POST \/api\/import$|^Error: Test failure\b|^Error: Missing or mismatched dictionary (index|change)\b/] });
+
+  test("a committed overwrite followed by 500 retires same-ID details and settings", async ({ page, app }) => {
+    const { changes } = await overwrite(page, app);
+    await changes.fail(0);
+    await expect(notice(page)).toContainText("导入结果未确认");
+    await verifyReplacement(page, changes);
+  });
+
+  test("a malformed success and an unusable index never unlock the outgoing workspace", async ({ page, app }) => {
+    const { changes, receipt } = await overwrite(page, app);
+    const reads = await holdRequests(page, "GET", /\/api\/state$/);
+    await changes.route(0).fulfill({ json: { ...receipt, activeDictionaryId: "" } });
+    await reads.reach(1);
+    await reads.route(0).fulfill({ json: { ...receipt, dictionaries: [] } });
+    await expect(notice(page)).toContainText("未确认");
+    await expect(page.locator("#managerGrid")).toHaveJSProperty("inert", true);
+    await page.keyboard.press("Control+Enter");
+    await expect(page.locator("#quickEntryDialog")).toBeHidden();
+    await openView(page, "editor");
+    await reads.reach(2);
+    await reads.pass(1);
+    await expect(page.locator("#editorView")).toBeVisible();
+    await expect(notice(page)).toContainText("导入结果未确认");
+    await verifyReplacement(page, changes);
+  });
+});
+
+async function startDeletion(page) {
+  const changes = await holdRequests(page, "DELETE", /\/api\/dictionaries\/[^/]+$/);
+  await openView(page, "manager");
+  await name(page).fill("a real unsaved profile");
+  await page.locator("#deleteDictionaryButton").click();
+  await dialog(page).getByRole("button", { name: "确认" }).click();
+  await changes.reach(1);
+  return changes;
+}
+
+test.describe("a deletion without a valid receipt", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 500 (DELETE \/api\/dictionaries\/[^/]+|GET \/api\/state)$|^Error: Test failure\b|^Error: Missing or mismatched dictionary (change|index)\b/] });
+
+  test("a committed deletion with a lost receipt cannot save a profile against a removed dictionary", async ({ page, app }) => {
+    const changes = await startDeletion(page);
+    const writes = await holdRequests(page, "PUT", /\/meta$/);
+    await committed(changes.route(0));
+    await changes.fail(0);
+    await expect(notice(page)).toContainText("删除结果未确认");
+    expect((await index(app)).dictionaries).toHaveLength(0);
+    await expect(page.locator("#dictionaryId")).toHaveValue("");
+    await expect(name(page)).toHaveValue("");
+    expect(await exitPrompt(page)).toBe(false);
+    await page.keyboard.press("Control+s");
+    expect(writes.count()).toBe(0);
+    expect(changes.count()).toBe(1);
+  });
+
+  test("an incomplete delete response does not release a draft when the dictionary remains", async ({ page, app }) => {
+    const changes = await startDeletion(page);
+    const reads = await holdRequests(page, "GET", /\/api\/state$/);
+    // Even a well-formed old index cannot acknowledge deletion of a row it still lists.
+    await changes.route(0).fulfill({ json: await index(app) });
+    await reads.reach(1);
+    expect(await exitPrompt(page)).toBe(true);
+    await reads.fail(0);
+    await expect(notice(page)).toContainText("未确认");
+    expect(await exitPrompt(page)).toBe(true);
+    await openView(page, "tags");
+    await reads.reach(2);
+    await reads.pass(1);
+    await expect(page.locator("#managerGrid")).toHaveJSProperty("inert", false);
+    await expect(page.locator("#dictionaryManagerView")).toBeVisible();
+    await expect(name(page)).toHaveValue("a real unsaved profile");
+    expect(await exitPrompt(page)).toBe(true);
+    await openView(page, "tags");
+    await dialog(page).getByRole("button", { name: "保存", exact: true }).click();
+    // Saving the preserved profile now refreshes the dictionary list.
+    await reads.reach(3);
+    await reads.pass(2);
+    await expect(page.locator("#tagsView")).toBeVisible();
+    expect((await index(app)).dictionaries[0].name).toBe("a real unsaved profile");
+    expect(changes.count()).toBe(1);
+  });
+
+  test("a 500 without a commit keeps both the profile and the exit warning", async ({ page, app }) => {
+    const changes = await startDeletion(page);
+    await changes.fail(0);
+    await expect(notice(page)).toContainText("删除结果未确认");
+    expect((await index(app)).dictionaries[0].id).toBe(app.dictionaryId);
+    await expect(name(page)).toHaveValue("a real unsaved profile");
+    expect(await exitPrompt(page)).toBe(true);
+    await expect(page.locator("#managerGrid")).toHaveJSProperty("inert", false);
+    await name(page).fill("still editable");
+    await page.keyboard.press("Control+s");
+    await expect(notice(page)).toContainText("已保存");
+    expect((await index(app)).dictionaries[0].name).toBe("still editable");
+  });
+});
+
+async function activate(page, app) {
+  const target = await api(app, "POST", "/api/dictionaries", { name: "Actual switch target" });
+  await api(app, "POST", "/api/dictionaries/" + app.dictionaryId + "/activate", {});
+  await reloadApp(page);
+  await openView(page, "manager");
+  const changes = await holdRequests(page, "POST", /\/activate$/);
+  await page.locator('.dictionary-manager-card [data-action="activate"]').first().click();
+  await changes.reach(1);
+  return { changes, target };
+}
+
+test.describe("activation", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 500 POST .*\/activate$|^Error: Test failure\b/] });
+
+  test("an activation committed before a 500 is reconciled before the next write", async ({ page, app }) => {
+    const { changes, target } = await activate(page, app);
+    await committed(changes.route(0));
+    await changes.fail(0);
+    await expect(notice(page)).toContainText("切换结果未确认");
+    await expect(current(page)).toContainText(target.name);
+    await openView(page, "settings");
+    const writes = await holdRequests(page, "PUT", /\/settings$/);
+    await page.locator("#searchHighlightInput").uncheck();
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    expect(new URL(writes.route(0).request().url()).pathname).toBe("/api/dictionaries/" + target.id + "/settings");
+    await writes.pass(0);
+    await expect(notice(page)).toContainText("词典配置已保存");
+    expect((await api(app, "GET", "/api/dictionaries/" + app.dictionaryId)).settings.searchHighlight).toBe(true);
+    expect(changes.count()).toBe(1);
+  });
+
+  test("navigation is available during activation but drafts cannot start in the outgoing workspace", async ({ page, app }) => {
+    const { changes, target } = await activate(page, app);
+    await openView(page, "docs");
+    const docs = page.locator("#docsMarkdownInput");
+    await expect(docs).toBeVisible();
+    await docs.evaluate(node => node.focus());
+    await expect(docs).not.toBeFocused();
+    await openView(page, "editor");
+    await expect(page.locator("#editEntryButton")).toBeVisible();
+    await page.keyboard.press("Control+e");
+    await expect(page.locator("#entryForm")).toBeHidden();
+    await page.keyboard.press("Control+Shift+Enter");
+    await expect(page.locator("#entryForm")).toBeHidden();
+    await changes.pass(0);
+    await expect(notice(page)).toContainText(target.name);
+    await page.keyboard.press("Control+Shift+Enter");
+    await expect(page.locator("#lemmaInput")).toBeFocused();
+    expect((await index(app)).activeDictionaryId).toBe(target.id);
+  });
+});
