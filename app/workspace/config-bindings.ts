@@ -77,7 +77,9 @@ export function createConfigBindings(context: Context) {
     return bind<ModuleSave>(controls, {
       ...options,
       target: context.instance,
-      dirty: () => Boolean(context.instance()) && !controls.blocked() && dirty(),
+      // A navigation drawer makes the workspace inert. It blocks direct
+      // submits, but a page switch and beforeunload still own this draft.
+      dirty: () => Boolean(context.instance()) && dirty(),
       apply,
       async recover(signal) {
         const owner = context.instance();

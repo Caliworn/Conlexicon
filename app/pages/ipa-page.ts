@@ -5,7 +5,7 @@ import type { ConfigForm } from "../core/config-form.ts";
 import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
 import type { ConfigBindings, FormSession } from "../workspace/config-bindings.ts";
 import { appConfirm, appInfoDialog, showToast } from "../core/dialogs.ts";
-import { showApiErrorToast } from "../core/api.ts";
+import { readDeadline, showApiErrorToast, writeRefused } from "../core/api.ts";
 
 import type { prepareIpaBatch, prepareIpaSave } from "../workspace/config-api.ts";
 import type { Dictionaries } from "../workspace/dictionaries.ts";
@@ -30,12 +30,17 @@ interface Shell {
   prepareIpaBatch: typeof prepareIpaBatch;
   activeDictionaryInstance(): DictionaryInstance | undefined;
   beginIpaBatch: Dictionaries["beginIpaBatch"];
+  recoverEntries: Dictionaries["entries"]["recover"];
 }
 
 export default function createIpaPage() {
   let shell: Shell;
   let config: FormSession;
-  let batch: symbol | null = null;
+  let batch: AbortController | null = null;
+  function cancelPreview() {
+    batch?.abort();
+    batch = null;
+  }
 
   function init(shellApi: Shell) {
     shell = shellApi;
@@ -99,7 +104,7 @@ export default function createIpaPage() {
       return;
     }
 
-    const attempt = Symbol();
+    const attempt = new AbortController();
     batch = attempt;
     try {
       if (config.dirty()) {
@@ -116,7 +121,8 @@ export default function createIpaPage() {
       if (!dictionary || !instance || batch !== attempt) return;
       const body: IpaBatch = { operation: "generateIpa", mode };
       const overwrite = mode === "all";
-      const { targetCount } = await shell.prepareIpaBatch(dictionary.id, { ...body, dryRun: true }).send();
+      const { targetCount } = await shell.prepareIpaBatch(dictionary.id, { ...body, dryRun: true },
+        readDeadline(attempt.signal)).send();
       // The preview counted entries under the saved settings. It cannot
       // authorize a later visit or a different draft.
       if (batch !== attempt || config.deciding || shell.activeDictionary() !== dictionary || config.dirty()) return;
@@ -130,7 +136,7 @@ export default function createIpaPage() {
       if (!confirmed || batch !== attempt || shell.activeDictionaryInstance() !== instance || config.dirty()) return;
       await config.runBatch(() => applyIpaBatch(instance, body));
     } catch (error) {
-      showApiErrorToast(error, "saveFailed");
+      if (batch === attempt && shell.controls.active()) showApiErrorToast(error, "batchIpaPreviewFailed");
     } finally {
       if (batch === attempt) batch = null;
     }
@@ -140,14 +146,21 @@ export default function createIpaPage() {
   // the same refusal and stays on this page.
   async function applyIpaBatch(dictionary: DictionaryInstance, body: IpaBatch) {
     try {
-      const record = shell.beginIpaBatch(dictionary);
-      const saved = await shell.prepareIpaBatch(dictionary.id, body).send();
+      // Only a preview is cancelled on leave. The real write and any
+      // necessary metadata refresh share a separate transport deadline.
+      const signal = AbortSignal.timeout(30_000);
+      const record = shell.beginIpaBatch(dictionary, signal);
+      const saved = await shell.prepareIpaBatch(dictionary.id, body, signal).send();
       await record(saved);
       if (shell.activeDictionaryInstance() !== dictionary) return false;
       showToast(`${t("batchIpaUpdated")} ${saved.targetCount}`);
       return true;
     } catch (error) {
-      showApiErrorToast(error, "saveFailed");
+      const refused = writeRefused(error);
+      if (!refused) shell.recoverEntries(dictionary, false);
+      if (shell.activeDictionaryInstance() === dictionary && shell.controls.active()) {
+        showApiErrorToast(error, refused ? "saveFailed" : "batchIpaUnconfirmed");
+      }
       return false;
     }
   }
@@ -155,16 +168,14 @@ export default function createIpaPage() {
   return {
     id: "ipa",
     init,
-    dispose() { batch = null; config?.dispose(); },
+    dispose() { cancelPreview(); config?.dispose(); },
     render: renderIpa,
     commands: {
       submit: () => config.submitForm(),
       batchGenerateIpa,
       help: (topic: string) => appInfoDialog(t(topic + "HelpTitle"), { text: t(topic + "HelpBody") }),
     },
-    onOtherPageShown() {
-      batch = null;
-    },
+    onOtherPageShown: cancelPreview,
     formIsDirty: () => config.dirty(),
     confirmLeave: () => config.leave(),
     hasUnsavedChangesOnExit: () => config.protectExit(),

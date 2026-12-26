@@ -279,8 +279,8 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace,
     resumeReads: resumeEntries,
   });
 
-  function beginIpaBatch(token: DictionaryInstance) {
-    const record = entries.beginChange(token);
+  function beginIpaBatch(token: DictionaryInstance, signal?: AbortSignal) {
+    const record = entries.beginChange(token, signal);
     return (result: ApiResponse<"POST /api/dictionaries/:id/entries/batch">) => {
       // A preview or an empty run has no version or counts to publish.
       if ("summary" in result && result.id === token.id) return record(result);

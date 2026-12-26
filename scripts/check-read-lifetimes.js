@@ -25,7 +25,7 @@ function fixture(t) {
   const dictionary = { id: "d", updatedAt: "fixed" };
   const publish = () => events.push("publish");
   const env = {
-    online: () => true, dictionary: () => dictionary, selectedId: () => "one",
+    online: () => true, visible: () => true, dictionary: () => dictionary, selectedId: () => "one",
     instance: () => dictionary, owner: () => dictionary, loaded: () => true,
     changed: publish, started: () => {}, arrived: publish, failed: publish, located: publish, expired: publish,
     beginDetail() {}, endDetail: publish, refreshDetail: publish, refreshRelations: publish,

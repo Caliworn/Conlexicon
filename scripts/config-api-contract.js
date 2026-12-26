@@ -61,6 +61,21 @@ async function checkConfigApi(port) {
     assert.match((await detail()).pronunciation, /χ/);
     const empty = await prepareIpaBatch(id, batch).send();
     assert.deepEqual(empty, { operation: batch.operation, targetCount: 0, dryRun: false });
+
+    // Reuse the three distinct, real replies from above as corruptions
+    // of each other without ever issuing another batch against the server.
+    for (const [body, receipt] of [
+      [{ ...batch, dryRun: true }, result], [{ ...batch, dryRun: true }, empty],
+      [{ ...batch, dryRun: true }, { ...preview, targetCount: -1 }],
+      [batch, preview], [batch, null], [batch, { ...result, id: "another" }],
+      [batch, { ...result, operation: "other" }], [batch, { ...result, updatedAt: "" }],
+      [batch, { ...result, summary: { entryCount: 1 } }], [batch, { ...result, targetCount: 0 }],
+      [batch, { ...empty, targetCount: 3 }], [batch, { ...empty, dryRun: undefined }],
+    ]) {
+      globalThis.fetch = async () => Response.json(receipt);
+      const request = prepareIpaBatch(id, body);
+      await assert.rejects(request.send(), body.dryRun ? /IPA batch preview/ : /IPA batch receipt/);
+    }
   } finally {
     globalThis.fetch = fetch;
   }

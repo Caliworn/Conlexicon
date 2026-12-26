@@ -1,0 +1,69 @@
+// Cover actual narrow navigation. Covering a form must never make it
+// clean, even during beforeunload or a click on the already active tab.
+const { test, expect } = require("./support/fixtures");
+const { api, exitPrompt, holdRequests, openView } = require("./support/app");
+
+const forms = [
+  {
+    page: "settings", field: "#searchHighlightInput", path: /\/settings$/,
+    change: field => field.uncheck(), value: field => field.isChecked(), changed: false,
+    read: data => data.settings.searchHighlight, saved: false,
+  },
+  {
+    page: "ipa", field: "#ipaDefaultStressInput", path: /\/settings\/ipa$/,
+    change: field => field.fill("3"), value: field => field.inputValue(), changed: "3",
+    read: data => data.settings.ipa.defaultStress, saved: 3,
+  },
+  {
+    page: "morphology-functions", field: "#morphologyLeftVObjectsInput", path: /\/morphology$/,
+    change: field => field.fill("a,e"), value: field => field.inputValue(), changed: "a,e",
+    read: data => data.morphology.functions.leftV, saved: ["a", "e"],
+  },
+];
+
+async function drawer(page) {
+  const panel = page.locator("#appNav");
+  if (!(await panel.isVisible())) await page.locator("#mobileNavButton").click();
+  await expect(panel).toBeVisible();
+}
+
+for (const form of forms) {
+  test("the navigation drawer protects the " + form.page + " draft until the confirmed write", async ({ page, app }) => {
+    await openView(page, form.page);
+    const field = page.locator(form.field);
+    const stored = async () => form.read(await api(app, "GET", "/api/dictionaries/" + app.dictionaryId));
+    const previous = await stored();
+    expect(previous).not.toEqual(form.saved);
+    const writes = await holdRequests(page, "PUT", form.path);
+    await form.change(field);
+    expect(await exitPrompt(page)).toBe(true);
+    await page.setViewportSize({ width: 375, height: 610 });
+    await drawer(page);
+    expect.soft(await exitPrompt(page), "beforeunload still protects the covered field").toBe(true);
+    const prompt = page.locator("#confirmDialog");
+    await openView(page, "tags");
+    await expect(prompt).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(prompt).toBeHidden();
+    expect(await form.value(field)).toEqual(form.changed);
+    expect(await stored()).toEqual(previous);
+    expect(writes.count()).toBe(0);
+    // Choosing the current tab must not refill the form from disk either.
+    await drawer(page);
+    await openView(page, form.page);
+    await expect(page.locator("#appNav")).toBeHidden();
+    expect(await form.value(field)).toEqual(form.changed);
+    await drawer(page);
+    await openView(page, "tags");
+    await prompt.getByRole("button", { name: "保存", exact: true }).click();
+    await writes.reach(1);
+    expect(await exitPrompt(page)).toBe(true);
+    expect(await stored()).toEqual(previous);
+    await writes.pass(0);
+    await expect(page.locator("#tagsView")).toBeVisible();
+    await expect(page.locator("#appNav")).toBeHidden();
+    expect(writes.count()).toBe(1);
+    expect(await stored()).toEqual(form.saved);
+    expect(await exitPrompt(page)).toBe(false);
+  });
+}

@@ -207,3 +207,50 @@ for (const stage of ["prompt", "write", "refused", "refresh"]) {
     if (view.signal) assert.equal(view.signal.aborted, false, "retiring a form does not cancel its write");
   });
 }
+
+test("an inert ancestor can block submissions but never suppress a configuration draft", async () => {
+  const { createConfigBindings } = require("../app/workspace/config-bindings.ts");
+  const owner = { id: "A" };
+  let edited = true;
+  let active = true;
+  let writes = 0;
+  let prompts = 0;
+  let accept = false;
+  const bindings = createConfigBindings({
+    instance: () => owner,
+    async confirm(message, actions) {
+      assert.equal(message, "leave");
+      prompts++;
+      return accept && actions.save();
+    },
+    notify() {},
+    failed(error) { throw error; },
+    moduleSaved(target, saved) { assert.equal(target, owner); return saved; },
+  });
+  const session = bindings.bindModuleForm({
+    active: () => active, blocked: () => true, lock() {}, unlock() {},
+  }, {
+    promptKey: "leave",
+    module: "settings",
+    dirty: () => edited,
+    prepare: () => ({ send: async () => {
+      writes++;
+      return { id: owner.id, updatedAt: "saved", settings: { searchHighlight: false } };
+    } }),
+    fill(saved) { assert.equal(saved.settings.searchHighlight, false); edited = false; },
+  });
+  session.submitForm();
+  await Promise.resolve();
+  assert.equal(writes, 0);
+  assert.equal(session.protectExit(), true);
+  assert.equal(await session.leave(), false);
+  assert.equal(prompts, 1);
+  assert.equal(session.dirty(), true);
+  active = false;
+  assert.equal(session.protectExit(), false);
+  active = accept = true;
+  assert.equal(await session.leave(), true);
+  assert.equal(prompts, 2);
+  assert.equal(writes, 1);
+  assert.equal(session.dirty(), false);
+});

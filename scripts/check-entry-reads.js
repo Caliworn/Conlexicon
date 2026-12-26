@@ -8,7 +8,7 @@ const entry = (id, lemma = id) => ({ id, lemma, updatedAt: "v1" });
 const links = (entryId) => ({ entryId, sources: [], derivedEntries: [] });
 
 function setup() {
-  const state = { dictionary: "d", id: "a" };
+  const state = { dictionary: "d", id: "a", visible: true };
   const details = [];
   const relations = [];
   const updates = [];
@@ -22,6 +22,7 @@ function setup() {
   const reads = createEntryReads({
     dictionary: () => data.get(state.dictionary) ?? null,
     selectedId: () => state.id,
+    visible: () => state.visible,
     beginDetail: (retain) => starts.push(retain),
     endDetail: () => {},
     refreshDetail: () => shown.push(reads.selectedDetail()),
@@ -119,6 +120,23 @@ async function checkFailures(errors) {
   state.dictionary = "";
   assert.equal(await reads.loadSelected(), null);
   assert.equal(reads.relationState("a").status, "idle");
+}
+
+async function checkHiddenSelection() {
+  const { state, reads, details, relations, select, shown } = setup();
+  const result = select("target");
+  await Promise.resolve();
+  state.visible = false;
+  details[0].resolve(entry("target"));
+  assert.equal((await result).entry.id, "target");
+  assert.equal(relations.length, 0, "the covered page must not chain a separate relation query");
+  assert.equal(shown.length, 0);
+  state.visible = true;
+  reads.resumeSelection();
+  assert.equal(reads.selectedEntry().id, "target");
+  assert.equal(details.length, 1);
+  assert.equal(relations.length, 1);
+  assert.equal(relations[0].entryId, "target");
 }
 
 async function checkWriteBack() {
@@ -252,6 +270,7 @@ async function main() {
   try {
     await checkSelections();
     await checkFailures(errors);
+    await checkHiddenSelection();
     await checkWriteBack();
     await checkDictionaryLifetimes();
     await checkLimits();

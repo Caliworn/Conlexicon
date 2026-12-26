@@ -286,3 +286,39 @@ test.describe("analysis combination limits", () => {
     expect(requests).toBe(2);
   });
 });
+
+test.describe("analysis after an unconfirmed entry write", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 500 POST .*\/entries$/] });
+  test("a committed quick entry without a receipt invalidates both reports but preserves their destinations", async ({ page, app }) => {
+    await openView(page, "quality");
+    await expect(issues(page).first()).toBeVisible();
+    await openView(page, "analysis");
+    await expect(summary(page)).toHaveText("60");
+    await openView(page, "editor");
+    await page.keyboard.press("Control+Enter");
+    const writes = [];
+    await page.route(url => url.pathname.endsWith("/entries"), async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      const saved = await route.fetch();
+      expect(saved.status()).toBe(201);
+      writes.push((await saved.json()).entry);
+      await route.fulfill({ status: 500, json: { error: { code: "missing_reply", message: "no receipt" } } });
+    });
+    const field = page.locator("#quickEntryPanel").getByRole("textbox", { name: "词形", exact: true });
+    await field.fill("aaamissingipa");
+    await page.keyboard.press("Control+s");
+    await expect(page.locator("#quickEntryMessage")).toContainText("保存结果未确认");
+    await expect(field).toHaveValue("aaamissingipa");
+    expect(writes).toHaveLength(1);
+    const { id } = writes[0];
+    const stored = await api(app, "GET", "/api/dictionaries/" + app.dictionaryId + "/entries/" + id);
+    expect(stored.pronunciation).toBe("");
+    await page.keyboard.press("Escape");
+    await page.locator("#confirmDialog").getByRole("button", { name: "放弃更改" }).click();
+    await openView(page, "analysis");
+    await expect.soft(summary(page)).toHaveText("61");
+    await openView(page, "quality");
+    await expect(issues(page).filter({ hasText: stored.lemma }).first()).toBeVisible();
+    expect(writes).toHaveLength(1);
+  });
+});

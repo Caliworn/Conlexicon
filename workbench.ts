@@ -184,6 +184,7 @@ export function createWorkbench(
   const entryReads = createEntryReads({
     dictionary: activeDictionary,
     selectedId: () => state.selectedEntryId,
+    visible: editorIsActive,
     beginDetail: reading.detail.begin,
     endDetail: reading.detail.finish,
     refreshDetail: () => editorCommands().refreshDetail(),
@@ -192,12 +193,20 @@ export function createWorkbench(
   const { selectedEntry, relationState } = entryReads;
   const dictionaries = createDictionaries({
     activeId: () => state.activeDictionaryId,
-    lists: [entryQuery, entryFilters, rootGroupQuery, queryPageCache],
+    // A lost receipt may change the entries without advancing our local
+    // updatedAt. Drop derived reports along with the entry caches, but
+    // keep the user's tab, category, filter and scroll history.
+    lists: [entryQuery, entryFilters, rootGroupQuery, queryPageCache, {
+      invalidateDictionary(id) {
+        forgetAnalysisQueries(id);
+        qualityPage.commands.invalidateQueries(id);
+      },
+    }],
     entryReads,
     resetEntries: entryQuery.reset,
     resetTags: tagUsage.reset,
     resetRoots: rootGroupQuery.reset,
-    resumeEntries: refreshEditorReads,
+    resumeEntries: refreshEntryConsumers,
     loadedTagUsageRows: tagUsage.loaded,
     setTagUsageRows: tagUsage.accept,
     renderCounts(dictionary) {
@@ -739,9 +748,15 @@ export function createWorkbench(
 
   // A write-back dropped what the entry page had read. Its receipt can arrive after
   // returning there, so nothing else would read the open entry again.
-  function refreshEditorReads() {
-    resumeEditorView();
-    if (state.activeView === "editor") renderEntries();
+  function refreshEntryConsumers() {
+    if (state.activeView === "editor") {
+      resumeEditorView();
+      renderEntries();
+    } else if (state.activeView === "analysis" || state.activeView === "quality") {
+      appPages.get(state.activeView).render(activeDictionary(), {});
+    } else if (state.activeView === "morphology-tables") {
+      morphologyTemplatePage.commands.renderDerived(activeDictionary());
+    }
   }
 
   function refreshAfterEntryChange() {
@@ -761,7 +776,7 @@ export function createWorkbench(
       {
         key: "edit",
         label: t("editEntry"),
-        handler: () => editEntryFromContextMenu(entry.id, options),
+        handler: () => switchToEntry(entry.id, options, "edit"),
       },
       {
         key: "derived",
@@ -776,14 +791,6 @@ export function createWorkbench(
         handler: () => editorCommands().deleteEntry(entry),
       },
     ], { returnFocus: event.currentTarget instanceof HTMLElement ? event.currentTarget : null, scrollContainers: [elements.entryList], onClose: syncAppTooltipVisibility });
-  }
-
-  // A cancelled switch ends the whole action, also when the entry was already selected.
-  async function editEntryFromContextMenu(entryId: string, options: ScrollOptions = {}) {
-    const switched = await switchToEntry(entryId, options);
-    if (switched && state.selectedEntryId === entryId) {
-      await editorCommands().beginEditEntry();
-    }
   }
 
   function updateEntryQualityIssueTooltipPlacement(issueElement: Element) {
@@ -826,16 +833,19 @@ export function createWorkbench(
     }
   }
 
-  // Resolves to whether the entry ended up selected; false when the switch was cancelled, the
-  // entry no longer exists or another selection came first.
-  async function switchToEntry(entryId: string, options: ScrollOptions = {}) {
-    if (!entryId || !activeDictionary()) return false;
-
+  // Sharing the HTTP result does not share the action. A newer click on
+  // the same entry or another visit can consume that result as a display
+  // without reviving an earlier menu edit. Scrolling has its own lifetime.
+  let selectionIntent: symbol | null = null;
+  async function switchToEntry(entryId: string, options: ScrollOptions = {}, action: "display" | "edit" = "display") {
+    const owner = activeDictionaryInstance();
+    if (!entryId || !owner || !editorIsActive()) return false;
     const ready = await closePendingEditsForPageSwitch();
-    if (!ready) {
-      return false;
-    }
+    if (!ready || !editorIsActive() || activeDictionaryInstance() !== owner) return false;
 
+    const intent = Symbol();
+    selectionIntent = intent;
+    const focus = document.activeElement;
     const previousEntryId = state.selectedEntryId;
     const previousRootNavigationContextId = entryLocation.group;
     state.selectedEntryId = entryId;
@@ -847,34 +857,40 @@ export function createWorkbench(
     const pending = entryReads.loadSelected();
     renderEditorEntrySelection();
     const result = await pending;
-    if (!result || entryReads.selectedDetail() !== result) return false;
+    if (!result || entryReads.selectedDetail() !== result || owner !== activeDictionaryInstance()) return false;
     if (result.status === "error" && result.missing) {
       state.selectedEntryId = previousEntryId !== entryId ? previousEntryId : "";
       if (scrollTicket === entryLocation.ticket) entryLocation.restoreGroup(previousRootNavigationContextId);
-      void entryReads.loadSelected();
-      renderEditorEntrySelection();
-      showToast(t("apiErrorEntryNotFound"));
+      if (editorIsActive()) {
+        void entryReads.loadSelected();
+        renderEditorEntrySelection();
+        showToast(t("apiErrorEntryNotFound"));
+      }
       return false;
     }
-    if (scrollTicket === entryLocation.ticket && state.activeView === "editor") {
+    if (selectionIntent !== intent || !editorIsActive()) return false;
+    const active = document.activeElement;
+    const moved = active !== focus && active !== document.body;
+    if (scrollTicket === entryLocation.ticket) {
       entryLocation.schedule(entryId, navigationOptions);
-      if (shell.ui.drawer === "entries") {
+      if (shell.ui.drawer === "entries" && !moved) {
         closeMobileDrawers();
         if (previousEntryId !== entryId) scrollPageTo(0);
       }
+    }
+    if (action === "edit" && result.status === "success" && !moved && !appOverlays.top()) {
+      await editorCommands().beginEditEntry();
     }
     return true;
   }
 
   async function navigateToEntryFromReport(entryId: string) {
-    if (!entryId) {
-      return;
-    }
+    const owner = activeDictionaryInstance();
+    if (!entryId || !owner || !(await canShowView("editor")) || owner !== activeDictionaryInstance()) return;
+    // Corpus links and template references can encounter an unsaved draft.
+    // The existing list still belongs to the user until departure succeeds.
     entryFilters.clear();
-    await showView("editor");
-    if (state.activeView !== "editor") {
-      return;
-    }
+    enterView("editor");
     await switchToEntry(entryId);
   }
 
@@ -903,8 +919,8 @@ export function createWorkbench(
   }
 
   async function activateFilter(action: (FilterAction & { preferredEntryId?: string }) | null) {
-    const dictionary = activeDictionary();
-    if (!dictionary || !action?.variants?.length) {
+    const owner = activeDictionaryInstance();
+    if (!owner || !action?.variants?.length) {
       return false;
     }
 
@@ -912,10 +928,9 @@ export function createWorkbench(
     const ready = state.activeView === "editor"
       ? await closePendingEditsForPageSwitch({ resumeList: false })
       : await leaveActiveView();
-    if (!ready) {
-      return false;
-    }
-
+    if (!ready || owner !== activeDictionaryInstance()) return false;
+    selectionIntent = null;
+    entryLocation.abandon();
     entryFilters.open(action.variants);
     setRootMode(false);
     const current = entryFilters.current();
@@ -1182,7 +1197,6 @@ export function createWorkbench(
   // Drops what the pages keep for a dictionary that was deleted or overwritten by an import.
   function forgetDictionaryViewStates(dictionaryId: string) {
     dictionaries.retire(dictionaryId);
-    forgetAnalysisQueries(dictionaryId);
     analysisPage.commands.forgetViewState(dictionaryId);
     qualityPage.commands.forgetViewState(dictionaryId);
     corpusPage.commands.forgetViewState(dictionaryId);
@@ -1249,11 +1263,16 @@ export function createWorkbench(
     render();
   }
 
+  async function canShowView(view: View) {
+    if (view !== state.activeView && !(await leaveActiveView())) return false;
+    return await managerPage.commands.ensureWorkspace() && !lifetime.signal.aborted;
+  }
+
   async function showView(view: View) {
-    if (view !== state.activeView && !(await leaveActiveView())) {
-      return;
-    }
-    if (!(await managerPage.commands.ensureWorkspace()) || lifetime.signal.aborted) return;
+    if (await canShowView(view)) enterView(view);
+  }
+
+  function enterView(view: View) {
     announcePageShown(view);
     // Rendering a configuration page fills its form with the saved values.
     if (view === state.activeView && appPages.get(view).formIsDirty?.()) {
@@ -1287,6 +1306,7 @@ export function createWorkbench(
 
   function announcePageShown(view: View) {
     if (view !== "editor") {
+      selectionIntent = null;
       rail.hide();
     }
     appPages.all().forEach((page) => {
@@ -1645,6 +1665,7 @@ export function createWorkbench(
       dictionarySettings,
       activeDictionaryInstance,
       beginIpaBatch: dictionaries.beginIpaBatch,
+      recoverEntries: dictionaries.entries.recover,
       stableJson,
     });
     settingsPage.init({

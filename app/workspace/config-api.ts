@@ -5,7 +5,7 @@ import type { DictionarySettings } from "../../lib/dictionary-data-model.mts";
 import type { IpaSettings } from "../../lib/ipa-model.mts";
 import type { Morphology } from "../../lib/morphology-model.mts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
-import { identifies } from "./receipts.ts";
+import { identifies, validCount, validCounts } from "./receipts.ts";
 import { validRegistry } from "./tag-api.ts";
 import { prepareRequest } from "../core/api.ts";
 
@@ -39,7 +39,22 @@ export function prepareIpaSave(id: string, ipa: IpaSettings & { ipaKeyboard: str
 }
 
 export function prepareIpaBatch(id: string, body: IpaBatch, signal?: AbortSignal) {
-  return prepareRequest("POST /api/dictionaries/:id/entries/batch", { params: { id }, body, signal });
+  const preview = Boolean(body.dryRun);
+  const request = prepareRequest("POST /api/dictionaries/:id/entries/batch", { params: { id }, body, signal });
+  return {
+    ...request,
+    async send() {
+      const result = await request.send();
+      // A preview or an empty rewrite has no version to publish. A positive
+      // write needs the identity, version and counts for exactly this owner.
+      if (result?.operation === "generateIpa" && result.dryRun === preview && validCount(result.targetCount)) {
+        if (preview || !result.targetCount) {
+          if (!("id" in result || "updatedAt" in result || "summary" in result)) return result;
+        } else if ("summary" in result && identifies(result, id) && validCounts(result.summary)) return result;
+      }
+      throw new Error("Missing or mismatched IPA batch " + (preview ? "preview" : "receipt"));
+    },
+  };
 }
 
 export function prepareFunctionsSave(id: string, morphology: Morphology, signal?: AbortSignal) {

@@ -422,8 +422,10 @@ export default function createCorpusPage() {
           if (!problem) return;
           shell.reportDraftFailure(draftState.queue, corpusUnconfirmedKey(draftState));
           if (problem.kind === "unconfirmed") {
-            // A lost creation reply may still have added a row. Do not select
-            // an item by matching its text or infer an ID from the list.
+            // A lost creation can change quality totals, a committed
+            // edit can also change the examples shown on linked entries.
+            // Never select a candidate by matching its text.
+            shell.invalidateLinkedEntries(instance);
             void resetCorpusListData(shell.activeDictionary());
           }
         },

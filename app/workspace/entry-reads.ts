@@ -9,6 +9,7 @@ type Dictionary = Pick<DictionaryIndexRow, "id" | "updatedAt">;
 interface Environment {
   dictionary(): Dictionary | null;
   selectedId(): string;
+  visible(): boolean;
   beginDetail(retain: boolean): void;
   endDetail(): void;
   refreshDetail(): void;
@@ -76,7 +77,7 @@ export function createEntryReads(env: Environment, api = { readEntry, readEntryR
     }
     const current = selectedDetail();
     if (current?.status === "success") {
-      loadRelations(entryId);
+      if (env.visible()) loadRelations(entryId);
       return Promise.resolve(current);
     }
     if (current?.status === "loading") return current.result;
@@ -116,9 +117,13 @@ export function createEntryReads(env: Environment, api = { readEntry, readEntryR
     }
     selection.detail = result;
     env.endDetail();
-    if (result.status === "success") loadRelations(selection.entryId);
-    else console.error(error);
-    env.refreshDetail();
+    if (result.status === "error") console.error(error);
+    // Keep the detail for the next visit. That visit resumes relations
+    // and renders it, even if the request finished while hidden.
+    if (env.visible()) {
+      if (result.status === "success") loadRelations(selection.entryId);
+      env.refreshDetail();
+    }
     return result;
   }
 

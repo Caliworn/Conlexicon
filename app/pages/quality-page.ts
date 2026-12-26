@@ -169,7 +169,8 @@ export default function createQualityPage() {
       filter(action: Action | null) { if (action) void shell.activateFilter(action); },
       rememberScroll(top: number) { const state = context(); state.scroll.set(state.key, top); },
       rememberedScroll() { const state = context(); return state.scroll.get(state.key) ?? 0; },
-      forgetViewState(id: string) { history.delete(id); queries.forget(id); },
+      invalidateQueries(id: string) { queries.forget(id); },
+      forgetViewState(id: string) { history.delete(id); },
     },
   } satisfies PageDescriptor;
 }
