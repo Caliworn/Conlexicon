@@ -677,9 +677,9 @@ function renderEntryListContent() {
       onRangeChange(range) {
         if (state.activeView !== "editor" || currentListQuery() !== query) return;
         const windows = new Set(range.items.map(row => row.windowPageIndex));
-        const load = !rail.holding;
-        if ("metrics" in query) rootGroupQuery.show(windows, { load, open: EntryRowLayout.openGroups(range.items) });
-        else entryQuery.show(windows, { load });
+        const read = { load: !rail.holding, prefetch: !editorCommands().isSaving() };
+        if ("metrics" in query) rootGroupQuery.show(windows, { ...read, open: EntryRowLayout.openGroups(range.items) });
+        else entryQuery.show(windows, read);
       },
     });
     rail.show();

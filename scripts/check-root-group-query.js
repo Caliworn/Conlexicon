@@ -160,6 +160,18 @@ async function checkOrder() {
   assert.equal(entriesOf(0), undefined, "a new query knows no entries yet");
 }
 
+async function checkWhileSaving() {
+  const { query, windows, open } = setup();
+  await open();
+  query.show(new Set([3]), { load: true, prefetch: false, open: [] });
+  await settle();
+  const offsets = () => windows.slice(1).map(item => item.detail.offset);
+  assert.deepEqual(offsets(), [SIZE * 3], "only the visible window during a write");
+  query.show(new Set([3]), { load: true, open: [] });
+  await settle();
+  assert.deepEqual(offsets(), [SIZE * 3, SIZE * 2, SIZE * 4], "resume prefetch after a refused write");
+}
+
 async function checkWindows() {
   const { state, query, windows, entries, stored, seen, open, show, visit, statuses, loaded, entriesOf } = setup();
   await open({ total: 1050 });
@@ -543,7 +555,7 @@ console.error = (error) => {
 };
 (async () => {
   for (const check of [
-    checkOrder, checkWindows, checkEntries, checkFailure, checkExpiry, checkLocation, checkAbandonedLocation,
+    checkOrder, checkWhileSaving, checkWindows, checkEntries, checkFailure, checkExpiry, checkLocation, checkAbandonedLocation,
     checkForeignLocation, checkReplacement, checkWrites,
   ]) await check();
   assert.equal(failures, 4, "each failure is logged once");

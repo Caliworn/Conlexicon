@@ -174,13 +174,15 @@ export function createRootGroupQuery(
   /* The windows in view with their neighbours, and the entries of the open
      groups in view. Without `load` this only notes the windows, as while the
      list is being dragged past many open groups. */
-  function show(visible: ReadonlySet<number>, { load: wanted, open }: { load: boolean; open: readonly string[] }) {
+  function show(visible: ReadonlySet<number>, { load: wanted, open, prefetch }: {
+    load: boolean; open: readonly string[]; prefetch?: boolean;
+  }) {
     const query = current() && state;
     if (query?.status !== "success") return;
     query.visible = visible;
     if (!wanted) return;
     for (const rootId of open) void readEntries(query, rootId);
-    for (const window of windowsToRead(query.windows, visible)) void load(query, window);
+    for (const window of windowsToRead(query.windows, visible, prefetch)) void load(query, window);
   }
 
   // Once for each time the group is opened, also if that failed.

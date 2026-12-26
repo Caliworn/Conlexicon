@@ -153,12 +153,12 @@ export function createEntryQuery(
 
   // The windows in view, and their neighbours if they were never read.
   // Without `load` this only notes them, as while the list is being dragged.
-  function show(visible: ReadonlySet<number>, { load: wanted }: { load: boolean }) {
+  function show(visible: ReadonlySet<number>, { load: wanted, prefetch }: { load: boolean; prefetch?: boolean }) {
     const query = current() && state;
     if (query?.status !== "success") return;
     query.visible = visible;
     if (!wanted) return;
-    for (const window of windowsToRead(query.windows, visible)) void load(query, window);
+    for (const window of windowsToRead(query.windows, visible, prefetch)) void load(query, window);
   }
 
   // Loads the window with this entry. Nothing is reported if it is loaded, or

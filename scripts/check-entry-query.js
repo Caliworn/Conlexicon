@@ -153,6 +153,18 @@ async function checkConditions() {
   assert.deepEqual(requests.at(-1).rest[0].search, { text: "x", fields: ["lemma"], fuzzyFields: [] });
 }
 
+async function checkWhileSaving() {
+  const { query, requests, open } = setup();
+  await open();
+  query.show(new Set([3]), { load: true, prefetch: false, open: [] });
+  await settle();
+  const offsets = () => requests.slice(1).map(item => item.rest[1].offset);
+  assert.deepEqual(offsets(), [SIZE * 3], "only the visible window during a write");
+  query.show(new Set([3]), { load: true, open: [] });
+  await settle();
+  assert.deepEqual(offsets(), [SIZE * 3, SIZE * 2, SIZE * 4], "resume prefetch after a refused write");
+}
+
 async function checkWindows() {
   const { state, query, requests, seen, open, statuses, show } = setup();
   await open({ total: 2100 });
@@ -578,7 +590,7 @@ console.error = (error) => {
 };
 (async () => {
   for (const check of [
-    checkOrder, checkConditions, checkWindows, checkFailure, checkExpiry, checkLocation, checkAbandonedLocation,
+    checkOrder, checkWhileSaving, checkConditions, checkWindows, checkFailure, checkExpiry, checkLocation, checkAbandonedLocation,
     checkForeignLocation, checkFacts, checkResultCounts, checkReplacement,
   ]) await check();
   assert.equal(expected.length, 5, "each failure is logged once");

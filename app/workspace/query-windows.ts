@@ -24,8 +24,11 @@ export function loadedItems<Item>(windows: readonly QueryWindow<Item>[]): Item[]
 
 // The windows in view that are not loaded, then their neighbours if they were
 // never read. The server answers one query at a time, so what is in view goes first.
-export function windowsToRead<Item>(windows: readonly QueryWindow<Item>[], visible: ReadonlySet<number>) {
+export function windowsToRead<Item>(windows: readonly QueryWindow<Item>[], visible: ReadonlySet<number>, prefetch = true) {
   const inView = windows.filter(({ index, status }) => visible.has(index) && (status === "unloaded" || status === "evicted"));
+  // A local write can make this cursor stale before the response reaches
+  // the user. Still load visible rows, but postpone speculative reads.
+  if (!prefetch) return inView;
   const beside = windows.filter(({ index, status }) => (
     !visible.has(index) && status === "unloaded" && (visible.has(index - 1) || visible.has(index + 1))
   ));
