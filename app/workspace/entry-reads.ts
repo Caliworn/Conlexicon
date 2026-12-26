@@ -67,6 +67,20 @@ export function createEntryReads(env: Environment, api = { readEntry, readEntryR
     }
   }
 
+  // A trial can read the same detail without changing the editor selection or
+  // loading relations. Its retained result follows the same invalidations.
+  function detailGeneration(dictionaryId: string) {
+    return details.dictionaryGeneration(dictionaryId);
+  }
+
+  function loadDetail(dictionaryId: string, entryId: string) {
+    return details.load({
+      key: detailKey(dictionaryId, entryId),
+      dictionaryId,
+      load: () => api.readEntry(dictionaryId, entryId, lifetime.signal),
+    });
+  }
+
   function loadSelected(): Promise<Outcome | null> {
     if (lifetime.signal.aborted) return Promise.resolve(null);
     const dictionary = env.dictionary();
@@ -85,11 +99,7 @@ export function createEntryReads(env: Environment, api = { readEntry, readEntryR
     const dictionaryId = dictionary.id;
     const previous = selection?.dictionaryId === dictionaryId ? selection.detail : null;
     const retain = previous?.status === "success" || (previous?.status === "loading" && previous.retain);
-    const read = details.load({
-      key: detailKey(dictionaryId, entryId),
-      dictionaryId,
-      load: () => api.readEntry(dictionaryId, entryId, lifetime.signal),
-    });
+    const read = loadDetail(dictionaryId, entryId);
     // Share one handled result per selection. In A -> B -> A the cache
     // reuses the HTTP request for A, but only the second A can publish it.
     const pending: Loading = {
@@ -186,7 +196,7 @@ export function createEntryReads(env: Environment, api = { readEntry, readEntryR
       relations.clear();
       lifetime.abort();
     },
-    selectedDetail, selectedEntry, loadSelected, resumeSelection, resetDetail,
+    selectedDetail, selectedEntry, loadSelected, resumeSelection, resetDetail, loadDetail, detailGeneration,
     loadRelations, relationState, invalidateDetails, invalidateRelations, cacheDetail,
   };
 }

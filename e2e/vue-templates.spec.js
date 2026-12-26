@@ -123,9 +123,73 @@ test("a stale assignment preview cannot supply samples or table totals for a new
   expect(pending.count()).toBe(2);
 });
 
+test.describe("selected trial entry", () => {
+  async function selectEntry(page, app) {
+    const id = await page.locator("#entryList .entry-card.active").getAttribute("data-entry-id");
+    const detail = await getEntry(app, id);
+    await api(app, "PUT", "/api/dictionaries/" + app.dictionaryId + "/entries/" + id, {
+      ...detail, tags: ["n"], definitions: detail.definitions.map(d => ({ ...d, tags: [] })),
+      morphologyMode: "auto", morphologyTables: [],
+    });
+    await reloadApp(page);
+    await open(page);
+    await panel(page).getByRole("radio", { name: "选择词条" }).click();
+    const input = page.locator("#morphologyTrialEntryInput");
+    const name = panel(page).locator(".morphology-trial-entry-name");
+    const effective = panel(page).locator(".morphology-table-card").filter({
+      has: page.locator(".morphology-trial-badge").filter({ hasText: /^(同时)?生效$/ }),
+    });
+    await input.fill(detail.lemma);
+    await expect(panel(page).locator(".morphology-trial-entry [role=option]").first()).toContainText(detail.lemma);
+    await input.press("ArrowDown");
+    await input.press("Enter");
+    await expect(name).toHaveText(detail.lemma);
+    await expect(effective).toHaveCount(1);
+    const table = await effective.getAttribute("data-table-id");
+    return { id, input, name, effective, table, example: panel(page).locator('[data-mtp-focus="form-trial"]') };
+  }
+
+  test("renaming and retagging updates the trial and the automatically filled example", async ({ page, app }) => {
+    const { input, name, effective, table, example } = await selectEntry(page, app);
+    await openView(page, "editor");
+    await page.locator("#editEntryButton").click();
+    await page.locator("#lemmaInput").fill("changedtrial");
+    await page.locator("#tagsInput").fill("v");
+    await page.keyboard.press("Control+s");
+    await expect(page.locator("#displayLemma")).toHaveText("changedtrial");
+    await open(page);
+    await expect(name).toHaveText("changedtrial");
+    await expect(input).toHaveValue("changedtrial");
+    await expect(effective).toHaveCount(1);
+    await expect(effective).not.toHaveAttribute("data-table-id", table);
+    await grid(page);
+    await expect(example).toHaveValue("changedtrial");
+  });
+
+  test("deleting the selected entry clears its verdicts but keeps a typed example", async ({ page, app }) => {
+    const { id, input, name, effective, example } = await selectEntry(page, app);
+    await grid(page);
+    await example.fill("my-example");
+    await panel(page).getByRole("radio", { name: "结构", exact: true }).click();
+    await openView(page, "editor");
+    await page.locator("#editEntryButton").click();
+    await page.locator("#deleteEntryButton").click();
+    const deleted = page.waitForResponse(r => r.request().method() === "DELETE" && r.url().endsWith("/entries/" + id));
+    await page.locator("#confirmAcceptButton").click();
+    expect((await deleted).ok()).toBe(true);
+    await expect(page.locator("#entryForm")).toBeHidden();
+    await open(page);
+    await expect(name).toBeHidden();
+    await expect(input).toHaveValue("");
+    await expect(effective).toHaveCount(0);
+    await grid(page);
+    await expect(example).toHaveValue("my-example");
+  });
+});
+
 test.describe("server guarded removal", () => {
   test.use({ allowedConsoleErrors: [/^HTTP 409 PUT .*\/morphology$/] });
-  test("cancelling removal retains the override and undo, accepting clears only the named row", async ({ page, app }) => {
+  async function removeOverriddenRow(page, app) {
     const id = await page.locator("#entryList .entry-card.active").getAttribute("data-entry-id");
     const detail = await getEntry(app, id);
     const table = (await stored(app)).slots[0].tables[0];
@@ -140,6 +204,39 @@ test.describe("server guarded removal", () => {
     await grid(page);
     await field(page, "第 2 行标签").press("Shift+F10");
     await item(page, "删除行").click();
+    return { id, detail, table, overrides };
+  }
+
+  for (const dock of [false, true]) {
+    test("cancel restores the drawer selection " + (dock ? "after docking" : "in place"), async ({ page, app }) => {
+      const { table } = await removeOverriddenRow(page, app);
+      await panel(page).getByRole("radio", { name: "结构", exact: true }).click();
+      await page.setViewportSize({ width: 820, height: 750 });
+      await panel(page).getByRole("button", { name: "属性", exact: true }).click();
+      const drawer = page.getByRole("dialog", { name: "表格属性" });
+      const title = drawer.getByRole("textbox", { name: "标题" });
+      await title.press("End");
+      await page.keyboard.insertText("-draft");
+      await title.press("Shift+ArrowLeft");
+      const original = await title.elementHandle();
+      await title.press("Control+s");
+      const answer = page.getByRole("dialog", { name: "删除会一并删除词条数据" });
+      await expect(answer).toBeVisible();
+      if (dock) await page.setViewportSize({ width: 1280, height: 800 });
+      await page.keyboard.press("Escape");
+      await expect(answer).toBeHidden();
+      await expect(drawer).toHaveClass(dock ? /morphology-structure-rail/ : /morphology-drawer/);
+      const input = panel(page).getByRole("textbox", { name: "标题" });
+      await expect(input).toBeFocused();
+      expect(await original.evaluate(node => node === document.activeElement && node.selectionEnd - node.selectionStart === 1)).toBe(true);
+      await expect(input).toHaveValue(table.title + "-draft");
+      await page.keyboard.press("Control+z");
+      await expect(input).toHaveValue(table.title);
+    });
+  }
+
+  test("cancelling removal retains the override and undo, accepting clears only the named row", async ({ page, app }) => {
+    const { id, detail, table, overrides } = await removeOverriddenRow(page, app);
     const writes = [];
     page.on("request", request => {
       if (request.method() === "PUT" && request.url().endsWith("/morphology")) writes.push(request.postDataJSON());

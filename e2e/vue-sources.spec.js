@@ -47,6 +47,35 @@ test("a notes edit keeps each imported free source intact and does not start dir
   ]);
 });
 
+test("a late trial detail cannot replace a newer choice or the editor selection", async ({ page, app }) => {
+  const [a, b] = await origins(app);
+  await reloadApp(page);
+  const selected = page.locator("#entryList .entry-card.active");
+  const original = await selected.getAttribute("data-entry-id");
+  await openView(page, "morphology-tables");
+  await page.getByRole("radio", { name: "选择词条" }).click();
+  const input = page.locator("#morphologyTrialEntryInput");
+  const name = page.locator(".morphology-trial-entry-name");
+  const requests = await holdRequests(page, "GET", /\/entries\/[^/]+$/);
+  for (const [index, entry] of [a, b].entries()) {
+    await input.fill(entry.lemma);
+    await expect(page.locator(".morphology-trial-entry [role=option]").first()).toContainText(entry.lemma);
+    await input.press("ArrowDown");
+    await input.press("Enter");
+    await requests.reach(index + 1);
+  }
+  await requests.pass(1);
+  await expect(name).toHaveText(b.lemma);
+  const done = page.waitForEvent("requestfinished", request => request === requests.route(0).request());
+  await requests.pass(0);
+  await done;
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(name).toHaveText(b.lemma);
+  await expect(input).toHaveValue(b.lemma);
+  await openView(page, "editor");
+  await expect(selected).toHaveAttribute("data-entry-id", original);
+});
+
 for (const mode of ["full", "partial"]) {
   test(mode + " source completion ignores composition and stale choices and saves the reordered references", async ({ page, app }) => {
     const [a, b] = await origins(app);

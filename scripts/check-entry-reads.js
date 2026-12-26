@@ -139,6 +139,40 @@ async function checkHiddenSelection() {
   assert.equal(relations[0].entryId, "target");
 }
 
+async function checkTrialRead() {
+  const { reads, data, select, details, relations, starts, shown } = setup();
+  const generation = reads.detailGeneration("d");
+  const trial = reads.loadDetail("d", "b");
+  await Promise.resolve();
+  assert.equal(details.length, 1);
+  assert.deepEqual(starts, []);
+  assert.equal(reads.selectedDetail(), null);
+  const old = entry("b", "before");
+  details[0].resolve(old);
+  assert.equal(await trial, old);
+  assert.deepEqual(relations, []);
+  assert.deepEqual(shown, []);
+  const selected = select("a");
+  await Promise.resolve();
+  const active = entry("a");
+  details[1].resolve(active);
+  await selected;
+  assert.equal(reads.detailGeneration("d"), generation, "changing selection does not invalidate a trial");
+  const cached = reads.loadDetail("d", "b");
+  await Promise.resolve();
+  assert.equal(details.length, 2);
+  assert.equal(await cached, old);
+  assert.equal(reads.selectedEntry(), active);
+
+  const saved = entry("b", "after");
+  await data.entries.begin(data.instance("d"))({ entry: saved, summary: { entryCount: 2, rootCount: 1 } });
+  assert.notEqual(reads.detailGeneration("d"), generation);
+  const updated = reads.loadDetail("d", "b");
+  await Promise.resolve();
+  assert.equal(details.length, 2, "the trial can reuse the saved detail without requesting it again");
+  assert.equal(await updated, saved);
+}
+
 async function checkWriteBack() {
   const { reads, data, select, details, relations, shown, updates, cached } = setup();
   const old = select("a");
@@ -271,6 +305,7 @@ async function main() {
     await checkSelections();
     await checkFailures(errors);
     await checkHiddenSelection();
+    await checkTrialRead();
     await checkWriteBack();
     await checkDictionaryLifetimes();
     await checkLimits();

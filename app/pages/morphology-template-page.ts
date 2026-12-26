@@ -18,7 +18,7 @@ import type { Dictionaries } from "../workspace/dictionaries.ts";
 import type { createAnalysisQueries, AnalysisResult } from "../workspace/analysis-api.ts";
 import type { openTemplateSave, Removal, TemplateSave } from "../workspace/template-save.ts";
 import type { previewAssignment } from "../workspace/config-api.ts";
-import type { readEntry } from "../workspace/entry-api.ts";
+import type { EntryReads } from "../workspace/entry-reads.ts";
 import type { MenuAction } from "../core/context-menu.ts";
 import type { FilterAction } from "../components/filter-actions.ts";
 import type { EntryDetail, EntrySummary } from "../../lib/api-contract.mts";
@@ -41,6 +41,7 @@ export interface AssignmentTrial {
   mode: "tags" | "entry";
   tagsText: string;
   entryQuery: string;
+  selection: { id: string; generation: number } | null;
   entryStatus: "idle" | "loading" | "error" | "ready";
   entry: EntryDetail | null;
   contextKey: string;
@@ -116,7 +117,7 @@ interface Shell {
   activeDictionaryInstance(): DictionaryInstance | undefined;
   moduleSaved: Dictionaries["moduleSaved"];
   afterUpdate(task: () => void): void;
-  readEntry: typeof readEntry;
+  details: Pick<EntryReads, "loadDetail" | "detailGeneration">;
   activeView(): View;
   showView(view: View): Promise<unknown>;
   confirmUnsavedChanges(message: string, actions: { save(): Promise<boolean>; discard(): Promise<boolean> }): Promise<boolean>;
@@ -137,7 +138,6 @@ export default function createMorphologyTemplatePage() {
   let dom: Elements;
   const morphologyPageStates = new Map<string, TemplateSession>();
   const drag = TemplateDrag.create(morphologyCommitDrop);
-  let morphologyTrialRequestId = 0;
   let morphologyLayoutObserver: ResizeObserver | null;
   let morphologyCompactTrial: MediaQueryList;
 
@@ -149,7 +149,7 @@ export default function createMorphologyTemplatePage() {
       owner,
       view: "structure",
       selectedTableId: "",
-      trial: { mode: "tags", tagsText: "", entryQuery: "", entry: null, entryStatus: "idle", contextKey: "merged" },
+      trial: { mode: "tags", tagsText: "", entryQuery: "", selection: null, entry: null, entryStatus: "idle", contextKey: "merged" },
       formTrial: { lemma: "", autoFilled: false },
       impact: newMorphologyImpactState(),
       drawer: null,
@@ -337,6 +337,10 @@ export default function createMorphologyTemplatePage() {
     if (!dictionary || shell.activeView() !== "morphology-tables" || dictionary !== shell.activeDictionary()) return;
     const page = morphologyPageState(dictionary);
     if (page !== attachedPage) return;
+    const { selection } = page.trial;
+    if (selection && selection.generation !== shell.details.detailGeneration(dictionary.id)) {
+      void loadTrialEntry(page, selection.id);
+    }
     const problems = morphologyDraftProblems(page);
     syncMorphologyImpact(page, dictionary, problems);
     shell.tables.status(page);
@@ -1041,8 +1045,9 @@ export default function createMorphologyTemplatePage() {
         if (focus && !located && !navigateTo) {
           const snapshot = focus.key === "save" && !page.save.dirty() ? { key: `view:${page.view}` } : focus;
           afterPageUpdate(page, () => {
-            if (drawerFocus && !page.drawer) return;
-            if (drawerFocus || document.activeElement === document.body) morphologyRestoreFocus(panel, snapshot, { preventScroll: true });
+            if ((drawerFocus && page.drawer) || document.activeElement === document.body) {
+              morphologyRestoreFocus(panel, snapshot, { preventScroll: true });
+            }
           });
         }
         const target = navigateTo;
@@ -1179,36 +1184,53 @@ export default function createMorphologyTemplatePage() {
   // ---- Assignment trial entry picker -------------------------------------------------------------
 
   function resetMorphologyTrialEntry(page: TemplateSession) {
-    morphologyTrialRequestId += 1;
+    page.trial.selection = null;
     page.trial.entry = null;
     page.trial.entryStatus = "idle";
     page.trial.contextKey = "merged";
   }
 
-  async function morphologyPickTrialEntry(summary: TrialEntry) {
-    const dictionary = shell.activeDictionary();
-    if (!dictionary) return;
-    const page = morphologyPageState(dictionary);
+  function forgetTrialEntry(page: TemplateSession) {
     resetMorphologyTrialEntry(page);
-    const instance = shell.activeDictionaryInstance();
-    const requestId = morphologyTrialRequestId;
-    const isCurrent = () => requestId === morphologyTrialRequestId
-      && shell.activeView() === "morphology-tables" && shell.activeDictionaryInstance() === instance && attachedPage === page;
-    page.trial.entryQuery = summary.lemma || "";
+    page.trial.entryQuery = "";
+    if (page.formTrial.autoFilled) page.formTrial = { lemma: "", autoFilled: false };
+  }
+
+  function morphologyPickTrialEntry(summary: TrialEntry) {
+    const page = morphologyPageState();
+    page.trial.contextKey = "merged";
+    page.trial.entryQuery = summary.lemma;
+    void loadTrialEntry(page, summary.id);
+    renderMorphologyTemplateDerived();
+  }
+
+  async function loadTrialEntry(page: TemplateSession, id: string) {
+    const dictionaryId = page.owner.id;
+    const generation = shell.details.detailGeneration(dictionaryId);
+    const selection = { id, generation };
+    const isCurrent = () => page.trial.selection === selection && attachedPage === page
+      && page.owner === shell.activeDictionaryInstance() && shell.activeView() === "morphology-tables"
+      && generation === shell.details.detailGeneration(dictionaryId);
+    page.trial.selection = selection;
+    page.trial.entry = null;
     page.trial.entryStatus = "loading";
-    renderMorphologyTemplateDerived(dictionary);
     try {
-      const entry = await shell.readEntry(dictionary.id, summary.id);
+      const entry = await shell.details.loadDetail(dictionaryId, id);
       if (!isCurrent()) return;
       page.trial.entry = entry;
+      page.trial.entryQuery = entry.lemma;
       page.trial.entryStatus = "ready";
       if (!page.formTrial.lemma.trim() || page.formTrial.autoFilled) {
         page.formTrial = { lemma: entry.lemma, autoFilled: true };
       }
     } catch (error) {
       if (!isCurrent()) return;
-      page.trial.entryStatus = "error";
-      console.error(error);
+      if (error instanceof Error && "code" in error && error.code === "entry_not_found") {
+        forgetTrialEntry(page);
+      } else {
+        page.trial.entryStatus = "error";
+        console.error(error);
+      }
     }
     renderMorphologyTemplateDerived();
   }
@@ -1324,7 +1346,7 @@ export default function createMorphologyTemplatePage() {
       page.trial.contextKey = "merged";
       if (morphologyStructureIsNarrow()) page.drawer = { pane: "trial", returnFocus: "impact-sample:" + entry.id };
       renderMorphologyTemplatePage();
-      void morphologyPickTrialEntry(entry);
+      morphologyPickTrialEntry(entry);
     },
     toggleImpact() {
       const { impact } = morphologyPageState();
@@ -1501,6 +1523,10 @@ export default function createMorphologyTemplatePage() {
     },
     commands: {
       actions,
+      entryDeleted(owner: DictionaryInstance, id: string) {
+        const page = morphologyPageStates.get(owner.id);
+        if (page?.owner === owner && page.trial.selection?.id === id) forgetTrialEntry(page);
+      },
       forgetViewState(dictionaryId: string) {
         const page = morphologyPageStates.get(dictionaryId);
         if (page && page === attachedPage) releaseTemplateLayout();

@@ -35,7 +35,6 @@ import {
   readCorpusItem, readCorpusLinks, readCorpusExpex, readCorpusPage,
 } from "./app/workspace/corpus-api.ts";
 import { changeDictionary, readDictionaryIndex, readDictionaryWorkspace } from "./app/workspace/dictionary-api.ts";
-import { readEntry } from "./app/workspace/entry-api.ts";
 import { removeEntry } from "./app/workspace/entry-removal.ts";
 import { createEntryFilters, qualitySelectorEntryCount } from "./app/workspace/entry-filters.ts";
 import { ENTRY_WINDOW_SIZE, QUALITY_SOURCE } from "./app/workspace/entry-query-api.ts";
@@ -1528,7 +1527,9 @@ export function createWorkbench(
       adjacentLoadedEntryId,
       applyTagFilter,
       beginEntryDeletion: dictionaries.entries.beginDeletion,
-      notifyEntryDeleted(entryId) {
+      notifyEntryDeleted(owner, entryId) {
+        morphologyTemplatePage.commands.entryDeleted(owner, entryId);
+        if (owner !== activeDictionaryInstance() || state.activeView === "editor") return;
         const dictionary = activeDictionary();
         if (dictionary) appPages.get(state.activeView).onEntryDeleted?.(dictionary, entryId);
       },
@@ -1801,7 +1802,7 @@ export function createWorkbench(
       tables: views.tables,
       activeDictionary,
       activeDictionaryInstance,
-      readEntry,
+      details: entryReads,
       activeView: () => state.activeView,
       showView,
       confirmUnsavedChanges,

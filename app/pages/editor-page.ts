@@ -67,7 +67,7 @@ interface Shell {
   adjacentLoadedEntryId(id: string): string;
   applyTagFilter(entry: EntryDetail, tag: string): void;
   beginEntryDeletion: EntryWrites["beginDeletion"];
-  notifyEntryDeleted(id: string): void;
+  notifyEntryDeleted(dictionary: DictionaryInstance, id: string): void;
   removeEntry(owner: DictionaryInstance, entryId: string): ReturnType<typeof removeEntry>;
   recoverEntries: EntryWrites["recover"];
   scrollTicket(): number;
@@ -614,6 +614,7 @@ export default function createEditorPage() {
     }
     const detail = shell.activeDictionaryInstance() === dictionary && shell.selectedEntry();
     await record(result.change, detail && detail.id !== id ? [detail] : []);
+    if (!disposed) shell.notifyEntryDeleted(dictionary, id);
     if (disposed || shell.activeDictionaryInstance() !== dictionary) return false;
 
     // Reconcile the list even if another edit opened. Only the original
@@ -628,8 +629,6 @@ export default function createEditorPage() {
     if (visible) {
       shell.refreshAfterEntryChange();
       if (sameContext && selected === id && replacement && ticket === shell.scrollTicket()) shell.scheduleEntryCardScroll(replacement);
-    } else {
-      shell.notifyEntryDeleted(id);
     }
     showToast(t(result.kind === "deleted" ? "deletedEntry" : "entryDeletionAbsent"));
     return result.kind === "deleted";
