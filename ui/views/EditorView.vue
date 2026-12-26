@@ -12,7 +12,8 @@ import DefinitionList from "../DefinitionList.vue";
 import IpaKeyboard from "../IpaKeyboard.vue";
 import { useWorkbench } from "../application.ts";
 
-const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, shell, morphology: { current }, editor, network } } = useWorkbench();
+const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, shell, reading, morphology: { current }, editor, network } } = useWorkbench();
+const listRequest = reading.list.view, detailRequest = reading.detail.view;
 </script>
 
 <template>
@@ -37,14 +38,15 @@ const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, shell,
       <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="emptyCreateDictionaryButton" type="button" @click="actions.showView('manager')">{{ tr('openDictionaryManager') }}</button>
     </section>
 
-    <section class="content-grid" id="editorContentGrid" data-browser-state="expanded" :hidden="!screen.online || !screen.hasDictionary">
-      <div class="entry-browser-slot" id="entryBrowserSlot">
+    <section class="content-grid" id="editorContentGrid" :ref="shell.contentGrid" data-browser-state="expanded" :hidden="!screen.online || !screen.hasDictionary">
+      <div class="entry-browser-slot" id="entryBrowserSlot" :ref="shell.listSlot">
         <section class="entry-browser view-browser" id="entryBrowser" :ref="shell.entries"
           :hidden="shell.ui.mobile && shell.ui.drawer !== 'entries'" :aria-label="tr('entryBrowser')">
           <EntryToolbar />
-          <div class="content-update-frame entry-list-update-frame" id="entryListUpdateFrame">
-            <div class="entry-list" id="entryList" v-edge-fade data-edge-fade @pointerover="actions.onEntryListPointerover" @scroll.passive="actions.onEntryListScroll"><EntryRows /></div>
-            <div class="content-update-overlay entry-list-update-overlay" id="entryListUpdateOverlay" role="status" aria-live="polite" hidden>
+          <div class="content-update-frame entry-list-update-frame" id="entryListUpdateFrame" :ref="shell.listFrame"
+            :class="{ 'content-updating': listRequest.showing }" :aria-busy="listRequest.pending">
+            <div class="entry-list" id="entryList" :ref="shell.entryList" v-edge-fade data-edge-fade @pointerover="actions.onEntryListPointerover" @scroll.passive="actions.onEntryListScroll"><EntryRows /></div>
+            <div class="content-update-overlay entry-list-update-overlay" id="entryListUpdateOverlay" role="status" aria-live="polite" :hidden="!listRequest.showing">
               <span class="content-update-indicator">{{ tr('contentUpdating') }}</span>
             </div>
           </div>
@@ -52,9 +54,10 @@ const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, shell,
       </div>
 
       <section class="entry-detail-panel" id="entryDetailPanel" :ref="shell.detail"
+        :class="{ 'content-updating': detailRequest.showing }" :aria-busy="detailRequest.pending"
         @focusin="actions.editor.rememberFocus" @click.capture="actions.editor.guardEdit"
         @keydown.capture="actions.editor.guardEdit" @dragstart.capture="actions.editor.guardEdit" @drop.capture="actions.editor.guardEdit" tabindex="-1" :aria-label="tr('entryDetail')">
-        <article class="entry-display" data-surface="content-shell" id="entryDisplay" :hidden="!editor.display" @contextmenu="actions.editor.editSection">
+        <article class="entry-display" data-surface="content-shell" id="entryDisplay" :inert="detailRequest.retained" :hidden="!editor.display" @contextmenu="actions.editor.editSection">
           <div class="entry-display-header" data-edit-section="basic" :class="{ 'partial-editing': editor.partial?.section === 'basic' }">
             <div>
               <div class="entry-title-row">
@@ -153,7 +156,7 @@ const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, shell,
             <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" type="submit">{{ tr('saveEntry') }}</button>
           </div>
         </form>
-        <div class="content-update-overlay entry-detail-update-overlay" id="entryDetailUpdateOverlay" role="status" aria-live="polite" hidden>
+        <div class="content-update-overlay entry-detail-update-overlay" id="entryDetailUpdateOverlay" role="status" aria-live="polite" :hidden="!detailRequest.showing">
           <span class="content-update-indicator">{{ tr('contentUpdating') }}</span>
         </div>
         <div class="content-update-overlay entry-detail-update-overlay entry-save-status" id="entrySaveStatus" role="status" aria-live="polite" :hidden="!editor.saving">

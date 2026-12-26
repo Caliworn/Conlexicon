@@ -22,6 +22,17 @@ export function createShell(canBrowse: () => boolean) {
     },
   });
   const workspace = ref<HTMLElement>(), detail = ref<HTMLElement>(), bar = ref<HTMLElement>();
+  const contentGrid = ref<HTMLElement>(), listFrame = ref<HTMLElement>();
+  const listSlot = ref<HTMLElement>(), entryList = ref<HTMLElement>();
+  function elements() {
+    if (!workspace.value || !listSlot.value || !entries.value || !listFrame.value || !entryList.value || !contentGrid.value) {
+      throw new Error("Missing mounted list elements");
+    }
+    return {
+      workspace: workspace.value, entryBrowserSlot: listSlot.value, entryBrowser: entries.value,
+      entryListUpdateFrame: listFrame.value, entryList: entryList.value, contentGrid: contentGrid.value,
+    };
+  }
   const nav = ref<HTMLElement>(), entries = ref<HTMLElement>();
   const navButton = ref<HTMLButtonElement>(), listButton = ref<HTMLButtonElement>();
   let effects: Effects;
@@ -121,6 +132,7 @@ export function createShell(canBrowse: () => boolean) {
   }
   return {
     ui, workspace, detail, bar, nav, entries, navButton, listButton,
+    contentGrid, listFrame, listSlot, entryList, elements,
     init, open, close, toggle, collapse, keydown, sync, mobile: () => ui.mobile,
   };
 }

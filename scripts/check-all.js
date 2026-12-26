@@ -16,6 +16,7 @@ const CHECK_GROUPS = [
       "check-morphology-draft-model.js",
       "check-dictionary-data-model.js",
       "check-entry-edit.js",
+      "check-entry-labels.js",
       "check-entry-query.js",
       "check-corpus-query.js",
       "check-root-group-query.js",

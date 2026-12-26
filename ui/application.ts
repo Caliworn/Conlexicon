@@ -1,5 +1,6 @@
 import { createDocsLayout } from "./docs-layout.ts";
 import { createMeasurements } from "./measurements.ts";
+import { createReading } from "./reading.ts";
 import { createShell } from "./shell.ts";
 import { createToolbar } from "./toolbar.ts";
 import { createAppearance } from "./appearance.ts";
@@ -59,7 +60,7 @@ export function createApplication() {
   const functions = reactive({ leftV: "", rightV: "" });
   const docs = createDocsLayout();
   const views = {
-    measurements: createMeasurements(),
+    measurements: createMeasurements(), reading: createReading(),
     forms: {
       functions: shallowRef<HTMLFormElement>(), settings: shallowRef<HTMLFormElement>(),
       ipa: shallowRef<HTMLFormElement>(), manager: shallowRef<HTMLFormElement>(),

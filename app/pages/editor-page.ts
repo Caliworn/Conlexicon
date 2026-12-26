@@ -58,7 +58,7 @@ interface Shell {
   selectedEntryId(): string;
   setSelectedEntryId(id: string): void;
   detailStatus(): "success" | "loading" | "error" | undefined;
-  setEntryDetailHasSettledContent(settled: boolean): void;
+  detailRequest: { settled: boolean; readonly retained: boolean; finish(): void };
   syncGlassSurfaces(): void;
   renderPartFilter(): void;
   renderEntries(): void;
@@ -76,7 +76,6 @@ interface Shell {
   loadSelectedDetail: EntryReads["loadSelected"];
   relationState: EntryReads["relationState"];
   requirementMessage(missing: EntryRequirement[]): string;
-  finishStaleContentUpdate(area: "detail"): void;
   generateIpaFromLemma(lemma: string): string;
   keepSelectedEntry(): void;
   pageScrollTop(): number;
@@ -85,7 +84,6 @@ interface Shell {
   scrollPageTo(top: number): void;
   selectedEntry: EntryReads["selectedEntry"];
   showView(view: "manager"): Promise<unknown>;
-  staleContentUpdateRetainsContent(area: "detail"): boolean;
   afterUpdate(callback?: () => void): Promise<void>;
 }
 interface Edit {
@@ -218,8 +216,8 @@ export default function createEditorPage() {
     const dictionary = shell.activeDictionary();
 
     if (!dictionary) {
-      shell.finishStaleContentUpdate("detail");
-      shell.setEntryDetailHasSettledContent(false);
+      shell.detailRequest.finish();
+      shell.detailRequest.settled = false;
       editor.display = false;
       editor.statusOnly("");
       return;
@@ -229,7 +227,7 @@ export default function createEditorPage() {
     // Quick entry can invalidate the detail under a partial edit. Until the edit
     // closes and reads it again, redraw the entry the edit started from.
     const entry = shell.selectedEntry() || currentEdit?.entry;
-    const retainingStaleDetail = status === "loading" && shell.staleContentUpdateRetainsContent("detail");
+    const retainingStaleDetail = status === "loading" && shell.detailRequest.retained;
 
     if (retainingStaleDetail) {
       editor.display = true;
@@ -240,7 +238,7 @@ export default function createEditorPage() {
     editor.display = Boolean(entry || shell.selectedEntryId());
 
     if (!entry) {
-      shell.setEntryDetailHasSettledContent(false);
+      shell.detailRequest.settled = false;
       if (shell.selectedEntryId()) {
         editor.statusOnly(status === "error"
           ? aText("无法加载词条详情", "Could not load entry details")
@@ -250,7 +248,7 @@ export default function createEditorPage() {
     }
 
     editor.describe(entry, shell.dictionarySettings(), dictionary);
-    shell.setEntryDetailHasSettledContent(true);
+    shell.detailRequest.settled = true;
     // A write under a partial edit drops the relations, even if the detail is
     // still valid. Keep the sections on screen until the edit closes.
     const relations = shell.relationState(entry.id);
@@ -296,7 +294,7 @@ export default function createEditorPage() {
     owner: DictionaryInstance, returnId = "", summaries?: EntrySummary[],
   ) {
     const edit = startEdit(editor.form(), { ...opening, ...editor.fields.full }, returnId);
-    shell.finishStaleContentUpdate("detail");
+    shell.detailRequest.finish();
     const initial = edit.session.initial;
     const relations = shell.relationState(initial.id);
     editor.display = false;

@@ -49,7 +49,9 @@ import createQualityPage from "./app/pages/quality-page.ts";
 import { createQualityQueries } from "./app/workspace/quality-api.ts";
 import createSettingsPage from "./app/pages/settings-page.ts";
 import createTagsPage from "./app/pages/tags-page.ts";
-import * as dictionaryDataModel from "./lib/dictionary-data-model.mts";
+import { EntryLabels } from "./app/components/entry-labels.ts";
+import { QualityLabels } from "./app/components/quality-labels.ts";
+import { stableJson } from "./app/core/values.ts";
 import { createEngine as createLiquidGlassEngine } from "./lib/liquid-glass-engine.mts";
 import * as listNavigator from "./lib/list-navigator.mts";
 import { createQueryWindowHeights } from "./lib/query-window-heights.mts";
@@ -57,7 +59,7 @@ import * as rootGroupLayout from "./lib/root-group-layout.mts";
 import * as glossModel from "./lib/gloss-model.mts";
 import * as ipaModel from "./lib/ipa-model.mts";
 import * as searchNormalizationModel from "./lib/search-normalization-model.mts";
-import * as tagModel from "./lib/tag-model.mts";
+import { parseTagListText } from "./lib/tag-model.mts";
 
 // A fresh set of page sessions per application, including queues and scroll positions.
 export function createWorkbench(state, screen, views) {
@@ -87,7 +89,7 @@ const appPages = createPageRegistry([
 ]);
 
 let backendAvailable = true;
-const { appearance, toolbar, shell, measurements: { scheduleEdgeFade } } = views;
+const { appearance, toolbar, shell, reading, measurements: { scheduleEdgeFade } } = views;
 const preferences = appearance.current;
 const { mobile: mobileShellMode, close: closeMobileDrawers } = shell;
 const { hide: hideAppTooltip, sync: syncAppTooltipVisibility } = views.tooltips;
@@ -95,13 +97,8 @@ const { hide: hideAppTooltip, sync: syncAppTooltipVisibility } = views.tooltips;
 const compactDensityMediaQuery = window.matchMedia("(min-width: 800px) and (max-height: 920px)");
 const glassReducedTransparencyMediaQuery = window.matchMedia("(prefers-reduced-transparency: reduce)");
 const glassForcedColorsMediaQuery = window.matchMedia("(forced-colors: active)");
-const IPA_STRESS_MARKER = ipaModel.IPA_STRESS_MARKER;
-const DEFAULT_ENTRY_LIST_TAG_DISPLAY_LIMIT = 3;
 const NO_PART_FILTER_VALUE = "__conlexicon_no_part__";
 
-const {
-  normalizeDictionarySettings,
-} = dictionaryDataModel;
 // Root mode's results and the tag usage share this one.
 const queryPageCache = new QueryPageCache({
   maxEntries: 4,
@@ -139,7 +136,7 @@ const entryFilters = createEntryFilters({
 const entryQuery = createEntryQuery({
   dictionary: activeDictionary,
   selectedId: () => state.selectedEntryId,
-  started: () => beginStaleContentUpdate("list", entryListHasSettledContent),
+  started: reading.list.begin,
   arrived: entryResultsArrived,
   failed() {
     renderEntries();
@@ -150,7 +147,7 @@ const entryQuery = createEntryQuery({
 const rootGroupQuery = createRootGroupQuery({
   dictionary: activeDictionary,
   keep: (rootId) => rootId === rootNavigationContextId || rootId === state.selectedEntryId,
-  started: () => beginStaleContentUpdate("list", entryListHasSettledContent),
+  started: reading.list.begin,
   stored: recordToggledRootGroups,
   arrived: rootGroupsArrived,
   entriesArrived() {
@@ -175,8 +172,8 @@ let tagUsageState = {
 const entryReads = createEntryReads({
   dictionary: activeDictionary,
   selectedId: () => state.selectedEntryId,
-  beginDetail: (retain) => beginStaleContentUpdate("detail", retain && entryDetailHasSettledContent),
-  endDetail: () => finishStaleContentUpdate("detail"),
+  beginDetail: reading.detail.begin,
+  endDetail: reading.detail.finish,
   refreshDetail: () => editorCommands().refreshDetail(),
   refreshRelations: refreshEntryRelationConsumers,
 });
@@ -264,84 +261,8 @@ function cancelSegmentJump() {
   entryListPendingJump = null;
   entryListJumpTarget = null;
 }
-const STALE_CONTENT_UPDATE_DELAY_MS = 200;
-let staleContentUpdateSequence = 0;
-let entryListHasSettledContent = false;
-let entryDetailHasSettledContent = false;
-const staleContentUpdates = {
-  list: { token: 0, timer: 0, pending: false, hasStaleContent: false, showing: false },
-  detail: { token: 0, timer: 0, pending: false, hasStaleContent: false, showing: false },
-};
 
 let elements;
-
-function staleContentUpdateElements(surface) {
-  return surface === "detail"
-    ? { frame: elements.entryDetailPanel, overlay: elements.entryDetailUpdateOverlay }
-    : { frame: elements.entryListUpdateFrame, overlay: elements.entryListUpdateOverlay };
-}
-
-function syncStaleContentUpdate(surface) {
-  const update = staleContentUpdates[surface];
-  const { frame, overlay } = staleContentUpdateElements(surface);
-  if (!update || !frame || !overlay) {
-    return;
-  }
-  frame.classList.toggle("content-updating", update.showing);
-  frame.setAttribute("aria-busy", String(update.pending));
-  overlay.hidden = !update.showing;
-  if (surface === "detail" && elements.entryDisplay) {
-    elements.entryDisplay.inert = update.pending && update.hasStaleContent;
-  }
-}
-
-function beginStaleContentUpdate(surface, hasStaleContent) {
-  const update = staleContentUpdates[surface];
-  if (!update) {
-    return 0;
-  }
-  if (update.timer) {
-    window.clearTimeout(update.timer);
-  }
-  const token = ++staleContentUpdateSequence;
-  update.token = token;
-  update.timer = 0;
-  update.pending = true;
-  update.hasStaleContent = Boolean(hasStaleContent);
-  update.showing = false;
-  syncStaleContentUpdate(surface);
-  if (update.hasStaleContent) {
-    update.timer = window.setTimeout(() => {
-      if (update.token !== token || !update.pending) {
-        return;
-      }
-      update.timer = 0;
-      update.showing = true;
-      syncStaleContentUpdate(surface);
-    }, STALE_CONTENT_UPDATE_DELAY_MS);
-  }
-  return token;
-}
-
-function finishStaleContentUpdate(surface, token = null) {
-  const update = staleContentUpdates[surface];
-  if (!update || (token !== null && update.token !== token)) {
-    return;
-  }
-  if (update.timer) {
-    window.clearTimeout(update.timer);
-  }
-  update.timer = 0;
-  update.pending = false;
-  update.hasStaleContent = false;
-  update.showing = false;
-  syncStaleContentUpdate(surface);
-}
-
-function staleContentUpdateRetainsContent(surface) {
-  const update = staleContentUpdates[surface];
-  return Boolean(update?.pending && update.hasStaleContent);
-}
 
 function finishAppBoot() {
   requestAnimationFrame(() => {
@@ -385,124 +306,17 @@ async function applyServerState(source, signal) {
   ensureValidAppState();
 }
 
-function parseTagListText(value) {
-  return tagModel.parseTagListText(value);
-}
-
-function serializeTagList(value, dictionaryOrSettings = activeDictionary()) {
-  const settings = dictionaryOrSettings?.settings || dictionaryOrSettings || {};
-  return tagModel.serializeTagList(value, settings.tagListSeparatorStyle);
-}
-
-function normalizeIpaSettings(ipa = {}) {
-  return ipaModel.normalizeIpaSettings(ipa);
-}
-
 function activeDictionary() {
   return dictionaries.get(state.activeDictionaryId) ?? null;
 }
 
-let defaultDictionarySettingsSnapshot = null;
-
-function deepFreeze(value) {
-  if (value && typeof value === "object" && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    Object.values(value).forEach(deepFreeze);
-  }
-  return value;
-}
-
-// Loaded dictionaries carry settings normalized when they enter state; metadata
-// placeholders and "no dictionary" have none. The shared defaults are frozen:
-// forms and sort logic must copy before editing.
-function dictionarySettings(dictionary = activeDictionary()) {
-  if (dictionary?.settings) {
-    return dictionary.settings;
-  }
-  defaultDictionarySettingsSnapshot ||= deepFreeze(normalizeDictionarySettings());
-  return defaultDictionarySettingsSnapshot;
-}
-
-function tagRegistry(dictionary = activeDictionary()) {
-  return dictionary?.tagRegistry;
-}
-
-function arrangedTags(tags, dictionary = activeDictionary()) {
-  return tagModel.arrangeTags(tags, tagRegistry(dictionary));
-}
-
-// Changes when anything a tag shows or sorts by changes. Serialized once per
-// registry array: arrays are replaced, never changed in place.
-const tagRegistrySignatures = new WeakMap();
-function tagRegistrySignature(dictionary = activeDictionary()) {
-  const registry = tagRegistry(dictionary);
-  if (!registry) {
-    return "";
-  }
-  if (!tagRegistrySignatures.has(registry)) {
-    tagRegistrySignatures.set(registry, stableJson(registry));
-  }
-  return tagRegistrySignatures.get(registry);
-}
-
-// The entry as a whole, in registry order: its own tags plus its definitions'
-// tags. Summaries carry the server's `effectiveTags`; detail entries compute them.
-function entryEffectiveTags(entry, dictionary = activeDictionary()) {
-  return arrangedTags(
-    Array.isArray(entry.effectiveTags) ? entry.effectiveTags : tagModel.effectiveEntryTags(entry),
-    dictionary,
-  );
-}
-
-function entryParts(entry, dictionary = activeDictionary()) {
-  return tagModel.entryParts({ tags: entryEffectiveTags(entry, dictionary) }, tagRegistry(dictionary));
-}
-
-function entryPartText(entry, dictionary = activeDictionary(), { raw = false } = {}) {
-  return entryParts(entry, dictionary)
-    .map((part) => partLabelText(part, raw, dictionary))
-    .join(", ");
-}
-
-// Definition parts of speech appear with their meanings in list and hover cards.
-function entryOwnPartText(entry, dictionary, options) {
-  return entryPartText({ tags: entry.tags || [] }, dictionary, options);
-}
-
-// Part-of-speech text shows the display replacement unless the raw tag is asked for.
-function partLabelText(part, raw = false, dictionary = activeDictionary()) {
-  return raw ? part : tagIdentityText(activeTagDisplayIdentity(part, dictionary));
-}
-
-function tagIsPart(tag, dictionary = activeDictionary()) {
-  return tagModel.tagIsPart(tag, tagRegistry(dictionary));
-}
-
-function displayTag(tag, dictionary = activeDictionary()) {
-  return tagModel.displayTag(tag, tagRegistry(dictionary));
-}
-
-function activeTagDisplayIdentity(tag, dictionary = activeDictionary()) {
-  const value = String(tag || "");
-  const row = tagModel.tagRegistryIndex(tagRegistry(dictionary)).get(value);
-  return tagModel.displayIdentity(value, row?.displayLabel, row?.displayAmbiguous);
-}
-
-function entryListTagDisplayIdentity(tag, dictionary = activeDictionary()) {
-  const settings = dictionarySettings(dictionary);
-  if (settings.entryListRawTagDisplay) {
-    return tagModel.displayIdentity(tag, tag, false);
-  }
-  return activeTagDisplayIdentity(tag, dictionary);
-}
-
-function tagIdentityText(identity) {
-  return identity.rawLabel ? `${identity.label} (${identity.rawLabel})` : identity.label;
-}
-
-function tagIsRedHighlighted(tag, dictionary = activeDictionary()) {
-  return tagModel.tagColor(tag, tagRegistry(dictionary)) === "red";
-}
+const {
+  activeTagDisplayIdentity, arrangedTags, definitionOwnParts, definitionSummaryPartsText, dictionarySettings,
+  entryDefinitionItems, entryDefinitionSummaryItems, entryEffectiveTags, entryListChips, entryOwnPartText,
+  entryPartText, entrySummaryHint, serializeTagList, tagHint, tagIdentityText, tagIsPart, tagIsRedHighlighted,
+  tagRegistry, tagRegistrySignature,
+} = EntryLabels.create(activeDictionary);
+const { qualityIssueText, qualityIssueModuleLabel, qualityIssueSeverityLabel } = QualityLabels;
 
 function normalize(value) {
   return searchNormalizationModel.normalizeSearchText(value, {
@@ -1195,8 +1009,8 @@ function renderEntries() {
 function renderEntryListContent() {
   const dictionary = activeDictionary();
   if (!dictionary) {
-    finishStaleContentUpdate("list");
-    entryListHasSettledContent = false;
+    reading.list.finish();
+    reading.list.settled = false;
     entryVirtualList.empty(elements.entryList, emptyState(t("noDictionary")));
     return;
   }
@@ -1213,8 +1027,8 @@ function renderEntryListContent() {
   } else {
     renderEntryRows(query);
   }
-  finishStaleContentUpdate("list");
-  entryListHasSettledContent = true;
+  reading.list.finish();
+  reading.list.settled = true;
 }
 
 // The current query has no results yet: it failed, is loading, or has not started
@@ -1222,13 +1036,13 @@ function renderEntryListContent() {
 // recorded. Only a failure replaces rows that are already on screen.
 function renderEntryListWithoutResults(failure) {
   const failed = currentListQuery()?.status === "error";
-  if (!failed && entryListHasSettledContent) {
+  if (!failed && reading.list.settled) {
     return;
   }
   if (failed) {
-    finishStaleContentUpdate("list");
+    reading.list.finish();
   }
-  entryListHasSettledContent = false;
+  reading.list.settled = false;
   entryVirtualList.empty(elements.entryList, failed
     ? emptyState(failure, aText("请刷新或稍后重试。", "Refresh or try again later."))
     : emptyState(aText("加载中", "Loading"), ""));
@@ -1863,38 +1677,6 @@ function updateHoveredEntryQualityIssueTooltipPlacement() {
   }
 }
 
-function entryDefinitionItems(entry = {}) {
-  if (Array.isArray(entry.definitions)) {
-    return entry.definitions;
-  }
-  return Array.isArray(entry.definitionPreviews) ? entry.definitionPreviews : [];
-}
-
-// A definition's own parts of speech in tag sort order. Previews carry them
-// from the server; full definitions derive them from their tags.
-function definitionOwnParts(definition, dictionary = activeDictionary()) {
-  return Array.isArray(definition.parts)
-    ? arrangedTags(definition.parts, dictionary)
-    : entryParts({ tags: definition.tags || [] }, dictionary);
-}
-
-// Every meaning a summary shows, numbered when there are several, each led by
-// its definition's own parts of speech. Definitions without meaning text are left out.
-function entryDefinitionSummaryItems(entry, dictionary = activeDictionary()) {
-  const items = entryDefinitionItems(entry)
-    .map((definition) => ({ meaning: String(definition.meaning || "").trim(), definition }))
-    .filter((item) => item.meaning);
-  return items.map((item, index) => ({
-    meaning: item.meaning,
-    number: items.length > 1 ? index + 1 : 0,
-    parts: definitionOwnParts(item.definition, dictionary),
-  }));
-}
-
-function definitionSummaryPartsText(parts, rawParts = false) {
-  return parts.map((part) => partLabelText(part, rawParts)).join("/");
-}
-
 // Resolves to whether the entry ended up selected; false when the switch was cancelled, the
 // entry no longer exists or another selection came first.
 async function switchToEntry(entryId, options = {}) {
@@ -2208,63 +1990,12 @@ function dictionaryRootCountSummary(dictionary) {
   return Number.isFinite(summaryCount) ? summaryCount : null;
 }
 
-// The single entry hover card shared by the lexical network, source links,
-// source cards and derived-entry cards.
-function entrySummaryHint(entry) {
-  const raw = dictionarySettings().entryHoverCardRawTagDisplay;
-  return {
-    kind: "entry", lemma: entry.lemma || "", pronunciation: entry.pronunciation || "",
-    parts: entryOwnPartText(entry, undefined, { raw }),
-    meanings: entryDefinitionSummaryItems(entry).map(({ number, parts, meaning }) => ({
-      number, meaning, parts: definitionSummaryPartsText(parts, raw),
-    })),
-  };
-}
-
 function refreshEntryRelationConsumers(entryId) {
   const entry = selectedEntry();
   if (entry?.id === entryId) {
     editorCommands().relationLoaded(entry);
   }
   views.network.relationLoaded(entryId);
-}
-
-function entryListTagItems(entry, { includePartTags = true, dictionary = activeDictionary() } = {}) {
-  return entryEffectiveTags(entry, dictionary)
-    .map((tag, index) => ({ tag, index }))
-    .filter(({ tag }) => includePartTags || !tagIsPart(tag, dictionary));
-}
-
-function entryListChips(entry) {
-  const { entryListTagDisplayLimit: limit, entryListTagsIncludeParts: includePartTags } = dictionarySettings();
-  const tags = entryListTagItems(entry, { includePartTags });
-  const hasHiddenTags = tags.length > limit;
-  const visibleLimit = hasHiddenTags ? Math.max(1, limit - 1) : limit;
-  const visible = tags.slice(0, visibleLimit).map(({ tag, index }) => {
-    const identity = entryListTagDisplayIdentity(tag);
-    const classes = tagChipClasses(tag);
-    return {
-      index, tag, ...identity, classes, text: tagIdentityText(identity), tooltip: tagHint(tag, classes),
-    };
-  });
-  const hiddenTagTitle = hasHiddenTags
-    ? tags.slice(visibleLimit).map(({ tag }) => tagIdentityText(entryListTagDisplayIdentity(tag))).join(", ")
-    : "";
-  const hiddenHints = hasHiddenTags ? {
-    kind: "chips",
-    chips: tags.slice(visibleLimit).map(({ tag }) => ({
-      ...entryListTagDisplayIdentity(tag), classes: tagChipClasses(tag),
-    })),
-  } : null;
-  return { visible, hiddenTagTitle, hiddenHints };
-}
-
-function tagChipClasses(tag) {
-  return ["chip", tagIsPart(tag) ? "part-chip" : "", tagIsRedHighlighted(tag) ? "highlight-tag" : ""].filter(Boolean).join(" ");
-}
-
-function tagHint(raw, classes) {
-  return { kind: "tag", raw, classes, replacement: displayTag(raw) };
 }
 
 const { load: loadAnalysisQuery, state: analysisQueryStateFor, forget: forgetAnalysisQueries } = createAnalysisQueries({
@@ -2278,84 +2009,6 @@ const { load: loadAnalysisQuery, state: analysisQueryStateFor, forget: forgetAna
     if (state.activeView === "analysis") analysisPage.commands.queryLoaded(name);
   },
 });
-
-function qualityIssueText(issue) {
-  const titles = {
-    gloss_unparsed: ["Gloss 无法完整解析", "Gloss not fully readable"],
-    gloss_incomplete: ["Gloss 不完整", "Incomplete gloss"],
-    gloss_alignment_mismatch: ["Gloss 对齐数量不一致", "Gloss alignment mismatch"],
-    gloss_unknown_command: ["Gloss 中有未识别的命令，已跳过", "Unrecognized commands skipped in gloss"],
-    duplicate_lemma: ["重复词形", "Duplicate lemma"],
-    near_duplicate_tags: ["近似标签可能不一致", "Near-duplicate tags"],
-    display_label_conflict: ["标签显示相同", "Tags shown alike"],
-    missing_lemma: ["缺少词形", "Missing lemma"],
-    missing_tags: ["缺少标签", "Missing tags"],
-    missing_definition: ["缺少释义", "Missing definition"],
-    missing_ipa: ["缺少 IPA", "Missing IPA"],
-    multiple_primary_stress: ["多个主重音", "Multiple primary stresses"],
-    tag_too_long: ["标签过长", "Long tag"],
-    duplicate_definition_tag: ["释义标签与词条重复", "Definition tag repeats an entry tag"],
-    mixed_part_of_speech_levels: ["词性层级混用", "Parts of speech on both levels"],
-    missing_definition_part_of_speech: ["释义缺少词性", "Definition without part of speech"],
-    source_unresolved: ["未解析来源", "Unresolved source"],
-    source_cycle: ["词源循环引用", "Etymology cycle"],
-  };
-  const params = issue.params;
-  const definitionLabel = () => `${aText("释义", "Definition")} ${params.definitionPosition + 1}`;
-  const details = {
-    gloss_unparsed: () => params.problems.map(GlossView.issueText).join("; "),
-    gloss_incomplete: () => `${aText("缺少", "Missing")}: ${params.missingFields.map((key) => `\\${key}`).join(", ")}`,
-    gloss_alignment_mismatch: () => `\\gla ${params.glaCount} / \\glb ${params.glbCount}`,
-    gloss_unknown_command: () => params.commands.join(", "),
-    duplicate_lemma: () => params.lemmas.join(", "),
-    near_duplicate_tags: () => params.forms.join(", "),
-    display_label_conflict: () => `${params.displayLabel}: ${params.forms.join(", ")}`,
-    multiple_primary_stress: () => `${aText("主重音数量", "Primary stress count")}: ${params.primaryStressCount}`,
-    tag_too_long: () => params.tag,
-    duplicate_definition_tag: () => `${definitionLabel()}: ${params.tag}`,
-    mixed_part_of_speech_levels: () => `${definitionLabel()}: ${params.part}`,
-    missing_definition_part_of_speech: definitionLabel,
-    source_unresolved: () => params.sourceText,
-    source_cycle: () => params.cycleLemmas.join(" → "),
-  };
-  return {
-    title: aText(...titles[issue.code]),
-    detail: details[issue.code]?.() || "",
-  };
-}
-
-function qualityIssueModuleLabel(module) {
-  const labels = {
-    lemma: aText("词形问题", "Word-form issues"),
-    tags: aText("标签问题", "Tag issues"),
-    ipa: aText("IPA 问题", "IPA issues"),
-    network: aText("词源网络问题", "Etymology network issues"),
-    other: aText("其他问题", "Other issues"),
-  };
-  return labels[module];
-}
-
-function qualityIssueSeverityLabel(severity) {
-  const labels = {
-    high: aText("高优先度", "High priority"),
-    medium: aText("中优先度", "Medium priority"),
-    low: aText("低优先度", "Low priority"),
-  };
-  return labels[severity];
-}
-
-function stableJson(value) {
-  if (Array.isArray(value)) {
-    return `[${value.map(stableJson).join(",")}]`;
-  }
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
 
 async function confirmUnsavedChanges(message, actions = {}) {
   const action = await appEditSwitchPrompt(message);
@@ -2759,18 +2412,7 @@ function handleAppShortcut(event) {
   }
 
   function connect() {
-    elements = {
-      workspace: shell.workspace.value,
-      entryBrowserSlot: document.querySelector("#entryBrowserSlot"),
-      entryBrowser: shell.entries.value,
-      entryListUpdateFrame: document.querySelector("#entryListUpdateFrame"),
-      entryListUpdateOverlay: document.querySelector("#entryListUpdateOverlay"),
-      entryList: document.querySelector("#entryList"),
-      entryDetailPanel: shell.detail.value,
-      entryDetailUpdateOverlay: document.querySelector("#entryDetailUpdateOverlay"),
-      entryDisplay: document.querySelector("#entryDisplay"),
-      contentGrid: document.querySelector(".content-grid"),
-    };
+    elements = shell.elements();
     views.sources.init({
       activeDictionaryInstance, entrySummaryHint,
       lastPointerPosition: () => lastPointerPosition,
@@ -2813,9 +2455,7 @@ function handleAppShortcut(event) {
         state.selectedEntryId = entryId;
       },
       detailStatus: () => entryReads.selectedDetail()?.status,
-      setEntryDetailHasSettledContent: (value) => {
-        entryDetailHasSettledContent = value;
-      },
+      detailRequest: reading.detail,
       syncGlassSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
       renderPartFilter,
       renderEntries,
@@ -2839,7 +2479,6 @@ function handleAppShortcut(event) {
       loadSelectedDetail: entryReads.loadSelected,
       relationState,
       requirementMessage,
-      finishStaleContentUpdate,
       generateIpaFromLemma,
       keepSelectedEntry,
       pageScrollTop,
@@ -2848,7 +2487,6 @@ function handleAppShortcut(event) {
       scrollPageTo,
       selectedEntry,
       showView,
-      staleContentUpdateRetainsContent,
     });
     // Scrolling by hand cancels a tick press still waiting for its window.
     ["wheel", "touchstart", "keydown"].forEach((type) => {
@@ -3208,6 +2846,7 @@ function handleAppShortcut(event) {
   function dispose() {
     lifetime.abort();
     appearance.dispose();
+    reading.dispose();
     entryVirtualList.dispose();
     views.quick.dispose();
     views.network.dispose();
