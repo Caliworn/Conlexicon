@@ -122,3 +122,37 @@ test("closing the network releases its SVG while the surrounding workspace stays
   expect(await collect(page)).toEqual([]);
   await expect(page.locator("#editEntryButton")).toBeEnabled();
 });
+
+async function rememberRows(page, selector) {
+  await page.evaluate(query => {
+    window.retired = [...document.querySelectorAll(query)].map((node, index) =>
+      [node.className + " " + index, new WeakRef(node)]);
+  }, selector);
+}
+
+test("filtering away groups and linked examples releases their corpus rows", async ({ page }) => {
+  await openView(page, "corpus");
+  const list = page.locator("#corpusItemList");
+  await list.locator(".corpus-item-link-count").first().waitFor();
+  await list.locator(".corpus-group-header").first().waitFor();
+  await rememberRows(page, "#corpusItemList .virtual-list-row");
+  await page.locator("#corpusSearchInput").fill("intentionally-no-such-sentence");
+  await expect(list.locator(".corpus-empty-list")).toHaveText("没有匹配的语料");
+  await expect(list.locator(".virtual-list-row")).toHaveCount(0);
+  expect(await collect(page)).toEqual([]);
+  await page.locator("#corpusSearchInput").clear();
+  await list.locator(".corpus-item-link-count").first().waitFor();
+});
+
+test("returning to ordinary mode releases the old root disclosure rows", async ({ page }) => {
+  const change = page.locator("#rootModeToggleButton");
+  await change.click();
+  const roots = page.locator("#entryList .root-entry-group");
+  await roots.locator(".root-toggle-button").first().waitFor();
+  await rememberRows(page, "#entryList .root-entry-group");
+  await change.click();
+  await page.locator("#entryList .entry-card").first().waitFor();
+  await expect(roots).toHaveCount(0);
+  expect(await collect(page)).toEqual([]);
+  await expect(page.locator("#editEntryButton")).toBeEnabled();
+});

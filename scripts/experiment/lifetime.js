@@ -79,11 +79,21 @@ function instrument() {
           detached++;
         }
       }
+      // A timer can start another CSS transition while the browser is
+      // collecting garbage. Capture the property as well as the count.
+      const running = document.getAnimations().filter(a => a.playState === "running").map(animation => {
+        const target = animation.effect?.target;
+        return {
+          element: target?.id || target?.classList?.[0] || target?.tagName,
+          property: animation.transitionProperty || animation.animationName,
+          finite: Number.isFinite(animation.effect?.getComputedTiming().endTime),
+        };
+      });
       const count = selector => document.querySelectorAll(selector).length;
       return {
         observers, raf: scheduled.size, blobs: blobs.size, detached, retired, watched: watched.size,
         elements: count("*"), frames: count(".view"), shown: count(".view.active"),
-        animations: document.getAnimations().filter(a => a.playState === "running").length,
+        animations: running.length, running,
         surfaces: count("[data-liquid-glass-role]"), mapped: count('[data-liquid-glass-optics="ready"]'),
         quality: document.body.dataset.liquidGlassOpticsQuality || "off",
         filters: count("svg filter"), overlaid: count("dialog:modal,.entry-context-menu,.network-overlay:not([hidden])"),
@@ -137,6 +147,7 @@ async function cycle(page, main, other) {
     await openView(page, view);
     await page.locator(selector).first().waitFor();
     if (view === "tags") await watch(selector);
+    if (view === "corpus") await watch(".corpus-item-card[data-corpus-item-id]");
   }
   await switchDictionary(page, other);
   await openView(page, "editor");

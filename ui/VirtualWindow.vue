@@ -19,6 +19,9 @@ defineSlots<{
   </template>
   <template v-else>
     <div class="virtual-list-spacer" :style="{ height: view.before + 'px' }"></div>
+    <!-- Rows with static SVGs need their own component instance. A cached
+         subtree in the caller's slot can outlive a removed row and keep
+         its detached DOM, data and event handlers in memory. -->
     <div v-for="item in view.rows" :key="item.key" class="virtual-list-row" :data-virtual-key="item.key"
       :data-virtual-size-key="item.sizeCacheKey || undefined">
       <slot :row="item.value" />

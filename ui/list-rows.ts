@@ -119,6 +119,8 @@ function project(context: EntryListContext, row: Row) {
   }
 }
 
+export type RootCard = Extract<ReturnType<typeof project>, { kind: "root" }>;
+
 export function createEntryList() {
   let context: EntryListContext;
   return {

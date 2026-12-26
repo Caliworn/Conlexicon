@@ -500,7 +500,9 @@ assert(ui("EntryToolbar.vue").includes(':aria-pressed="control.root"')
   && ui("EntryToolbar.vue").includes(`:aria-label="tr('rootMode')"`)
   && ui("EntryToolbar.vue").includes(`<span>{{ tr('rootMode') }}</span>`),
   "Root mode uses a stable setting name and application-owned pressed state in every layout");
-const rootToggle = ui("EntryRows.vue").match(/<button[^>]*root-toggle-button[^>]*>/)?.[0] || "";
+assert(ui("EntryRows.vue").includes("<RootEntryGroup "),
+  "The virtual window must present root groups through the disclosure host");
+const rootToggle = ui("RootEntryGroup.vue").match(/<button[^>]*root-toggle-button[^>]*>/)?.[0] || "";
 assert(rootToggle.includes('data-control-tone="neutral"')
   && rootToggle.includes("data-control-disclosure") && rootToggle.includes("v-glass"),
   "Virtual root disclosures must use the same neutral expanded recipe as morphology disclosures");
