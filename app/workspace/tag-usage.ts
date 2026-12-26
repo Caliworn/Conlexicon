@@ -19,6 +19,7 @@ export interface TagUsage {
 }
 
 export function createTagUsage(env: Environment, pages: ListCache, read = readTagUsage) {
+  const lifetime = new AbortController();
   const identities = new WeakMap<DictionaryInstance, number>();
   let nextId = 0;
   let record: (TagUsage & { key: string }) | undefined;
@@ -46,7 +47,7 @@ export function createTagUsage(env: Environment, pages: ListCache, read = readTa
     if (current && current === key(env.dictionary())) record = { key: current, status: "success", rows };
   }
   function start(dictionary = env.dictionary()) {
-    if (!env.online() || !dictionary) return reset();
+    if (lifetime.signal.aborted || !env.online() || !dictionary) return reset();
     const cacheKey = key(dictionary);
     if (!cacheKey || record?.key === cacheKey || cacheKey !== key(env.dictionary())) return;
     const cached = pages.get(cacheKey);
@@ -54,7 +55,7 @@ export function createTagUsage(env: Environment, pages: ListCache, read = readTa
     const pending: TagUsage & { key: string } = { key: cacheKey, status: "loading", rows: [] };
     record = pending;
     const { id } = dictionary;
-    void pages.load({ key: cacheKey, dictionaryId: id, load: () => read(id) }).then(
+    void pages.load({ key: cacheKey, dictionaryId: id, load: () => read(id, lifetime.signal) }).then(
       result => {
         if (record !== pending || pending.key !== key(env.dictionary())) return;
         // Only tag-usage keys can reach this handler.
@@ -75,5 +76,6 @@ export function createTagUsage(env: Environment, pages: ListCache, read = readTa
     reset();
     start();
   }
-  return { state, loaded, parts, start, retry, reset, accept };
+  function dispose() { reset(); lifetime.abort(); }
+  return { state, loaded, parts, start, retry, reset, accept, dispose };
 }

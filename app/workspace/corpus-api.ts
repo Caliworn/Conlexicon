@@ -1,13 +1,10 @@
 // Structural edits are individually confirmed or queued by the corpus
 // page. Saving the current text uses the draft queue and autosave-api.ts.
 import type { CorpusLink, CorpusMove, ApiRequest } from "../../lib/api-contract.mts";
-import { request } from "../core/api.ts";
+import { readDeadline, request } from "../core/api.ts";
 import { identifies, nonEmpty, validCorpusItem, validCount } from "./receipts.ts";
 
-function deadline(signal?: AbortSignal) {
-  const timeout = AbortSignal.timeout(30_000);
-  return signal ? AbortSignal.any([signal, timeout]) : timeout;
-}
+const deadline = () => AbortSignal.timeout(30_000);
 const validLocation = (position: { group: string; index: number }) =>
   typeof position?.group === "string" && validCount(position.index);
 
@@ -18,7 +15,7 @@ function validLinks(links: CorpusLink[]) {
 }
 
 export async function readCorpusGroups(id: string, signal?: AbortSignal) {
-  const result = await request("GET /api/dictionaries/:id/corpus/groups", { params: { id }, signal: deadline(signal) });
+  const result = await request("GET /api/dictionaries/:id/corpus/groups", { params: { id }, signal: readDeadline(signal) });
   const groups = result?.groups;
   if (!Array.isArray(groups) || groups.some(row => typeof row?.name !== "string" || !validCount(row.count))
     || new Set(groups.map(row => row.name)).size !== groups.length) {
@@ -32,7 +29,7 @@ export async function readCorpusPage(
 ) {
   const offset = Number(query.offset ?? 0);
   const group = query.group;
-  const result = await request("GET /api/dictionaries/:id/corpus/items", { params: { id }, query, signal: deadline(signal) });
+  const result = await request("GET /api/dictionaries/:id/corpus/items", { params: { id }, query, signal: readDeadline(signal) });
   const page = result?.pageInfo;
   const items = result?.items;
   if (!validCount(page?.total) || !validCount(page.limit) || !page.limit || page.windowOffset !== offset

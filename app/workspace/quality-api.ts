@@ -1,6 +1,6 @@
 // Quality report windows differ from the filtered entry list at the same
 // endpoint. Dictionary issues use cursors; corpus items use offsets.
-import { api } from "../core/api.ts";
+import { api, readDeadline } from "../core/api.ts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
 import type { CorpusText, QualitySummary, QualityIssue, ResultSource } from "../../lib/api-contract.mts";
 import { QUALITY_SOURCE } from "./entry-query-api.ts";
@@ -92,9 +92,9 @@ type Body = { source: ResultSource } & (
   | { responseMode: "items"; view: { itemKind: "issue"; selector: { group: "all" | "severity" | "module"; value?: string } }; page: { cursor: string; limit: number } }
   | { view: { itemKind: "corpusItem"; selector: { group: "code" | "all"; value?: string } }; page: { offset: number; limit: number } }
 );
-async function query(id: string, body: Body) {
+async function query(id: string, body: Body, signal: AbortSignal) {
   const response = record(await api(`/api/dictionaries/${encodeURIComponent(id)}/quality/query`, {
-    method: "POST", body: JSON.stringify(body),
+    method: "POST", body: JSON.stringify(body), signal: readDeadline(signal),
   }));
   if (response.dictionaryId !== id || record(response.source).type !== body.source.type) throw new Error("Unrelated quality response");
   return response;
@@ -105,7 +105,7 @@ function empty(): IssueWindow {
 function session(owner: DictionaryInstance, revision: string) {
   const dictionary: Summary<QualitySummary> = { status: "idle", value: null, generation: -1 };
   const corpus: Summary<CorpusSummary> = { status: "idle", value: null, generation: -1 };
-  return { owner, revision, dictionary, corpus, windows: { dictionary: empty(), corpus: empty() } };
+  return { owner, revision, controller: new AbortController(), dictionary, corpus, windows: { dictionary: empty(), corpus: empty() } };
 }
 type Session = ReturnType<typeof session>;
 
@@ -118,7 +118,7 @@ export function createQualityQueries(changed: () => void, send = query) {
   async function loadSummary<T>(target: Session, value: Summary<T>, source: ResultSource, read: (raw: unknown) => T) {
     value.status = "loading";
     try {
-      const result = await send(target.owner.id, { source, responseMode: "summary" });
+      const result = await send(target.owner.id, { source, responseMode: "summary" }, target.controller.signal);
       if (target !== current) return;
       const generation = count(result.generation);
       if (value.generation > generation) return;
@@ -149,7 +149,7 @@ export function createQualityQueries(changed: () => void, send = query) {
         view: { itemKind: "issue", selector: { group: choice.group, ...(value && { value }) } },
         page: { cursor: state.cursor, limit },
       };
-      const result = await send(target.owner.id, body);
+      const result = await send(target.owner.id, body, target.controller.signal);
       if (!ownsWindow()) return;
       const generation = count(result.generation);
       if (more && state.generation !== generation) {
@@ -187,7 +187,10 @@ export function createQualityQueries(changed: () => void, send = query) {
   }
 
   function show(owner: DictionaryInstance, revision: string, choice: QualitySelection, operation: "resume" | "retry" | "more" = "resume") {
-    if (!current || current.owner !== owner || current.revision !== revision) current = session(owner, revision);
+    if (!current || current.owner !== owner || current.revision !== revision) {
+      current?.controller.abort();
+      current = session(owner, revision);
+    }
     const { dictionary, corpus, windows } = current;
     const { source } = choice;
     const retry = operation === "retry";
@@ -212,6 +215,10 @@ export function createQualityQueries(changed: () => void, send = query) {
 
   return {
     show,
-    forget(id?: string) { if (!id || current?.owner.id === id) current = undefined; },
+    forget(id?: string) {
+      if (id && current?.owner.id !== id) return;
+      current?.controller.abort();
+      current = undefined;
+    },
   };
 }

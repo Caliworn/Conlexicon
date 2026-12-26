@@ -3,7 +3,7 @@
 import type { TagRegistryChange, TagRegistryRow, TagUsageRow } from "../../lib/api-contract.mts";
 import type { DictionarySettings } from "../../lib/dictionary-data-model.mts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
-import { request } from "../core/api.ts";
+import { readDeadline, request } from "../core/api.ts";
 
 export type SwitchName = "entryListTagsIncludeParts" | "entryListTagFiltering"
   | "entryListRawTagDisplay" | "entryListRawPartDisplay" | "filterMenuRawTagDisplay"
@@ -26,8 +26,8 @@ function validUsage(rows: TagUsageRow[]) {
   return validRegistry(rows) && rows.every(row => Number.isSafeInteger(row.entryCount) && row.entryCount >= 0);
 }
 
-export async function readTagUsage(id: string) {
-  const result = await request("GET /api/dictionaries/:id/tag-registry", { params: { id }, signal: AbortSignal.timeout(30_000) });
+export async function readTagUsage(id: string, signal?: AbortSignal) {
+  const result = await request("GET /api/dictionaries/:id/tag-registry", { params: { id }, signal: readDeadline(signal) });
   if (result?.id !== id || !Number.isSafeInteger(result.generation) || !validUsage(result.tags)) {
     throw new Error("Invalid tag usage response");
   }

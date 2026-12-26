@@ -4,6 +4,13 @@ import { appConfirm, showToast } from "./dialogs.ts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
 import type { ApiEndpoint, ApiRequest, ApiResponse } from "../../lib/api-contract.mts";
 
+// A read is owned by a session or page. A stalled transport must not
+// leave an otherwise retryable list or report permanently in progress.
+export function readDeadline(owner?: AbortSignal) {
+  const timeout = AbortSignal.timeout(30_000);
+  return owner ? AbortSignal.any([owner, timeout]) : timeout;
+}
+
 type RequestOptions<K extends ApiEndpoint> = ApiRequest<K> & {
   keepalive?: boolean;
   signal?: AbortSignal;

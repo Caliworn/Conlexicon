@@ -58,6 +58,7 @@ export function createRootGroupQuery(
   env: Environment, conditions: EntryConditions, pages: ListCache,
   api = { readRootGroupWindow, readRootGroupLocation, readRootGroupEntries },
 ) {
+  const lifetime = new AbortController();
   const sendFirst = createLatestRequestGate();
   let state: Query | null = null;
   let locating: (RootGroupTarget & { query: Query }) | null = null;
@@ -86,6 +87,7 @@ export function createRootGroupQuery(
 
   // Does nothing if the current conditions were asked for already, also if that failed.
   function start() {
+    if (lifetime.signal.aborted) return;
     const dictionary = env.dictionary();
     if (!dictionary || current()) return;
     const query: Query = {
@@ -113,7 +115,7 @@ export function createRootGroupQuery(
     let result: RootGroupResults;
     try {
       result = await read(query, "window", `${position.cursor}\u0000${position.offset}`, () => (
-        api.readRootGroupWindow(query.dictionaryId, query, position)));
+        api.readRootGroupWindow(query.dictionaryId, query, position, lifetime.signal)));
     } catch (error) {
       if (state !== query || query.status === "error") return;
       if (cursorExpired(error)) {
@@ -189,7 +191,7 @@ export function createRootGroupQuery(
     // The group may have been closed, and even opened again, in the meantime.
     const dropped = () => state !== query || query.entries.get(rootId) !== group;
     try {
-      const items = await read(query, "entries", rootId, () => api.readRootGroupEntries(query.dictionaryId, query, rootId));
+      const items = await read(query, "entries", rootId, () => api.readRootGroupEntries(query.dictionaryId, query, rootId, lifetime.signal));
       if (dropped()) return;
       group.status = "success";
       group.items = items;
@@ -239,7 +241,7 @@ export function createRootGroupQuery(
     let result;
     try {
       result = await read(query, "location", [entryId, rootId, near].join("\u0000"), () => (
-        api.readRootGroupLocation(query.dictionaryId, query, { entryId, rootId, near })));
+        api.readRootGroupLocation(query.dictionaryId, query, { entryId, rootId, near }, lifetime.signal)));
     } catch (error) {
       if (locating !== target) return;
       if (cursorExpired(error)) {
@@ -275,7 +277,12 @@ export function createRootGroupQuery(
     env.located(entryId, "loaded", location.rootId);
   }
 
-  return { current, start, reset, show, dropEntries, locate, abandonLocation, invalidateDictionary };
+  function dispose() {
+    reset();
+    lifetime.abort();
+  }
+
+  return { current, start, reset, dispose, show, dropEntries, locate, abandonLocation, invalidateDictionary };
 }
 
 export type RootGroupQuery = ReturnType<typeof createRootGroupQuery>;

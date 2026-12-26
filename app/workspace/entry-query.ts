@@ -46,6 +46,7 @@ export function createEntryQuery(
 ) {
   const pages = new QueryPageCache<EntryWindow>();
   const locations = new QueryPageCache<Awaited<ReturnType<typeof readEntryLocation>>>();
+  const lifetime = new AbortController();
   const sendFirst = createLatestRequestGate();
   let state: Query | null = null;
   let locating: { query: Query; entryId: string } | null = null;
@@ -74,6 +75,7 @@ export function createEntryQuery(
 
   // Does nothing if the current conditions were asked for already, also if that failed.
   function start() {
+    if (lifetime.signal.aborted) return;
     const dictionary = env.dictionary();
     if (!dictionary || current()) return;
     const filter = filters.current();
@@ -99,7 +101,7 @@ export function createEntryQuery(
       result = await pages.load({
         key: `${query.key}\u0000${position.cursor}\u0000${position.offset}`,
         dictionaryId: query.dictionaryId,
-        load: () => api.readEntryWindow(query.dictionaryId, query, position),
+        load: () => api.readEntryWindow(query.dictionaryId, query, position, lifetime.signal),
       });
     } catch (error) {
       if (state !== query || query.status === "error") return;
@@ -185,7 +187,7 @@ export function createEntryQuery(
       result = await locations.load({
         key: `${query.key}\u0000${entryId}`,
         dictionaryId: query.dictionaryId,
-        load: () => api.readEntryLocation(query.dictionaryId, query, entryId),
+        load: () => api.readEntryLocation(query.dictionaryId, query, entryId, lifetime.signal),
       });
     } catch (error) {
       if (locating !== target) return;
@@ -232,7 +234,14 @@ export function createEntryQuery(
     reset();
   }
 
-  return { current, start, reset, discard, show, locate, abandonLocation, invalidateDictionary };
+  function dispose() {
+    reset();
+    lifetime.abort();
+    pages.clear();
+    locations.clear();
+  }
+
+  return { current, start, reset, dispose, discard, show, locate, abandonLocation, invalidateDictionary };
 }
 
 export type EntryQuery = ReturnType<typeof createEntryQuery>;

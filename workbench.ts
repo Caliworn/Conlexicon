@@ -422,7 +422,9 @@ function restoreProcessScroll() {
   if (state.activeView !== "docs" && state.activeView !== "analysis" && state.activeView !== "quality") {
     return;
   }
+  const owner = state.activeView;
   requestAnimationFrame(() => {
+    if (lifetime.signal.aborted || owner !== state.activeView) return;
     if (state.activeView === "docs") {
       // The docs view fits the viewport; only its panes scroll.
       docsPage.commands.restorePaneScroll();
@@ -543,6 +545,7 @@ function focusCurrentEntryInBrowser() {
   }
   scheduleListSidebarLayoutRefresh();
   requestAnimationFrame(() => {
+    if (lifetime.signal.aborted) return;
     remeasureEntryVirtualList();
     flushPendingEntryCardScroll();
   });
@@ -2369,7 +2372,13 @@ function handleAppShortcut(event: KeyboardEvent) {
   function dispose() {
     lifetime.abort();
     appearance.dispose();
-    tagUsage.reset();
+    cancelSegmentJump();
+    abandonEntryCardScroll();
+    entryReads.dispose();
+    entryQuery.dispose();
+    entryFilters.dispose();
+    rootGroupQuery.dispose();
+    tagUsage.dispose();
     listOverview.reset();
     entryListNavigator?.dispose();
     queryPageCache.clear();

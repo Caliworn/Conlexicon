@@ -28,6 +28,7 @@ const relationKey = (dictionary: Dictionary, entryId: string) => JSON.stringify(
 const detailKey = (id: string, entryId: string) => JSON.stringify([id, entryId]);
 
 export function createEntryReads(env: Environment, api = { readEntry, readEntryRelations }) {
+  const lifetime = new AbortController();
   const details = new QueryPageCache<EntryDetail>({ maxEntries: 12, maxBytes: 12 * 1024 * 1024 });
   let selection: Selection | null = null;
 
@@ -66,6 +67,7 @@ export function createEntryReads(env: Environment, api = { readEntry, readEntryR
   }
 
   function loadSelected(): Promise<Outcome | null> {
+    if (lifetime.signal.aborted) return Promise.resolve(null);
     const dictionary = env.dictionary();
     const entryId = env.selectedId();
     if (!dictionary || !entryId) {
@@ -85,7 +87,7 @@ export function createEntryReads(env: Environment, api = { readEntry, readEntryR
     const read = details.load({
       key: detailKey(dictionaryId, entryId),
       dictionaryId,
-      load: () => api.readEntry(dictionaryId, entryId),
+      load: () => api.readEntry(dictionaryId, entryId, lifetime.signal),
     });
     // Share one handled result per selection. In A -> B -> A the cache
     // reuses the HTTP request for A, but only the second A can publish it.
@@ -145,7 +147,7 @@ export function createEntryReads(env: Environment, api = { readEntry, readEntryR
 
   function loadRelations(entryId: string) {
     const dictionary = env.dictionary();
-    if (!dictionary || !entryId) return;
+    if (lifetime.signal.aborted || !dictionary || !entryId) return;
     const key = relationKey(dictionary, entryId);
     const cached = relations.get(key);
     if (cached) {
@@ -166,13 +168,19 @@ export function createEntryReads(env: Environment, api = { readEntry, readEntryR
       env.refreshRelations(entryId);
     }
 
-    api.readEntryRelations(dictionary.id, entryId).then(
+    api.readEntryRelations(dictionary.id, entryId, lifetime.signal).then(
       (relation) => finish({ status: "success", relation }),
       (error: unknown) => finish({ status: "error" }, error),
     );
   }
 
   return {
+    dispose() {
+      selection = null;
+      details.clear();
+      relations.clear();
+      lifetime.abort();
+    },
     selectedDetail, selectedEntry, loadSelected, resumeSelection, resetDetail,
     loadRelations, relationState, invalidateDetails, invalidateRelations, cacheDetail,
   };

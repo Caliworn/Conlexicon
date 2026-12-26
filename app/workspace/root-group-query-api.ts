@@ -1,6 +1,6 @@
 // Root mode's requests: windows of root groups, the entries under one root and
 // the window that holds an entry.
-import { request } from "../core/api.ts";
+import { readDeadline, request } from "../core/api.ts";
 import type {
   DerivedEntry, RootGroup, RootGroupLocation, RootGroupWindow, RootWindowMetric, SearchSummary,
 } from "../../lib/api-contract.mts";
@@ -27,17 +27,17 @@ function results({ items, pageInfo, searchSummary }: RootGroupWindow): RootGroup
   return { items, total: pageInfo.total, cursor: pageInfo.windowCursor, metrics: pageInfo.windowMetrics, searchSummary };
 }
 
-export async function readRootGroupWindow(id: string, query: RootGroupListQuery, { cursor, offset }: WindowPosition) {
+export async function readRootGroupWindow(id: string, query: RootGroupListQuery, { cursor, offset }: WindowPosition, signal?: AbortSignal) {
   return results(await request("GET /api/dictionaries/:id/root-groups", {
-    params: { id }, query: { ...entryListParams(query), limit, ...(cursor && { cursor, windowOffset: String(offset) }) },
+    signal: readDeadline(signal), params: { id }, query: { ...entryListParams(query), limit, ...(cursor && { cursor, windowOffset: String(offset) }) },
   }));
 }
 
 export async function readRootGroupLocation(
-  id: string, query: RootGroupListQuery, { entryId, rootId, near }: RootGroupTarget,
+  id: string, query: RootGroupListQuery, { entryId, rootId, near }: RootGroupTarget, signal?: AbortSignal,
 ): Promise<RootGroupResults & { location: RootGroupLocation }> {
   const result = await request("GET /api/dictionaries/:id/root-groups/location", {
-    params: { id },
+    signal: readDeadline(signal), params: { id },
     query: {
       ...entryListParams(query), entryId, limit,
       ...(rootId ? { preferredRootId: rootId } : { nearGroupIndex: String(near) }),
@@ -47,9 +47,9 @@ export async function readRootGroupLocation(
 }
 
 // All of them at once: a group has no windows of its own.
-export async function readRootGroupEntries(id: string, query: RootGroupListQuery, rootId: string): Promise<DerivedEntry[]> {
+export async function readRootGroupEntries(id: string, query: RootGroupListQuery, rootId: string, signal?: AbortSignal): Promise<DerivedEntry[]> {
   const { items } = await request("GET /api/dictionaries/:id/root-groups/:rootId/entries", {
-    params: { id, rootId }, query: entryListParams(query),
+    signal: readDeadline(signal), params: { id, rootId }, query: entryListParams(query),
   });
   return items;
 }

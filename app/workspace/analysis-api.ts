@@ -1,6 +1,6 @@
 // One cache for analytics and the template editor's counts. Each view reads
 // just its own widgets. Raw response objects never enter the component tree.
-import { api } from "../core/api.ts";
+import { api, readDeadline } from "../core/api.ts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
 import { normalizeEntryFilter } from "../../lib/entry-query-model.mts";
 import { phonemeUnits, type IpaSettings } from "../../lib/ipa-model.mts";
@@ -184,7 +184,7 @@ interface Environment {
 }
 
 export function createAnalysisQueries(env: Environment, send = api) {
-  const records = new Map<QueryName, AnalysisRead>();
+  const records = new Map<QueryName, AnalysisRead & { controller: AbortController }>();
   function keyOf(name: QueryName, dictionary: Dictionary) {
     const version = [dictionary.id, dictionary.updatedAt];
     if (name === "ipaCompare") return JSON.stringify([...version, env.ipa(dictionary)]);
@@ -205,7 +205,10 @@ export function createAnalysisQueries(env: Environment, send = api) {
     if (!owner || owner.id !== dictionary.id) return;
     const previous = state(name, dictionary);
     if (!force && previous.status !== "idle") return;
-    const current: AnalysisRead = { owner, key: previous.key, status: "loading", response: null };
+    records.get(name)?.controller.abort();
+    const current: AnalysisRead & { controller: AbortController } = {
+      owner, key: previous.key, status: "loading", response: null, controller: new AbortController(),
+    };
     records.set(name, current);
     const ownsRead = () => records.get(name) === current && env.loaded(owner);
     const input = requests[name];
@@ -213,7 +216,7 @@ export function createAnalysisQueries(env: Environment, send = api) {
     const body = feature ? { source: { type: input, version: 1, options: {} }, responseMode: "summary" } : { widgets: input };
     try {
       const raw = await send(`/api/dictionaries/${encodeURIComponent(owner.id)}/analysis/${feature ? "features/" : ""}query`, {
-        method: "POST", body: JSON.stringify(body),
+        method: "POST", body: JSON.stringify(body), signal: readDeadline(current.controller.signal),
       });
       if (!ownsRead()) return;
       const data = record(raw);
@@ -230,7 +233,11 @@ export function createAnalysisQueries(env: Environment, send = api) {
   return {
     state, load,
     forget(id?: string) {
-      for (const [name, value] of records) if (!id || value.owner.id === id) records.delete(name);
+      for (const [name, value] of records) {
+        if (id && value.owner.id !== id) continue;
+        records.delete(name);
+        value.controller.abort();
+      }
     },
   };
 }

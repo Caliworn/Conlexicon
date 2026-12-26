@@ -1,6 +1,6 @@
 // The plain list's requests. A structure filter goes to the entries endpoint,
 // a filter by analysis or quality result to the endpoint of that result.
-import { request } from "../core/api.ts";
+import { readDeadline, request } from "../core/api.ts";
 import type {
   EntryListParams, EntryLocation, FeatureSummary, ListedEntry, QualityIssue, QualitySummary, ResultSource,
   SearchSummary, WindowResponse,
@@ -72,12 +72,12 @@ function resultPage(position?: WindowPosition) {
   return { limit: ENTRY_WINDOW_SIZE, ...(position?.cursor && { cursor: position.cursor, windowOffset: position.offset }) };
 }
 
-export async function readEntryWindow(id: string, query: EntryListQuery, position: WindowPosition): Promise<EntryWindow> {
+export async function readEntryWindow(id: string, query: EntryListQuery, position: WindowPosition, signal?: AbortSignal): Promise<EntryWindow> {
   const params = { id };
   const { filter } = query;
   if (!filter || "filter" in filter) {
     const result = await request("GET /api/dictionaries/:id/entries", {
-      params, query: {
+      signal: readDeadline(signal), params, query: {
         ...entryListParams(query), limit: String(ENTRY_WINDOW_SIZE),
         ...(position.cursor && { cursor: position.cursor, windowOffset: String(position.offset) }),
       },
@@ -85,10 +85,10 @@ export async function readEntryWindow(id: string, query: EntryListQuery, positio
     return entryWindow(result, result.items);
   }
   if (filter.resultSource.type === QUALITY_SOURCE.type) {
-    const result = await request("POST /api/dictionaries/:id/quality/query", { params, body: qualityQuery(filter, query, position) });
+    const result = await request("POST /api/dictionaries/:id/quality/query", { signal: readDeadline(signal), params, body: qualityQuery(filter, query, position) });
     return qualityWindow(result);
   }
-  const result = await request("POST /api/dictionaries/:id/analysis/features/query", { params, body: featureQuery(filter, query, position) });
+  const result = await request("POST /api/dictionaries/:id/analysis/features/query", { signal: readDeadline(signal), params, body: featureQuery(filter, query, position) });
   return entryWindow(result, result.items.map(({ entry }) => entry), result.summary);
 }
 
@@ -97,32 +97,32 @@ function qualityWindow(result: WindowResponse<{ entry: ListedEntry; issues: Qual
 }
 
 export async function readEntryLocation(
-  id: string, query: EntryListQuery, entryId: string,
+  id: string, query: EntryListQuery, entryId: string, signal?: AbortSignal,
 ): Promise<EntryWindow & { location: EntryLocation }> {
   const { filter } = query;
   if (!filter || "filter" in filter) {
     const result = await request("GET /api/dictionaries/:id/entries/:entryId/location", {
-      params: { id, entryId }, query: { ...entryListParams(query), limit: String(ENTRY_WINDOW_SIZE) },
+      signal: readDeadline(signal), params: { id, entryId }, query: { ...entryListParams(query), limit: String(ENTRY_WINDOW_SIZE) },
     });
     return { ...entryWindow(result, result.items), location: result.location };
   }
   if (filter.resultSource.type === QUALITY_SOURCE.type) {
     const result = await request("POST /api/dictionaries/:id/quality/location", {
-      params: { id }, body: { ...qualityQuery(filter, query), entryId },
+      signal: readDeadline(signal), params: { id }, body: { ...qualityQuery(filter, query), entryId },
     });
     return { ...qualityWindow(result), location: result.location };
   }
   const result = await request("POST /api/dictionaries/:id/analysis/features/location", {
-    params: { id }, body: { ...featureQuery(filter, query), entryId },
+    signal: readDeadline(signal), params: { id }, body: { ...featureQuery(filter, query), entryId },
   });
   return { ...entryWindow(result, result.items.map(({ entry }) => entry), result.summary), location: result.location };
 }
 
 // Whether any entry matches each filter, without a search. At most
 // ENTRY_FILTER_FACTS_MAX filters.
-export async function readFilterFacts(id: string, filters: EntryFilter[]): Promise<boolean[]> {
+export async function readFilterFacts(id: string, filters: EntryFilter[], signal?: AbortSignal): Promise<boolean[]> {
   const { facts } = await request("POST /api/dictionaries/:id/entries/filter-facts", {
-    params: { id }, body: { filters: filters.map((filter, index) => ({ id: `filter-${index}`, filter })) },
+    signal: readDeadline(signal), params: { id }, body: { filters: filters.map((filter, index) => ({ id: `filter-${index}`, filter })) },
   });
   return filters.map((_, index) => facts[`filter-${index}`].available);
 }

@@ -2,7 +2,7 @@
 // pass confirmed writes to entry-writes.ts for their original dictionary.
 import { identifies, nonEmpty, validCounts } from "./receipts.ts";
 import { validRegistry } from "./tag-api.ts";
-import { prepareRequest, request } from "../core/api.ts";
+import { prepareRequest, readDeadline, request } from "../core/api.ts";
 import type {
   CreateSourceResponse, DefinitionWrite, EntryDetail, EntryWriteResponse, SavedDefinition, SourceBinding,
 } from "../../lib/api-contract.mts";
@@ -33,13 +33,13 @@ function validDetail(entry: EntryDetail) {
 }
 
 export async function readEntry(id: string, entryId: string, signal?: AbortSignal) {
-  const entry = await request("GET /api/dictionaries/:id/entries/:entryId", { params: { id, entryId }, signal });
+  const entry = await request("GET /api/dictionaries/:id/entries/:entryId", { params: { id, entryId }, signal: readDeadline(signal) });
   if (!validDetail(entry) || entry.id !== entryId) throw new Error("Missing or mismatched entry detail");
   return entry;
 }
 
 export async function readEntryRelations(id: string, entryId: string, signal?: AbortSignal) {
-  const relations = await request("GET /api/dictionaries/:id/entry-relations/:entryId", { params: { id, entryId }, signal });
+  const relations = await request("GET /api/dictionaries/:id/entry-relations/:entryId", { params: { id, entryId }, signal: readDeadline(signal) });
   if (relations?.entryId !== entryId || !Array.isArray(relations.sources) || !Array.isArray(relations.derivedEntries)) {
     throw new Error("Missing or mismatched entry relations");
   }

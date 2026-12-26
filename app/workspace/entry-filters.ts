@@ -62,6 +62,7 @@ function countEntries(summary: FeatureSummary | QualitySummary, { category, valu
 
 export function createEntryFilters(env: Environment, api = { readFilterFacts }) {
   let active: { variants: FilterVariant[]; index: number } | null = null;
+  const lifetime = new AbortController();
   const facts = new Map<string, Facts>();
 
   function factsOf({ id, updatedAt }: Dictionary): Facts {
@@ -122,7 +123,7 @@ export function createEntryFilters(env: Environment, api = { readFilterFacts }) 
   // unknown, and the next call asks again.
   function loadFacts() {
     const dictionary = env.dictionary();
-    if (!dictionary || !active) return;
+    if (lifetime.signal.aborted || !dictionary || !active) return;
     const record = factsOf(dictionary);
     const missing = new Map<string, EntryFilter>();
     for (const variant of active.variants) {
@@ -140,9 +141,9 @@ export function createEntryFilters(env: Environment, api = { readFilterFacts }) 
     targets.forEach(([key]) => record.pending.add(key));
     let available: boolean[];
     try {
-      available = await api.readFilterFacts(id, targets.map(([, filter]) => filter));
+      available = await api.readFilterFacts(id, targets.map(([, filter]) => filter), lifetime.signal);
     } catch (error) {
-      console.error(error);
+      if (!lifetime.signal.aborted) console.error(error);
       return;
     } finally {
       targets.forEach(([key]) => record.pending.delete(key));
@@ -170,6 +171,11 @@ export function createEntryFilters(env: Environment, api = { readFilterFacts }) 
   }
 
   return {
+    dispose() {
+      active = null;
+      facts.clear();
+      lifetime.abort();
+    },
     current, open, clear, cycle, loadFacts, totalRecorder, recordCounts,
     index: () => active?.index ?? -1,
     canCycle: () => nextIndex() >= 0,

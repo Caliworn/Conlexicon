@@ -22,6 +22,7 @@ const CHECK_GROUPS = [
       "check-corpus-query.js",
       "check-root-group-query.js",
       "check-entry-reads.js",
+      "check-read-lifetimes.js",
       "check-dictionaries.js",
       "check-config-save.js",
       "check-template-save.js",
