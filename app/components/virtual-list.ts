@@ -64,6 +64,7 @@ interface Effects {
 interface Anchor {
   key: string;
   offset: number;
+  tail: number;
   bottomOffset: number;
   stickToBottom: boolean;
 }
@@ -324,6 +325,7 @@ function create<T, V>(estimatedItemHeight: number, surface: Surface<V>, effects:
     return {
       key: virtualList.items[index]?.key || "",
       offset: container.scrollTop - virtualList.offsets[index],
+      tail: virtualList.offsets[index + 1] - container.scrollTop,
       bottomOffset: Math.max(0, renderedBottom),
       stickToBottom,
     };
@@ -333,15 +335,25 @@ function create<T, V>(estimatedItemHeight: number, surface: Surface<V>, effects:
     if (!anchor?.key || !virtualList.container) {
       return;
     }
-    if (anchor.stickToBottom) {
-      const totalHeight = virtualList.offsets[virtualList.offsets.length - 1] || 0;
-      setAnchoredTop(virtualList.container, Math.max(0, totalHeight - virtualList.container.clientHeight - Math.max(0, anchor.bottomOffset)));
-      return;
+    const container = virtualList.container;
+    const max = Math.max(0, virtualList.offsets[virtualList.items.length] - container.clientHeight);
+    let top = max - anchor.bottomOffset;
+    if (!anchor.stickToBottom) {
+      const index = virtualList.indexByKey.get(anchor.key);
+      if (index === undefined) return;
+      const start = virtualList.offsets[index];
+      const height = virtualList.offsets[index + 1] - start;
+      // Preserve the nearer edge. If the reader can only see the last
+      // lines, the former offset can be taller than a compact card.
+      // Keep that tail visible across both estimates and measurements.
+      const offset = anchor.offset <= anchor.tail
+        ? Math.min(anchor.offset, height / 2)
+        : Math.max(0, height - anchor.tail);
+      top = start + offset;
     }
-    const index = virtualList.indexByKey.get(anchor.key);
-    if (index !== undefined) {
-      setAnchoredTop(virtualList.container, Math.max(0, virtualList.offsets[index] + anchor.offset));
-    }
+    const target = Math.max(0, Math.min(top, max));
+    setAnchoredTop(container, target);
+    return target;
   }
 
   function schedule() {
@@ -372,15 +384,16 @@ function create<T, V>(estimatedItemHeight: number, surface: Surface<V>, effects:
 
   const VIRTUAL_LIST_FOCUSABLE = 'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
-  function renderWindow() {
+  function renderWindow(requestedTop?: number) {
     const { container, items, offsets } = virtualList;
     if (!container || !items.length || !virtualList.renderItem) {
       return;
     }
+    const top = requestedTop ?? container.scrollTop;
     const viewportHeight = Math.max(container.clientHeight, 1);
     const overscan = Math.max(500, viewportHeight);
-    const start = indexAt(offsets, Math.max(0, container.scrollTop - overscan));
-    const end = Math.min(items.length, indexAt(offsets, container.scrollTop + viewportHeight + overscan) + 1);
+    const start = indexAt(offsets, Math.max(0, top - overscan));
+    const end = Math.min(items.length, indexAt(offsets, top + viewportHeight + overscan) + 1);
     const focused = container.contains(document.activeElement) ? document.activeElement : null;
     const focusedRow = focused?.closest<HTMLElement>(".virtual-list-row");
     const focusedKey = focusedRow?.dataset.virtualKey;
@@ -410,8 +423,8 @@ function create<T, V>(estimatedItemHeight: number, surface: Surface<V>, effects:
     virtualList.onRangeChange?.({
       start,
       end,
-      visibleStart: indexAt(offsets, container.scrollTop),
-      visibleEnd: Math.min(items.length, indexAt(offsets, container.scrollTop + viewportHeight) + 1),
+      visibleStart: indexAt(offsets, top),
+      visibleEnd: Math.min(items.length, indexAt(offsets, top + viewportHeight) + 1),
       items: windowItems.map((item) => item.value),
     });
     effects.updated?.();
@@ -488,14 +501,18 @@ function create<T, V>(estimatedItemHeight: number, surface: Surface<V>, effects:
       container.scrollTop = 0;
     }
     clamp();
-    restore(preservedAnchor);
-    renderWindow();
-    // Before the window rendered, the old spacers could be shorter than the new
-    // offsets and the browser clamped the bottom position; reapply it.
-    if (preservedAnchor?.stickToBottom) {
+    const target = restore(preservedAnchor);
+    const applied = container.scrollTop;
+    // Growing the list near its end can put the target beyond the OLD
+    // spacers. Project the intended rows immediately (avoid a request for
+    // an unrelated window), then finish the move after the Vue patch.
+    const clipped = target !== undefined && target - applied > VIRTUAL_LIST_RESIZE_EPSILON;
+    renderWindow(clipped ? target : undefined);
+    if (clipped || preservedAnchor?.stickToBottom) {
       const owner = virtualList.items;
       effects.afterUpdate(() => {
-        if (virtualList.items === owner && virtualList.container) restore(preservedAnchor);
+        if (virtualList.items !== owner || virtualList.container !== container || container.scrollTop !== applied) return;
+        restore(preservedAnchor);
       });
     }
   }

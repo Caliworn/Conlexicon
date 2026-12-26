@@ -59,3 +59,85 @@ for (const roots of [false, true]) {
     }
   });
 }
+
+// Changing density must keep the reading position even when the previous
+// offset is taller than the new row, or the new top exceeds the old spacers.
+async function readingRow(list) {
+  return list.evaluate(async node => {
+    const frame = () => new Promise(requestAnimationFrame);
+    const started = performance.now();
+    const inset = parseFloat(getComputedStyle(node).getPropertyValue("--edge-fade-size"));
+    let stable = "", same = 0, since = started;
+    while (performance.now() - started < 8000) {
+      await frame();
+      const bounds = node.getBoundingClientRect();
+      const card = [...node.querySelectorAll(".entry-card")].find(item => {
+        const box = item.getBoundingClientRect();
+        return box.bottom > bounds.top + inset + 0.5 && box.top < bounds.bottom;
+      });
+      const rect = card?.getBoundingClientRect();
+      const id = card?.getAttribute("data-entry-id");
+      const key = JSON.stringify([id, node.scrollHeight, node.scrollTop, rect?.top, rect?.bottom]);
+      if (!id || key !== stable) {
+        same = 0;
+        since = performance.now();
+        stable = key;
+      } else if (++same >= 4 && performance.now() - since >= 120) {
+        return { id, top: rect.top - bounds.top, tail: rect.bottom - bounds.top - inset };
+      }
+    }
+    throw new Error("No steady visible card: " + stable);
+  });
+}
+
+async function changeDensity(page, density) {
+  await page.locator("#skinToggleButton").click();
+  await page.locator('[data-density-option="' + density + '"]').click();
+  await expect(page.locator("body")).toHaveAttribute("data-density", density);
+  await expect(page.locator("#skinPickerMenu")).toBeHidden();
+}
+
+for (const roots of [false, true]) {
+  const name = roots ? "root" : "entry";
+  test("shrinking a partly read " + name + " card keeps its visible tail", async ({ page }) => {
+    const list = page.locator("#entryList");
+    if (roots) {
+      await page.locator("#rootModeToggleButton").click();
+      await expect(list.locator(".root-entry-group").first()).toBeVisible();
+    }
+    await changeDensity(page, "comfortable");
+    await page.waitForLoadState("networkidle");
+    const id = await list.locator(".entry-card").nth(4).evaluate(card => {
+      const holder = card.closest("#entryList");
+      const inset = parseFloat(getComputedStyle(holder).getPropertyValue("--edge-fade-size"));
+      holder.scrollTop += card.getBoundingClientRect().bottom - holder.getBoundingClientRect().top - inset - 18;
+      return card.dataset.entryId;
+    });
+    const before = await readingRow(list);
+    expect(before.id).toBe(id);
+    expect(Math.abs(before.tail - 18)).toBeLessThan(2);
+    await changeDensity(page, "compact");
+    const after = await readingRow(list);
+    expect(after.id).toBe(id);
+    expect(after.tail).toBeGreaterThanOrEqual(before.tail - 2);
+  });
+
+  test("enlarging the " + name + " list beyond the old scroll height keeps a deep anchor", async ({ page }) => {
+    const list = page.locator("#entryList");
+    if (roots) {
+      await page.locator("#rootModeToggleButton").click();
+      await expect(list.locator(".root-entry-group").first()).toBeVisible();
+    }
+    await changeDensity(page, "compact");
+    await page.waitForLoadState("networkidle");
+    const oldHeight = await list.evaluate(node => {
+      node.scrollTop = node.scrollHeight * 0.88;
+      return node.scrollHeight;
+    });
+    const before = await readingRow(list);
+    await changeDensity(page, "comfortable");
+    const after = await readingRow(list);
+    expect(after.id).toBe(before.id);
+    expect(await list.evaluate(node => node.scrollTop)).toBeGreaterThan(oldHeight);
+  });
+}

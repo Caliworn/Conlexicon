@@ -110,7 +110,49 @@ render(rows);
 flush();
 measure(box.rows[4], 62);
 assert.equal(list.offsets[5] - box.scrollTop, 12, "a measurement restores the same visible offset");
+// Only the tail of this tall item is visible. After a density change
+// the former offset would be in a different row. Keep the readable
+// portion through the estimate and the observer's smaller measurement.
+list.estimatedItemHeight = 160;
+render(rows, "density");
+flush();
+box.scrollTop = 4 * 160 + 120;
+list.estimatedItemHeight = 90;
+render(rows, "density");
+flush();
+assert.equal(list.offsets[5] - box.scrollTop, 40, "the same row still ends at the same place");
+measure(box.rows.find(row => row.dataset.virtualKey === "4"), 65);
+assert.equal(list.offsets[5] - box.scrollTop, 40, "keep the tail through measurement");
 box.hasAttribute = () => false;
+
+// A real scroller applies the old maximum until the new spacer patch.
+// Project row 88, never the temporary clamped location. A physical scroll
+// after render always wins, even before the post-patch callback.
+let physical = 0;
+Object.defineProperty(box, "scrollTop", {
+  get() { return physical; },
+  set(value) { physical = Math.max(0, Math.min(value, box.scrollHeight - box.clientHeight)); },
+  configurable: true,
+});
+for (const interrupt of [false, true]) {
+  const token = "deep-" + interrupt;
+  list.estimatedItemHeight = 50;
+  box.scrollHeight = 5000;
+  render(rows, token);
+  flush();
+  box.scrollTop = 4400;
+  list.estimatedItemHeight = 145;
+  render(rows, token);
+  assert.equal(range.visibleStart, 88, "never request the spuriously clamped window");
+  assert.equal(box.scrollTop, 4880);
+  box.scrollHeight = 14500;
+  if (interrupt) box.scrollTop = 2100;
+  flush();
+  assert.equal(box.scrollTop, interrupt ? 2100 : 88 * 145);
+}
+Object.defineProperty(box, "scrollTop", { writable: true, value: 0 });
+box.scrollHeight = 4000;
+list.estimatedItemHeight = 40;
 
 render(rows.map(i => i + 100), "roots");
 assert.equal(box.scrollTop, 0);
