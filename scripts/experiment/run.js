@@ -18,6 +18,7 @@ const suites = {
   windows: [3000, 10000],
   groups: [60],
   writes: [10000],
+  ordering: [60],
   lifetime: [60],
 };
 

@@ -2,6 +2,8 @@
 // throttling or network interception here. A lone intent followed by a
 // second shortcut or navigation must not post the same snapshot twice.
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
+const { isDeepStrictEqual } = require("node:util");
 const { expect } = require("@playwright/test");
 const { getEntry, openView, putSettings } = require("../../e2e/support/app");
 
@@ -19,7 +21,19 @@ async function network(page) {
     if (!origin) origin = timestamp;
     const params = search ? { query: searchParams.get("q"), offset: Number(searchParams.get("windowOffset")) }
       : { id: pathname.split("/").at(-1) };
-    requests.set(requestId, { verb, ...params, start: ms(timestamp) });
+    // A compact fingerprint allows a paired run to check it submitted
+    // the same search options and the same complete draft on both builds.
+    // Full edits assign updatedAt on each submit. Ignore just that
+    // timestamp in this comparison. Keep entity IDs and all array order.
+    let input;
+    if (search) input = searchParams.toString();
+    else if (request.postData) {
+      const { updatedAt, ...fields } = JSON.parse(request.postData);
+      input = JSON.stringify(fields, (_, value) => value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+    }
+    requests.set(requestId, { verb, ...params, start: ms(timestamp),
+      comparableInput: input === undefined ? null : createHash("sha256").update(input).digest("hex") });
   });
   cdp.on("Network.responseReceived", ({ requestId, timestamp, response }) => {
     const item = requests.get(requestId);
@@ -64,6 +78,19 @@ module.exports = async function writes({ page, app, go, settle, emit }) {
       const first = window.intents[0];
       const time = performance.now();
       window.intents.push({ event, time, delta: Math.round(time - (first?.time ?? time)) });
+      if (first || event !== "save") return;
+      // The first paint opportunity for the chosen destination. Read only
+      // DOM state, never Vue internals, and do not force a layout per frame.
+      const sample = () => {
+        const { action, value } = window.targetSave;
+        const ready = action === "leave"
+          ? document.querySelector("#docsView.active")
+          : document.querySelector("#entryForm").hidden
+            && document.querySelector("#displayEntryNotes")?.textContent === value;
+        if (ready) window.destinationAt = performance.now();
+        else requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
     }
     document.addEventListener("keydown", event => {
       if (event.ctrlKey && event.key.toLowerCase() === "s") record("save");
@@ -92,6 +119,10 @@ module.exports = async function writes({ page, app, go, settle, emit }) {
         const before = await position(page);
         assert.equal(before.selected, id);
         const target = await page.locator('.tool-button[data-view="docs"]').boundingBox();
+        await page.evaluate(target => {
+          performance.clearResourceTimings();
+          window.targetSave = target;
+        }, { action, value });
         net.reset();
         if (busy) {
           const started = page.waitForRequest(item => {
@@ -105,6 +136,20 @@ module.exports = async function writes({ page, app, go, settle, emit }) {
         await page.keyboard.press("Control+s");
         if (action === "double") await page.keyboard.press("Control+s");
         else await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
+        await page.waitForFunction(() => window.destinationAt !== undefined, null, { timeout: 15000 });
+        const frame = await page.evaluate(id => {
+          const start = window.intents[0].time;
+          const path = "/entries/" + id;
+          const save = performance.getEntriesByType("resource").find(row => row.startTime >= start
+            && row.initiatorType === "fetch" && new URL(row.name).pathname.endsWith(path));
+          if (!save) throw new Error("Missing resource timing for entry save");
+          return {
+            destinationMs: Math.round(window.destinationAt - start),
+            dispatchMs: Math.round(save.startTime - start),
+            transportMs: Math.round(save.responseEnd - save.startTime),
+            afterResponseMs: Math.round(window.destinationAt - save.responseEnd),
+          };
+        }, id);
         if (action === "leave") {
           await page.locator("#docsView").waitFor();
           await openView(page, "editor");
@@ -115,6 +160,8 @@ module.exports = async function writes({ page, app, go, settle, emit }) {
         const intents = await page.evaluate(() => window.intents.map(({ event, delta }) => ({ event, delta })));
         const after = await position(page);
         const receipt = await getEntry(app, id);
+        const otherChanges = Object.keys({ ...stored, ...receipt }).filter(key =>
+          !["notes", "updatedAt"].includes(key) && !isDeepStrictEqual(stored[key], receipt[key]));
         const requests = net.read();
         const updates = requests.filter(r => r.verb === "PUT");
         const put = updates[0];
@@ -127,7 +174,7 @@ module.exports = async function writes({ page, app, go, settle, emit }) {
         emit({
           action, busy, ms: put ? Math.round(put.end - put.start) : null,
           overlap, overlapMs: overlap ? Math.round(Math.min(query.end, put.end) - put.sent) : 0,
-          requests, intents, before, after, written: updates.length, verified: receipt.notes === value,
+          ...frame, requests, intents, before, after, otherChanges, written: updates.length, verified: receipt.notes === value,
           expectedId: id, selected: after.selected === id, newVersion: stored.updatedAt !== receipt.updatedAt,
         });
         assert.deepEqual(intents.map(item => item.event), ["save", action === "double" ? "save" : "docs"]);
@@ -141,6 +188,7 @@ module.exports = async function writes({ page, app, go, settle, emit }) {
         }
         assert.notEqual(stored.updatedAt, receipt.updatedAt);
         assert.equal(receipt.notes, value);
+        assert.deepEqual(otherChanges, [], "Saving notes changed another field");
         await expect(page.locator("#displayLemma")).toHaveText(stored.lemma);
         if (busy) {
           await page.locator("#searchInput").fill("");

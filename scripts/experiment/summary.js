@@ -13,10 +13,11 @@ function stats(values) {
 
 function summarize(directory) {
   const file = path.join(directory, "observations.jsonl");
-  const groups = new Map(), errors = [];
+  const groups = new Map(), errors = [], ordering = [];
   for (const line of fs.readFileSync(file, "utf8").trim().split(/\r?\n/)) {
     const row = JSON.parse(line);
     if (row.action === "error") errors.push(row);
+    if (row.suite === "ordering" && row.action !== "error") ordering.push(row);
     if (!Number.isFinite(row.ms)) continue;
     const { suite, kind, entryCount, action, mode, parent, busy } = row;
     const key = JSON.stringify({ suite, kind, entryCount, action, mode, parent, busy });
@@ -29,6 +30,7 @@ function summarize(directory) {
   const metrics = [
     "ms", "nodeMs", "requests", "onWire", "totalBody", "transfer", "visible", "cards", "nodes", "windows",
     "longTasks", "longestTask", "frameMedian", "frameP95", "frameMax", "blanks", "loadingFrames", "peakCards",
+    "dispatchMs", "transportMs", "afterResponseMs", "destinationMs",
     "offset", "drift", "heightDrift", "written", "conflicts", "overlapMs",
   ];
   const samples = [];
@@ -40,7 +42,7 @@ function summarize(directory) {
     }
     samples.push(result);
   }
-  return { errors, samples };
+  return { errors, samples, ordering };
 }
 
 if (process.argv.length !== 3) {
