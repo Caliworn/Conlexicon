@@ -1,7 +1,6 @@
 import { createEntryMorphology } from "./entry-morphology.ts";
-import { readGrid, choices, contextLabeler, title } from "./morphology.ts";
+import { createTemplatePage } from "./templates.ts";
 import { createSources } from "./sources.ts";
-import type { EntrySummary } from "../lib/api-contract.mts";
 import { createCorpusEditor } from "./corpus.ts";
 import { createEntryList, type CorpusRow } from "./list-rows.ts";
 import { createViewport } from "./virtual.ts";
@@ -11,7 +10,7 @@ import { createEditor } from "./editor.ts";
 import { createSettingsDraft } from "./settings.ts";
 import { createIpaDraft } from "./ipa.ts";
 import type { TagTable } from "../app/pages/tags-page.ts";
-import { shallowRef, nextTick, reactive, inject, shallowReactive, type InjectionKey } from "vue";
+import { nextTick, reactive, inject, shallowReactive, type InjectionKey } from "vue";
 import { createWorkbench } from "../workbench.js";
 import { t } from "../app/core/i18n.js";
 
@@ -57,15 +56,13 @@ export function createApplication() {
   const views = {
     sources: createSources(),
     morphology: createEntryMorphology(),
-    tables: { readGrid, choices, contextLabeler, title,
-      result: shallowRef<{ host: Element; grid: ReturnType<typeof readGrid> } | null>(null),
-    },
-    trial: shallowRef<{ host: Element; key: symbol; initial: string; pick(entry: EntrySummary): void } | null>(null),
+    tables: createTemplatePage(),
     entries: createEntryList(), corpusRows: createViewport<CorpusRow>(), corpus: createCorpusEditor(),
     network: createNetwork(), quick: createQuickEntry(tr), editor: createEditor(), settings: createSettingsDraft(), ipa: createIpaDraft(), manager, tags, functions, docs, afterUpdate: nextTick,
   };
   const controller = createWorkbench(state, screen, views);
-  return { state, screen, views, tr, ...controller };
+  function local(zh: string, en: string) { return screen.language === "zh" ? zh : en; }
+  return { state, screen, views, tr, local, ...controller };
 }
 
 export const application: InjectionKey<ReturnType<typeof createApplication>> = Symbol("Conlexicon");

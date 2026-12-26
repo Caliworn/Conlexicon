@@ -3543,6 +3543,17 @@ span.pending-source {
 
 .morphology-structure-rail {
   display: none;
+  position: static;
+  inset: auto;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+  color: inherit;
 }
 
 @container (width >= 760px) {

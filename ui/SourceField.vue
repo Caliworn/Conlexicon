@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useWorkbench } from "./application.ts";
-import { aText, formatText } from "../app/core/i18n.js";
+import { formatText } from "../app/core/i18n.js";
 import type { EntrySummary } from "../lib/api-contract.mts";
 
 const props = defineProps<{ mode: "full" | "partial" | "trial"; initial?: string }>();
 const emit = defineEmits<{ pick: [entry: EntrySummary] }>();
-const { tr, views: { sources } } = useWorkbench();
+const { tr, local: aText, views: { sources } } = useWorkbench();
 const field = sources[props.mode];
 const { view } = field;
 const trial = props.mode === "trial";
@@ -25,6 +25,13 @@ const status = computed(() => {
 });
 onMounted(() => { if (input.value) field.connect(input.value, props.initial); });
 onBeforeUnmount(() => { if (input.value) field.disconnect(input.value); });
+// The impact report can select a different trial entry without opening this
+// combobox. Drop any completions for the old input before showing its lemma.
+if (trial) watch(() => props.initial, (text = "") => {
+  if (!input.value || input.value.value === text) return;
+  field.dismiss();
+  input.value.value = text;
+});
 
 function select(index: number) {
   const summary = field.choose(index);

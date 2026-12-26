@@ -1,0 +1,234 @@
+// Real template editing, including the interaction between keyed fields,
+// the native modal drawer, preview ownership and the server's removal guard.
+const { test, expect } = require("./support/fixtures");
+const { api, getEntry, holdRequests, openView, reloadApp } = require("./support/app");
+
+const panel = page => page.locator("#morphologyTablesView");
+const card = page => panel(page).locator(".morphology-table-card").first();
+const field = (page, name) => panel(page).getByRole("textbox", { name, exact: true });
+const save = page => panel(page).getByRole("button", { name: "保存", exact: true });
+const stored = async app => (await api(app, "GET", "/api/dictionaries/" + app.dictionaryId)).morphology;
+const item = (page, name) => page.getByRole("menuitem", { name });
+async function open(page) {
+  await openView(page, "morphology-tables");
+  await expect(card(page)).toBeVisible();
+}
+async function grid(page) {
+  await panel(page).getByRole("radio", { name: "表格", exact: true }).click();
+  await expect(field(page, "base·A")).toBeVisible();
+}
+
+test("removing a preceding rule preserves the remaining native editor across drawer and rail", async ({ page }) => {
+  await open(page);
+  await page.setViewportSize({ width: 375, height: 610 });
+  await card(page).click();
+  const dialog = page.getByRole("dialog", { name: "表格属性", exact: true });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: /或者/ }).click();
+  const last = dialog.getByRole("textbox", { name: "同时包含" }).last();
+  await expect(last).toBeFocused();
+  await page.keyboard.insertText("v, adj");
+  const input = await last.elementHandle();
+  await dialog.getByRole("button", { name: "删除第 1 行规则" }).click();
+  await expect(last).toHaveValue("v, adj");
+  expect(await input.evaluate(node => node.isConnected && node === document.activeElement)).toBe(true);
+  await last.press("End");
+  await page.keyboard.insertText(", fresh");
+  await page.setViewportSize({ width: 1440, height: 850 });
+  await expect(page.locator("dialog:modal")).toHaveCount(0);
+  await expect(dialog).not.toBeVisible();
+  const next = field(page, "同时包含");
+  await expect(next).toBeFocused();
+  await expect(next).toHaveValue("v, adj, fresh");
+  expect(await input.evaluate(node => node === document.activeElement && node.selectionStart === node.value.length)).toBe(true);
+  await next.press("Control+z");
+  await expect(next).toHaveValue("v, adj");
+  await page.setViewportSize({ width: 375, height: 610 });
+  const button = panel(page).getByRole("button", { name: "属性", exact: true });
+  await button.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
+  await expect(dialog).not.toBeVisible();
+});
+
+test("inherited cells, keyboard reference picking and axis moves persist with the original coordinates", async ({ page, app }) => {
+  await open(page);
+  await card(page).press("Shift+F10");
+  await item(page, "新建继承此表的子表").click();
+  await field(page, "标题").fill("Child");
+  await panel(page).getByRole("button", { name: /编辑格/ }).click();
+  const second = field(page, "base·B");
+  await expect(second).toHaveAttribute("placeholder", /继承.*-na/);
+  await second.press("Shift+F10");
+  await item(page, /设为同/).click();
+  await expect(panel(page).locator(".morphology-pick-banner")).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Enter");
+  const referred = panel(page).locator(".morphology-cell-state").first();
+  await expect(referred).toHaveText("= base·A");
+  await expect(referred).toBeFocused();
+  await field(page, "词形试算").fill("kata");
+  await expect(panel(page).locator("table.morphology-table [colspan='2']").first()).toHaveText("kata");
+  await panel(page).getByRole("button", { name: "编辑行列" }).click();
+  const a = field(page, "第 1 列标签");
+  await expect(a).toHaveValue("A");
+  const original = await a.elementHandle();
+  await a.press("Alt+ArrowRight");
+  await expect(field(page, "第 2 列标签")).toHaveValue("A");
+  expect(await original.evaluate(node => node === document.activeElement)).toBe(true);
+  await save(page).click();
+  await expect(save(page)).toBeDisabled();
+  await expect(panel(page).locator(".morphology-dirty-status")).toHaveText("已保存");
+  const tables = (await stored(app)).slots.flatMap(slot => slot.tables);
+  const child = tables.find(table => table.title === "Child");
+  const root = tables.find(table => table.id === child.inheritsFrom);
+  expect(root.columns.map(column => column.label)).toEqual(["B", "A", "C", "D"]);
+  expect(child.cells).toContainEqual(expect.objectContaining({
+    kind: "refer", columnId: root.columns[0].id, targetColumnId: root.columns[1].id,
+  }));
+  await reloadApp(page);
+  await open(page);
+  await panel(page).locator(".morphology-table-card").filter({ hasText: "Child" }).click();
+  await grid(page);
+  await expect(referred).toHaveText("= base·A");
+});
+
+test("a stale assignment preview cannot supply samples or table totals for a newer draft", async ({ page }) => {
+  await open(page);
+  await card(page).click();
+  const pending = await holdRequests(page, "POST", /\/morphology\/assignment-preview$/);
+  const rule = field(page, "同时包含").first();
+  await rule.fill("no-such-tag");
+  await pending.reach(1);
+  const old = await pending.route(0).fetch();
+  const oldCount = (await old.json()).changedEntryCount;
+  expect(oldCount).toBeGreaterThan(0);
+  await rule.fill("v");
+  await pending.reach(2);
+  const latest = await pending.route(1).fetch();
+  const { changedEntryCount, sampleEntries } = await latest.json();
+  expect(changedEntryCount).not.toEqual(oldCount);
+  await pending.route(1).fulfill({ response: latest });
+  const summary = panel(page).locator(".morphology-impact-summary");
+  await expect(summary).toContainText("有 " + changedEntryCount + " 个");
+  await summary.getByRole("button", { name: "查看详情" }).click();
+  await pending.route(0).fulfill({ response: old });
+  await expect(summary).toContainText("有 " + changedEntryCount + " 个");
+  const samples = panel(page).locator(".morphology-impact-sample");
+  expect(await samples.evaluateAll(nodes => nodes.map(node => node.dataset.entryId))).toEqual(sampleEntries.map(sample => sample.entryId));
+  await samples.first().click();
+  await expect(panel(page).locator(".morphology-trial-entry-name")).toHaveText(sampleEntries[0].lemma);
+  await expect(panel(page).getByRole("combobox", { name: "搜索词条" })).toHaveValue(sampleEntries[0].lemma);
+  expect(pending.count()).toBe(2);
+});
+
+test.describe("server guarded removal", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 409 PUT .*\/morphology$/] });
+  test("cancelling removal retains the override and undo, accepting clears only the named row", async ({ page, app }) => {
+    const id = await page.locator("#entryList .entry-card.active").getAttribute("data-entry-id");
+    const detail = await getEntry(app, id);
+    const table = (await stored(app)).slots[0].tables[0];
+    const overrides = table.rows.slice(0, 2).map(row => ({
+      rowId: row.id, columnId: table.columns[0].id, kind: "form", value: "kept-" + row.label,
+    }));
+    await api(app, "PUT", "/api/dictionaries/" + app.dictionaryId + "/entries/" + id, {
+      ...detail, morphologyMode: "manual", morphologyTables: [{ tableId: table.id, notes: "kept", overrides }],
+    });
+    await reloadApp(page);
+    await open(page);
+    await grid(page);
+    await field(page, "第 2 行标签").press("Shift+F10");
+    await item(page, "删除行").click();
+    const writes = [];
+    page.on("request", request => {
+      if (request.method() === "PUT" && request.url().endsWith("/morphology")) writes.push(request.postDataJSON());
+    });
+    await save(page).click();
+    const answer = page.getByRole("dialog", { name: "删除会一并删除词条数据" });
+    await expect(answer).toContainText("derived");
+    await expect(answer.getByRole("button", { name: "取消" })).toBeFocused();
+    await expect(answer.locator("[data-entry-id='" + id + "']")).toHaveText(detail.lemma);
+    await page.keyboard.press("Control+s");
+    await page.keyboard.press("Escape");
+    await expect(answer).toBeHidden();
+    await expect(save(page)).toBeFocused();
+    await expect(panel(page).getByRole("button", { name: "撤销" })).toBeVisible();
+    expect((await getEntry(app, id)).morphologyTables[0].overrides).toHaveLength(2);
+    expect(writes).toHaveLength(1);
+    await save(page).click();
+    await answer.getByRole("button", { name: "删除并保存" }).click();
+    await expect(panel(page).locator(".morphology-dirty-status")).toHaveText("已保存");
+    expect(writes).toHaveLength(3);
+    expect(writes.at(-1)).toMatchObject({ confirmReferenceRemoval: true, confirmedReferences: {
+      targets: expect.arrayContaining([expect.objectContaining({ tableId: table.id, rowId: table.rows[1].id })]),
+    } });
+    expect((await getEntry(app, id)).morphologyTables).toMatchObject([{ tableId: table.id, notes: "kept", overrides: [overrides[0]] }]);
+    expect((await stored(app)).slots[0].tables[0].rows.map(row => row.label)).toEqual(["base", "extended"]);
+    await reloadApp(page);
+    await expect(page.locator("#displayMorphology")).toContainText("kept-base");
+    await expect(page.locator("#displayMorphology")).not.toContainText("kept-derived");
+  });
+});
+
+test.describe("rejected save in the drawer", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 400 PUT .*\/morphology$|^Error: test refusal\n\s+at readResponse\b/] });
+  test("failure restores the same field, selection and native undo without leaving the modal", async ({ page, app }) => {
+    await open(page);
+    const title = (await stored(app)).slots[0].tables[0].title;
+    await page.setViewportSize({ width: 375, height: 610 });
+    await card(page).click();
+    const drawer = page.getByRole("dialog", { name: "表格属性" });
+    const input = drawer.getByRole("textbox", { name: "标题" });
+    const writes = await holdRequests(page, "PUT", /\/morphology$/);
+    await input.press("End");
+    await page.keyboard.insertText("-draft");
+    const original = await input.elementHandle();
+    await input.press("Shift+ArrowLeft");
+    await input.press("Control+s");
+    await writes.reach(1);
+    await page.keyboard.press("Control+s");
+    await expect(drawer.locator("[data-mtp-pane=properties]")).toHaveAttribute("inert", "");
+    await writes.refuse(0);
+    await expect(input).toBeFocused();
+    expect(await original.evaluate(node => node === document.activeElement && node.selectionEnd - node.selectionStart === 1)).toBe(true);
+    await input.press("Control+z");
+    await expect(input).toHaveValue(title);
+    await expect(drawer).toBeVisible();
+    expect(writes.count()).toBe(1);
+    expect((await stored(app)).slots[0].tables[0].title).toEqual(title);
+  });
+});
+
+test("dragging a table into another slot keeps competition, rule validation and saved ordering together", async ({ page, app }) => {
+  const { slots } = await stored(app);
+  await open(page);
+  const target = page.locator('[data-table-id="' + slots[1].tables[0].id + '"]');
+  await card(page).dragTo(target);
+  const shared = panel(page).locator(".morphology-slot.is-competing");
+  await expect(shared.locator(".morphology-table-card")).toHaveCount(2);
+  const moved = shared.locator('[data-table-id="' + slots[0].tables[0].id + '"]');
+  await expect(moved).toBeFocused();
+  await moved.press("Alt+ArrowLeft");
+  await expect(shared.locator(".morphology-table-card").first()).toHaveAttribute("data-table-id", slots[0].tables[0].id);
+  await field(page, "槽位名称").fill("N & V");
+  await moved.click();
+  const required = field(page, "同时包含").first();
+  const exclude = field(page, "排除").first();
+  await exclude.fill(await required.inputValue());
+  await expect(panel(page).locator(".morphology-rule-feedback.is-error")).toContainText("同一个标签");
+  await expect(panel(page).locator(".morphology-trial-output")).toContainText("试算已暂停");
+  const writes = await holdRequests(page, "PUT", /\/morphology$/);
+  await save(page).click();
+  await expect(required).toBeFocused();
+  expect(writes.count()).toBe(0);
+  await exclude.fill("");
+  await save(page).click();
+  await writes.reach(1);
+  await writes.pass(0);
+  await expect(panel(page).locator(".morphology-dirty-status")).toHaveText("已保存");
+  const updated = (await stored(app)).slots;
+  expect(updated).toHaveLength(slots.length - 1);
+  expect(updated[0].name).toBe("N & V");
+  expect(updated[0].tables.map(table => table.id)).toEqual(slots.slice(0, 2).map(slot => slot.tables[0].id));
+});

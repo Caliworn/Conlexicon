@@ -17,3 +17,13 @@ export const vField: ObjectDirective<NonNullable<TextField["input"]>, TextField>
     if (value.input === input) delete value.input;
   },
 };
+
+// Used for model-owned drafts. Updates originating in this input already have
+// the right value. Only a genuine external edit (undo, discard, autofill) may
+// replace the text, so an unrelated patch never cancels composition or undo.
+export const vDraft: ObjectDirective<NonNullable<TextField["input"]>, string> = {
+  mounted(input, { value }) { input.value = value; },
+  updated(input, { value, oldValue }) {
+    if (value !== oldValue && input.value !== value) input.value = value;
+  },
+};

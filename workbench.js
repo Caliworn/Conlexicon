@@ -5322,7 +5322,7 @@ function handleAppShortcut(event) {
       corpusGroupLabel,
     });
     appPages.get("morphology-tables").init({
-      trial: views.trial,
+      afterUpdate: views.afterUpdate,
       tables: views.tables,
       activeDictionary,
       activeDictionaryInstance,
@@ -5344,7 +5344,6 @@ function handleAppShortcut(event) {
       measureStickyViewHeader,
       mobileShellMode,
       firstSlotPast,
-      parseTagListText,
       serializeTagList,
       stableJson,
     });
@@ -5454,6 +5453,7 @@ function handleAppShortcut(event) {
     views.quick.dispose();
     views.network.dispose();
     corpusPage.commands.dispose();
+    morphologyTemplatePage.commands.dispose();
     stickyViewHeaderObserver.disconnect();
     window.clearTimeout(entrySearchDebounceTimer);
     cancelAnimationFrame(listSidebarHeightFrame);
@@ -5468,6 +5468,7 @@ function handleAppShortcut(event) {
     ipa: ipaPage.commands,
     docs: docsPage.commands,
     corpus: corpusPage.commands,
+    template: morphologyTemplatePage.commands.events,
     editor: editorPage.commands,
     activeDictionaryInstance,
     dictionarySettings,
