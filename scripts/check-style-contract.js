@@ -1166,7 +1166,8 @@ assert(
   styles.includes("background: var(--material-rich-tooltip-background);")
     && styles.includes("backdrop-filter: var(--material-rich-tooltip-filter);")
     && /--material-rich-tooltip-filter:\s*none;/.test(classic)
-    && /<g [^>]*class="network-svg-node"[^>]*data-app-tooltip-variant="rich"/.test(ui("NetworkOverlay.vue")),
+    && ui("NetworkOverlay.vue").includes('<NetworkGraph v-if="scene" :scene="scene"')
+    && /<g [^>]*class="network-svg-node"[^>]*data-app-tooltip-variant="rich"[^>]*v-hint="node.tooltip"/.test(ui("NetworkGraph.vue")),
   "Structured tag tooltips must use a skin-scoped, degradable backdrop filter",
 );
 assert(

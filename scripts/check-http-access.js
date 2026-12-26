@@ -241,7 +241,19 @@ async function checkClientRefresh() {
       await write(main, 'import "./models-Q_2-5p8b.js";');
       await broken();
       await broken("/" + dependency);
+      // Watch mode can expose an empty output or a manifest that omitted
+      // an eagerly preloaded chunk before the new files are all in place.
+      await write(dependency, "");
+      await broken();
+      await broken("/" + dependency);
       await write(dependency, "export {};");
+      const preload = '<link rel="modulepreload" href="' + dependency + '">';
+      await write("index.html", preload + page(main));
+      await manifest(main);
+      await broken();
+      await manifest(main, dependency);
+      assert.equal((await request(port, "/")).text, preload + page(main));
+      await write("index.html", page(main));
       const home = await request(port, "/");
       assert.equal(home.text, page(main));
       assert.equal(home.headers["cache-control"], "no-cache");
