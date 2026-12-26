@@ -28,12 +28,6 @@ export default (() => {
         fillSettingsForm(dictionary);
       },
     });
-    shell.setupListDragSort(document.querySelector("#toolNavOrderList"), {
-      item: ".tool-order-card", reorder: shell.draft.tools.reorder,
-    });
-    shell.setupListDragSort(document.querySelector("#entrySectionOrderList"), {
-      item: ".tool-order-card", reorder: shell.draft.sections.reorder,
-    });
   }
 
   // The sections flow into columns; their heights change with the values and the language.

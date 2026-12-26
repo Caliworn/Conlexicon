@@ -75,3 +75,43 @@ test("edit shortcut cannot send input underneath a mobile navigation drawer", as
   await expect(page.locator("#appShell")).toHaveAttribute("data-nav-drawer", "closed");
   await expect(page.locator("#lemmaInput")).toBeFocused();
 });
+
+test("selecting a different entry in the narrow drawer reveals the new lemma", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 610 });
+  await page.locator("#editEntryButton").click();
+  await page.locator("#notesInput").fill("long notes for mobile\n".repeat(90));
+  await page.keyboard.press("Control+s");
+  await expect(page.locator("#displayEntryNotes")).toContainText("long notes for mobile");
+  const area = page.locator(".workspace");
+  await area.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await expect.poll(() => area.evaluate(node => node.scrollTop)).toBeGreaterThan(300);
+  const title = page.locator("#displayLemma");
+  const original = await title.innerText();
+  await page.locator("#mobileEntryListButton").click();
+  await page.locator("#entryList .entry-card:not(.active)").first().click();
+  await expect(page.locator("#appShell")).toHaveAttribute("data-browser-drawer", "closed");
+  await expect(title).not.toHaveText(original);
+  await expect(title).toBeInViewport({ ratio: 1 });
+});
+
+for (const partial of [false, true]) {
+  test("adding optional fields preserves the existing " + (partial ? "partial" : "full") + " definition and undo stack", async ({ page }) => {
+    if (partial) await page.locator('#entryDisplay [data-edit-section="definitions"]').click({ button: "right" });
+    else await page.locator("#editEntryButton").click();
+    const form = page.locator(partial ? ".inline-partial-edit-form" : "#entryForm");
+    const row = form.locator(".definition-form-card").first();
+    const meaning = row.locator('[data-field="meaning"]');
+    const before = await meaning.inputValue();
+    const node = await meaning.elementHandle();
+    await meaning.press("Control+End");
+    await page.keyboard.type("edited");
+    await meaning.evaluate(input => input.setSelectionRange(1, 3));
+    await row.locator('[data-optional-definition-field="note"]').click();
+    await expect(row.locator('[data-field="note"]')).toBeFocused();
+    await form.locator('#addDefinitionButton, [data-action="add-partial-definition"]').click();
+    await form.locator(".definition-remove-button").last().click();
+    expect(await node.evaluate(input => [input.isConnected, input.selectionStart, input.selectionEnd])).toEqual([true, 1, 3]);
+    await meaning.press("Control+z");
+    await expect(meaning).toHaveValue(before);
+  });
+}

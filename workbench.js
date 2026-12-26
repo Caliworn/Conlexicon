@@ -28,7 +28,6 @@ import { openEntryEdit } from "./app/workspace/entry-edit.ts";
 import { createDictionaries } from "./app/workspace/dictionaries.ts";
 import { openQuickEntrySession } from "./app/workspace/quick-entry.ts";
 import { closeContextMenu, showContextMenu } from "./app/core/context-menu.js";
-import { DefinitionForm } from "./app/components/definition-form.js";
 import { GlossView } from "./app/components/gloss-view.js";
 import { LexicalNetwork } from "./app/components/lexical-network.js";
 import { MorphologyView } from "./app/components/morphology-view.js";
@@ -1113,7 +1112,6 @@ async function selectUiDensity(nextDensity) {
 }
 
 function refreshEditableSurfaceLocale() {
-  editorCommands().refreshFormLocale();
   document.querySelectorAll(".ipa-key").forEach((button) => {
     button.setAttribute("aria-label", formatText("insertSymbol", { symbol: button.textContent || "" }));
   });
@@ -4981,134 +4979,6 @@ function firstSlotPast(slots, isPastPointer) {
   return low;
 }
 
-// Sorts a card within its parent list, previewing the drop with an insertion line.
-// The list stays put until the drop, so a cancelled drag keeps the order. Card
-// positions are read once when a drag starts, so each dragover only compares numbers
-// and touches the page when the target changes. Offsets are from the list's corner,
-// which stays right if the page scrolls. Alt+Up/Down on a focused handle moves one place.
-function setupListDragSort(root, { item, handle = item, onMove, reorder }) {
-  const marker = document.createElement("div");
-  marker.className = "list-drop-marker";
-  let drag = null;
-
-  function setDropIndex(index) {
-    drag.index = index;
-    if (index === null) {
-      marker.remove();
-      return;
-    }
-    marker.style.top = `${drag.lines[index]}px`;
-    if (marker.parentElement !== drag.list) {
-      drag.list.append(marker);
-    }
-  }
-
-  function finishDrag() {
-    drag?.card.classList.remove("dragging");
-    marker.remove();
-    drag = null;
-  }
-
-  root.addEventListener("dragstart", (event) => {
-    // A text selection drag can start on a text node, which has no closest().
-    const card = event.target.closest?.(handle)?.closest(item);
-    if (!card) {
-      return;
-    }
-    const list = card.parentElement;
-    const origin = list.getBoundingClientRect();
-    const halfGap = (Number.parseFloat(getComputedStyle(list).rowGap) || 0) / 2;
-    const rows = [...list.children].filter((row) => row !== card && row.matches(item));
-    const slots = rows.map((row) => {
-      const rect = row.getBoundingClientRect();
-      return {
-        top: rect.top - origin.top,
-        middle: rect.top + rect.height / 2 - origin.top,
-      };
-    });
-    drag = {
-      card,
-      list,
-      rows,
-      slots,
-      lines: [...slots.map((slot) => slot.top - halfGap), origin.height + halfGap],
-      index: null,
-    };
-    card.classList.add("dragging");
-    event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData("application/x-conlexicon-list-item", "move");
-  });
-  root.addEventListener("dragover", (event) => {
-    if (!drag) {
-      return;
-    }
-    if (!drag.list.contains(event.target)) {
-      setDropIndex(null);
-      return;
-    }
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    const y = event.clientY - drag.list.getBoundingClientRect().top;
-    const index = firstSlotPast(drag.slots, (slot) => y < slot.middle);
-    if (index !== drag.index) {
-      setDropIndex(index);
-    }
-  });
-  root.addEventListener("dragleave", (event) => {
-    if (drag && !drag.list.contains(event.relatedTarget)) {
-      setDropIndex(null);
-    }
-  });
-  root.addEventListener("drop", (event) => {
-    if (!drag) {
-      return;
-    }
-    event.preventDefault();
-    const { card, list, rows, index } = drag;
-    finishDrag();
-    const before = rows[index] || null;
-    if (index !== null && card.nextElementSibling !== before) {
-      if (reorder) {
-        reorder([...list.children].filter(row => row.matches(item)).indexOf(card), index);
-        return;
-      }
-      list.insertBefore(card, before);
-      onMove?.(card);
-    }
-  });
-  root.addEventListener("dragend", finishDrag);
-  root.addEventListener("keydown", (event) => {
-    if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key) || !event.target.matches(handle)) {
-      return;
-    }
-    event.preventDefault();
-    const card = event.target.closest(item);
-    const list = card.parentElement;
-    const rows = [...list.children].filter((row) => row.matches(item));
-    const up = event.key === "ArrowUp";
-    const neighbor = rows[rows.indexOf(card) + (up ? -1 : 1)];
-    if (!neighbor) {
-      return;
-    }
-    if (reorder) {
-      const focused = event.target;
-      reorder(rows.indexOf(card), rows.indexOf(neighbor));
-      hideAppTooltip();
-      views.afterUpdate(() => {
-        if (!focused.isConnected) return;
-        if (document.activeElement === document.body) focused.focus({ preventScroll: true });
-        focused.scrollIntoView({ block: "nearest" });
-      });
-      return;
-    }
-    // The neighbor moves instead of the card, so the card never loses focus.
-    list.insertBefore(neighbor, up ? card.nextSibling : card);
-    hideAppTooltip();
-    event.target.scrollIntoView({ block: "nearest" });
-    onMove?.(card);
-  });
-}
-
 // Corpus item paths and labels; the entry editor's example search and the quality page use
 // them as well as the corpus page.
 function corpusApiPath(dictionary, suffix = "") {
@@ -5586,6 +5456,9 @@ function handleAppShortcut(event) {
       }
     });
     appPages.get("editor").init({
+      editor: views.editor,
+      afterUpdate: views.afterUpdate,
+      entrySummaryTooltipHtml,
       activeView: () => state.activeView,
       selectedEntryId: () => state.selectedEntryId,
       setSelectedEntryId: (entryId) => {
@@ -5824,7 +5697,6 @@ function handleAppShortcut(event) {
       activeDictionaryInstance,
       beginIpaBatch: dictionaries.beginIpaBatch,
       stableJson,
-      setupListDragSort,
       stickyViewHeaderObserver,
     });
     appPages.get("settings").init({
@@ -5837,7 +5709,6 @@ function handleAppShortcut(event) {
       showView,
       renderToolNav,
       stableJson,
-      setupListDragSort,
       setupMasonryLayout,
       toolNavLabel,
       entrySectionLabel,
@@ -5991,20 +5862,6 @@ function handleAppShortcut(event) {
       serializeTagList,
       stableJson,
     });
-    DefinitionForm.init({
-      activeDictionary,
-      dictionarySettings,
-      selectedEntryLemma: () => selectedEntry()?.lemma || "",
-      arrangedTags,
-      parseTagListText,
-      serializeTagList,
-      corpusApiPath,
-      corpusItemLabel,
-      corpusGroupLabel,
-      openCorpusItem: (itemId) => appPages.get("corpus").commands.openItem(itemId),
-      setupListDragSort,
-      UNLINK_ICON_HTML,
-    });
     listen(document, "beforeinput", (event) => {
       if (!event.target.matches?.("textarea.ipa-single-line")) {
         return;
@@ -6118,6 +5975,14 @@ function handleAppShortcut(event) {
     showView,
     ipa: ipaPage.commands,
     docs: docsPage.commands,
+    editor: editorPage.commands,
+    activeDictionaryInstance,
+    dictionarySettings,
+    selectedEntryLemma: () => selectedEntry()?.lemma || "",
+    corpusItemLabel,
+    corpusGroupLabel,
+    openCorpusItem: (id) => corpusPage.commands.openItem(id),
+    switchToEntry,
     manager: managerPage.commands,
     hideAppTooltip,
     onSearchInputInput: (event) => {

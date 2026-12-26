@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSortable } from "../sortable.ts";
 import { useWorkbench } from "../application.ts";
 
 import { nextTick, ref } from "vue";
@@ -6,6 +7,7 @@ import { ENTRY_SEARCH_FIELD_KEYS } from "../../lib/entry-search-model.mts";
 import { labels } from "../application.ts";
 
 const { actions, tr, state, screen, views: { settings } } = useWorkbench();
+const vSortable = useSortable(".tool-order-card");
 const { fields, rules, tools, sections } = settings;
 const glossKeys = ["preamble", "gla", "glb", "glc", "ft"] as const;
 const ruleList = ref<HTMLElement>();
@@ -77,7 +79,7 @@ async function addRule() {
             <h3 data-i18n="entrySectionOrder">{{ tr('entrySectionOrder') }}</h3>
           </div>
           <p class="muted-text" data-i18n="entrySectionOrderHelp">{{ tr('entrySectionOrderHelp') }}</p>
-          <div class="tool-order-list" id="entrySectionOrderList" role="list">
+          <div class="tool-order-list" id="entrySectionOrderList" v-sortable="sections.reorder" role="list">
             <article v-for="item in sections.items" :key="item" :data-entry-section="item" class="tool-order-card" role="listitem"
               draggable="true" tabindex="0" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
               <span class="tool-order-handle" aria-hidden="true">⋮⋮</span>
@@ -89,7 +91,7 @@ async function addRule() {
             <h3 data-i18n="toolNavigationOrder">{{ tr('toolNavigationOrder') }}</h3>
           </div>
           <p class="muted-text" data-i18n="toolNavigationOrderHelp">{{ tr('toolNavigationOrderHelp') }}</p>
-          <div class="tool-order-list" id="toolNavOrderList" role="list">
+          <div class="tool-order-list" id="toolNavOrderList" v-sortable="tools.reorder" role="list">
             <article v-for="item in tools.items" :key="item" :data-view="item" class="tool-order-card" role="listitem"
               draggable="true" tabindex="0" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
               <span class="tool-order-handle" aria-hidden="true">⋮⋮</span>

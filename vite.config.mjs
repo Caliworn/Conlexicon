@@ -32,6 +32,8 @@ export default defineConfig({
     rolldownOptions: {
       input: entry,
       output: {
+        // Preserve diagnostic stack frames for failed refreshes in production.
+        keepNames: true,
         entryFileNames: "client/[name]-[hash].js",
         chunkFileNames: "client/[name]-[hash].js",
       },

@@ -1,21 +1,18 @@
 // The page owns controls, focus and scroll. The workspace owns each
 // manual edit and applies writes without selecting entries or navigating.
-import { aText, formatText, t } from "../core/i18n.js";
+import { aText, t } from "../core/i18n.js";
 import { escapeHtml } from "../core/dom.js";
 import { appConfirm, appEditSwitchPrompt, showToast } from "../core/dialogs.js";
 import { appOverlays } from "../core/overlays.ts";
 import { closeContextMenu } from "../core/context-menu.js";
 import { showApiErrorToast } from "../core/api.ts";
-import { DefinitionForm } from "../components/definition-form.js";
-import { GlossView } from "../components/gloss-view.js";
 import { LexicalNetwork } from "../components/lexical-network.js";
 import { MorphologyView } from "../components/morphology-view.js";
 import { SourceEditor } from "../components/source-editor.js";
-import * as dictionaryData from "../../lib/dictionary-data-model.mts";
-import * as tagModel from "../../lib/tag-model.mts";
 
 export default (() => {
   let shell;
+  let editor;
   const dom = {};
   // The full form is reused, even when reopening the same entry. Each opening
   // owns its save and at most one continuation that can leave the editor.
@@ -24,175 +21,48 @@ export default (() => {
 
   function init(shellApi) {
     shell = shellApi;
+    editor = shell.editor;
     Object.assign(dom, {
       entryForm: document.querySelector("#entryForm"),
       entryDisplay: document.querySelector("#entryDisplay"),
       detailPanel: document.querySelector("#entryDetailPanel"),
       saveStatus: document.querySelector("#entrySaveStatus"),
       sourceEntryInput: document.querySelector("#sourceEntryInput"),
-      displayLemma: document.querySelector("#displayLemma"),
-      displayPronunciation: document.querySelector("#displayPronunciation"),
-      displayPart: document.querySelector("#displayPart"),
-      displayTags: document.querySelector("#displayTags"),
-      displayDefinitionsSection: document.querySelector("#displayDefinitionsSection"),
-      displayDefinitions: document.querySelector("#displayDefinitions"),
-      displayEtymologySection: document.querySelector("#displayEtymologySection"),
-      displayDerivedSection: document.querySelector("#displayDerivedSection"),
-      displayMorphologySection: document.querySelector("#displayMorphologySection"),
-      displayEntryNotesSection: document.querySelector("#displayEntryNotesSection"),
       editEntryButton: document.querySelector("#editEntryButton"),
-      focusEntryListButton: document.querySelector("#focusEntryListButton"),
-      openLexicalNetworkButton: document.querySelector("#openLexicalNetworkButton"),
-      displayEntryNotes: document.querySelector("#displayEntryNotes"),
-      displayMorphology: document.querySelector("#displayMorphology"),
-      displayEtymology: document.querySelector("#displayEtymology"),
-      displayDerived: document.querySelector("#displayDerived"),
-      fullEditDerivedSection: document.querySelector("#fullEditDerivedSection"),
-      fullEditDerived: document.querySelector("#fullEditDerived"),
-      entryMode: document.querySelector("#entryMode"),
-      entryFormTitle: document.querySelector("#entryFormTitle"),
-      deleteEntryButton: document.querySelector("#deleteEntryButton"),
       lemmaInput: document.querySelector("#lemmaInput"),
       pronunciationInput: document.querySelector("#pronunciationInput"),
       tagsInput: document.querySelector("#tagsInput"),
       notesInput: document.querySelector("#notesInput"),
       etymologyDescriptionInput: document.querySelector("#etymologyDescriptionInput"),
-      definitionFormList: document.querySelector("#definitionFormList"),
       entryMorphologyControls: document.querySelector("#entryMorphologyControls"),
-      ipaKeyboard: document.querySelector("#ipaKeyboard"),
-      addDefinitionButton: document.querySelector("#addDefinitionButton"),
-      autoIpaButton: document.querySelector("#autoIpaButton"),
-      cancelEditButton: document.querySelector("#cancelEditButton"),
     });
-
-    for (const root of [dom.entryForm, dom.entryDisplay]) {
-      root.addEventListener("focusin", (event) => {
-        if (currentEdit?.form.contains(event.target)) currentEdit.focus = event.target;
-      });
-      // inert handles real input. Also guard delegated actions triggered by
-      // scripts, including a drop from a drag started before the save.
-      for (const type of ["click", "keydown", "dragstart", "drop"]) {
-        root.addEventListener(type, (event) => {
-          if (currentEdit?.session.saving && currentEdit.form.contains(event.target)) {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-          }
-        }, { capture: true });
-      }
-    }
-
-    dom.definitionFormList.addEventListener("click", (event) => {
-      const optionalButton = event.target.closest('[data-action="add-definition-optional"]');
-      if (optionalButton) {
-        DefinitionForm.showOptionalField(
-          optionalButton.closest(".definition-form-card"),
-          optionalButton.dataset.optionalDefinitionField,
-        );
-        return;
-      }
-
-      const button = event.target.closest('[data-action="remove-definition"]');
-      if (!button) {
-        return;
-      }
-      button.closest(".definition-form-card").remove();
-      DefinitionForm.render(dom.definitionFormList, DefinitionForm.states(dom.definitionFormList));
-    });
-
-    dom.entryDisplay.addEventListener("contextmenu", (event) => {
-      if (event.target.closest(".inline-partial-edit-form")) {
-        return;
-      }
-      const section = event.target.closest("[data-edit-section]");
-      if (!section || editingFullEntry()) {
-        return;
-      }
-      event.preventDefault();
-      if (section !== partialEditHost || !currentEdit?.session.saving) openPartialEdit(section.dataset.editSection);
-    });
-
-    dom.entryDisplay.addEventListener("click", async (event) => {
-      const exampleButton = event.target.closest("[data-open-example-item]");
-      if (exampleButton) {
-        shell.openCorpusItem(exampleButton.dataset.openExampleItem).catch((error) => console.error(error));
-        return;
-      }
-
-      const tagTarget = event.target.closest("[data-entry-tag-index]");
-      if (tagTarget && dom.entryDisplay.contains(tagTarget)) {
-        const entry = shell.selectedEntry();
-        if (entry) {
-          event.preventDefault();
-          event.stopPropagation();
-          shell.applyTagFilter(entry, tagTarget.dataset.entryTagValue || "");
-        }
-        return;
-      }
-
-      const cancelButton = event.target.closest('[data-action="cancel-partial-edit"]');
-      if (cancelButton) {
-        cancelEntryEdit();
-        return;
-      }
-
-      const autoIpaButton = event.target.closest('[data-action="partial-auto-ipa"]');
-      if (autoIpaButton) {
-        const body = partialEditBody();
-        const lemmaInput = body?.querySelector('[data-field="lemma"]');
-        const pronunciationInput = body?.querySelector('[data-field="pronunciation"]');
-        if (lemmaInput && pronunciationInput) {
-          applyAutoIpa(pronunciationInput, lemmaInput);
-        }
-        return;
-      }
-
-      const addButton = event.target.closest('[data-action="add-partial-definition"]');
-      if (addButton) {
-        const list = partialDefinitionList();
-        const definitions = DefinitionForm.states(list);
-        definitions.push(dictionaryData.normalizeDefinition());
-        DefinitionForm.render(list, definitions);
-        return;
-      }
-
-      const optionalButton = event.target.closest('[data-action="add-definition-optional"]');
-      if (optionalButton) {
-        DefinitionForm.showOptionalField(
-          optionalButton.closest(".definition-form-card"),
-          optionalButton.dataset.optionalDefinitionField,
-        );
-        return;
-      }
-
-      const removeButton = event.target.closest('[data-action="remove-partial-definition"]');
-      if (!removeButton) {
-        return;
-      }
-      removeButton.closest(".definition-form-card").remove();
-      DefinitionForm.render(partialDefinitionList(), DefinitionForm.states(partialDefinitionList()));
-    });
-
-    dom.entryDisplay.addEventListener("submit", saveEntry);
 
     SourceEditor.bind(dom.sourceEntryInput);
+  }
 
-    dom.addDefinitionButton.addEventListener("click", () => {
-      const definitions = DefinitionForm.states(dom.definitionFormList);
-      definitions.push(dictionaryData.normalizeDefinition());
-      DefinitionForm.render(dom.definitionFormList, definitions);
-    });
+  function rememberFocus(event) {
+    if (currentEdit?.form.contains(event.target)) currentEdit.focus = event.target;
+  }
 
-    dom.editEntryButton.addEventListener("click", beginEditEntry);
+  // Also guard synthetic actions and a drop from before the form went inert.
+  function guardEdit(event) {
+    if (currentEdit?.session.saving && currentEdit.form.contains(event.target)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }
 
-    dom.autoIpaButton.addEventListener("click", () => applyAutoIpa());
-    dom.cancelEditButton.addEventListener("click", cancelEntryEdit);
-    dom.deleteEntryButton.addEventListener("click", deleteSelectedEntry);
-    dom.entryForm.addEventListener("submit", saveEntry);
-    dom.entryForm.addEventListener("input", scheduleFullEntryMorphologyRefresh);
-    dom.entryForm.addEventListener("click", (event) => {
-      // Adding or removing a definition changes the contexts without an input event.
-      if (event.target.closest('[data-action$="definition"]')) scheduleFullEntryMorphologyRefresh(event);
-    });
+  function editSection(event) {
+    if (event.target.closest(".inline-partial-edit-form")) return;
+    const section = event.target.closest("[data-edit-section]");
+    if (!section || editingFullEntry()) return;
+    event.preventDefault();
+    if (section !== partialEditHost || !currentEdit?.session.saving) openPartialEdit(section.dataset.editSection);
+  }
+
+  function filterTag(tag) {
+    const entry = shell.selectedEntry();
+    if (entry) return shell.applyTagFilter(entry, tag);
   }
 
   function startEdit(form, opening, { returnEntryId = "" } = {}) {
@@ -307,176 +177,22 @@ export default (() => {
   }
 
   // A selected entry that is loading or failed to load shows its status alone.
-  function renderDetailStatus(title) {
-    dom.displayLemma.textContent = title;
-    dom.displayPronunciation.textContent = "";
-    dom.displayPronunciation.hidden = true;
-    dom.displayPart.textContent = "";
-    dom.displayPart.hidden = true;
-    dom.displayPart.classList.remove("highlight-tag");
-    delete dom.displayPart.dataset.entryTagIndex;
-    delete dom.displayPart.dataset.entryTagValue;
-    dom.displayTags.innerHTML = "";
-    dom.displayDefinitionsSection.hidden = true;
-    dom.displayDefinitions.innerHTML = "";
-    dom.displayEtymologySection.hidden = true;
-    dom.displayDerivedSection.hidden = true;
-    dom.displayMorphologySection.hidden = true;
-    dom.displayEntryNotesSection.hidden = true;
-    dom.editEntryButton.hidden = true;
-    dom.focusEntryListButton.hidden = true;
-    dom.openLexicalNetworkButton.hidden = true;
-  }
-
-  const DETAIL_TAG_STATE_TEXT_KEYS = {
-    definition: "tagStateDefinition",
-    repeatsDefinition: "tagStateRepeatsDefinition",
-    repeatsEntry: "tagStateRepeatsEntry",
-    mixedPart: "tagStateMixedPart",
-  };
-
-  // Attributes of a detail tag element; a tag with a layer state names it in its
-  // tooltip and accessible name.
-  function detailTagAttributes(tag, index, state = "") {
-    const text = shell.tagIdentityText(shell.activeTagDisplayIdentity(tag));
-    const stateKey = DETAIL_TAG_STATE_TEXT_KEYS[state];
-    const label = stateKey ? formatText("tagWithSource", { tag: text, source: t(stateKey) }) : text;
-    return `data-entry-tag-index="${index}" data-entry-tag-value="${escapeHtml(tag)}" aria-label="${escapeHtml(label)}"${stateKey
-      ? ` data-app-tooltip="always" data-app-tooltip-label="${escapeHtml(t(stateKey))}"`
-      : ""}`;
-  }
-
-  // Only "from definitions" is a plain source; every other state is a problem
-  // the quality check reports as well.
-  function detailTagHtml(tag, index, { state = "", highlight = false, fuzzy = false } = {}) {
-    const identity = shell.activeTagDisplayIdentity(tag);
-    const classes = [
-      shell.tagIsPart(tag) ? "part-badge-item" : "outline-chip",
-      state ? `tag-state ${state === "definition" ? "tag-state-source" : "tag-state-problem"}` : "",
-      shell.tagIsRedHighlighted(tag) ? "highlight-tag" : "",
-    ].filter(Boolean).join(" ");
-    const label = highlight ? shell.highlightSearchText(identity.label, fuzzy) : escapeHtml(identity.label);
-    const rawHtml = identity.rawLabel ? `<small class="tag-identity-raw">${escapeHtml(identity.rawLabel)}</small>` : "";
-    return `<span class="${classes}" ${detailTagAttributes(tag, index, state)}><span>${label}</span>${rawHtml}</span>`;
-  }
-
-  function definitionTagLayerStates(entry, dictionary = shell.activeDictionary()) {
-    return tagModel.definitionTagLayerStates({
-      ...entry,
-      definitions: (entry.definitions || []).map((definition) => ({
-        ...definition,
-        tags: shell.arrangedTags(definition.tags || [], dictionary),
-      })),
-    }, shell.tagRegistry(dictionary));
-  }
-
-  // The header shows the effective tags. A tag not only on the entry comes from
-  // the definitions, repeats a definition tag, or mixes part-of-speech levels.
-  function entryHeaderTagStates(entry, layerStates) {
-    const entryTags = new Set(entry.tags || []);
-    // A definition-only tag has the same layer state on every definition.
-    const definitionTagStates = new Map(layerStates.flatMap((definition) => (
-      definition.tags.map(({ tag, state }) => [tag, state])
-    )));
-    return shell.entryEffectiveTags(entry).map((tag) => ({
-      tag,
-      state: !definitionTagStates.has(tag)
-        ? ""
-        : (entryTags.has(tag) ? "repeatsDefinition" : (definitionTagStates.get(tag) || "definition")),
-    }));
-  }
-
-  function definitionTagsHtml(definitionState) {
-    const { fields, fuzzyFields } = shell.entrySearchQueryOptions();
-    return definitionState.tags
-      .map(({ tag, state }, index) => detailTagHtml(tag, index, {
-        state: state === "duplicate" ? "repeatsEntry" : state,
-        highlight: fields.has("tags"),
-        fuzzy: fuzzyFields.has("tags"),
-      }))
-      .join("");
+  function renderDetailStatus(status) {
+    Object.assign(editor, { entry: null, status, tags: [], parts: [], visible: [], sources: [], derived: [], morphology: "" });
   }
 
   function renderEntryDisplay(entry) {
-    const showEmptySections = shell.dictionarySettings().showEmptyEntrySections;
-    const layerStates = definitionTagLayerStates(entry);
-    const definitionStates = new Map((entry.definitions || []).map((definition, index) => [definition, layerStates[index]]));
-    const headerTags = entryHeaderTagStates(entry, layerStates);
-    const partTags = headerTags.filter(({ tag }) => shell.tagIsPart(tag));
-    const otherTags = headerTags.filter(({ tag }) => !shell.tagIsPart(tag));
-    dom.editEntryButton.hidden = false;
-    dom.focusEntryListButton.hidden = false;
-    dom.openLexicalNetworkButton.hidden = false;
-    dom.displayLemma.textContent = entry.lemma;
-    dom.displayPronunciation.textContent = entry.pronunciation;
-    dom.displayPronunciation.hidden = !entry.pronunciation;
-    dom.displayPart.innerHTML = partTags
-      .map(({ tag, state }, index) => detailTagHtml(tag, index, { state }))
-      .join("");
-    dom.displayPart.hidden = !partTags.length;
-    dom.displayPart.classList.remove("highlight-tag");
-    delete dom.displayPart.dataset.entryTagIndex;
-    delete dom.displayPart.dataset.entryTagValue;
-    dom.displayTags.innerHTML = otherTags
-      .map(({ tag, state }, index) => detailTagHtml(tag, index, { state }))
-      .join("");
-
-    dom.displayDefinitions.innerHTML = "";
-    const visibleDefinitions = (entry.definitions || []).filter((definition) => (
-      definition.meaning || (definition.examples || []).length || definition.note || (definition.tags || []).length
-    ));
-    dom.displayDefinitionsSection.hidden = !visibleDefinitions.length && !showEmptySections;
-    if (!visibleDefinitions.length) {
-      dom.displayDefinitions.append(shell.emptyState(t("missingDefinition"), ""));
-    }
-    visibleDefinitions.forEach((definition, index) => {
-      const item = document.createElement("article");
-      item.className = "definition-display-card";
-      item.innerHTML = `
-        <div class="definition-number">${index + 1}</div>
-        <div class="definition-content">
-          <p class="definition-meaning">${(definition.tags || []).length
-            ? `<span class="definition-tags">${definitionTagsHtml(definitionStates.get(definition))}</span>`
-            : ""}${escapeHtml(definition.meaning)}</p>
-          ${(definition.examples || []).length ? `<div class="example-box">${definition.examples.map((example) => `<div class="example-item"><div class="example-item-content">${GlossView.exampleHtml(example.content, shell.dictionarySettings())}</div><button class="example-open-button" type="button" data-open-example-item="${escapeHtml(example.itemId)}" data-app-tooltip="always" data-i18n-aria-label="openCorpusItem" aria-label="${escapeHtml(t("openCorpusItem"))}"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"></path></svg></button></div>`).join("")}</div>` : ""}
-          ${definition.note ? `<p class="definition-note">${escapeHtml(definition.note)}</p>` : ""}
-        </div>
-      `;
-      dom.displayDefinitions.append(item);
-    });
-
+    const { showEmptyEntrySections: showEmptySections, entrySectionOrder } = shell.dictionarySettings();
+    Object.assign(editor, editor.describeEntry(entry, shell), { order: entrySectionOrder, showEmpty: showEmptySections });
     // A write under a partial edit drops the relations, even if the detail is
     // still valid. Keep the sections on screen until the edit closes.
     const relations = shell.relationState(entry.id);
     if (!currentEdit || relations.status !== "idle") {
-      renderEntryRelationSections(entry, showEmptySections, relations);
+      renderEntryRelationSections(entry, relations);
     }
-    renderMorphologyDisplay(entry, showEmptySections);
-    dom.displayEntryNotesSection.hidden = !entry.notes && !showEmptySections;
-    dom.displayEntryNotes.textContent = entry.notes || "";
-    applyEntryDisplaySectionOrder();
-  }
-
-  function renderMorphologyDisplay(entry, showEmptySections) {
     const html = MorphologyView.displayHtml(entry, shell.activeDictionary().morphology);
-    dom.displayMorphologySection.hidden = !html && !showEmptySections;
-    dom.displayMorphology.innerHTML = html
-      || (showEmptySections ? `<p class="muted-text">${escapeHtml(aText("没有生效的形态表", "No morphology tables apply"))}</p>` : "");
-  }
-
-  function applyEntryDisplaySectionOrder() {
-    const sections = {
-      definitions: dom.displayDefinitionsSection,
-      etymology: dom.displayEtymologySection,
-      derived: dom.displayDerivedSection,
-      morphology: dom.displayMorphologySection,
-      notes: dom.displayEntryNotesSection,
-    };
-    const ordered = shell.dictionarySettings().entrySectionOrder.map((section) => sections[section]);
-    // Moving a section clears the undo history of a partial edit inside it.
-    if (ordered.some((section, index) => section.nextElementSibling !== (ordered[index + 1] ?? null))) {
-      dom.entryDisplay.append(...ordered);
-    }
+    editor.morphology = html || (showEmptySections
+      ? `<p class="muted-text">${escapeHtml(aText("没有生效的形态表", "No morphology tables apply"))}</p>` : "");
   }
 
   function sourceSummaries(relationState) {
@@ -484,76 +200,10 @@ export default (() => {
       ? relationState.relation.sources.map((source) => source.matchedEntry).filter(Boolean) : [];
   }
 
-  function renderEntryRelationSections(entry, showEmptySections, relationState) {
-    renderEtymology(entry, showEmptySections, relationState);
+  function renderEntryRelationSections(entry, relationState) {
+    editor.resolved = relationState.status === "success";
+    editor.sources = editor.sourceLinks(entry, editor.resolved ? relationState.relation : undefined, shell);
     renderDerivedEntries(relationState);
-  }
-
-  function renderEtymology(entry, showEmptySections, relationState) {
-    const sources = entry.etymology?.sources || [];
-    const description = entry.etymology?.description || "";
-    dom.displayEtymologySection.hidden = !sources.length && !description && !showEmptySections;
-    dom.displayEtymology.innerHTML = "";
-
-    if (sources.length) {
-      const sourceRow = document.createElement("div");
-      sourceRow.className = "source-row";
-      const resolvedSources = relationState.status === "success"
-        ? relationState.relation.sources
-        : sources.map((source) => ({ sourceText: source.text, matchedEntryId: "", matchedLemma: "" }));
-      const boundSources = resolvedSources.filter((sourceRelation) => sourceRelation.matchedEntry);
-      resolvedSources.forEach((sourceRelation, sourcePosition) => {
-        const sourceName = sourceRelation.sourceText || "";
-        if (relationState.status === "success" && sourceRelation.matchedEntryId) {
-          const summary = sourceRelation.matchedEntry;
-          const lemma = sourceRelation.matchedLemma || sourceName;
-          const detail = SourceEditor.homographDetail(summary, boundSources
-            .filter((peer) => peer !== sourceRelation && peer.matchedLemma === sourceRelation.matchedLemma)
-            .map((peer) => peer.matchedEntry));
-          const accessibleName = [lemma, detail?.spoken].filter(Boolean).join(" ");
-          const button = document.createElement("button");
-          button.className = "source-link";
-          button.dataset.controlTone = "accent";
-          button.dataset.controlEmphasis = "tinted";
-          button.type = "button";
-          button.textContent = lemma;
-          if (detail) {
-            const detailText = document.createElement("span");
-            detailText.className = "source-reference-detail";
-            detailText.textContent = detail.visible;
-            button.append(" ", detailText);
-            button.setAttribute("aria-label", accessibleName);
-          }
-          if (summary) {
-            shell.applyEntrySummaryTooltip(button, summary, accessibleName);
-          }
-          button.addEventListener("click", () => shell.switchToEntry(sourceRelation.matchedEntryId));
-          sourceRow.append(button);
-        } else if (relationState.status === "success") {
-          const pending = document.createElement("button");
-          pending.type = "button";
-          pending.className = "source-link pending-source";
-          pending.dataset.controlTone = "accent";
-          pending.dataset.controlEmphasis = "outline";
-          pending.textContent = sourceName;
-          pending.setAttribute("aria-label", formatText("createSourceEntry", { source: sourceName }));
-          pending.addEventListener("click", () => beginSourceEntry(entry, sourcePosition));
-          sourceRow.append(pending);
-        } else {
-          const loading = document.createElement("span");
-          loading.className = "source-link pending-source";
-          loading.textContent = sourceName;
-          sourceRow.append(loading);
-        }
-      });
-      dom.displayEtymology.append(sourceRow);
-    }
-
-    if (description) {
-      const paragraph = document.createElement("p");
-      paragraph.textContent = description;
-      dom.displayEtymology.append(paragraph);
-    }
   }
 
   async function beginSourceEntry(owner, sourcePosition) {
@@ -573,40 +223,12 @@ export default (() => {
 
   function renderDerivedEntries(relationState) {
     const derived = relationState.status === "success" ? relationState.relation.derivedEntries : [];
-    dom.displayDerivedSection.hidden = !derived.length;
-    renderDerivedEntryList(dom.displayDerived, derived, shell.activeDictionary(), { interactive: true });
-    // Relations can arrive after the main view render; reconcile replaced cards too.
-    shell.syncGlassSurfaces();
+    editor.derived = editor.derivedLinks(derived, shell);
+    shell.afterUpdate(shell.syncGlassSurfaces);
   }
 
-  function renderFullEditDerivedEntries(relationState) {
-    const derived = relationState.status === "success" ? relationState.relation.derivedEntries : [];
-    dom.fullEditDerivedSection.hidden = !derived.length;
-    renderDerivedEntryList(dom.fullEditDerived, derived, shell.activeDictionary(), { interactive: false });
-    shell.syncGlassSurfaces();
-  }
-
-  function renderDerivedEntryList(container, derived = [], dictionary = shell.activeDictionary(), { interactive = true } = {}) {
-    container.innerHTML = "";
-    derived.forEach((derivedEntry) => {
-      const card = document.createElement(interactive ? "button" : "div");
-      if (interactive) {
-        card.type = "button";
-      }
-      card.className = interactive ? "derived-link" : "derived-link derived-readonly";
-      const partText = shell.entryPartText(derivedEntry, dictionary);
-      card.innerHTML = `
-        <strong>${escapeHtml(derivedEntry.lemma)}</strong>
-        ${partText ? `<span>${escapeHtml(partText)}</span>` : ""}
-      `;
-      shell.applyEntrySummaryTooltip(card, derivedEntry, [derivedEntry.lemma, partText].filter(Boolean).join(" "));
-      if (interactive) {
-        card.addEventListener("click", () => shell.switchToEntry(derivedEntry.id));
-      } else {
-        card.tabIndex = 0;
-      }
-      container.append(card);
-    });
+  function openDefinitions(entry) {
+    editor.open(entry.definitions, (tags) => shell.serializeTagList(shell.arrangedTags(tags)));
   }
 
   // Only opening an edit fills its controls. An unrelated render or a
@@ -617,11 +239,8 @@ export default (() => {
     dom.entryDisplay.hidden = true;
     dom.entryForm.hidden = false;
     const formEntry = currentEdit.session.initial;
-    const isEditing = Boolean(formEntry.id);
-
-    dom.entryMode.textContent = isEditing ? t("edit") : t("new");
-    dom.entryFormTitle.textContent = isEditing ? formEntry.lemma : t("entry");
-    dom.deleteEntryButton.hidden = !isEditing;
+    editor.full = formEntry;
+    editor.order = shell.dictionarySettings().entrySectionOrder;
     dom.lemmaInput.value = formEntry.lemma || "";
     dom.pronunciationInput.value = formEntry.pronunciation || "";
     dom.tagsInput.value = shell.serializeTagList(shell.arrangedTags(formEntry.tags));
@@ -629,30 +248,16 @@ export default (() => {
     const relations = shell.relationState(formEntry.id);
     SourceEditor.setReferences(dom.sourceEntryInput, formEntry, options?.sourceSummaries ?? sourceSummaries(relations));
     dom.etymologyDescriptionInput.value = formEntry.etymology?.description || "";
-    DefinitionForm.render(dom.definitionFormList, formEntry.definitions);
+    openDefinitions(formEntry);
     MorphologyView.createEditor(dom.entryMorphologyControls, formEntry, fullEntryFormMorphologyPreview);
-    renderFullEditDerivedEntries(relations);
-    applyFullEntrySectionOrder();
+    renderDerivedEntries(relations);
     renderIpaKeyboard(shell.activeDictionary());
     shell.refreshAfterEntryChange();
     dom.lemmaInput.focus();
   }
 
-  function applyFullEntrySectionOrder() {
-    const sections = Object.fromEntries(
-      [...dom.entryForm.querySelectorAll("[data-entry-form-section]")]
-        .map((section) => [section.dataset.entryFormSection, section]),
-    );
-    const actions = dom.entryForm.querySelector(".form-actions");
-    if (!actions) {
-      return;
-    }
-    shell.dictionarySettings().entrySectionOrder
-      .forEach((section) => actions.before(sections[section]));
-  }
-
   function collectDefinitions() {
-    return DefinitionForm.definitions(dom.definitionFormList);
+    return editor.collect(shell.parseTagListText);
   }
 
   function fullEntryFields() {
@@ -684,7 +289,7 @@ export default (() => {
 
   // Lemma, tags and definitions change which tables apply and what they generate.
   function scheduleFullEntryMorphologyRefresh(event) {
-    if (!editingFullEntry() || dom.entryMorphologyControls.contains(event.target)) {
+    if (!editingFullEntry() || (event && dom.entryMorphologyControls.contains(event.target))) {
       return;
     }
     const edit = currentEdit;
@@ -697,44 +302,10 @@ export default (() => {
   }
 
   function renderIpaKeyboard(dictionary = shell.activeDictionary()) {
-    const symbols = shell.dictionarySettings(dictionary).ipaKeyboard;
-    dom.ipaKeyboard.innerHTML = "";
-    symbols.forEach((symbol) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "ipa-key";
-      button.dataset.controlTone = "neutral";
-      button.textContent = symbol;
-      button.setAttribute("aria-label", formatText("insertSymbol", { symbol }));
-      button.addEventListener("click", () => insertPronunciationSymbol(symbol));
-      dom.ipaKeyboard.append(button);
-    });
+    editor.symbols = shell.dictionarySettings(dictionary).ipaKeyboard;
   }
 
-  function renderPartialIpaKeyboard(dictionary = shell.activeDictionary()) {
-    const keyboard = partialEditBody()?.querySelector(".partial-ipa-keyboard");
-    const input = partialEditBody()?.querySelector('[data-field="pronunciation"]');
-    if (!keyboard || !input) {
-      return;
-    }
-    keyboard.innerHTML = "";
-    shell.dictionarySettings(dictionary).ipaKeyboard.forEach((symbol) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "ipa-key";
-      button.dataset.controlTone = "neutral";
-      button.textContent = symbol;
-      button.setAttribute("aria-label", formatText("insertSymbol", { symbol }));
-      button.addEventListener("click", () => insertSymbolIntoInput(symbol, input));
-      keyboard.append(button);
-    });
-  }
-
-  function insertPronunciationSymbol(symbol) {
-    insertSymbolIntoInput(symbol, dom.pronunciationInput);
-  }
-
-  function insertSymbolIntoInput(symbol, input) {
+  function insertSymbolIntoInput(symbol, input = dom.pronunciationInput) {
     const start = input.selectionStart ?? input.value.length;
     const end = input.selectionEnd ?? start;
     input.value = `${input.value.slice(0, start)}${symbol}${input.value.slice(end)}`;
@@ -772,115 +343,32 @@ export default (() => {
       return;
     }
 
-    partialEditHost = host;
-    host.classList.add("partial-editing");
-
-    const form = document.createElement("form");
-    form.className = "inline-partial-edit-form";
-    form.autocomplete = "off";
-    form.noValidate = true;
-    // Every section shows "<name> · editing" in the same heading row. Display
-    // sections already have that row; the header region gets one in the form.
-    const statusHtml = `<span class="partial-edit-status" id="partialEditStatus" data-i18n="partialEditing">${escapeHtml(t("partialEditing"))}</span>`;
-    const headingLabel = host.querySelector(":scope > .section-heading > span");
-    let heading = "";
-    if (headingLabel) {
-      headingLabel.id ||= `partialEditHeading-${section}`;
-      headingLabel.insertAdjacentHTML("afterend", statusHtml);
-      form.setAttribute("aria-labelledby", `${headingLabel.id} partialEditStatus`);
-    } else {
-      form.setAttribute("aria-labelledby", "partialEditTitle partialEditStatus");
-      heading = `
-      <div class="section-heading">
-        <span id="partialEditTitle" data-i18n="basicInfo">${escapeHtml(t("basicInfo"))}</span>${statusHtml}
-      </div>`;
+    const owner = shell.activeDictionaryInstance();
+    const partial = { section, entry, key: Symbol(), tags: shell.serializeTagList(shell.arrangedTags(entry.tags)) };
+    if (section === "definitions") openDefinitions(entry);
+    if (section === "basic") renderIpaKeyboard();
+    editor.partial = partial;
+    await shell.afterUpdate();
+    if (editor.partial !== partial) return false;
+    const form = host.querySelector(".inline-partial-edit-form");
+    if (currentEdit || !form || owner !== shell.activeDictionaryInstance() || shell.activeView() !== "editor"
+      || entry !== shell.selectedEntry()) {
+      editor.partial = null;
+      return false;
     }
-    form.innerHTML = `${heading}
-      <div class="partial-edit-body"></div>
-      <div class="form-actions">
-        <button class="secondary-button" type="button" data-control-tone="neutral" data-action="cancel-partial-edit" data-i18n="cancel">${escapeHtml(t("cancel"))}</button>
-        <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" type="submit" data-i18n="save">${escapeHtml(t("save"))}</button>
-      </div>
-    `;
-    host.append(form);
+    partialEditHost = host;
     const body = partialEditBody();
-
-    if (section === "basic") {
-      body.innerHTML = `
-        <label class="entry-editor-lemma">
-          <span data-i18n="lemma">${escapeHtml(t("lemma"))}</span>
-          <textarea class="ipa-single-line" rows="1" data-field="lemma" aria-required="true" maxlength="80">${escapeHtml(entry.lemma)}</textarea>
-        </label>
-        <label>
-          <span data-i18n="pronunciation">${escapeHtml(t("pronunciation"))}</span>
-          <div class="inline-field-action">
-            <textarea class="ipa-single-line" rows="1" data-field="pronunciation" maxlength="120">${escapeHtml(entry.pronunciation)}</textarea>
-            <button class="secondary-button" type="button" data-control-tone="neutral" data-action="partial-auto-ipa" data-i18n="autoIpa">${escapeHtml(t("autoIpa"))}</button>
-          </div>
-        </label>
-        <div class="ipa-keyboard partial-ipa-keyboard"></div>
-        <label>
-          <span data-i18n="tagsLabel">${escapeHtml(t("tagsLabel"))}</span>
-          <input data-field="tags" maxlength="180" value="${escapeHtml(shell.serializeTagList(shell.arrangedTags(entry.tags)))}">
-          <small class="field-help" data-i18n="tagsHelp">${escapeHtml(t("tagsHelp"))}</small>
-        </label>
-      `;
-      renderPartialIpaKeyboard();
-    } else if (section === "definitions") {
-      const list = document.createElement("div");
-      list.className = "definition-form-list";
-      list.dataset.partialDefinitions = "true";
-      body.append(list);
-      DefinitionForm.render(list, entry.definitions);
-      const addButton = document.createElement("button");
-      addButton.type = "button";
-      addButton.className = "secondary-button additive-button";
-      addButton.dataset.controlTone = "accent";
-      addButton.dataset.controlEmphasis = "outline";
-      addButton.dataset.action = "add-partial-definition";
-      addButton.dataset.i18n = "addDefinition";
-      addButton.textContent = t("addDefinition");
-      body.append(addButton);
-    } else if (section === "etymology") {
-      body.innerHTML = `
-        <div class="source-reference-field">
-          <label for="partialSourceEntryInput" data-i18n="sourceEntry">${escapeHtml(t("sourceEntry"))}</label>
-          <input id="partialSourceEntryInput" data-field="sources">
-          <div class="source-suggestions" data-source-suggestions hidden></div>
-        </div>
-        <label>
-          <span data-i18n="etymologyDescription">${escapeHtml(t("etymologyDescription"))}</span>
-          <textarea data-field="description" rows="4">${escapeHtml(entry.etymology?.description || "")}</textarea>
-        </label>
-      `;
+    if (section === "etymology") {
       const input = body.querySelector('[data-field="sources"]');
       SourceEditor.setReferences(input, entry, sourceSummaries(shell.relationState(entry.id)));
       SourceEditor.bind(input);
     } else if (section === "morphology") {
-      body.innerHTML = `<div class="entry-morphology-controls partial-morphology-controls"></div>`;
       MorphologyView.createEditor(body.firstElementChild, entry, () => entry);
-    } else if (section === "notes") {
-      body.innerHTML = `
-        <textarea data-field="notes" rows="6" aria-labelledby="${escapeHtml(headingLabel?.id || "")}">${escapeHtml(entry.notes || "")}</textarea>
-      `;
-    } else {
-      removePartialEdit();
-      return;
     }
-
     startEdit(form, { section, entry, read: () => partialEntryFields(section) });
     // Definitions open on the meaning; the tags field before it is secondary.
     (body.querySelector('[data-field="meaning"]') || body.querySelector("input, textarea"))?.focus();
     return true;
-  }
-
-  // The partial definitions edit renders into its own list inside the open partial form.
-  function partialDefinitionList() {
-    return partialEditBody()?.querySelector('[data-partial-definitions="true"]');
-  }
-
-  function collectPartialDefinitions() {
-    return DefinitionForm.definitions(partialDefinitionList());
   }
 
   function partialEntryFields(section) {
@@ -893,7 +381,7 @@ export default (() => {
       };
     }
     if (section === "definitions") {
-      return { definitions: collectPartialDefinitions() };
+      return { definitions: collectDefinitions() };
     }
     if (section === "etymology") {
       return {
@@ -922,9 +410,7 @@ export default (() => {
   function removePartialEdit() {
     const partialSourceInput = partialEditHost.querySelector("#partialSourceEntryInput");
     if (partialSourceInput) SourceEditor.resetCompletion(partialSourceInput);
-    partialEditHost.querySelector(".inline-partial-edit-form").remove();
-    partialEditHost.querySelector(".partial-edit-status")?.remove();
-    partialEditHost.classList.remove("partial-editing");
+    editor.partial = null;
     partialEditHost = null;
   }
 
@@ -1147,7 +633,10 @@ export default (() => {
 
   // Back to the detail, without a draft or a partial form; the caller re-renders and moves focus.
   function closeEditor() {
+    if (currentEdit?.morphologyTimer) clearTimeout(currentEdit.morphologyTimer);
     currentEdit?.session.close();
+    editor.definitions.splice(0);
+    editor.full = null;
     if (partialEditHost) removePartialEdit();
     currentEdit = null;
   }
@@ -1157,11 +646,11 @@ export default (() => {
   function relationLoaded(entry) {
     const relations = shell.relationState(entry.id);
     if (editingFullEntry()) {
-      renderFullEditDerivedEntries(relations);
+      renderDerivedEntries(relations);
       SourceEditor.addSummaries(dom.sourceEntryInput, sourceSummaries(relations));
       return;
     }
-    renderEntryRelationSections(entry, shell.dictionarySettings().showEmptyEntrySections, relations);
+    renderEntryRelationSections(entry, relations);
     const input = partialEditHost?.querySelector("#partialSourceEntryInput");
     if (input) SourceEditor.addSummaries(input, sourceSummaries(relations));
   }
@@ -1184,15 +673,6 @@ export default (() => {
     event.preventDefault();
     if (!currentEdit.session.saving && !event.repeat) currentEdit.form.requestSubmit();
     return true;
-  }
-
-  function refreshFormLocale() {
-    if (!editingFullEntry()) return;
-    const entryIsExisting = Boolean(currentEdit.session.initial.id);
-    dom.entryMode.textContent = entryIsExisting ? t("edit") : t("new");
-    if (!entryIsExisting) {
-      dom.entryFormTitle.textContent = t("entry");
-    }
   }
 
   return {
@@ -1231,7 +711,11 @@ export default (() => {
       focusLemmaInput: () => dom.lemmaInput.focus(),
       editFormAt: entryEditFormAt,
       handleEscape,
-      refreshFormLocale,
+      guardEdit, rememberFocus, editSection, filterTag,
+      save: saveEntry, cancel: cancelEntryEdit, deleteSelectedEntry,
+      refreshPreview: () => scheduleFullEntryMorphologyRefresh(),
+      input: scheduleFullEntryMorphologyRefresh, autoIpa: applyAutoIpa,
+      insertSymbol: insertSymbolIntoInput, createSource: beginSourceEntry,
     },
   };
 })();

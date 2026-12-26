@@ -485,10 +485,18 @@ export default (() => {
     if (row.partOfSpeech === change.partOfSpeech && next === change.before) {
       return;
     }
+    const owner = shell.activeDictionaryInstance();
+    const focused = document.activeElement === tagRowElement(change.tag);
     const moved = await changeTagRegistry({ op: "move", ...change });
-    if (moved) {
+    if (moved && owner === shell.activeDictionaryInstance()) {
       tagManagerState.activeTags[change.partOfSpeech ? "part" : "general"] = change.tag;
       renderTagManagerZones();
+      // A keyed move can detach the active row. Do not steal focus from a
+      // different control or dialog the user visited during the write.
+      if (focused) shell.afterUpdate(() => {
+        if (owner === shell.activeDictionaryInstance() && document.activeElement === document.body
+          && dom.zones.getClientRects().length) focusTagRow(change.tag);
+      });
     }
   }
 

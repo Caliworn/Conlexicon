@@ -1,3 +1,4 @@
+import { createEditor } from "./editor.ts";
 import { createSettingsDraft } from "./settings.ts";
 import { createIpaDraft } from "./ipa.ts";
 import type { TagTable } from "../app/pages/tags-page.ts";
@@ -44,7 +45,7 @@ export function createApplication() {
   });
   const functions = reactive({ leftV: "", rightV: "" });
   const docs = shallowReactive({ mode: "split", narrow: false, auto: false });
-  const views = { settings: createSettingsDraft(), ipa: createIpaDraft(), manager, tags, functions, docs, afterUpdate: nextTick };
+  const views = { editor: createEditor(), settings: createSettingsDraft(), ipa: createIpaDraft(), manager, tags, functions, docs, afterUpdate: nextTick };
   const controller = createWorkbench(state, screen, views);
   return { state, screen, views, tr, ...controller };
 }

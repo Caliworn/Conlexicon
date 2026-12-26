@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { useSortable } from "../sortable.ts";
 import { useWorkbench } from "../application.ts";
 
 import { nextTick, ref } from "vue";
 import { ruleFields } from "../ipa.ts";
 
 const { actions, tr, state, screen, views: { ipa } } = useWorkbench();
+const vSortable = useSortable(".ipa-rule-card", ".ipa-rule-drag-handle");
 const { fields, preview } = ipa;
 const list = ref<HTMLElement>();
 async function add() {
@@ -54,7 +56,7 @@ async function add() {
             <span data-i18n="ruleAfter">{{ tr('ruleAfter') }}</span>
             <span></span>
           </div>
-          <div class="ipa-rule-list" id="ipaMappingList" ref="list">
+          <div class="ipa-rule-list" id="ipaMappingList" v-sortable="ipa.reorder" ref="list">
             <article v-for="(row, index) in fields.mappings" :key="row.key" class="ipa-rule-card">
               <div class="ipa-rule-grid">
                 <button class="ipa-rule-drag-handle" type="button" draggable="true" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"

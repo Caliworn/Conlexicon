@@ -1,7 +1,13 @@
 <script setup lang="ts">
+import EntryTags from "../EntryTags.vue";
+import EntrySections from "../EntrySections.vue";
+import DerivedEntries from "../DerivedEntries.vue";
+import PartialEdit from "../PartialEdit.vue";
+import DefinitionList from "../DefinitionList.vue";
+import IpaKeyboard from "../IpaKeyboard.vue";
 import { useWorkbench } from "../application.ts";
 
-const { actions, tr, state, screen } = useWorkbench();
+const { actions, tr, state, screen, views: { editor } } = useWorkbench();
 </script>
 
 <template>
@@ -106,69 +112,38 @@ const { actions, tr, state, screen } = useWorkbench();
         </section>
       </div>
 
-      <section class="entry-detail-panel" id="entryDetailPanel" tabindex="-1" data-i18n-aria-label="entryDetail" aria-label="词条详情">
-        <article class="entry-display" data-surface="content-shell" id="entryDisplay" hidden>
-          <div class="entry-display-header" data-edit-section="basic">
+      <section class="entry-detail-panel" id="entryDetailPanel"
+        @focusin="actions.editor.rememberFocus" @click.capture="actions.editor.guardEdit"
+        @keydown.capture="actions.editor.guardEdit" @dragstart.capture="actions.editor.guardEdit" @drop.capture="actions.editor.guardEdit" tabindex="-1" data-i18n-aria-label="entryDetail" aria-label="词条详情">
+        <article class="entry-display" data-surface="content-shell" id="entryDisplay" hidden @contextmenu="actions.editor.editSection">
+          <div class="entry-display-header" data-edit-section="basic" :class="{ 'partial-editing': editor.partial?.section === 'basic' }">
             <div>
               <div class="entry-title-row">
-                <h3 id="displayLemma"></h3>
-                <span class="pronunciation-pill" id="displayPronunciation"></span>
-                <span class="part-badge" id="displayPart"></span>
+                <h3 id="displayLemma">{{ editor.entry?.lemma ?? editor.status }}</h3>
+                <span class="pronunciation-pill" id="displayPronunciation" :hidden="!editor.entry?.pronunciation">{{ editor.entry?.pronunciation }}</span>
+                <span class="part-badge" id="displayPart" :hidden="!editor.parts.length"><EntryTags :tags="editor.parts" /></span>
               </div>
-              <div class="chip-row" id="displayTags"></div>
+              <div class="chip-row" id="displayTags"><EntryTags :tags="editor.tags" /></div>
             </div>
             <div class="entry-display-actions">
-              <button class="secondary-button entry-list-focus-button" id="focusEntryListButton" data-control-tone="neutral" type="button" data-app-tooltip="always" data-i18n-aria-label="focusCurrentEntryInList" aria-label="在词条列表中定位当前词条" @click="actions.onFocusEntryListButtonClick">
+              <button class="secondary-button entry-list-focus-button" id="focusEntryListButton" :hidden="!editor.entry" data-control-tone="neutral" type="button" data-app-tooltip="always" data-i18n-aria-label="focusCurrentEntryInList" aria-label="在词条列表中定位当前词条" @click="actions.onFocusEntryListButtonClick">
                 <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
                   <circle cx="12" cy="12" r="3"></circle>
                   <path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>
                 </svg>
               </button>
-              <button class="secondary-button" id="openLexicalNetworkButton" data-control-tone="neutral" type="button" data-i18n="lexicalNetwork">{{ tr('lexicalNetwork') }}</button>
-              <button class="secondary-button" id="editEntryButton" data-control-tone="neutral" type="button" aria-keyshortcuts="Control+E Meta+E" data-i18n="editEntry">{{ tr('editEntry') }}</button>
+              <button class="secondary-button" id="openLexicalNetworkButton" :hidden="!editor.entry" data-control-tone="neutral" type="button" data-i18n="lexicalNetwork">{{ tr('lexicalNetwork') }}</button>
+              <button class="secondary-button" id="editEntryButton" @click="actions.editor.beginEditEntry" :hidden="!editor.entry" data-control-tone="neutral" type="button" aria-keyshortcuts="Control+E Meta+E" data-i18n="editEntry">{{ tr('editEntry') }}</button>
             </div>
+            <PartialEdit v-if="editor.partial?.section === 'basic'" :key="editor.partial.key" />
           </div>
-
-          <section class="display-section" id="displayDefinitionsSection" data-edit-section="definitions">
-            <div class="section-heading">
-              <span data-i18n="definitions">{{ tr('definitions') }}</span>
-            </div>
-            <div class="definition-list" id="displayDefinitions"></div>
-          </section>
-
-          <section class="display-section" id="displayEtymologySection" data-edit-section="etymology" hidden>
-            <div class="section-heading">
-              <span data-i18n="etymology">{{ tr('etymology') }}</span>
-            </div>
-            <div class="etymology-view" id="displayEtymology"></div>
-          </section>
-
-          <section class="display-section" id="displayDerivedSection" hidden>
-            <div class="section-heading">
-              <span data-i18n="derivedEntries">{{ tr('derivedEntries') }}</span>
-            </div>
-            <div class="derived-list" id="displayDerived"></div>
-          </section>
-
-          <section class="display-section" id="displayMorphologySection" data-edit-section="morphology" hidden>
-            <div class="section-heading">
-              <span data-i18n="morphologyDisplay">{{ tr('morphologyDisplay') }}</span>
-            </div>
-            <div id="displayMorphology"></div>
-          </section>
-
-          <section class="display-section" id="displayEntryNotesSection" data-edit-section="notes" hidden>
-            <div class="section-heading">
-              <span data-i18n="displayNotes">{{ tr('displayNotes') }}</span>
-            </div>
-            <p class="entry-note-body" id="displayEntryNotes"></p>
-          </section>
+          <EntrySections />
         </article>
 
-        <form class="editor-panel" data-surface="content-shell" id="entryForm" autocomplete="off" novalidate hidden>
+        <form class="editor-panel" data-surface="content-shell" id="entryForm" @submit="actions.editor.save" @input="actions.editor.input" autocomplete="off" novalidate hidden>
           <div class="entry-editor-header">
-            <p class="eyebrow" id="entryMode">新建</p>
-            <h3 class="visually-hidden" id="entryFormTitle">词条</h3>
+            <p class="eyebrow" id="entryMode">{{ tr(editor.full?.id ? 'edit' : 'new') }}</p>
+            <h3 class="visually-hidden" id="entryFormTitle">{{ editor.full?.id ? editor.full.lemma : tr('entry') }}</h3>
             <label class="entry-editor-lemma">
               <span data-i18n="lemma">{{ tr('lemma') }}</span>
               <textarea class="ipa-single-line" id="lemmaInput" name="lemma" rows="1" aria-required="true" maxlength="80"></textarea>
@@ -178,10 +153,10 @@ const { actions, tr, state, screen } = useWorkbench();
               <span data-i18n="pronunciation">{{ tr('pronunciation') }}</span>
               <div class="inline-field-action">
                 <textarea class="ipa-single-line" id="pronunciationInput" name="pronunciation" rows="1" maxlength="120"></textarea>
-                <button class="secondary-button" id="autoIpaButton" data-control-tone="neutral" type="button" data-i18n="autoIpa">{{ tr('autoIpa') }}</button>
+                <button class="secondary-button" id="autoIpaButton" @click="actions.editor.autoIpa()" data-control-tone="neutral" type="button" data-i18n="autoIpa">{{ tr('autoIpa') }}</button>
               </div>
             </label>
-            <div class="ipa-keyboard" id="ipaKeyboard" data-i18n-aria-label="ipaKeyboardSettings" aria-label="IPA 虚拟键盘"></div>
+            <IpaKeyboard id="ipaKeyboard" @insert="actions.editor.insertSymbol($event)" />
 
             <label>
               <span data-i18n="tagsLabel">{{ tr('tagsLabel') }}</span>
@@ -190,53 +165,54 @@ const { actions, tr, state, screen } = useWorkbench();
             </label>
           </div>
 
-          <section class="display-section entry-editor-section" data-entry-form-section="definitions">
-            <div class="section-heading">
-              <span data-i18n="definitions">{{ tr('definitions') }}</span>
-              <button class="secondary-button additive-button" data-control-tone="accent" data-control-emphasis="outline" id="addDefinitionButton" type="button" data-i18n="addDefinition">{{ tr('addDefinition') }}</button>
-            </div>
-            <div class="definition-form-list" id="definitionFormList"></div>
-          </section>
+          <template v-for="name in editor.order" :key="name">
+            <section v-if="name === 'definitions'" class="display-section entry-editor-section" data-entry-form-section="definitions">
+              <div class="section-heading">
+                <span data-i18n="definitions">{{ tr('definitions') }}</span>
+                <button class="secondary-button additive-button" data-control-tone="accent" data-control-emphasis="outline" id="addDefinitionButton" @click="editor.add" type="button" data-i18n="addDefinition">{{ tr('addDefinition') }}</button>
+              </div>
+              <DefinitionList v-if="editor.full" id="definitionFormList" />
+            </section>
 
-          <section class="display-section entry-editor-section" data-entry-form-section="etymology">
-            <div class="section-heading">
-              <span data-i18n="etymology">{{ tr('etymology') }}</span>
-            </div>
-            <div class="source-reference-field">
-              <label for="sourceEntryInput" data-i18n="sourceEntry">{{ tr('sourceEntry') }}</label>
-              <input id="sourceEntryInput" maxlength="220">
-              <div class="source-suggestions" id="sourceSuggestionBox" hidden></div>
-            </div>
-            <label>
-              <span data-i18n="etymologyDescription">{{ tr('etymologyDescription') }}</span>
-              <textarea id="etymologyDescriptionInput" rows="3"></textarea>
-            </label>
-          </section>
+            <section v-if="name === 'etymology'" class="display-section entry-editor-section" data-entry-form-section="etymology">
+              <div class="section-heading">
+                <span data-i18n="etymology">{{ tr('etymology') }}</span>
+              </div>
+              <div class="source-reference-field">
+                <label for="sourceEntryInput" data-i18n="sourceEntry">{{ tr('sourceEntry') }}</label>
+                <input id="sourceEntryInput" maxlength="220">
+                <div class="source-suggestions" id="sourceSuggestionBox" hidden></div>
+              </div>
+              <label>
+                <span data-i18n="etymologyDescription">{{ tr('etymologyDescription') }}</span>
+                <textarea id="etymologyDescriptionInput" rows="3"></textarea>
+              </label>
+            </section>
 
-          <section class="display-section entry-editor-section" id="fullEditDerivedSection" data-entry-form-section="derived" hidden>
-            <div class="section-heading">
-              <span data-i18n="derivedEntries">{{ tr('derivedEntries') }}</span>
-            </div>
-            <div class="derived-list" id="fullEditDerived"></div>
-          </section>
+            <section v-if="name === 'derived'" class="display-section entry-editor-section" id="fullEditDerivedSection" data-entry-form-section="derived" :hidden="!editor.derived.length">
+              <div class="section-heading">
+                <span data-i18n="derivedEntries">{{ tr('derivedEntries') }}</span>
+              </div>
+              <DerivedEntries readonly id="fullEditDerived" />
+            </section>
 
-          <section class="display-section entry-editor-section" data-entry-form-section="morphology">
-            <div class="section-heading">
-              <span data-i18n="morphologyDisplay">{{ tr('morphologyDisplay') }}</span>
-            </div>
-            <div class="entry-morphology-controls" id="entryMorphologyControls"></div>
-          </section>
+            <section v-if="name === 'morphology'" class="display-section entry-editor-section" data-entry-form-section="morphology">
+              <div class="section-heading">
+                <span data-i18n="morphologyDisplay">{{ tr('morphologyDisplay') }}</span>
+              </div>
+              <div class="entry-morphology-controls" id="entryMorphologyControls"></div>
+            </section>
 
-          <section class="display-section entry-editor-section" data-entry-form-section="notes">
-            <div class="section-heading">
-              <span id="entryNotesHeading" data-i18n="entryNotes">{{ tr('entryNotes') }}</span>
-            </div>
-            <textarea id="notesInput" name="notes" rows="4" aria-labelledby="entryNotesHeading"></textarea>
-          </section>
-
+            <section v-if="name === 'notes'" class="display-section entry-editor-section" data-entry-form-section="notes">
+              <div class="section-heading">
+                <span id="entryNotesHeading" data-i18n="entryNotes">{{ tr('entryNotes') }}</span>
+              </div>
+              <textarea id="notesInput" name="notes" rows="4" aria-labelledby="entryNotesHeading"></textarea>
+            </section>
+          </template>
           <div class="form-actions entry-editor-actions">
-            <button class="danger-ghost" data-control-tone="danger" data-control-emphasis="tinted" id="deleteEntryButton" type="button" data-i18n="deleteEntry">{{ tr('deleteEntry') }}</button>
-            <button class="secondary-button" id="cancelEditButton" data-control-tone="neutral" type="button" data-i18n="cancel">{{ tr('cancel') }}</button>
+            <button class="danger-ghost" data-control-tone="danger" data-control-emphasis="tinted" id="deleteEntryButton" :hidden="!editor.full?.id" @click="actions.editor.deleteSelectedEntry" type="button" data-i18n="deleteEntry">{{ tr('deleteEntry') }}</button>
+            <button class="secondary-button" id="cancelEditButton" @click="actions.editor.cancel" data-control-tone="neutral" type="button" data-i18n="cancel">{{ tr('cancel') }}</button>
             <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" type="submit" data-i18n="saveEntry">{{ tr('saveEntry') }}</button>
           </div>
         </form>

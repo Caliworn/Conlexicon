@@ -32,9 +32,6 @@ export default (() => {
       prepare: prepareIpaSettings,
       fill: renderIpa,
     });
-    shell.setupListDragSort(dom.ipaMappingList, {
-      item: ".ipa-rule-card", handle: ".ipa-rule-drag-handle", reorder: shell.draft.reorder,
-    });
   }
 
   // The sandbox shows what the rules being edited produce. In one column it would come after every
