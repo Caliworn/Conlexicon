@@ -131,7 +131,7 @@ lib/
 
 theme-liquid-glass.css         材质分层、表面角色和降级
 index.html                     隐藏 SVG defs 宿主
-app.js                         导入并创建引擎，仅接入皮肤启停和既有浮层生命周期
+workbench.ts                   在 Vue 实验中创建引擎，接入皮肤启停及浮层生命周期
 ```
 
 概念接口保持为应用内部能力，不新增公共 API 或偏好字段：

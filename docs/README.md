@@ -2,6 +2,8 @@
 
 本目录收纳 Conlexicon 的长期技术契约、当前架构说明和活跃专题计划。项目介绍、运行方式和用户可见功能见仓库根目录的 [README](../README.md)；长期协作规则与当前阶段交接分别见 [AGENTS.md](../AGENTS.md) 和 [NEXT_IMPLEMENTATION_HANDOFF.md](../NEXT_IMPLEMENTATION_HANDOFF.md)。
 
+> **Vue 3 实验分支**　先读[比较报告](VUE3_EXPERIMENT.md)和[离线试用说明](VUE3_OFFLINE.md)。本分支的外壳、构建和静态访问规则以实验报告、外壳规范及 API 契约为准。主线的前端路线、TypeScript 分期、审计和交接记录仍描述原版。
+
 ## 文档索引
 
 状态列只标文档类型；实施进度以各文档文首的“状态”为准，交接文档记录进行中和待验收的事项。

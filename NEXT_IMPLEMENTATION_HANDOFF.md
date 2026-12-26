@@ -1,5 +1,7 @@
 # Conlexicon 实施交接
 
+> 本文保留主线交接原貌。接手 `experiment/vue3-full-rewrite` 请读[实验报告](docs/VUE3_EXPERIMENT.md)，从[临时演示](README.md#run-the-vue-experiment--运行-vue-实验版)开始。
+
 本文只记录接手所需的当前状态、待决定与待确认的事项和下一步。长期规则见 `AGENTS.md`；已完成功能的规范在 `docs/` 专题文档中；2026-09-30 精简前的完整交接内容（含阶段 B 实施流水）原样保存在 [交接历史归档](docs/archive/HANDOFF_HISTORY.md)，仅供追溯，不是现行规范。
 
 ## 1. 接手入口

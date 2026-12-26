@@ -1,6 +1,6 @@
 # 应用外壳规范
 
-状态：现行规范。完整触摸替代、焦点陷阱与无障碍专项见 [触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)（阶段 A+）；矮窗口的紧凑密度见 [笔记本紧凑密度设计草案](LAPTOP_DENSITY_PLAN.md)。前端代码的分层、页面注册表和浮层栈见第 5 节。
+本页描述 Vue 3 实验分支。主线原版见基线 `5d49d83` 的同名文件。完整触摸替代、焦点陷阱与无障碍专项见 [触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)（阶段 A+）；矮窗口的紧凑密度见 [笔记本紧凑密度设计草案](LAPTOP_DENSITY_PLAN.md)。前端代码的分层、页面注册表和浮层栈见第 5 节。
 
 ## 1. 目标布局
 
@@ -74,13 +74,13 @@ data-browser-state="expanded|drawer"
 - 内容随状态变化的页头控件由页面渲染进 `.view-header-tools`（`display: contents`，作为页头的直接排布项）：`.top-actions` 放在标题右侧，只在部分状态出现的内容各占一行 `.view-header-row`（空行不显示）。页面级切换另加 `.view-header-switch`，液态玻璃把它和语言文档、标签页的分段控件一样注册为紧凑控件表面。控件组间距 `8px`。`< 800px` 时普通 `.top-actions` 隐藏，`.view-header-tools` 里的保留；只在页头提供的操作因此在窄屏没有入口，见审计 A30。
 - 需要随时够得到的页面级控件，页头标 `data-sticky-header` 吸顶，现为标签、质量检查、形态表格和窄屏的 IPA。页头底色是 `--ui-page-background`（经典和层叠玻璃等于画布色，液态玻璃为固定的页面渐变），不画分隔线；从下方经过的内容在 `12px` 内淡出，页头与内容的间距不小于这段渐隐。页头把工作区的上边距收进自身，静止时位置不变，吸住后上方仍留出边距；移动端接在应用顶栏下方。控件换行到标题下方时，`measureStickyViewHeader()` 给页头负偏移，标题滚走、只留控件（页头里有 `data-sticky-keep` 的行时只留那一行），并在视图上写出吸住后的可见高度 `--sticky-header-height`，页内吸顶的侧栏贴在它下方 `12px`。
 - 页内的选择列表用 `.page-side-list`（可分组，选中项为强调色浅底加左侧强调线，可显示数量），现为形态表格的表格列表和质量检查的分类列表。工作区宽度达到 `760px` 时作为左侧吸顶栏，更窄时改为页头里的下拉框。
-- 页内单独滚动的列表标 `data-edge-fade`，上下边缘按能否继续滚动淡出 `12px`（`--edge-fade-size`），现为词条列表、语料列表、形态表格的表格列表和质量检查的分类栏。遮罩只带透明度，各皮肤共用；`app.js` 写 `data-fade-top`／`data-fade-bottom`，渲染出新滚动区后调用 `syncEdgeFades()`，内容高度变化而滚动区尺寸不变时由渲染方调用 `scheduleEdgeFade()`。同样的 `scroll-padding` 让焦点滚入的项避开渐隐区，虚拟列表的定位也留出这段距离。菜单、浮层、弹窗内容、表格的横向滚动和画布不加：它们边缘那一项往往正要读或点，或者边缘并不代表内容到头。
+- 页内单独滚动的列表标 `data-edge-fade`，上下边缘按能否继续滚动淡出 `12px`（`--edge-fade-size`），现为词条列表、语料列表、形态表格的表格列表和质量检查的分类栏。遮罩只带透明度，各皮肤共用；`ui/measurements.ts` 写 `data-fade-top`／`data-fade-bottom`，渲染出新滚动区后调用 `syncEdgeFades()`，内容高度变化而滚动区尺寸不变时由渲染方调用 `scheduleEdgeFade()`。同样的 `scroll-padding` 让焦点滚入的项避开渐隐区，虚拟列表的定位也留出这段距离。菜单、浮层、弹窗内容、表格的横向滚动和画布不加：它们边缘那一项往往正要读或点，或者边缘并不代表内容到头。
 - 内容会在一屏内外切换的视图标 `data-steady-scrollbar`（词条、语料库、标签、质量检查、数据分析、形态表格），在 `>= 800px` 时保持版面宽度不随页面滚动条变化：没有滚动条时 `body` 右侧补上滚动条宽度（`--scrollbar-width`，`measureScrollbarWidth()` 量出）的内边距，有滚动条时补 0，切换词条、语料或页内视图时控件不移动。不用 `scrollbar-gutter`：没有滚动条时预留区只能平涂一种颜色，会截断液态玻璃的渐变。
 - 质量检查：页头只有“词典 / 语料库”切换。切换和分类列表上的数量是受影响的词条数或语料条数（不是问题数），与“在词条列表查看”得到的条数一致；数字旁不写单位，单位只在读屏文本里。词典部分的“在词条列表查看”和说明按钮在问题卡片标题行右侧，因此切换时页头不变。左侧分类列表按当前部分分组（词典为“按优先度”“按检查模块”，语料库不分组），数量为 0 的分类禁用。两个部分各自记住上次的分类。
 - 数据分析：页头切换五个顶层页（总览、词汇、IPA、形态学、编辑进度），任何宽度都是分段控件；子页签留在页内。页头不吸顶。
-- 页头的分段控件可能放不下时，外面包一层 `.view-header-scroll`（`data-edge-fade="inline"`）：控件保持完整宽度，在这一层里横向滚动，两端按能否继续滚动淡出 `20px`，渲染和尺寸变化后用 `revealCheckedSegment()` 只滚动这一层、把当前段露出来。同一层级的页面切换在各页都用分段控件，不按宽度换成下拉框。
+- 页头的分段控件可能放不下时，外面包一层 `.view-header-scroll`（`data-edge-fade="inline"`）：控件保持完整宽度，在这一层里横向滚动，两端按能否继续滚动淡出 `20px`，渲染和尺寸变化后用 `revealSegment()` 只滚动这一层、把当前段露出来。同一层级的页面切换在各页都用分段控件，不按宽度换成下拉框。
 - IPA：`> 980px` 时沙盒是吸顶的右栏。更窄时 `placeIpaSandbox()` 把沙盒移进页头的 `.view-header-row`，并给页头加 `data-sticky-header`：一行“输入 → 最终输出”，箭头按钮展开映射和音节划分，展开状态是进程 UI 状态。
-- 右侧抽屉：宽屏停靠、窄屏收起的面板打开时移进 `.side-drawer`（原生 `<dialog>`，`showSideDrawer()`／`hideSideDrawer()`），现为形态表格的试算与属性、标签页的显示选项。宽 `min(400px, 100%)`，`Esc`、点外部和“关闭”都能关，焦点在抽屉内循环，关闭后回到打开它的按钮；打开期间全局快捷键不响应。对话框在浏览器顶层，tooltip 和 toast 因此随之移进去；抽屉外的应用内确认框会被它盖住，所以抽屉打开时要弹确认的流程先收起抽屉，确认结束后由页面决定是否重新打开（现为形态表格保存时的删除确认）。窗口变宽到面板停靠时自动收起。
+- 右侧抽屉：宽屏停靠、窄屏收起的面板保留输入节点，打开时将已有宿主提升为 `.side-drawer`（原生 `<dialog>`，`showSideDrawer()`／`hideSideDrawer()`），现为形态表格的试算与属性、标签页的显示选项。宽 `min(400px, 100%)`，`Esc`、点外部和“关闭”都能关，焦点在抽屉内循环，关闭后回到打开它的按钮；打开期间全局快捷键不响应。对话框在浏览器顶层，tooltip 和 toast 因此随之移进去；抽屉外的应用内确认框会被它盖住，所以抽屉打开时要弹确认的流程先收起抽屉，确认结束后由页面决定是否重新打开（现为形态表格保存时的删除确认）。窗口变宽到面板停靠时自动收起。
 
 ### 语言文档页
 
@@ -98,13 +98,13 @@ data-browser-state="expanded|drawer"
 ### 词条列表与工具栏（三套皮肤共用）
 
 - 桌面宽度下词条列表列为 `minmax(240px, 340px)`，详情占剩余空间；`< 800px` 时列表在抽屉里。词条卡片最小高度 `104px`、内边距 `12px`，释义最多两行；紧凑卡片和只有正文的卡片不设最小高度。
-- 工具栏是 `index.html` 中的静态结构，没有按皮肤切换的布局。第一行是撑满列表宽度的搜索框：放大镜、输入、清空（有搜索词时）、搜索设置。第二行是平的列表表头：左边为排序文字触发器（显示当前排序的短说法，英文为“Edited · Newest”这类，中文与完整说法相同；完整说法在 tooltip、读屏标签和菜单中；表头宽度不超过 `300px`，即 360px 及以下视口的抽屉里，去掉排序图标并把左右内边距缩到 `6px`；仍放不下时截断），右边依次为筛选、词根模式、细分隔线和新建，均为 `40px` 图标按钮。DOM 与键盘顺序与视觉顺序一致。
+- 工具栏由 `ui/EntryToolbar.vue` 及其子组件渲染，没有按皮肤切换的布局。第一行是撑满列表宽度的搜索框：放大镜、输入、清空（有搜索词时）、搜索设置。第二行是平的列表表头：左边为排序文字触发器（显示当前排序的短说法，英文为“Edited · Newest”这类，中文与完整说法相同；完整说法在 tooltip、读屏标签和菜单中；表头宽度不超过 `300px`，即 360px 及以下视口的抽屉里，去掉排序图标并把左右内边距缩到 `6px`；仍放不下时截断），右边依次为筛选、词根模式、细分隔线和新建，均为 `40px` 图标按钮。DOM 与键盘顺序与视觉顺序一致。
 - 搜索框内的按钮和表头按钮在三套皮肤里都是平面按钮：静止时没有底、边框和凸起阴影，悬浮和按下显示中性浅底，弹层打开时保留打开态底色；筛选生效时筛选按钮保留强调色边（`--control-context-border`）。新建保留强调色描边配方（快捷键与 tooltip 不变），在表头中改为强调色浅底、无边框无阴影，是表头里唯一默认带底的按钮。
 - 圆角由 `--entry-toolbar-radius` 决定：默认 `--radius-control`，液态玻璃覆盖为 `--radius-pill`。玻璃表面、tint 等材质留在皮肤文件。
 - 词根模式按钮常驻原位：有筛选时以 `aria-disabled` 禁用，tooltip 说明“清除筛选后可用”，不隐藏。词根模式与筛选互斥。
 - 表头下方是状态行（`.entry-list-status`），在有搜索、筛选或处于词根模式时显示，都不在时不显示。带按钮时高 `34px`；只有数量时（单独搜索）是一行文字高，并以 `-4px` 上边距靠向表头。它分三段：说明（筛选图标与筛选名称，放不下时截断，完整名称在 tooltip 中）、数量（不截断）、操作（筛选的重试、切换变体、清除；词根模式的“全部展开／全部收起”）。数量是当前查询的结果总数：搜索为“N 条结果”，筛选为“N 条”（与搜索同时存在时是相交后的数量），词根模式为词根组数。它是独立元素，不拼进筛选名称。查询更新期间保留上一次的数量并变淡。“全部展开／全部收起”是两个位置固定的图标按钮，当前不起作用的那个不显示（`visibility: hidden`，另一个不移位）；搜索会自动展开命中的组，这时两个都不显示。
-- 词根模式的列表：词根用普通词条卡片；有衍生词的词根卡右下角叠放展开控件，显示衍生词数量，卡片最后一行为它留出右侧空位。展开后，衍生词是词根卡下方一个面板里的紧凑行（`.derived-entry-row`，每行 `44px`）：词形、词条自身的词性、与词条卡片相同的释义摘要（全部释义连成一行），单行截断，不显示读音和标签；搜索时额外显示读音和命中片段。列表里只分词根和衍生词两级，不区分子辈与孙辈。选中的衍生词以强调色浅底标示。行高与 `app.js` 中的估算常量（`ROOT_DERIVED_ROW_HEIGHT` 等）一一对应，改样式时须同步修改。
-- 搜索设置、筛选和排序三个弹层是 `body` 的直接子节点（`.entry-workspace-menu`，fixed 定位，`--layer-floating-menu`），不在 sticky 列表或工具栏的层叠上下文里，也不增加覆盖视口的宿主容器。`lib/entry-toolbar-menus.js` 按触发器位置放置弹层，必要时避让视口边界；搜索设置／筛选面板宽 `340px`、排序菜单宽 `240px`，最大宽度为视口减 `24px`。外部点击同时检查触发器和弹层；Escape 关闭并返回触发器；滚动和 resize 只重新定位，Tab／失焦不关闭；所属工具栏隐藏（抽屉关闭）或离开词条页时关闭。
+- 词根模式的列表：词根用普通词条卡片；有衍生词的词根卡右下角叠放展开控件，显示衍生词数量，卡片最后一行为它留出右侧空位。展开后，衍生词是词根卡下方一个面板里的紧凑行（`.derived-entry-row`，每行 `44px`）：词形、词条自身的词性、与词条卡片相同的释义摘要（全部释义连成一行），单行截断，不显示读音和标签；搜索时额外显示读音和命中片段。列表里只分词根和衍生词两级，不区分子辈与孙辈。选中的衍生词以强调色浅底标示。行高与 `lib/root-group-layout.mts` 中的 `DERIVED_ROW_HEIGHT` 等常量一一对应，改样式时须同步修改。
+- 搜索设置、筛选和排序三个弹层是 `body` 的直接子节点（`.entry-workspace-menu`，fixed 定位，`--layer-floating-menu`），不在 sticky 列表或工具栏的层叠上下文里，也不增加覆盖视口的宿主容器。`ui/toolbar-panel.ts` 按触发器位置放置弹层，必要时避让视口边界；搜索设置／筛选面板宽 `340px`、排序菜单宽 `240px`，最大宽度为视口减 `24px`。外部点击同时检查触发器和弹层；Escape 关闭并返回触发器；滚动和 resize 只重新定位，Tab／失焦不关闭；所属工具栏隐藏（抽屉关闭）或离开词条页时关闭。
 
 ## 4. 交互与可访问性
 
@@ -113,7 +113,7 @@ data-browser-state="expanded|drawer"
 - 所有收起按钮提供 `aria-expanded`、`aria-controls` 和中英文 tooltip。
 - 抽屉打开时不能破坏虚拟列表测量；容器从隐藏变为可见后要重新测量可见高度。
 - 选择虚拟列表条目后，详情定位、词根模式多来源实例和高级筛选返回方式必须保持正确。
-- 同一目标的在途详情读取只处理一次。选词与编辑共用处理后的结果，绘制只读取当前状态。目标仍为当前选择时，读取失败显示“无法加载词条详情”并记录一次错误。重新选择可重试。已换词时忽略旧错误，调用方不收到未处理的拒绝。
+- 同一目标的在途详情读取只处理一次。选词与编辑共用处理后的结果，绘制只读取当前状态。目标仍为当前选择时，读取失败显示“无法加载词条详情”并记录一次错误。可以使用重试按钮，或重新选择。已换词时忽略旧错误，调用方不收到未处理的拒绝。
 - 新建词条期间，旧请求可以填充详情缓存，不能覆盖草稿。取消新建返回先前选择时，优先使用缓存，仍在读取则等同一请求，已失败则重新读取。
 - 关闭词汇网络后显示最后选中的词条。详情可用时焦点回到“词汇网络”按钮。若详情还没加载完，先把焦点放在详情面板（`tabindex="-1"`），不滚动页面。目标仍是本次读取的词条、面板仍有焦点且没有新的浮层时，读取成功才将焦点转给按钮。读取失败时保留面板焦点。
 - 快速录入保存时保留底下正在编辑的局部表单。此后重绘详情（如切换语言）使用仍有效的详情，已失效时使用打开编辑时的词条。关系缓存失效时，来源和衍生词保持原样，不发起读取，退出编辑后再读取。栏目顺序不变时不移动节点，以免清掉表单的撤销记录。如果退出局部编辑时详情已经失效，编辑页按当前选择重新读取。若已有有效详情，直接恢复原栏目焦点。等待时沿用详情面板的焦点规则。成功后仅在词条页仍然可见、没有新的编辑或浮层且焦点仍在面板时，返回可见的原栏目。直接从局部编辑打开词汇网络，也要通过未保存检查并等待有效详情。
@@ -150,26 +150,26 @@ data-browser-state="expanded|drawer"
 
 ## 5. 前端代码结构
 
-前端使用原生 DOM，无构建运行，不依赖 npm 包或自制的响应式系统。`app/` 和 `app.js` 是浏览器原生加载的 ES modules，依赖写在每个文件开头的 `import` 里。`lib/` 的共享模型和浏览器专用模块使用 `.mts`，经典脚本只有首次绘制前运行的 `lib/layered-acrylic.ts`、`boot.ts` 和第三方库。一个页面的渲染、保存和离开行为只登记一次，跨层依赖在调用处可见。本节描述当前实现，目标职责与实施顺序见[前端重构计划](FRONTEND_REFACTOR_PLAN.md)。
+此节是独立 Vue 3 实验分支的实现契约。页面、表单及浮层由 Vue 单文件组件建立。词典、查询、编辑、写回和离开检查归业务会话。实现一项操作时只给其中一层写入权。GUI 通过指令或组合式函数连接宿主元素，不能用字符串重建正在编辑的表单。
 
 ### 5.1 分层与文件形态
 
-```
-lib/              纯模型与自成一体的浏览器模块：不依赖 app，可在 Node 中测试
-app/core/         基础设施：i18n、HTML 与 DOM 工具、页面注册表、浮层栈、对话框与 toast、
-                  API 客户端、右键菜单
-app/workspace/    词典快照、写回与缓存失效，列表查询与筛选，词条详情与关系，编辑会话和各模块
-                  的读写操作
-app/components/   多处共用的界面部件
-app/pages/        每个页面一个文件，默认导出页面描述对象
-app.js            壳层的启动与接线、导航、词典切换、词条选择、列表显示
-```
+| 目录或入口 | 职责 |
+| --- | --- |
+| `lib/` | 共享模型、HTTP 类型、专用布局与玻璃引擎。服务端和 Worker 保持各自的运行环境 |
+| `app/core/` | 翻译、请求、对话框、表单锁、选择、菜单、页面注册表和浮层栈 |
+| `app/workspace/` | 词典实例、实体快照、保存、读取、缓存、失效及重试。没有 Vue 依赖 |
+| `app/components/` | 可复用的列表几何、定位、拖动、报告数据投影等。需要浏览器的操作由宿主连接 |
+| `app/pages/` | 每个正式页面一个工厂。协调编辑会话、读取和离开，可暴露类型明确的 `commands` |
+| `workbench.ts` | 组装页面、工作区和接口，处理导航、选择、跨页写回与应用生命周期事件 |
+| `ui/application.ts` | 创建此根实例的响应式界面状态和组合式函数，向 `createWorkbench` 传入界面能力 |
+| `ui/main.ts`、`ui/App.vue`、`ui/views/`、`ui/` | 挂载、提供应用、11 页视图、共享控件、输入事件、焦点和布局 |
 
-`index.html` 在应用外壳的标记之前用经典脚本依次运行 `lib/layered-acrylic.ts` 和 `boot.ts`：前者把层叠玻璃的 WinUI 亚克力滤镜工厂放在 `window.ConlexiconAcrylic` 上，后者按上次的偏好设好主题和皮肤并建好亚克力滤镜，所以首次绘制就是对的。模块脚本延后执行，做不到这一点；这两个文件因此不导入也不导出，`ConlexiconAcrylic` 是唯一的 `window.Conlexicon*`。之后是 `lib/vendor/` 的第三方库，最后用 `<script type="module" src="app.js">` 加载壳层；`app.js` 导入 core、工作区、部件、页面和 `lib/` 的浏览器专用模块（列表导航条、词根组布局、词条工具栏菜单、排序控件、液态玻璃引擎），它们再导入自己用到的模块。导入的方向：core 只导入 core，部件和页面导入 core 和部件，没有文件导入 `app.js`；壳层、core、部件和页面都可以导入共享模型、浏览器专用模块和液态玻璃几何模块；共享模型只导入共享模型，浏览器专用模块导入共享模型、浏览器专用模块和几何模块，几何模块只导入几何模块，贴图 Worker 只导入几何模块；依赖图里没有环（`npm run check:types` 检查，5.7）。两个 Lab 和控件对照页各自用与页面同名的 `.ts` 模块（`liquid-glass-lab.ts` 等），可以导入共享模型、浏览器专用模块和几何模块，不导入 `app/`；它们只经本地服务打开。部件和页面要用 `app.js` 的能力时，经 `init(shell)` 传入的接口（5.6）。
+`index.html` 是构建模板。浏览器按原顺序执行两个绘制前经典脚本 `lib/layered-acrylic.ts` 和 `boot.ts`，先建立本地滤镜并套用缓存外观。加载本地 markdown-it 后才运行构建出的 Vue 入口。三套主题和公共样式表、辅助页和 Worker 仍以独立资源交付。禁止从项目根目录提供任意文件，新增正式模块从应用导入图进入构建。详见[静态访问规则](API_CONTRACT.md)。
 
-- **`app.js`** 是 `index.html` 加载的唯一模块，它的名字只在本文件内可见。页面描述对象按顺序列在开头的 `PAGES` 数组里，由它逐个 `appPages.register()`；页面集合和登记顺序只看这一处，页面循环（退出提示、退出补发等）按这个顺序访问。
-- **core 文件**导出的顶层声明就是它提供的接口；只供内部用的辅助函数放进闭包。core 不导入 `app.js`、部件或页面，它依赖的状态（如当前语言）也放在 core 里。
-- **工作区**只依赖本目录、core 和共享模型。页面和部件可以引用工作区类型，调用的操作经 `init(shell)` 传入。`app/workspace/dictionary-api.ts` 读取轻量索引和词典工作区。`app/workspace/entry-api.ts` 负责词条详情、关系、创建、更新、删除及创建并绑定来源。详情缓存与形态试算共用读取函数，词条编辑和快速录入共用创建请求的构造。`app/workspace/config-api.ts` 分别准备配置表单和批量生成发音的请求。`app/workspace/autosave-api.ts` 准备文档、语料和合并补发的请求。`app/workspace/corpus-api.ts` 负责移动、分组改名、解除连接和删除。`app/workspace/draft-saves.ts` 管理两页的保存队列和退出判断，`lib/exit-autosave.mts` 合并片段、统计在途字节并选择发送方式。工作区不访问 DOM。
+工作区和界面的边界如下。
+
+- **工作区**只依赖本目录、core 和共享模型。页面和部件可以引用工作区类型，调用的操作经 `init(shell)` 传入。`app/workspace/dictionary-api.ts` 读取轻量索引和词典工作区。`app/workspace/entry-api.ts` 负责词条详情、关系、创建、更新、删除及创建并绑定来源。详情缓存与形态试算共用读取函数，词条编辑和快速录入共用创建请求的构造。`app/workspace/config-api.ts` 分别准备配置表单和批量生成发音的请求。`app/workspace/autosave-api.ts` 准备文档、语料和合并补发的请求。`app/workspace/corpus-api.ts` 负责分组、语料窗口、定位、链接、导出、移动、分组改名、解除连接和删除。`app/workspace/draft-saves.ts` 管理两页的保存队列和退出判断，`lib/exit-autosave.mts` 合并片段、统计在途字节并选择发送方式。工作区不访问 DOM。
 - **完整和局部词条编辑**由 `app/workspace/entry-edit.ts` 管理。控件保管实时输入。提交前先序列化，登记共用的保存结果，再锁定表单。只有仍属本次编辑的结果才能触发页面操作。
 - **配置保存**由 `app/workspace/config-save.ts` 协调提交、离开、重试和放弃。`bindConfigForm()` 连接页面校验、请求、提示与控件。`bindModuleForm()` 按加载实例应用模块回执。词典资料按本次打开的表单识别，后台文档回执替换词典快照时仍能保存当前资料。
 - **快速录入**每次打开由 `app/workspace/quick-entry.ts` 建立会话，绑定词典实例并管理创建请求和未确认状态。会话同步决定是否启动，只有启动请求的操作能拿到结果。部件据此记录控件和提交时的文本。创建和转入完整编辑使用同一个取值函数。两种编辑流程共用 `lib/entry-edit-model.mts` 的草稿构造和必填规则。
@@ -179,109 +179,50 @@ app.js            壳层的启动与接线、导航、词典切换、词条选�
 - **词条读取**由 `app/workspace/entry-reads.ts` 管理。选词、进入编辑、切回词条页和写回后恢复显示时按需读取详情。详情就绪或词汇网络打开、换词时按需读取关系。词汇网络可以浏览与当前详情不同的词条。写回后还要恢复读取仍打开的词汇网络焦点。编辑页和词汇网络只重绘仍匹配的目标。语言切换和布局重绘只读取状态。
 - **列表条件**由 `app/workspace/entry-conditions.ts` 管理，包括搜索词、排序和参与搜索的字段，普通和词根模式共用。搜索字段按词典保留，删除词典或覆盖导入时丢弃。
 - **筛选**由 `app/workspace/entry-filters.ts` 管理变体、当前变体和各变体有无词条的事实。事实按词典版本记录，换版本后旧请求的结果不再写入。读取失败时留作未知，下次恢复列表再问。
-- **普通列表查询**由 `app/workspace/entry-query.ts` 管理请求、窗口、游标、补载、淘汰和定位。请求内容在启动时固定，排队期间改动条件不影响已启动的查询。`current()` 只返回与当前条件一致的查询，条件改回时重新可用。视图用 `show()` 报告可见的窗口，用 `locate()` 请求含某词条的窗口，再按 `arrived`、`failed`、`located` 通知绘制和滚动。定位目标改变或其窗口已读入时，旧定位随即失效，不再改动窗口。换词通过离开检查后，入口立即调用 `abandonLocation()` 并取消待执行的滚动，等新词条的详情返回再定位。切换词根模式都经过 `app.js` 的 `setRootMode()`，它同样放弃两种模式未完成的定位和滚动。游标过期，或定位响应的游标与当前查询不同时，会话丢弃该词典的缓存，由入口恢复列表并继续未完成的定位。过期的查询不属于正在显示的模式时，入口只清除缓存，不改动列表、展开状态和滚动，切回该模式时重新读取。两种模式共用的窗口操作在 `query-windows.ts`，端点在 `entry-query-api.ts`。
-- **词根模式查询**由 `app/workspace/root-group-query.ts` 管理词根组的窗口、展开组的衍生词和定位，端点在 `root-group-query-api.ts`。启动、`current()`、定位失效和游标过期的规则与普通列表相同，两个会话各自保存窗口。衍生词随查询和所在窗口保存，换查询或窗口被淘汰时一并丢弃。视图用 `show()` 报告可见的窗口和其中展开的组，会话对每个组只读一次，失败后也不重读。收起组或重新展开失败的组时，视图调用 `dropEntries()`，在途的旧响应随之作废。`locate()` 可以指定词根，不指定时由服务端取离当前位置最近的组。组已载入时直接返回它的词根，不发请求。游标过期后重建列表时，选中词条的词根可能已经改变，入口不指定词根，只以词条原来所在组的位置作为就近依据。手动展开或收起其他组不改变这一依据。哪些组展开由视图决定。缓存与标签用量共用一份，由 `app.js` 传入，会话只清除自己的状态。
-- **列表的启动与恢复**集中在 `app.js` 的 `resumeEntryList()`，它按当前模式启动普通或词根查询、筛选条件和标签用量的读取。只在词条页可见时执行，条件未变的查询不重发，失败的也不重发。改变查询条件、切回词条页、重新加载工作区和写回失效后由相应操作调用，绘制函数只读取状态。工作区在回执归并后经 `resumeEntries()` 恢复列表，以及被清除的详情和词汇网络关系。编辑表单打开时只恢复列表，详情在编辑结束后读取。删除词条由编辑页在换好选中词条后恢复。放弃未确认的编辑时不自动恢复，由随后的导航或编辑页决定，切到其他页时不多发请求。
+- **普通列表查询**由 `app/workspace/entry-query.ts` 管理请求、窗口、游标、补载、淘汰和定位。请求内容在启动时固定，排队期间改动条件不影响已启动的查询。`current()` 只返回与当前条件一致的查询，条件改回时重新可用。视图用 `show()` 报告可见的窗口，用 `locate()` 请求含某词条的窗口，再按 `arrived`、`failed`、`located` 通知绘制和滚动。定位目标改变或其窗口已读入时，旧定位随即失效，不再改动窗口。换词通过离开检查后，入口立即调用 `entryLocation.abandon()` 并取消待执行的滚动，等新词条的详情返回再定位。切换词根模式都经过 `workbench.ts` 的 `setRootMode()`，它同样放弃两种模式未完成的定位和滚动。游标过期，或定位响应的游标与当前查询不同时，会话丢弃该词典的缓存，由入口恢复列表并继续未完成的定位。过期的查询不属于正在显示的模式时，入口只清除缓存，不改动列表、展开状态和滚动，切回该模式时重新读取。两种模式共用的窗口操作在 `query-windows.ts`，端点在 `entry-query-api.ts`。
+- **词根模式查询**由 `app/workspace/root-group-query.ts` 管理词根组的窗口、展开组的衍生词和定位，端点在 `root-group-query-api.ts`。启动、`current()`、定位失效和游标过期的规则与普通列表相同，两个会话各自保存窗口。衍生词随查询和所在窗口保存，换查询或窗口被淘汰时一并丢弃。视图用 `show()` 报告可见的窗口和其中展开的组，会话对每个组只读一次，失败后也不重读。收起组或重新展开失败的组时，视图调用 `dropEntries()`，在途的旧响应随之作废。`locate()` 可以指定词根，不指定时由服务端取离当前位置最近的组。组已载入时直接返回它的词根，不发请求。游标过期后重建列表时，选中词条的词根可能已经改变，入口不指定词根，只以词条原来所在组的位置作为就近依据。手动展开或收起其他组不改变这一依据。哪些组展开由视图决定。缓存与标签用量共用一份，由 `workbench.ts` 传入，会话只清除自己的状态。
+- **列表的启动与恢复**集中在 `workbench.ts` 的 `resumeEntryList()`，它按当前模式启动普通或词根查询、筛选条件和标签用量的读取。只在词条页可见时执行，条件未变的查询不重发，失败的也不重发。改变查询条件、切回词条页、重新加载工作区和写回失效后由相应操作调用，绘制函数只读取状态。工作区在回执归并后经 `resumeEntries()` 恢复列表，以及被清除的详情和词汇网络关系。编辑表单打开时只恢复列表，详情在编辑结束后读取。删除词条由编辑页在换好选中词条后恢复。放弃未确认的编辑时不自动恢复，由随后的导航或编辑页决定，切到其他页时不多发请求。
 - **初始选词**在普通列表的首个窗口到达，或列表恢复且结果已就绪时执行。已有选择、筛选、词根模式和正在编辑时不执行。筛选后的首项选择另由该次筛选的首个窗口触发一次，用户主动选词或保存后即取消。
 - **窗口高度**由视图保管，查询窗口对象只含数据和加载状态。`lib/query-window-heights.mts` 按查询身份和窗口下标记录实测高度与缩放系数，普通和词根模式各一份，规则见[列表导航条规范](LIST_NAVIGATOR_SPEC.md#34-窗口加载与缩放)。
-- **部件文件**只导出一个与文件名对应的命名空间对象（`morphology-view.js` → `export const MorphologyView = (() => { …; return { … }; })();`）。
-- **页面文件**只有默认导出：`export default (() => { …; return { id, render, … }; })();`，即页面描述对象（5.4）。页面不自己登记，导入它没有副作用。
-- 模块总是严格模式，给未声明的名字赋值会抛错；任何一个模块加载失败，整个应用都不启动。
-- `app/` 的文件加载时只做声明，不访问 DOM、不调用 `app.js`，`window` 上的库只取对象引用、不解构（检查在没有 DOM 的 Node 中导入它们）。DOM 查询和事件绑定放在 `init(shell)` 里，由 `app.js` 启动时调用；页面和部件从自己的节点查询 DOM、自己保存引用，`elements` 只放壳层用的节点。
-- 新文件加入 `lib/static-server.js` 的公开静态文件清单；`app/` 和 `lib/` 的新模块由导入它的模块加载。只有必须在首次绘制前运行的代码才写成新的经典脚本，它要加入 `index.html` 和 `scripts/check-app-modules.js` 的页面脚本清单。清单在服务启动时读入，所以加了新文件的代码要重启服务，否则新文件返回 404，应用打不开。
-- `app/package.json` 只写 `"type": "module"`，让 Node 把 `app/` 下的文件当作模块（检查用 `require()` 和 `import()` 加载它们，没有它 Node 会打印 `MODULE_TYPELESS_PACKAGE_JSON` 警告并重新解析）；浏览器按 `<script type="module">` 和 `import` 判断，不读它。它不在公开静态文件清单里。
-- 能写成纯函数的部分（草稿变换、校验、排序、撤销、请求体构造）放进 `lib/` 并在 Node 中测试，页面和部件只留 DOM、事件和请求；`lib/morphology-draft-model.mts` 是这样的例子。
-- **第三方库**放在 `lib/vendor/`，用上游发布的浏览器单文件（UMD），只删掉末尾的 source map 注释，旁边附上游许可证；运行时仍然不需要 `npm install`。现有的是语言文档预览用的 markdown-it（`markdown-it.min.js`，15.0.3，全局名 `markdownit`），页面在第一次渲染时才创建渲染器，加载时不调用它。
+- **导航与位置**由 `ui/shell.ts` 保管当前抽屉和桌面折叠偏好。列表选择、词根开合、定位意图和真实滚动位置分开。换模式、换词典、用户滚轮、触摸或键盘滚动都会撤销上一目标的滚动权限。定位失效后不能靠稍后到达的详情重新取得权限。重建时仍有效的目标可以继续。词条保存期间仍按可见范围补载，等写回后再预取相邻窗口。
+- **语料列表**以所属实例、搜索条件和分组区分，窗口大小和预算见 `app/workspace/corpus-query.ts`。排序或正文改变后，重取受影响的顺序与结果。用户的下一次搜索可取消仍在等待服务器位置的例句跳转。
+- **偏好**用 `app/workspace/preferences.ts` 按选项记录当前值、在途动作及读取时的版本。索引刷新不覆盖更新的偏好。语言与外观变化不重开表单。
+- **标签与模板**由各自的写入会话核对实例、草稿、提交内容和确认结果。标签写入结果不明时先核对登记表或所改的设置。需要清除引用时，形态表格按服务端给出的引用集合另行确认。
+- **加载边界**。`app/` 下文件在无 DOM 的 Node 环境中也能导入，`app/package.json` 保持 ES 模块边界。根目录服务器仍是 CommonJS。正式代码使用可擦除的 TypeScript 语法。页面和部件所需的工作区操作从装配处传入。
 
 ### 5.2 core
 
-按加载顺序：
-
 | 文件 | 接口 |
 | --- | --- |
-| `i18n.js` | `currentLanguage`、`setCurrentLanguage`、`t`、`formatText`、`aText`；文案表在闭包内。导入的绑定是只读的，壳层在读入偏好和切换语言时调用 `setCurrentLanguage()`，各处导入的 `currentLanguage` 随之更新 |
-| `dom.js` | `escapeHtml`、`isSaveShortcutEvent`、`submitFormFromSaveShortcut`（配置表单页的 `handleSaveShortcut` 共用）；重绘后按 `data-focus-key` 找回焦点的 `captureFocusKey`、`restoreFocusKey`；边缘渐隐 `scheduleEdgeFade`、`syncEdgeFades`、`updateEdgeFade`、`revealCheckedSegment`、`initEdgeFades`；文本框自动增高 `observeAutoHeightTextareas`、`initAutoHeightTextareas` |
-| `config-form.ts` | `configFormControls()` 管理配置表单的 `inert`、`aria-busy`、进度提示以及焦点、选区和滚动恢复 |
-| `page-registry.ts` | `appPages`（5.4），以及页面描述对象的类型 `PageDescriptor`、`Dictionary`、`RenderOptions` |
-| `overlays.ts` | `appOverlays`（5.5），以及 `LayerOptions`、`Layer`、`ShortcutKind`、`ShortcutRule` |
-| `dialogs.js` | `appConfirm`、`refreshConfirmMessage`、`appTextPrompt`、`appEditSwitchPrompt`、`appInfoDialog`、`showToast`、`showSideDrawer`、`hideSideDrawer`、`initDialogs` |
-| `api.ts` | `request`、`prepareRequest`、`api`、`writeRefused`（4xx 才算明确拒绝，各保存会话共用）、`apiErrorToastMessage`、`showApiErrorToast`、`searchNormalizationValidationMessage` |
-| `context-menu.js` | `showContextMenu`、`closeContextMenu` |
-
-需要 DOM 的三项由 `app.js` 在组装完 `elements` 后立即初始化：`initDialogs({ tooltip, hideTooltip })` 查询对话框和 toast 的节点（app tooltip 的显示条件读导航状态，属于壳层，由参数传入，抽屉打开时与 toast 一起移入）；`initEdgeFades()` 创建尺寸观察器并在捕获阶段监听滚动；`initAutoHeightTextareas()` 给带 `data-auto-height` 的文本框建共用的尺寸观察器（只在宽度变化时重算高度），并在 `document` 上委托它们的输入。文本框渲染后由渲染方调用 `observeAutoHeightTextareas(root)`。`showContextMenu()` 在页面滚动时关闭，菜单所在的列表由调用方用 `scrollContainers` 给出。测量粘性高度的 `measureStickySidebarHeights()`、`measureStickyViewHeader()` 读工作区和移动端外壳，属于壳层布局，留在 `app.js`。
+| `i18n.ts` | `setCurrentLanguage`、`t`、`formatText`、`aText`。模板从应用取 `tr` 和 `local`，显式跟踪语言 |
+| `dom.ts`、`selection.ts` | 保存快捷键、通过原生编辑命令插入字符、选择控件的焦点与键盘移动 |
+| `config-form.ts` | 配置表单锁、忙碌状态、进度提示以及焦点、选区和滚动恢复 |
+| `page-registry.ts` | `View`、`labels`、`createPageRegistry` 和页面公共钩子 |
+| `overlays.ts`、`dialogs.ts`、`context-menu.ts` | 浮层栈、独立确认、说明、菜单和状态提示。Vue 组件挂载时接入，卸载时释放 |
+| `api.ts` | 准备请求、发送请求、判断明确拒绝与展示失败。保存会话另行校验成功回执 |
 
 ### 5.3 部件与页面
 
-部件：
+原生字段保留焦点、选区、组字和撤销记录。`v-field` 和 `v-draft` 在新会话接管控件或已确认值确实改变时更新输入。动态行以业务 ID、行对象标记或编辑期分配的稳定键识别。索引仅用于序号和只读片段。滚动列表中的内容用浅层视图数据和稳定键。元素尺寸、滚动锚点和拖动命中分别由专用部件维护。
 
-| 部件 | 职责 | 留在别处的 |
-| --- | --- | --- |
-| `MorphologyView` | 词条侧形态：只读表格、详情区段的 HTML、词条编辑器，以及模板页用的表格标题、菜单定位和表格选项 | 写入详情区段在编辑页 |
-| `ReportView` | 分析页与质量检查共用的卡片、在标签页打开标签的链接、动作登记表（词条动作写成 `data-entry-id`，筛选动作留在登记表里、控件带 `data-active-filter-id`，每次重绘前 `clear()`；两页各有一份） | — |
-| `GlossView` | 语料页与词条例句共用的 Gloss 渲染与输入：例句、按项对齐的正文、格式按钮与行内标记、成对花括号（`handleBraceInput`）和 `Ctrl`/`Cmd` + `B`／`I`／`K`（`handleFormatShortcut`），只作用于带 `data-gloss-format` 的输入框；Gloss 样式由调用方传入 | — |
-| `QuickEntry` | 管理快速录入的控件、提示与建议、释义标签行、提交期间的输入、交接和关闭检查、“最近创建”列表。提供 `open()` 和 `hasDraft()` | 经壳层复用词条草稿、必填规则、创建和写回操作、IPA 生成 |
-| `LexicalNetwork` | 词汇网络浮层：打开与关闭、在相邻词条间移动、SVG 场景的构建、布局与过渡；`render()`、`scheduleLayout()`、`relationLoaded(entryId)` | 工作区管理关系请求与缓存，悬停卡片由壳层提供 |
-| `SourceEditor` | 完整编辑、局部编辑词源和形态表格页试算选词共用的来源输入：来源卡片（删除、拖动与 `Alt` + 方向键排序、悬停卡片）、按光标所在片段补全。每个输入框的状态保存在部件私有的 `WeakMap` 中。编辑页传入词条 ID、来源和已有摘要。关系稍后到达时，只给当前打开的表单补充缺失的摘要，保留输入、顺序及已选候选项 | 从待建来源新建词条在编辑页 |
-| `DefinitionForm` | 完整编辑和局部编辑共用的释义表单：`render`、`states`、`definitions`、`showOptionalField`；例句的写入、语料搜索与连接、解除连接、打开语料和排序，事件在 `document` 上委托 | 增删释义的入口和整份表单的提交在编辑页 |
+| 宿主 | 共享能力 |
+| --- | --- |
+| 完整编辑、局部编辑 | `DefinitionList`、`ExampleFields`、`SourceField`、`EntryMorphology`、`IpaKeyboard`。输入跟随打开时的编辑身份 |
+| 编辑、形态试算 | `ui/sources.ts` 负责候选、延迟读取、键盘与来源卡片。选择试算词条不改动词条编辑器 |
+| 词条、语料 | `VirtualWindow` 仅挂载所需的行。Gloss 与无效示例走文本节点，正文和例句使用同一解析器 |
+| 标签、报告、形态、词条 | 结果入口通过 `filter-actions.ts` 和壳层执行离开检查及列表定位。标签行只提交改动的字段 |
+| 快速录入、词汇网络、确认和菜单 | 常规浮层通过 Teleport 在 `body` 下维持样式和顺序。图层关闭后释放 SVG。顶层原生抽屉打开时，提示、菜单和确认可随抽屉进入顶层 |
+| 文档 | 仅 `ui/docs-layout.ts` 中的预览容器可写入由 `ui/markdown.ts` 渲染的 HTML 分块。使用已打包的 markdown-it，关闭原始 HTML、自动链接和排版替换，限制链接协议。词典内容不得进入模板编译 |
 
-页面（`id` 与 `state.activeView` 的值相同）：
-
-| 文件 | `id` | 职责 | `commands` | 留在壳层的 |
-| --- | --- | --- | --- | --- |
-| `editor-page.js` | `editor` | 词条详情、局部和完整编辑（含 IPA 键盘与自动 IPA、形态预览）、新建、新建衍生词和从待建来源新建。页面采集输入，控制表单锁定、提示、焦点、选区和滚动 | `refreshDetail`、`waitForDetailFocus`、`relationLoaded`、`closePendingEdits`、`closeEditor`、`mode`、`isSaving`、`editorSurfaceIsOpen`、`beginNewEntry`、`beginEditEntry`、`beginDerivedEntry`、`deleteEntry`、`focusLemmaInput`、`editFormAt`、`handleEscape`、`refreshFormLocale` | 词条选择、列表与筛选、详情与关系缓存、旧内容占位、悬停卡片、词典实例与缓存失效、根模式跳转、`ipa-single-line` 文本框的换行处理（IPA 页和快速录入也用） |
-| `manager-page.js` | `manager` | 词典列表、资料表单、新建、删除、导出和导入 | `isChangingDictionary()`、`changingWorkspace()`、`ensureWorkspace()` | 切换当前词典和新建、删除、导入之后对工作区的改动（`adoptCreatedDictionary`、`forgetDeletedDictionary`、`resetAfterImport`、`forgetDictionaryViewStates`）；正在配置的词典 `state.selectedDictionaryConfigId` |
-| `settings-page.js` | `settings` | 显示、搜索、编辑和导航设置 | — | — |
-| `docs-page.js` | `docs` | Markdown 编辑与预览、视口内布局与两栏同步滚动（见[语言文档页](#语言文档页)）、手动和自动保存 | `restorePaneScroll`、`cancelScheduledSave`、`forgetDraft` | — |
-| `corpus-page.js` | `corpus` | 语料列表（分组、搜索、虚拟滚动、排序）、编辑器、保存队列与自动保存 | `openItem`、`refreshEditorLocale`、`cancelScheduledSave`、`forgetViewState` | 语料的接口路径和标签（例句搜索和质量检查也用） |
-| `morphology-functions-page.js` | `morphology-functions` | `leftV`／`rightV` 的识别对象 | — | — |
-| `morphology-template-page.js` | `morphology-tables` | 形态表格的结构视图、表格视图、试算和保存 | `openTable`、`renderDerived`、`forgetViewState` | 分析查询（分析页也用）、标签用量 |
-| `ipa-page.js` | `ipa` | IPA 规则、沙盒和批量生成 | — | 词条编辑器的 IPA 键盘和自动生成在编辑页 |
-| `tags-page.ts` | `tags` | 两个分区的行与压缩视图、搜索、添加、移动、删除、显示偏好 | `open(tags)` | 标签用量（筛选菜单和形态表格页也用）、按标签打开词条列表 |
-| `analysis-page.js` | `analysis` | 五个分析页及子页、按词典保存的视图状态 | `queryLoaded`、`rememberScroll`、`rememberedScroll`、`forgetViewState` | 分析查询的定义、状态和加载；生成筛选动作的函数（词条区、质量检查和形态表格页也用） |
-| `quality-page.js` | `quality` | 词典检查与语料检查的摘要、问题列表和分页、分类选择与视图状态 | `rememberScroll`、`rememberedScroll`、`forgetViewState` | 检查来源与分类名、问题文案和分类的词条数（词条卡片的质量标记和按质量筛选也用） |
-
-壳层仍直接负责面板显隐和无词典提示（`renderAvailability()`）、面板切换（`renderView()`）、合法页面列表（`ensureValidAppState()`）、页面标题，以及无词典提示里“打开词典管理”按钮的绑定，这些节点留在 `elements`。新增页面要在页面清单、导航和 `app.js` 的 `PAGES` 数组中登记。
+页面 ID 和对应组件见[功能对照表](VUE3_EXPERIMENT.md)。应用切页时保留同一批页面宿主，按 `state.activeView` 切换显示。每页自行决定草稿和可见子树的寿命。保留宿主不赋予已离开页面操作当前界面的权利。
 
 ### 5.4 页面注册表
 
-`app/core/page-registry.ts` 提供 `appPages.register(page)`、`appPages.get(id)` 和 `appPages.all()`，重复登记抛出错误；`app.js` 启动时登记 `PAGES` 中的每个页面。页面文件默认导出的描述对象，其类型是 `PageDescriptor`（TypeScript 写的页面用 `return { … } satisfies PageDescriptor;` 对照它检查）：
-
-```js
-export default (() => {
-  // …
-  return {
-    id: "morphology-tables",              // 与 state.activeView 的值相同
-    init(shell),                          // 启动时调用一次：保存接口、查询 DOM、绑定事件
-    render(dictionary, options),          // renderActiveView()
-    renderLocale(dictionary),             // 切换语言时本页专用的刷新
-    confirmLeave(),                       // 离开本页前的未保存检查，返回 boolean 或 Promise<boolean>
-    handleSaveShortcut(event),            // Ctrl/Cmd+S；处理了返回 true
-    formIsDirty(),                        // 词条或配置表单需要保留时，showView() 重复打开本页不重绘
-    hasUnsavedChangesOnExit(dictionary),  // 关闭浏览器时是否提示
-    exitAutosave(dictionary),             // 收集待提交片段，登记发出的请求
-    resumeAutosave(dictionary),           // 页面恢复后处理最新输入
-    onOtherPageShown(),                   // 切换的目标是其他页面
-    onEntryDeleted(dictionary, entryId),  // 词条删除完成时，本页正在显示同一词典
-    renderCounts(dictionary),             // 未确认的词条写入重读计数后，只更新本页的计数
-    onTagUsageLoaded(),                   // 本页正在显示时，renderAfterTagUsageLoad() 的后半段
-    updateLayout(),                       // 本页正在显示时，每次 updateListSidebarHeight() 的后半段
-    commands: { openTable(tableId) {} },  // 供 app.js 调用的跨页入口
-  };
-})();
-```
-
-除 `id` 和 `render` 外都可以省略，钩子只在有页面用到时才加。`render` 会用已保存的值重填设置、IPA 等表单，只在需要时调用。
-
-- **语言刷新**：`renderLocale` 不回退到 `render`，回退会静默覆盖未保存的输入；没登记的页面只更新 `applyLocale()` 的公共文案。`refreshEditableSurfaceLocale()` 在页面隐藏时也刷新词条编辑的模式与标题和语料编辑框，语料页可见时它的 `renderLocale` 会再刷新一次，两次都保留。
-- **离开检查**由 `leaveActiveView()` 统一执行。`showView()` 和从分析页、质量检查页、形态表格页打开词条筛选的 `activateFilter()` 都调用它。先记住滚动位置，再调用当前页面的 `confirmLeave`。通过后由 `closePendingEditsForPageSwitch()` 转给编辑页的 `commands.closePendingEdits()`，按[未保存检查](#未保存检查)处理本次编辑。词典管理的检查不看有没有当前词典。`showView()` 在离开检查后用 `ensureWorkspace()` 重试导入或删除后失败的读取。其余页面的 `confirmLeave` 和 `formIsDirty` 在没有当前词典时放行、视为没有改动。钩子的结果原样返回，只有没登记钩子的页面直接放行。
-- **`onOtherPageShown`** 由 `announcePageShown()` 对目标以外的所有页面调用，`showView()` 和 `activateFilter()` 都会调用。不用只在旧页面上触发的 `onLeave`：标签页的 `commands.open()` 先设置高亮再切页，切页被取消后高亮仍在，要由下一次 `showView()` 清除，而那时旧页面不是标签页。
-- **保存快捷键**由当前页面的 `handleSaveShortcut` 处理 `Ctrl`/`Cmd` + `S`。返回 `true` 表示已拦下浏览器默认行为。词条编辑、配置表单和形态表格在按键重复或保存期间只拦截。词条表单锁定后焦点可能回到页面，此时 `Ctrl`/`Cmd` + `Enter` 不打开快速录入，`Esc` 不取消编辑。配置表单可编辑时用 `requestSubmit()` 保留原生校验。
-- **退出提示**遍历所有页面的 `hasUnsavedChangesOnExit`，不限当前页面。快速录入有内容、正在提交或结果未确认时也要提示，即使提交后已把全部字段清空。完整编辑、局部编辑和四个配置表单在有改动、正在保存或结果未确认时提示，不自动补发。没有当前词典时照样检查，新建第一部词典的表单也受保护。切页时放弃的配置改动会留在隐藏的控件里，直到下次打开该页才重新填充，所以配置表单只在所在页面可见时检查。导入或删除已成功、只等重新加载时，锁定的词典资料表单不提示。应用内的文件下载用带 `download` 的链接触发，不给 `window.location` 赋值，否则也会触发退出提示。
-- **页面隐藏与恢复**由壳层调用当前词典各页的 `exitAutosave` 和 `resumeAutosave`，详见[文档和语料的退出保护](#文档和语料的退出保护)。
-- **删除回执**到达时若已离开词条页且原实例仍为当前词典，调用当前页的 `onEntryDeleted()`。管理页只改卡片计数，另行核对新建结果的列表保留原快照。标签页重读用量，语料页刷新连接和列表，形态表格页更新统计与试算结果。分析和质量检查页按新版本加载当前报告。其他页面保留原状。
-- **标签用量**：`renderAfterTagUsageLoad()` 先执行 `renderPartFilter()`，再调用当前页面的 `onTagUsageLoaded()`。
-- **侧栏高度**：`updateListSidebarHeight()` 每次先执行 `updateEntryBrowserHeight()`（离开词条页或窄屏时由它清理旧的高度变量），再调用当前页面的 `updateLayout()`。
-- **分析回包**：`loadAnalysisQuery()` 按请求时的词典 ID 判断归属，当前页面是形态表格页时经 `commands.renderDerived` 刷新，是分析页时经 `commands.queryLoaded(name)`，由分析页判断当前视图是否用这项查询。
+1. 在 `app/core/page-registry.ts` 的 `labels` 声明页面 ID 和翻译键。导航顺序来自当前词典的设置。增加正式导航项还要核对现有设置允许的工具 ID。
+2. 页面工厂返回独立的描述对象，至少实现 `id` 和 `render`。在 `createWorkbench` 创建实例且只注册一次。导入本身不登记页面。壳层只通过公共钩子分派通用操作，特有命令使用工厂推断的类型。
+3. 在 `ui/views/` 写页面，将它挂到 `App.vue`，通过 `useWorkbench()` 取得需要的状态和动作。禁止另起应用、导航栈、快捷键分派器或平行缓存。
+4. 新编辑器实现相应的 `confirmLeave`、`handleSaveShortcut`、`hasUnsavedChangesOnExit` 等钩子。确认后的写回和允许离开的判断分开。命令和页面生命周期负责副作用，模板与计算属性不启动请求。
+5. 注册的监听和观察器随宿主销毁。应用卸载先撤销在途读取和回调对界面的权限，再回收页面、布局及图形资源。已发出的写入仍可能提交。迟到的结果不能恢复焦点、关闭新表单或在已卸载的页面发起读取。
 
 #### 文档和语料的退出保护
 
@@ -323,21 +264,21 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 | 形态删除确认 | 是 | 取消 | swallow | pass | swallow |
 | 右侧抽屉（形态表格、标签显示） | 是 | 原生 `cancel` 事件 | swallow | pass | run：形态抽屉里编辑的就是本页草稿；标签页没有保存快捷键 |
 
-移动端抽屉不进栈：它的开合由每次渲染时的 `syncMobileDrawerBodyState()` 推导，在那里进栈可能落到已打开的模态层之上。它不拦快捷键，`Esc` 由主键盘处理函数在栈没有处理时关闭它，效果与位于栈底相同。菜单、popover、来源补全和 tooltip 也不进栈。
+移动端导航和词条列表抽屉由 `ui/shell.ts` 管理，不与模态栈争抢顶层位置。打开时隔离背景，阻止保存快捷键提交被遮挡的编辑。Tab 在当前抽屉里循环，允许弹出的搜索设置和筛选面板在内部移动焦点。弹层先处理 Esc，再由抽屉关闭并归还焦点。导航中按 Ctrl/Cmd+E 先收起抽屉再进入编辑。输入法组字不触发以上快捷键。
 
 按键的先后：
 
 1. `window` 捕获阶段的 `handleNewEntryShortcut()` 最先执行，自己先查栈顶的 `newEntry`。
 2. 浮层内部元素的处理函数（如快速录入面板的 keydown）早于 `document`，开头先查自己是否在栈顶。
-3. `document` 主键盘处理函数：`defaultPrevented` 判断和 IPA 输入框的 `Enter` 之后调用 `appOverlays.handleKeydown(event)`，再处理移动端抽屉和词条编辑的 `Esc`（编辑页的 `commands.handleEscape()`）。
+3. `document` 主键盘处理函数跳过已拦截和组字事件，先检查 `appOverlays.handleKeydown(event)`，再依次处理 IPA 单行输入、移动端抽屉和词条编辑的 Esc。
 4. 之后的 `handleAppShortcut()` 和保存快捷键分别查 `app` 和 `pageSave`。
 
-焦点循环只由栈处理，焦点在浮层容器本身时也算在外面。右侧抽屉的进栈和出栈放在 `showSideDrawer()`／`hideSideDrawer()` 里；形态表格页重绘时会先收起再打开抽屉，窗口变宽时抽屉自动收起，所以 `layer.close()` 能移除不在栈顶的层。词汇网络和快速录入打开前都要等一次异步检查，所以只在还没有层时进栈。各浮层关闭后的焦点去向由各自决定，统一的焦点规则属于[触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)第 6 节。
+模态浮层由栈管理焦点。右侧抽屉的进出栈在 `showSideDrawer()` 和 `hideSideDrawer()` 中完成。宽屏保留原生输入，窄屏将同一组控件提升到顶层。
 
 ### 5.6 跨层接口
 
-- `app.js` 启动时按页面和部件分别组装 `shell` 传给 `init(shell)`，只含它用到的能力。代码写 `shell.showView(…)`，依赖在调用处和组装处都看得见；core 的名字直接使用。`shell` 传实时读取的函数，不传词典对象或状态的快照。
-- `app.js` 调用页面只经钩子和 `commands`（`appPages.get(id).commands`；编辑页经 `editorCommands()`）。页面之间不直接调用，需要时经 `shell` 转给对方的 `commands`，例如分析页的 `openTemplateTable`、多处的 `openCorpusItem`。跨页入口保留跳转后的目标页检查，因为切页可能被取消。
+- `workbench.ts` 启动时按页面和部件分别组装 `shell` 传给 `init(shell)`，只含它用到的能力。代码写 `shell.showView(…)`，依赖在调用处和组装处都看得见；core 的名字直接使用。`shell` 传实时读取的函数，不传词典对象或状态的快照。
+- 需要跨页操作时，由壳层将命令转给指定页面实例。分析页跳形态模板、质量检查跳语料和标签跳筛选都走同一套离开检查。查询结果读取和调用目标页面的权限分开核对。
 - 多页共用的状态由壳层和工作区保管，各页经 `shell` 发起业务操作。写回模块决定失效范围，通过读取模块提供的操作重置详情、回填已保存词条并清理关系，对列表查询、筛选事实和词根缓存逐个调用 `invalidateDictionary()`。页面不自行清空这些缓存。
 - 每次写回按词典清掉分页缓存、详情缓存、筛选可用性结果和在途筛选请求的记录，重置属于该词典的选中详情。未确认的词条保存可保留上次成功取得的选中详情，供当前编辑恢复。仍在读取的旧详情随写回失效。旧请求不能用迟到的结果填回已失效的缓存。
 - 词条、设置、形态、标签写入还会清理该词典的关系缓存。修改有连接的语料、删除时解除连接及单独解除连接也按此处理。只有写入当前词典时才重置普通列表、标签用量和词根窗口，并按需要刷新当前筛选可用性。标签操作可直接回填用量。词典资料、文档、无连接的语料、移动和分组改名不触发这组额外重置。
@@ -353,63 +294,34 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 - `e2e/writebacks.spec.js` 分别延迟写入和回执，覆盖删除后切页、切换词典、交错写入、标签页等待期间追加保存，以及同 ID 覆盖导入后词条、语料和形态表格的草稿保护。删除后切页还检查用量失败与重试、显示名失焦保存、词典卡片、语料连接、试算和报告。
 - `scripts/check-config-save.js` 检查锁定引发的同步失焦、重复提交、表单替换和未确认状态。`e2e/config-saves.spec.js` 对四个配置表单分别挂起写入和回执，检查焦点、撤销、重试与跳转。词典切换、创建、导入、删除和 IPA 批量操作另核对刷新顺序和实际写入次数。
 
-- 页面行为由浏览器检查覆盖，不在 VM 中拼接页面源码或从 `app.js` 切函数运行。`e2e/saves.spec.js` 在实际写入前后挂起请求，检查恢复、撤销、丢失回执和重开草稿。通过不同顺序派发隐藏、退出及恢复事件，记录真实请求和可取消的 `beforeunload` 结果，并从测试词典读回最终内容。正常切页先保存，难以同时留下两个待存片段。`scripts/check-exit-autosave.js` 在 Node 中调用实际队列，检查片段合并、共享字节上限、拒收和部分确认。
-- 文件形态和加载由 `scripts/check-app-modules.js`（登记在 `scripts/check-all.js`，不需要 `npm install`）检查：
-  1. 四个页面的脚本按顺序和格式与清单一致：`index.html` 依次是经典脚本 `lib/layered-acrylic.ts`、`boot.ts`、`lib/vendor/markdown-it.min.js`，最后是模块 `app.js`，`boot.ts` 在应用外壳的标记之前；三个辅助页各加载与页面同名的模块，亚克力 Lab 在它之前加载 `lib/layered-acrylic.ts`。页面没有内联脚本，脚本都在静态文件清单中。`app/` 下除 `app/package.json` 外只有直接放在所属层目录里的 `.js` 和 `.ts` 文件，都在静态文件清单中。
-  2. 在 Node 中用 `import()` 加载 `app.js` 以外的全部 `app/` 模块。之前按 `index.html` 的顺序运行 `lib/` 的经典脚本（`.ts` 先剥离类型），`globalThis` 上只有 `window` 自身和这些脚本留下的名字，没有 `document`，所以加载时访问 DOM 会失败；加载不新增全局属性；每个部件只导出以文件名命名的命名空间对象，每个页面只有默认导出，是带 `id` 和 `render` 的描述对象，`id` 不重复。
-  3. `app.js` 的 `PAGES` 数组里每个名字都是从 `app/pages/` 默认导入的，合起来正好是该目录下的全部文件。
-- 类型、名字和导入由 `npm run check:types`（`scripts/check-types.mjs`）检查，`npm run check:e2e` 先运行它。它用开发依赖 TypeScript 的编译器 API（固定在仍提供 JavaScript 编译器 API 的 6.0.3）建三个程序，各读一份配置的选项和文件：浏览器读 `tsconfig.browser.json`（`app.js`、`app/`、`boot.ts`、三个辅助页的模块、`lib/layered-acrylic.ts`、共享模块、浏览器专用模块、几何模块和 `scripts/browser-globals.d.ts`），Worker 读 `tsconfig.worker.json`（贴图 Worker 和几何模块，只有 WebWorker 的类型，没有 DOM），服务端读 `tsconfig.server.json`（`server.js`、页面不加载的 `lib/*.js` 和除浏览器专用、几何、Worker 以外的全部 `lib/*.mts`，共享模块因此在浏览器和服务端各检查一次，几何模块在浏览器和 Worker 各检查一次）。三个程序都另外打开 `checkJs`：关闭时编译器对 JavaScript 文件一条语义诊断都不产生。以下情况失败：
-  - TypeScript 文件（`.ts`、`.mts`、`.d.ts`）的任何诊断，都按严格模式；
-  - JavaScript 文件里找不到名字（含拼写建议和对象属性简写里的名字）、导入的模块或名字不存在、导入的名字未使用（部分或整条），其余类型错误不报；
-  - 语法错误、编译选项错误、文件读不进来；
-  - 导入或重新导出未使用相对路径字面量，或路径与磁盘文件名不一致（含扩展名和大小写）。浏览器按字面请求，而 TypeScript 会把 `./a.js` 和 `./a` 解析到 `a.ts`；
-  - 违反 5.1 的方向；前端或共享模块导入服务端模块（`server.js`、`lib/*.js` 和浏览器、Worker 配置都没有列出的 `lib/*.mts`）；服务端以外的模块导入 `node:` 内置模块。服务端模块可以导入服务端模块和共享模块；
-  - 独立扫描根目录和 `app/`、`lib/`、`scripts/`、`e2e/` 子目录时，自有 TS 源码或声明文件没有任何配置直接收录。每个项目通过相对路径导入的文件也要在该项目的 `files` 或 `include` 中。页面入口必须列入浏览器项目，应用和辅助页的 `workerUrl` 指向 Worker 项目中的入口；
-  - 经典脚本（页面不带 `type="module"` 加载的自有脚本）含导入或导出，或剥离类型后无法按经典脚本解析，如顶层 `await` 和 `import.meta`；
-  - `app/workspace/` 导入本层、core 和共享模块以外的文件，core 依赖工作区，页面或部件在运行时导入工作区，或在运行时导入只含类型的 `lib/api-contract.mts`；
-  - 服务端配置列出了几何模块或贴图 Worker。路径和分层规则同样适用于动态 `import()`、`import type` 和类型表达式中的 `import()`；CommonJS 的 `require()` 按 Node 的规则解析，不在检查之内。
-
-  初始化环只检查剥离后仍存在的静态导入和重新导出。纯类型引用会被擦除，动态导入在调用时才加载。`lib/` 模块的归属由配置推出，避免误导入把服务端文件划进别的范围：浏览器和服务端都列出的是共享模型，浏览器和 Worker 都列出的是几何模块，只有浏览器列出的是浏览器专用模块，只有 Worker 列出的是贴图 Worker。经典脚本和辅助页的模块从四个页面的 `<script>` 标签读出。`scripts/browser-globals.d.ts` 声明第三方库留下的全局函数 `markdownit` 和 `window.ConlexiconAcrylic`。
-
-  脚本自带应当失败和应当通过的用例，覆盖路径、分层、初始化环、诊断筛选和缓存的类型约束。服务端的用例覆盖使用 `document`、导入 `app/` 和浏览器专用模块，以及可以导入 `node:`、CommonJS 和共享模块。Worker 的用例覆盖 Worker 和几何模块使用 `document`、Worker 导入浏览器专用模块和 `app/`，以及 Worker 可以导入几何模块、按 Worker 的签名带转移列表调用 `self.postMessage()`。浏览器的用例另覆盖共享模型或几何模块导入浏览器专用模块、`app/` 导入 Worker、辅助页导入 `app/` 或服务端模块、经典脚本含导入或导出。各用例共用编译器自带声明文件和 Node 声明文件的语法树，浏览器和服务端项目分别收录 `scripts/type-tests/browser/` 和 `scripts/type-tests/server/` 下的编译用例，直接检查调用、解析与响应构造。生产模块不能导入这些用例。预期出错的调用一旦变为合法，`@ts-expect-error` 失效并使检查失败。脚本用 `.mjs` 扩展名，避免被只收 `check-*.js`、无需安装 npm 依赖的 `check-all.js` 执行。
-- 需要 core 模块的 Node 检查直接 `require()` 真实模块（TypeScript 文件写出扩展名，如 `require("../app/core/overlays.ts")`，Node 自己剥离类型），core 之间的依赖也用真实实现，只在调用前把浏览器环境（`document`）的桩放到 `globalThis` 上：导入的绑定不能从外部替换。`check-overlay-stack.js` 和 `check-style-contract.js` 的对话框部分这样做；`check-all.js` 让每个检查脚本各在一个进程里运行，模块实例互不影响。`check-dictionary-data-model.js` 另起一个子进程，先把 `globalThis.crypto` 换成只有 `getRandomValues()` 的对象再加载真实的共享模型，确认词典和形态草稿生成 ID 不调用局域网 HTTP 页面里没有的 `crypto.randomUUID()`，加载时就读取 `crypto` 的模块也在覆盖之内。
-- `scripts/check-style-contract.js` 检查按钮的语义配色时扫描 `index.html`、`app.js` 和 `app/` 下的全部脚本。
-- 浏览器检查在 `e2e/`，用 Playwright 驱动本机的 Microsoft Edge，由 `npm run check:e2e` 运行，不在 `check-all.js` 里；Playwright 是开发依赖，运行应用不需要它。每个测试启动自己的服务（系统分配端口、临时数据目录里的生成词典），页面出现未捕获错误、`console.error` 或 4xx/5xx 请求即失败，所以每条流程也检查了它执行到的代码有没有引用不存在的名字。测试按可访问名称、`id` 和 `data-*` 定位，只断言用户看得见的行为，不依赖文件形态或函数位置，迁移实现时同一组测试前后都要通过。覆盖：各皮肤下打开全部页面、未保存检查（局部编辑、完整编辑、配置表单、放弃新建）、文档和语料的自动保存、编辑期间到达的筛选结果、浮层按键、词条和语料列表的虚拟滚动、标签页（`e2e/tags.spec.js`）、词条详情与编辑（`e2e/editor.spec.js`）、语料库（`e2e/corpus.spec.js`）、配置表单（`e2e/forms.spec.js`）、词典管理（`e2e/manager.spec.js`）、分析页和质量检查页的跳转（`e2e/reports.spec.js`）、快速录入和词汇网络（`e2e/quick-entry.spec.js`）、搜索、筛选、排序和词根模式（`e2e/search.spec.js`）、形态表格（`e2e/morphology.spec.js`，含从其他页面打开筛选时的离开检查）。词条编辑检查取消确认和保存失败后的焦点恢复。其余确认框的焦点规则见[触摸、焦点与无障碍计划](TOUCH_FOCUS_A11Y_PLAN.md)第 6 节。
+- 页面行为由浏览器检查覆盖，不在 VM 中拼接页面源码或从 `workbench.ts` 切函数运行。`e2e/saves.spec.js` 在实际写入前后挂起请求，检查恢复、撤销、丢失回执和重开草稿。通过不同顺序派发隐藏、退出及恢复事件，记录真实请求和可取消的 `beforeunload` 结果，并从测试词典读回最终内容。正常切页先保存，难以同时留下两个待存片段。`scripts/check-exit-autosave.js` 在 Node 中调用实际队列，检查片段合并、共享字节上限、拒收和部分确认。
+- `scripts/check-app-modules.js` 对照入口脚本顺序，加载全部 `app/` 模块，验证页面工厂生成相互独立的对象、每个目标有且仅有一个注册实例、销毁后无法再次分派。检查本身使用漏注册和重复注册反例。
+- `scripts/check-types.mjs` 从 TypeScript 和 SFC 的脚本语法树构造导入图。每个模块都要进入正确的项目，检查本地文件名、导入方向、循环和 Vue 入口可达性。首屏脚本还需按去除类型后的经典脚本解析。服务器、Worker 与浏览器分别使用各自的环境类型。
+- `vue-tsc` 检查真实 SFC、指令、模板表达式、props 和 emits。额外用 `scripts/check-vue.mjs` 运行错误字段、属性类型、事件参数、未知属性、可空值五类反例及正确组件。禁止在模板直接解释原始 HTML。操作系统和 Node 内置模块不得进入应用。
+- `scripts/check-style-contract.js` 扫描入口、组件、控制器和三份主题文件，检查语义角色、色彩、尺寸与键盘规则。`scripts/check-http-access.js` 以本地 HTTP 核对构建入口、清单、所有资源及访问控制。检查命令需要开发依赖，静态和离线检查前要完成生产构建。
+- `npm run check:e2e` 先检查类型和构建，再用 Playwright 驱动 Edge。每例单独创建临时数据库和服务器。真实窗口、页面状态、布局和浏览器事件作为断言对象，不在应用里添加测试模式。
 
 ### 5.8 TypeScript
 
-前端、共享模型和服务端处于[全仓严格 TypeScript 迁移](TYPESCRIPT_PLAN.md)的过渡期。JavaScript 和 TypeScript 文件可以互相导入，导入 JavaScript 时从代码推断类型。各环境收录的文件以项目配置为准。
-
-- **运行**：不构建。浏览器请求 `.ts`／`.mts` 时，静态服务用 Node 自带的 `module.stripTypeScriptTypes(source, { mode: "strip" })` 去掉类型，以 `text/javascript` 返回（`lib/static-server.js`）。`strip` 模式把类型换成等长的空白，行号和列号与源文件相同，不需要 source map。结果按文件缓存到修改时间或大小改变；剥离失败时返回 500，不缓存，改好文件后下一次请求即恢复。Node 直接 `require()` 或 `import` 这些文件。每个服务进程第一次剥离时，控制台打印一行 `ExperimentalWarning`，保留（2026-12-12 开发者决定）。
-- **语法**：只用剥离后即为合法 JavaScript 的写法（`erasableSyntaxOnly`）：不用 `enum`、`namespace`、构造函数参数属性，枚举写成字面量联合类型或 `as const` 对象。只导入类型时写 `import type`（`verbatimModuleSyntax`）。导入路径写真实的文件名和扩展名。`.ts`／`.mts` 一律严格模式。
-- **扩展名**：`app/` 用 `.ts`（`app/package.json` 把它们标为模块）；经典脚本和辅助页的模块也用 `.ts`，浏览器按 `<script>` 标签决定格式，Node 不加载它们（检查除外）；`lib/` 的模块用 `.mts`：根目录的 `package.json` 没有 `"type"`，`.ts` 会像 `.js` 一样按语法猜测模块类型，导入另一个这样的文件时 Node 打印 `MODULE_TYPELESS_PACKAGE_JSON` 警告。还是 CommonJS 的服务端文件写出扩展名来 `require()` 它们，如 `require("./source-reference-model.mts")`；Node 不会为省略扩展名的路径去找 `.mts`。
-- **配置**：`tsconfig.base.json` 放共同的选项（含关闭的 `checkJs`，编辑器因此不为现有 JavaScript 显示类型错误），`tsconfig.browser.json` 加浏览器的模块解析和 DOM 类型并列出文件，`tsconfig.worker.json` 加 WebWorker 的类型并列出 Worker 和几何模块，`tsconfig.server.json` 加 Node 的模块解析（`nodenext`）和 Node 的类型、不含 DOM，根目录的 `tsconfig.json` 只引用这三份，供编辑器发现。Node 的类型是开发依赖 `@types/node`，固定在 README 要求的最低 Node 主版本（22），服务端代码因此不会误用更新版本才有的接口。`tsconfig.server.json` 用 `exclude` 列出 `lib/` 里只在浏览器或 Worker 运行的模块：按服务端检查会因 DOM 名字失败；新加的服务端文件不用登记。
-
-写法：
-
-- **DOM 引用**：页面的 `queryDom()` 返回引用对象，类型取 `ReturnType<typeof queryDom>`，`init()` 里赋值。每个节点经 `requiredElement(selector, HTMLInputElement)` 这样的调用取得：用 `instanceof` 收窄，找不到或类型不对时抛错，页面在启动时就失败，不等到第一次使用。
-- **事件目标和标记保证的节点**：委托在页面自己元素上的监听器，事件目标经一个 `event.target as HTMLElement` 的辅助函数取得；标记保证一定存在的祖先和 `data-*` 值用 `closest<HTMLElement>(…)!`、`dataset.tag!` 或封装它们的辅助函数；标记保证是输入框的目标写 `as HTMLInputElement`。这些断言都依赖页面自己的标记，不用于服务端数据。
-- **`init(shell)`**：每个页面在自己的文件里声明它需要的 `shell` 形状（如标签页的 `TagsShell`）。`PageDescriptor` 的 `init` 是 `(shell: never) => void`，任何页面自己的形状都能通过；`app.js` 还是 JavaScript，传入的对象是否满足形状不受检查。
-- **钩子的类型**：`PageDescriptor` 的钩子写成函数类型的属性，不写成方法：方法的参数按双向检查，一个参数比壳层传入的更窄的钩子也能通过。
-- **API 请求和响应**由 `lib/api-contract.mts` 的 `ApiEndpoints` 按方法和路径声明。词典索引和工作区读取、词条读写与关系查询、标签修改和显示偏好、文档与语料写入、配置表单及批量生成发音通过 `app/core/api.ts` 的 `request` 或 `prepareRequest` 推导路径参数、请求体和成功结果。路径参数逐段编码，JSON 在准备时序列化，`payload` 提供与 `send()` 发送内容一致的正文。手动保存先准备请求，登记进行中的保存并锁定表单后才发送。尚未迁移的调用方保留 `api(path, options)`，结果为 `unknown`。两种调用共用发送、错误详情、提示和 204 空响应处理。服务端用实际仓储返回类型组装回执，见[后端接口类型](SQLITE_BACKEND_SPEC.md#模块格式与接口类型)。
-- **保存的数据和外部输入**：共享模型中读取保存的数据、请求体和旧数据的规范化函数（设置、文档、语料、释义、IPA 设置、搜索与查询参数等）参数是 `unknown`，用 `lib/plain-record.mts` 的 `isPlainRecord()` 或针对字面量联合的类型守卫收窄后再读字段，不用 `as` 把它们直接当作领域类型。`Array.isArray()` 会把 `unknown` 收窄成 `any[]`，所以数组先赋给 `readonly unknown[]` 的变量，元素再逐个收窄；不是对象的元素丢弃。词条整形 `normalizeEntryFields()` 例外：服务端先校验来源和形态表，它的参数是对应的输入类型，释义仍按 `unknown` 读取。固定键集合的结果写成以字面量联合为键的 `Record`（如 `Record<GlossStyleKey, GlossStyle>`），`Object.fromEntries()` 的结果在注释说明后断言为该类型。
-- **`any`、`as` 和 `!`**：不写 `any`；`as` 和 `!` 只用于上面这些标记保证的情况、JavaScript 模块推断出的错误类型（写明原因），以及代码能说明的不变量（写注释）。
+- 浏览器业务与界面在 `tsconfig.browser.json` 和 `tsconfig.vue.json` 下严格检查。模板使用 `strictTemplates`，主站组件使用本地 `<script setup lang="ts">`。共享模型仍用 `.mts`。首屏脚本、Worker、独立辅助页的加载方式不变。
+- 项目内导入写完整相对路径，包括扩展名与大小写。Vue 运行库仅由界面层导入。`ui/application.ts` 是连接 `workbench.ts` 的入口。壳层只从界面层引入类型，不在工作区导入组合式函数。类型引用单独用 `import type`。
+- `PageDescriptor` 的公共钩子用函数属性声明，严格检查参数方向。壳层通过工厂的具体返回值调用 `init` 和专属命令。页面之间不互相导入。
+- `lib/api-contract.mts` 声明请求和成功回执。接口函数在 HTTP 边界核对实际返回值。接收词典变更时仍要检查实例、版本、实体与提交快照，类型推断不能确认写入。
+- `server.js` 与 JavaScript 仓储保持原样。服务端和 Worker 只接受各自的运行环境类型。新增第三方包先说明用途和许可，发行目录不依赖在线资源。
 
 ## 6. 设计取舍
 
 - 桌面词条列表不提供收起：它不记忆状态，搜索或筛选出结果时又会自动展开，实际很少能保持收起；词典名旁的“⌄”开关还容易被误认成切换词典的下拉菜单。2026-11-09 删除。
-- **不迁移到前端框架**（2026-12-11 开发者决定）。保留原生 DOM 外壳。React 19 标签页试点中，焦点、状态同步、拖动和接入代码合计 262 行，原版 271 行。声明式模板简化了动态行和事件绑定，仍需协调已保存值、待保存值与草稿。试点还出现过切换词典后沿用旧显示选项的问题。取舍依据见提交 `4e68110`。现有页面不为统一技术栈重写。新复杂编辑器的局部模板试点见[前端重构计划](FRONTEND_REFACTOR_PLAN.md#26-后续规则编辑器)。
-- **使用原生 ES modules**（2026-12-12 开发者决定先迁移 ES modules，再迁移 TypeScript，见提交 `da4c5be`）。依赖由 `import` 声明，浏览器和 Node 在加载时校验导出名。源码使用可擦除的 TypeScript 语法，静态服务按请求剥离类型，启动不需要构建或打包。
+- 主线决定保留原生 DOM。React 19 标签页试点（`4e68110`）中，焦点、状态同步、拖动和接入代码合计 262 行，原版 271 行。切换词典后曾沿用旧显示选项。这个独立实验用同一个 Vue 根管理整个外壳，把已保存值、排队提交和新草稿分开，按加载实例清理标签状态。选型仍由主线决定。
+- 使用 Vite 编译 SFC，换取模板类型检查、模块合并与哈希缓存。取舍和交付成本见[对照报告](VUE3_EXPERIMENT.md)。
 - **`lib/` 模块原地使用 `.mts`**。明确模块格式，避免改变根目录的包类型而影响现有 CommonJS 文件。液态玻璃引擎和模块 Worker 都直接导入几何模块。首次绘制的两个脚本必须在解析应用外壳前运行，保留经典脚本格式。
-- **部件和页面保留 IIFE 和缩进**：去掉 IIFE 要整份文件改缩进，diff 和 blame 都失去可读性，收益只是少一层包裹。以后改写某个文件时再顺手去掉。
-- **页面由 `app.js` 的数组登记，不在导入时登记**：导入时登记要靠副作用导入，加载顺序又成了隐含约定。重复登记由 `appPages.register()` 自己报错，漏登记由 `check-app-modules.js` 对照目录发现。
+- 每次挂载独立创建壳层和页面，保留输入节点和原生撤销。应用卸载后不复用原对象。
 - **不建通用事件总线**：事件一旦承载业务流程，追踪比直接调用更难。保存后的失效由壳层明确列出，共用的状态不归某个页面所有。
-- **类型、名字和依赖检查用 TypeScript 编译器，一个脚本，不另跑 `tsc`**：文本扫描分不清全局名字和同名局部变量，按行匹配导入也处理不了多行导入和注释；编译器有真正的语法树和作用域分析。JavaScript 只查名字和导入、TypeScript 查全部，规则按文件类型分，`tsc` 命令行做不到；依赖方向、环和导入路径的字面检查也要用语法树。它是开发依赖，而 `node scripts/check-all.js` 不需要 `npm install`，所以它只在 `check:types` 和 `check:e2e` 里。
 - **不做快捷键注册表**：要解决的是“浮层打开时谁该响应”，浮层栈的 `shortcuts` 规则已经解决；按页面的保存快捷键由 `handleSaveShortcut` 分派。
 - **浮层栈接在现有主键盘处理函数里**：放在捕获阶段会先于浮层自己的按键处理执行；另加 `document` 监听器则要重新安排与菜单等监听器的先后。新建快捷键自己查栈，因为改到冒泡阶段会改变它与编辑表单、快速录入的先后。
 - **菜单和 popover 不进栈**：它们的关闭规则（点击外部、再次点击、`Esc`）各不相同，也不拦全局快捷键。
 - **壳层合并退出补发请求**，让文档和已有语料共用一笔 HTTP 请求，各自确认写入。首次创建语料需要取得新 ID，单独发出。
-- **词条列表不归编辑页**（2026-12-10 开发者决定，见提交 `25605de`）。分析、质量检查和标签页可以按筛选打开词条列表。词条选择和详情缓存还服务于分析跳转、词汇网络和保存写回。`app.js` 负责选择、列表的显示和滚动、词根模式的查询，`app/workspace/` 管理普通列表的查询与筛选、详情和关系缓存、编辑会话与词典快照，并决定写回后的失效范围。详情与两种编辑共用一个页面。
+- **词条列表不归编辑页**（2026-12-10 开发者决定，见提交 `25605de`）。分析、质量检查和标签页可以按筛选打开词条列表。词条选择和详情缓存还服务于分析跳转、词汇网络和保存写回。`workbench.ts` 协调选择与列表呈现，`app/components/` 管理定位和滚动，`app/workspace/root-group-query.ts` 处理词根模式的查询，`app/workspace/` 管理普通列表的查询与筛选、详情和关系缓存、编辑会话与词典快照，并决定写回后的失效范围。详情与两种编辑共用一个页面。
 - **语言文档不按滚动比例同步**：按两栏的滚动百分比对齐最简单，但表格、代码块在两边的高度比例差别很大，越往后偏得越远。
 - **语言文档不改用代码编辑器组件（如 CodeMirror）**：它能直接给出行位置，还有语法高亮，但输入法、撤销、选区和自动保存草稿的接入都要重做，只为行位置不值得，镜像元素足够。需要编辑器级功能时再单独评估。
 - **语言文档的同步不设开关**：默认开启，日常使用中觉得干扰再加设置。

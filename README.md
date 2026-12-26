@@ -1,5 +1,9 @@
 # Conlexicon / 构典
 
+> **Vue 3 experiment · 独立实验分支**
+> This checkout builds all eleven pages with Vue, TypeScript and Vite. Try the [temporary demo](#run-the-vue-experiment--运行-vue-实验版) or read the [comparison](docs/VUE3_EXPERIMENT.md).
+> 本分支以 Vue、严格 TypeScript 和 Vite 构建全部 11 页，保留原 Node 服务和 SQLite 数据格式。请从[临时演示](#run-the-vue-experiment--运行-vue-实验版)开始，主线仍保留原版。
+
 Conlexicon is a local-first web dictionary and editor for constructed languages. It manages multiple dictionaries, supports rich lexical entries, and stores each dictionary in its own SQLite file.
 
 Conlexicon 是一个面向人造语言的本地优先网页词典与编辑器。它支持多词典管理和复杂词条编辑，并将每个词典分别保存为独立的 SQLite 文件。
@@ -86,59 +90,53 @@ Press `?` outside a text field to see every shortcut in the app. `Ctrl` and `Cmd
 - 聚焦排序卡片或拖动把手后按 `Alt` + 方向键：移动一位。
 - 在语料内容框和写新例句的框里：`Ctrl` + `B` 粗体，`Ctrl` + `I` 斜体，`Ctrl` + `K` 小型大写；光标或选区已在同类标记内时按下去掉标记。输入 `{` 时，后面是空白或没有内容就自动补上 `}`。
 
-## Run Locally / 本地运行
+## Run the Vue experiment / 运行 Vue 实验版
 
-Conlexicon uses a small Node.js backend; running it needs no npm install and no build step. SQLite is the runtime storage. Part of the code is TypeScript: Node runs it directly, and the server strips the types from the files it sends to the browser. That needs a Node.js that runs TypeScript files without flags (from Node 22.18); development and the checks use Node 26.
+**Windows Git Bash and Linux Bash** use the same commands from a fresh checkout. Use Node.js 26 with npm for development. The packaged runtime works on Node.js 22.18 and newer with built-in SQLite and TypeScript support.
 
-Conlexicon 使用一个小型 Node.js 后端，运行时不需要安装 npm 依赖，也不需要构建；运行时存储为 SQLite。部分代码是 TypeScript：Node 直接运行它，发给浏览器的文件由服务端去掉类型。因此需要不加参数就能运行 TypeScript 文件的 Node.js（Node 22.18 起）；开发和检查用的是 Node 26。
-
-```bash
-node server.js
-```
-
-Then open `http://localhost:4173/`. The server binds to `127.0.0.1` by default. For testing or manual migration, point it at a separate data directory:
-
-然后打开 `http://localhost:4173/`。服务默认只监听本机 `127.0.0.1`。测试或手动迁移时，建议指定单独的数据目录：
+**Windows Git Bash 和 Linux Bash** 都在新检出的实验分支根目录执行以下命令。开发和检查推荐 Node.js 26 和 npm。离线目录需要 Node.js 22.18 及以上版本，并启用内置的 SQLite 和 TypeScript 支持。
 
 ```bash
-CONLEXICON_DATA_DIR=/tmp/conlexicon-sqlite node server.js
+node -v
+npm ci
+npm run build
+npm run demo -- --entries 60
 ```
 
-For phone or other LAN device testing, explicitly set `CONLEXICON_LAN_DEBUG=1`. This binds to `0.0.0.0` and prints the machine's LAN URLs. Any device on that LAN can read and write the chosen data directory, so use temporary test data. Other values leave LAN access disabled.
+Open the localhost URL printed by the last command. The demo chooses an available port on loopback, creates a temporary SQLite dictionary and ignores inherited port, data and LAN settings. Try `--entries 3000` or `--entries 10000` for larger lists. **Export edits before stopping**. Ctrl+C removes this demo dictionary.
 
-需要手机等局域网真机调试时，显式设置 `CONLEXICON_LAN_DEBUG=1`，服务会监听 `0.0.0.0` 并打印本机局域网地址。局域网内任何设备都能读写所选数据目录，请配合临时测试数据使用；其他值均不会开启局域网访问。
+打开终端打印的 localhost 地址。演示命令只监听本机，自动分配端口并生成独立的 SQLite 词典，不沿用外部的数据目录、端口或局域网设置。大词典可改用 `--entries 3000` 或 `--entries 10000`。**按 Ctrl+C 正常退出会删除本次演示词典，想保留的修改请先导出 JSON。**
 
-```bash
-CONLEXICON_LAN_DEBUG=1 CONLEXICON_DATA_DIR=/tmp/conlexicon-lan-debug node server.js
-```
+### Development and offline use / 开发与离线运行
 
-To start faster, the server keeps Node's compile cache in `node-compile-cache` under the system temporary folder. It holds only compiled code and can be deleted at any time; `NODE_DISABLE_COMPILE_CACHE=1` turns it off.
+- Run `npm run dev` in a second terminal to rebuild on changes. Wait for the build to finish and refresh the page on the same Node server. There is no separate Vite port. An incomplete build returns HTTP 503 with recovery instructions. Rebuild after switching revisions.
+- Run `npm run package:local` for a new offline directory under `.tmp/`. Copy the whole directory and run `node scripts/demo.js --entries 60` in it. The package includes local assets, compiled Vue, the server and notices. No npm download or Vite process is needed to run it.
+- For a persistent **separate** test directory see [offline instructions](docs/VUE3_OFFLINE.md). The existing `node server.js` entry uses `data/` and port 4173 if run without any options. Use the demo for comparisons.
 
-为了启动更快，服务端把 Node 的编译缓存放在系统临时文件夹下的 `node-compile-cache`。其中只有编译后的代码，可以随时删除；`NODE_DISABLE_COMPILE_CACHE=1` 关闭它。
+- 开发时在另一终端执行 `npm run dev` 监听构建。等构建完成后刷新同一个 Node 地址。切换版本后重新构建。入口发现构建缺失或不完整时返回 HTTP 503 和修复命令。
+- `npm run package:local` 在 `.tmp/` 下生成新的离线目录。整体复制后在其中运行 `node scripts/demo.js --entries 60`。目录内含编译后的 Vue、服务器、本地资源及第三方声明，试用无需联网安装或运行 Vite。
+- 需要重启后保留测试内容，按[离线说明](docs/VUE3_OFFLINE.md)新建独立实验目录。原入口 `node server.js` 裸启动仍会使用 `data/` 和 4173 端口，请用演示命令做对比。
 
-Schema changes during development do not migrate existing databases. To move data from a database with an older schema, export JSON with the old version, keep a backup, and import it into a database created by the current version.
+The server listens on 127.0.0.1 by default. Keep LAN debugging off. The existing opt-in LAN setting gives devices on the network read and write access to the chosen directory. Node’s compile cache under the system temporary directory contains compiled code only. Set `NODE_DISABLE_COMPILE_CACHE=1` to disable it.
 
-开发期 schema 变更不会迁移已有数据库。需要迁移旧结构数据库时，先用旧版本导出 JSON 并备份，再导入由当前版本创建的新数据库。
+服务器默认监听 127.0.0.1。请保持局域网调试关闭，原有的局域网开关会让同网段设备读写所选目录。系统临时目录中的 Node 编译缓存只含编译代码，可设 `NODE_DISABLE_COMPILE_CACHE=1` 关闭。
 
 ### Checks / 检查
 
-```bash
-node scripts/check-all.js
-```
+Run these after `npm ci`. The Edge suite includes a fresh type check and production build. Set `CONLEXICON_BROWSER_BIN` to an absolute executable path if Edge is installed outside the default locations. No browser is downloaded automatically.
 
-runs the complete model, SQLite, API, and integration suite. Focused checks and benchmarks live in `scripts/`, for example `check-query-page-cache.js`, `check-query-session-cache.js`, and `benchmark-query-session-cache.js --data /path/to/sqlite-data --query bdy --runs 5`.
-
-运行完整的模型、SQLite、API 与集成检查。定向检查和性能基准位于 `scripts/`，例如 `check-query-page-cache.js`、`check-query-session-cache.js` 和 `benchmark-query-session-cache.js --data /path/to/sqlite-data --query bdy --runs 5`。
+先运行 `npm ci`。浏览器套件默认使用已安装的 Microsoft Edge，自动重做类型检查和生产构建。非标准安装位置可通过 `CONLEXICON_BROWSER_BIN` 指定可执行文件绝对路径。不会自动下载浏览器。
 
 ```bash
-npm install
 npm run check:types
-npm run check:e2e
+npm run build
+node scripts/check-all.js
+npm run check:e2e -- --workers=2
 ```
 
-`check:types` uses the TypeScript compiler and the Node.js type declarations (development dependencies) to check TypeScript strictly and verify JavaScript names and imports in the front end (`app.js`, `app/`, the first-paint scripts and the three helper pages), the Liquid Glass map worker, the server (`server.js`, `lib/`) and the modules they share, each with its own environment: the server and worker code cannot use the DOM, only the server may import Node built-ins, and the scripts that run before the first paint may not import or export. All imports, including dynamic and type-only imports, must use exact relative path literals and respect the module layers. Static runtime dependencies must be acyclic. The check also verifies project coverage, parses stripped first-paint scripts as classic scripts, and tests valid and invalid API calls against the shared types. `check:e2e` runs it first, then the browser checks in `e2e/` with Playwright. They drive the installed Microsoft Edge (no browser is downloaded) against servers that each test starts on a temporary data directory, and cover opening every page under each skin, the unsaved-changes prompts, autosave, filter results arriving during an edit, overlay keys and the virtual lists. Without Edge the run fails. `node scripts/check-all.js` does not run them and still needs no npm install.
+The checks cover strict TypeScript and Vue templates, module boundaries, shared HTTP types and invalid examples, business sessions, SQL, access rules, local packaging and browser interactions. Each browser case starts a real Node process with a fresh temporary database. See [the comparison report](docs/VUE3_EXPERIMENT.md) for a reproducible two-checkout comparison. For the standalone tools below, use the port printed by the demo in place of 4173.
 
-`check:types` 用 TypeScript 编译器和 Node.js 的类型声明（都是开发依赖），对前端（`app.js`、`app/`、首次绘制前的脚本和三个辅助页）、液态玻璃贴图 Worker、服务端（`server.js`、`lib/`）和两者共用的模块中的 TypeScript 文件做严格类型检查，对 JavaScript 文件检查名字和导入。各部分按自己的运行环境检查：服务端和 Worker 的代码不能使用 DOM，只有服务端可以导入 Node 的内置模块，首次绘制前的脚本不能导入或导出。所有导入（包括动态导入和纯类型引用）都要用与文件名完全一致的相对路径字面量，遵守模块分层。静态运行时依赖不能成环。检查还会独立核对 TS 文件归属，按经典脚本解析剥离类型后的首次绘制脚本，并用正确和错误的调用验证共享接口类型。`check:e2e` 先运行它，再用 Playwright 运行 `e2e/` 下的浏览器检查。浏览器检查驱动本机已安装的 Microsoft Edge（不下载浏览器），每个测试各自启动一个使用临时数据目录的服务，覆盖各皮肤下打开全部页面、未保存提示、自动保存、编辑期间到达的筛选结果、浮层按键和虚拟列表。没有 Edge 时直接失败。`node scripts/check-all.js` 不包含这些检查，仍然不需要 npm install。
+以上命令分别覆盖严格 TypeScript 和 Vue 模板、模块边界、共享 HTTP 类型及反例、业务会话、SQLite、访问控制、离线目录和浏览器交互。浏览器测试每例创建独立的临时数据库和 Node 进程。两个版本的对照方法见[比较报告](docs/VUE3_EXPERIMENT.md)。使用下面的辅助页时，把 4173 换成演示命令打印的端口。
 
 ### Liquid Glass Lab / 液态玻璃实验页
 
@@ -192,8 +190,10 @@ node scripts/migrate-json-data-to-sqlite.js --from /path/to/json-data --to /path
 ## Repository Contents / 仓库内容
 
 ```text
-index.html     Main UI / 主界面
-app.js         Frontend logic / 前端逻辑
+index.html     Build input and first paint / 构建模板与首屏脚本顺序
+ui/            Vue entry, views and components / Vue 入口、页面与组件
+workbench.ts   Application composition and commands / 应用装配与命令
+vite.config.mjs  Local production build / 本地生产构建
 app/           Frontend core, workspace, components and pages / 前端基础设施、工作区、共用部件和页面
 styles.css     Base styles / 基础样式
 theme-*.css    Skins / 皮肤样式

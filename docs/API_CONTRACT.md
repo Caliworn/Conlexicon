@@ -45,14 +45,19 @@
 | 写 API 的媒体类型缺失或不是 JSON | 415 | JSON `unsupported_media_type`。 |
 | 静态资源不在公开清单 | 404 | 纯文本。 |
 | 静态请求使用 GET／HEAD 以外的方法 | 405 | 纯文本。 |
+| Vue 实验入口的清单、页面或分块缺失或相互不符 | 503 | 纯文本，提示安装和构建。 |
 
-`lib/static-server.js` 的静态公开清单包含入口页面、应用脚本与样式、HTML 引用的前端模块、液态玻璃贴图 Worker（模块 Worker）及它导入的几何模块、样式引用的本地字体（`font/ttf`）、Lab 图片和层叠玻璃的静态噪点贴图。`/` 映射到 `index.html`。服务按区分大小写的 URL pathname 精确匹配清单，路径保留原编码。
+本实验分支只改静态交付。业务路由和存储契约沿用基线，`lib/api-contract.mts` 的增补只描述已有的读写。静态请求按区分大小写的 URL pathname 精确匹配，路径保留原编码。没有其他路径到入口页的回退。
+
+- `/` 与 `/index.html` 都取自 `dist/conlexicon/index.html`。源码根目录的同名文件只作构建模板。入口请求会检查构建清单、主脚本名、预加载引用和所有清单脚本是否为非空普通文件。切换版本后须重新构建，这些检查不比较源文件时间或计算文件内容的校验和。
+- `lib/static-server.js` 只从 `dist/conlexicon/client.json` 接受不重复的 `client/<名称>-<8 位哈希>.js` 路径和唯一的 main 入口。只有在清单内的分块能访问，使用 `private, max-age=31536000, immutable`，其他成功静态响应使用 `no-cache`。清单自身、源码目录、依赖、源映射以及任意其他产物路径均不公开。
+- 经典脚本、Markdown、样式、液态玻璃模块 Worker 和几何模块、本地字体（`font/ttf`）、三张辅助页及其模块、Lab 图片和层叠玻璃噪点贴图仍走逐文件清单。
 
 清单里的 TypeScript 文件（`.ts`、`.mts`）以 `text/javascript; charset=utf-8` 返回剥离类型后的内容，不是磁盘上的原文：Node 的 `stripTypeScriptTypes` 在 `strip` 模式下把类型换成等长的空白，行号和列号不变。`HEAD` 返回剥离结果的 `Content-Length`，不带响应体。结果缓存到文件的修改时间或大小改变；文件含剥离不支持的语法时返回 500，纯文本为 Node 的错误信息，失败不缓存，改好后下一次请求即恢复。
 
 层叠玻璃的外观调试入口为 `/layered-acrylic-lab.html`。
 
-`scripts/check-http-access.js` 扫描公开的 HTML、JS 和 CSS，双向核对清单与引用。页面脚本按站点根目录解析路径，worker 按自己的位置解析。除入口页外，清单中的文件都要由公开文件引用。GET 返回文件，HEAD 仅返回头部，类型和长度与 GET 一致。清单中的文件读取失败时照常抛出错误。
+`scripts/check-http-access.js` 扫描公开的 HTML、JS 和 CSS，双向核对清单与引用。页面脚本按站点根目录解析路径，worker 按自己的位置解析。除入口页外，清单中的文件都要由公开文件引用。GET 返回文件，HEAD 仅返回头部，类型和长度与 GET 一致。单列的非构建资源读取失败时照常抛出错误。
 
 LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印本机可用的局域网地址与警告：局域网内任何设备均可读写该数据目录，建议使用临时数据目录。
 
@@ -1177,7 +1182,7 @@ source、version、options、response mode、item kind、selector 与 issue 视�
 
 - 同一词条可以产生多个 issue，同一释义、标签或来源也可以分别产生 issue。
 - issue `id` 由 `code`、`entryId` 和稳定参数派生并散列；`severity / module` 由 code 决定，本地化 `title / detail` 不参与。`id` 不持久化，不承诺在规则改动后保持相同。
-- 服务端只返回稳定字段；前端（`app.js` 的 `qualityIssueText()`）按 code 与 params 生成标题和详情。UI 语言不属于质量计算身份：中英文只改变标题、详情和标签，不改变 code、参数、数量或成员；切换语言只重新渲染已取回的结果，不重新请求、不失效会话。
+- 服务端只返回稳定字段；前端（`app/components/quality-labels.ts` 的 `qualityIssueText()`）按 code 与 params 生成标题和详情。UI 语言不属于质量计算身份：中英文只改变标题、详情和标签，不改变 code、参数、数量或成员；切换语言只重新渲染已取回的结果，不重新请求、不失效会话。
 - 词形、标签和来源匹配使用固定的服务端关系规范化基线，不读取自由文本搜索的 NFC、case folding 或自定义等价设置。
 
 ##### 语料库质量

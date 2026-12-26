@@ -140,7 +140,7 @@
 - `lib/query-window-heights.mts`：两种模式各窗口的实测高度、占位高度与缩放系数，由 `scripts/check-query-window-heights.js` 测试。
 - `lib/root-group-layout.mts`：词根模式的行权重、窗口权重公式、展开记录修正和分段起点换算（`segmentStarts()`），由 `scripts/check-root-group-layout.js` 测试。
 - `lib/entry-overview-model.js`：分段切分、时间粒度、时区边界和排序单位，由 `scripts/check-entry-overview.js` 测试。
-- `app.js`：布局由 `entryListNavigatorRows()` 生成，概览的请求、缓存和刻度换算在 `requestEntryListOverview()`、`syncEntryListOverview()`，点刻度落位在 `jumpEntryListToSegment()`，气泡文字在 `entryListPositionText()`。
+- Vue 实验中，`app/components/entry-navigator.ts` 管理布局、气泡和跳到刻度后的对齐，`app/workspace/list-overview.ts` 按本次查询管理概览请求和缓存，`app/components/list-segments.ts` 换算刻度。选词定位由 `app/components/entry-location.ts` 单独管理。用户滚轮、触摸、滚动键或新定位会使旧操作失去后续对齐权限，数据仍可进入当前查询的窗口。
 - 以后接入语料列表或质量页列表时，按第二个数据来源的需要调整控制器的接口，现在不预先适配。
 
 ## 8. 设计取舍

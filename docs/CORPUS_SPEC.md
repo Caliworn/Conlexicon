@@ -21,7 +21,7 @@
 
 ## 2. Gloss 格式
 
-内容是简化格式，读法与 ExPex 一致：只用层标记和 `//` 分层，换行等同空格。`\ex`、`\begingl` 和 `//` 都不是必需的，写了也能正常解析。解析器是 `parseGloss()`（`lib/gloss-model.mts`），前后端共用，返回前言、层、`\gla` 的特殊项位置（`glaLayout`）、纯文本、注释、`issues` 和 `notices`。语料页标题旁的 i 按钮弹出面向用户的格式说明（`CORPUS_SYNTAX_HELP`，`app.js`），改动规则时同步修改。
+内容是简化格式，读法与 ExPex 一致：只用层标记和 `//` 分层，换行等同空格。`\ex`、`\begingl` 和 `//` 都不是必需的，写了也能正常解析。解析器是 `parseGloss()`（`lib/gloss-model.mts`），前后端共用，返回前言、层、`\gla` 的特殊项位置（`glaLayout`）、纯文本、注释、`issues` 和 `notices`。语料页标题旁的 i 按钮弹出面向用户的格式说明（`CORPUS_SYNTAX_HELP`，Vue 实验见 `ui/help.ts`），改动规则时同步修改。
 
 | 内容 | 处理 |
 |---|---|
