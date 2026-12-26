@@ -107,6 +107,10 @@ Open the localhost URL printed by the last command. The demo chooses an availabl
 
 打开终端打印的 localhost 地址。演示命令只监听本机，自动分配端口并生成独立的 SQLite 词典，不沿用外部的数据目录、端口或局域网设置。大词典可改用 `--entries 3000` 或 `--entries 10000`。**按 Ctrl+C 正常退出会删除本次演示词典，想保留的修改请先导出 JSON。**
 
+To compare two live versions from the root of a full Git clone, run `npm run demo -- --pair --entries 60`. Git and tar extract the original application at `5d49d83` into a temporary directory. Both local URLs start with identical dictionaries. Edits and exports stay independent. Ctrl+C stops both servers and removes both temporary dictionaries and the extracted files.
+
+要同时试用两版，在完整克隆根目录执行 `npm run demo -- --pair --entries 60`。命令用 Git 和 tar 将 `5d49d83` 的原版程序导出到临时目录。终端列出两个本机地址，初始词典相同，编辑和导出相互独立。不切换分支。按 Ctrl+C 一并停止并清理。
+
 **Before overwriting a dictionary**, export a backup and let all windows finish saving. Pause editing until the import completes. An earlier save request reaching the server late can change data imported under the same ID.
 
 **覆盖导入前请先导出备份**，等所有窗口保存完毕，导入期间暂停编辑。旧保存请求如果稍后才到达服务器，仍可能改写相同 ID 的导入数据。
@@ -137,6 +141,10 @@ npm run build
 node scripts/check-all.js
 npm run check:e2e -- --workers=2
 ```
+
+In a complete Git clone, `node scripts/check-demo.js --pair` additionally checks identical starting data, independent updates, port conflicts and cleanup for the live comparison.
+
+完整 Git 克隆还可执行 `node scripts/check-demo.js --pair`，核对两版初始数据相同、后续修改隔离、端口冲突和退出清理。
 
 The checks cover strict TypeScript and Vue templates, module boundaries, shared HTTP types and invalid examples, business sessions, SQL, access rules, local packaging and browser interactions. Each browser case starts a real Node process with a fresh temporary database. See [the comparison report](docs/VUE3_EXPERIMENT.md) for a reproducible two-checkout comparison. For the standalone tools below, use the port printed by the demo in place of 4173.
 
