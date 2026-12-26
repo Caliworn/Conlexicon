@@ -69,3 +69,16 @@ test("measurement keys change with the registry without retaining thousands of u
   dictionary.settings.entryListRawTagDisplay = !dictionary.settings.entryListRawTagDisplay;
   assert.notEqual(key(), second);
 });
+
+test("compact and comfortable cards cannot reuse each other's measured heights", () => {
+  const { show, list } = setup();
+  const key = () => {
+    const draw = show(saved);
+    return draw.options.getSizeCacheKey(draw.rows[0]);
+  };
+  const compact = key();
+  list.estimatedItemHeight = 145;
+  assert.notEqual(key(), compact);
+  list.estimatedItemHeight = 100;
+  assert.equal(key(), compact);
+});

@@ -18,6 +18,7 @@ const CHECK_GROUPS = [
       "check-entry-edit.js",
       "check-entry-labels.js",
       "check-entry-row-layout.js",
+      "check-entry-location.js",
       "check-entry-query.js",
       "check-corpus-query.js",
       "check-root-group-query.js",

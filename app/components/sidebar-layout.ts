@@ -89,23 +89,6 @@ function create<T, V>(entryVirtualList: VirtualController<T, V>, options: Layout
     schedule();
   }
 
-  function remeasure() {
-    const container = entryVirtualList.container;
-    if (!container || container.offsetParent === null) {
-      return;
-    }
-    const anchor = entryVirtualList.capture();
-    const width = Math.round(container.clientWidth);
-    if (entryVirtualList.width && width && entryVirtualList.width !== width) {
-      entryVirtualList.sizes.clear();
-    }
-    entryVirtualList.width = width;
-    entryVirtualList.rebuildOffsets();
-    entryVirtualList.restore(anchor);
-    entryVirtualList.clamp();
-    entryVirtualList.renderWindow();
-  }
-
   function capturePin() {
     const container = entryVirtualList.container;
     if (!container) {
@@ -139,7 +122,7 @@ function create<T, V>(entryVirtualList: VirtualController<T, V>, options: Layout
       cancelAnimationFrame(frame);
     }, { once: true });
   }
-  return { init, measure, remeasure, schedule, duringTransition, update };
+  return { init, measure, schedule, duringTransition, update };
 }
 
 export const SidebarLayout = { create };

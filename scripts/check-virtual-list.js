@@ -116,6 +116,15 @@ render(rows.map(i => i + 100), "roots");
 assert.equal(box.scrollTop, 0);
 list.scrollStable("160");
 assert.ok(frames.size > 0);
+// A user or native scrollbar can move between landing and the next
+// stabilization frame. Do not recenter on the old target.
+const [correction, adjust] = [...frames].at(-1);
+frames.delete(correction);
+box.scrollTop = 500;
+list.renderWindow();
+adjust();
+assert.equal(box.scrollTop, 500);
+list.scrollStable("160");
 list.dispose();
 flush();
 assert.equal(frames.size, 0);

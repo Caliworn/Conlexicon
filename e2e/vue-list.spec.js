@@ -218,3 +218,57 @@ test.describe("an incomplete entry overview", () => {
     expect(reads.count()).toBe(2);
   });
 });
+
+// Manual scrolling revokes a pending location, but leaves the selected
+// detail intact. The user can explicitly request a new location afterwards.
+for (const [mode, root, method] of [["ordinary", false, "wheel"], ["root", true, "rail"], ["root", true, "PageDown"]]) {
+  test("manual " + method + " while locating a distant " + mode + " entry keeps the new viewport", async ({ page, app }) => {
+    await letters(page, app);
+    await page.locator("#entrySortButton").click();
+    await page.getByRole("menuitemradio", { name: "Z → A" }).click();
+    await expect(list(page).locator('[data-entry-id="r-e299"]')).toBeInViewport();
+    if (root) await toggle(page, true);
+    await settle(page);
+    const held = await holdRequests(page, "GET", /\/location$/);
+    await page.locator("#focusEntryListButton").click();
+    await held.reach(1);
+    const position = () => list(page).evaluate(node => node.scrollTop);
+    if (method === "PageDown") {
+      await list(page).locator('[data-entry-id="r-e299"]').press("PageDown");
+    } else {
+      await (method === "rail" ? page.locator(".list-navigator") : list(page)).hover();
+      await page.mouse.wheel(0, 420);
+    }
+    await expect.poll(position).toBeGreaterThan(100);
+    // Edge can animate keyboard scrolling. Sample the user's choice
+    // after the wheel/keyboard motion, while the location is still held.
+    await page.evaluate(async () => {
+      const node = document.getElementById("entryList");
+      let y = node.scrollTop;
+      for (let same = 0; same < 5;) {
+        await new Promise(requestAnimationFrame);
+        same = node.scrollTop === y ? same + 1 : 0;
+        y = node.scrollTop;
+      }
+    });
+    const moved = await position();
+    const response = page.waitForResponse(item => new URL(item.url()).pathname.endsWith("/location"));
+    await held.pass(0);
+    expect((await response).status()).toBe(200);
+    await settle(page);
+    expect(await position()).toBe(moved);
+    await expect(page.locator("#displayLemma")).toHaveText("b000");
+    expect(held.count()).toBe(1);
+    await page.locator("#focusEntryListButton").click();
+    if (root) {
+      // The new viewport changes the nearest-group input. This second
+      // deliberate request must use that position and get a real reply.
+      await held.reach(2);
+      const near = i => Number(new URL(held.route(i).request().url()).searchParams.get("nearGroupIndex"));
+      expect(near(1)).toBeGreaterThan(near(0));
+      await held.pass(1);
+    }
+    await expect(active(page)).toBeInViewport();
+    await expect(active(page)).toHaveAttribute("data-entry-id", "r-b000");
+  });
+}

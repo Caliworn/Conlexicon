@@ -114,6 +114,17 @@ function create<T, V>(estimatedItemHeight: number, surface: Surface<V>, effects:
   };
   let disposed = false;
   let stabilizationFrame = 0;
+  let stabilizingAt = 0;
+
+  // Keep the correction pass in sync with our own anchoring. A native
+  // scroll between frames (including middle-click or assistive input)
+  // belongs to the reader and ends stabilization.
+  function setAnchoredTop(container: HTMLElement, top: number) {
+    const owned = stabilizationFrame && container.scrollTop === stabilizingAt;
+    container.scrollTop = top;
+    if (owned) stabilizingAt = container.scrollTop;
+  }
+
   function dispose() {
     disposed = true;
     const list = virtualList;
@@ -142,7 +153,7 @@ function create<T, V>(estimatedItemHeight: number, surface: Surface<V>, effects:
     const totalHeight = virtualList.offsets[virtualList.offsets.length - 1] || 0;
     const maxScrollTop = Math.max(0, totalHeight - container.clientHeight);
     if (container.scrollTop > maxScrollTop) {
-      container.scrollTop = maxScrollTop;
+      setAnchoredTop(container, maxScrollTop);
     }
   }
 
@@ -201,20 +212,33 @@ function create<T, V>(estimatedItemHeight: number, surface: Surface<V>, effects:
     });
     virtualList.viewportObserver = new ResizeObserver((entries) => {
       if (disposed || virtualList.container !== container) return;
-      const width = Math.round(entries[0]?.contentRect?.width || container.clientWidth);
-      if (virtualList.width && width && width !== virtualList.width) {
-        const pin = capture();
-        virtualList.width = width;
-        virtualList.sizes.clear();
-        refreshCachedSizes();
-        rebuildOffsets();
-        restore(pin);
-      } else {
-        virtualList.width = width;
-      }
+      setWidth(Math.round(entries[0]?.contentRect?.width ?? container.clientWidth));
       schedule();
     });
     virtualList.viewportObserver.observe(container);
+  }
+
+  function setWidth(width: number) {
+    // A hidden page reports zero. Keep the last useful cache and remap
+    // measurements only when the visible content box actually changes.
+    if (!width || virtualList.width === width) return;
+    const pin = capture();
+    virtualList.width = width;
+    virtualList.sizes.clear();
+    refreshCachedSizes();
+    rebuildOffsets();
+    restore(pin);
+    clamp();
+  }
+
+  function remeasure() {
+    const { container } = virtualList;
+    if (!container || container.offsetParent === null) return;
+    // Match ResizeObserver.contentRect. The rail reserves padding inside
+    // clientWidth. Mixing the two values would briefly change buckets.
+    const style = getComputedStyle(container);
+    setWidth(Math.round(container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)));
+    renderWindow();
   }
 
   function widthBucket(container = virtualList.container) {
@@ -311,12 +335,12 @@ function create<T, V>(estimatedItemHeight: number, surface: Surface<V>, effects:
     }
     if (anchor.stickToBottom) {
       const totalHeight = virtualList.offsets[virtualList.offsets.length - 1] || 0;
-      virtualList.container.scrollTop = Math.max(0, totalHeight - virtualList.container.clientHeight - Math.max(0, anchor.bottomOffset || 0));
+      setAnchoredTop(virtualList.container, Math.max(0, totalHeight - virtualList.container.clientHeight - Math.max(0, anchor.bottomOffset)));
       return;
     }
     const index = virtualList.indexByKey.get(anchor.key);
     if (index !== undefined) {
-      virtualList.container.scrollTop = Math.max(0, virtualList.offsets[index] + anchor.offset);
+      setAnchoredTop(virtualList.container, Math.max(0, virtualList.offsets[index] + anchor.offset));
     }
   }
 
@@ -571,6 +595,7 @@ function create<T, V>(estimatedItemHeight: number, surface: Surface<V>, effects:
       return;
     }
     cancelAnimationFrame(stabilizationFrame);
+    stabilizingAt = virtualList.container?.scrollTop ?? 0;
     stabilizationFrame = requestAnimationFrame(() => {
       stabilizationFrame = 0;
       if (disposed || (options.isCurrent && !options.isCurrent())) {
@@ -578,7 +603,7 @@ function create<T, V>(estimatedItemHeight: number, surface: Surface<V>, effects:
       }
       const container = virtualList.container;
       const index = virtualList.indexByKey.get(key);
-      if (!container || index === undefined) {
+      if (!container || index === undefined || container.scrollTop !== stabilizingAt) {
         return;
       }
       const row = rowForKey(container, key);
@@ -613,7 +638,7 @@ function create<T, V>(estimatedItemHeight: number, surface: Surface<V>, effects:
 
   return Object.assign(virtualList, {
     render, empty, renderWindow, scrollTo, scrollStable, edgeInset, dispose,
-    capture, restore, rebuildOffsets, clamp, sizeKey, heightFor,
+    capture, restore, rebuildOffsets, remeasure, clamp, sizeKey, heightFor,
   });
 }
 

@@ -176,9 +176,25 @@ function create<V>(list: VirtualController<EntryRow, V>, options: Options) {
   }
 
   function init(signal: AbortSignal) {
-    for (const type of ["wheel", "touchstart", "keydown"]) {
-      options.elements().entryList.addEventListener(type, cancel, { signal, passive: true });
-    }
+    const { entryListUpdateFrame: frame } = options.elements();
+    const interrupt = () => {
+      cancel();
+      options.abandonSelectionScroll();
+    };
+    // A wheel over the rail scrolls its sibling list. Listen on the
+    // common frame so both paths revoke even a location still in flight.
+    frame.addEventListener("wheel", event => {
+      if (!event.ctrlKey && event.deltaY) interrupt();
+    }, { signal, passive: true });
+    frame.addEventListener("touchstart", interrupt, { signal, passive: true });
+    frame.addEventListener("pointerdown", event => {
+      if (event.button === 1) interrupt();
+    }, { signal, passive: true });
+    frame.addEventListener("keydown", event => {
+      if (!event.isComposing && ["PageDown", "PageUp", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        interrupt();
+      }
+    }, { signal, passive: true });
   }
 
   function empty() {

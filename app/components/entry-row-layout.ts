@@ -107,7 +107,7 @@ function create({ list, pageSize, labels, conditions, filters, expansion, expand
   function appearance() {
     const settings = labels.dictionarySettings();
     return [
-      currentLanguage, settings.entryListTagDisplayLimit, settings.entryListTagsIncludeParts,
+      currentLanguage, list.estimatedItemHeight, settings.entryListTagDisplayLimit, settings.entryListTagsIncludeParts,
       settings.entryListRawTagDisplay, settings.entryListRawPartDisplay, settings.entryListTagFiltering,
       settings.searchHighlight, conditions.fieldsKey(), labels.tagRegistrySignature(),
     ];
