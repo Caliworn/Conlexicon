@@ -12,9 +12,10 @@ import { configFormControls } from "./app/core/config-form.ts";
 import { appEditSwitchPrompt, appInfoDialog, showToast } from "./app/core/dialogs.ts";
 import { api, request, apiErrorToastMessage, showApiErrorToast } from "./app/core/api.ts";
 import {
-  prepareDictionarySave, prepareFunctionsSave, prepareIpaBatch, prepareIpaSave, prepareSettingsSave,
+  prepareDictionarySave, prepareFunctionsSave, prepareIpaBatch, prepareIpaSave, prepareSettingsSave, previewAssignment,
 } from "./app/workspace/config-api.ts";
 import { createDraftSaves } from "./app/workspace/draft-saves.ts";
+import { openTemplateSave } from "./app/workspace/template-save.ts";
 import { createConfigBindings } from "./app/workspace/config-bindings.ts";
 import { createCorpusQuery, CORPUS_PAGE_SIZE } from "./app/workspace/corpus-query.ts";
 import {
@@ -3089,6 +3090,7 @@ function handleAppShortcut(event) {
       corpusGroupLabel,
     });
     morphologyTemplatePage.init({
+      openTemplateSave, previewAssignment,
       afterUpdate: views.afterUpdate,
       tables: views.tables,
       activeDictionary,

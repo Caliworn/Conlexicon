@@ -21,7 +21,7 @@ const events = actions.template;
         </div>
       </div>
       <div class="view-header-tools" id="morphologyTablesHeaderTools" :hidden="!screen.online || !screen.hasDictionary"
-        :inert="saving" @click="events.click" @keydown="events.keydown" @change="events.change">
+        :inert="saving" :aria-busy="saving" @click="events.click" @keydown="events.keydown" @change="events.change">
         <TemplateHeader />
       </div>
     </section>
@@ -31,7 +31,7 @@ const events = actions.template;
       <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="morphologyTablesOpenDictionaryManagerButton" type="button" @click="actions.showView('manager')">{{ tr('openDictionaryManager') }}</button>
     </section>
 
-    <section class="morphology-template-page" id="morphologyTablesPanel" :hidden="!screen.online || !screen.hasDictionary" :inert="saving"
+    <section class="morphology-template-page" id="morphologyTablesPanel" :hidden="!screen.online || !screen.hasDictionary" :inert="saving" :aria-busy="saving"
       @click="events.click" @input="events.input" @keydown="events.keydown" @contextmenu="events.contextmenu"
       @dragstart="events.dragstart" @dragover="events.dragover" @dragleave="events.dragleave" @drop="events.drop" @dragend="events.dragend">
       <div v-if="header" :key="header.key" class="morphology-page-body" :data-view="header.view">

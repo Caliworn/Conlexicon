@@ -1,6 +1,6 @@
 // Configuration pages each prepare one snapshot. The manager edits a
 // selected dictionary, which need not be the active dictionary.
-import type { DictionaryFields, IpaBatch } from "../../lib/api-contract.mts";
+import type { DictionaryFields, IpaBatch, TemplateSubmission } from "../../lib/api-contract.mts";
 import type { DictionarySettings } from "../../lib/dictionary-data-model.mts";
 import type { IpaSettings } from "../../lib/ipa-model.mts";
 import type { Morphology } from "../../lib/morphology-model.mts";
@@ -43,6 +43,23 @@ export function prepareIpaBatch(id: string, body: IpaBatch, signal?: AbortSignal
 export function prepareFunctionsSave(id: string, morphology: Morphology, signal?: AbortSignal) {
   const request = prepareRequest("PUT /api/dictionaries/:id/morphology", { params: { id }, body: morphology, signal });
   return configWrite(id, request, (saved) => isPlainRecord(saved.morphology?.functions) && Array.isArray(saved.morphology.slots));
+}
+
+export function prepareTemplateSave(id: string, body: TemplateSubmission, signal: AbortSignal) {
+  const request = prepareRequest("PUT /api/dictionaries/:id/morphology", { params: { id }, body, signal });
+  return configWrite(id, request, (saved) => isPlainRecord(saved.morphology?.functions) && Array.isArray(saved.morphology.slots));
+}
+
+export function previewAssignment(id: string, draft: Morphology, signal: AbortSignal) {
+  return prepareRequest("POST /api/dictionaries/:id/morphology/assignment-preview", {
+    params: { id }, signal,
+    body: {
+      slots: draft.slots.map(slot => ({
+        id: slot.id,
+        tables: slot.tables.map(({ id, matchRules }) => ({ id, matchRules })),
+      })),
+    },
+  }).send();
 }
 
 export function prepareDictionarySave(id: string, fields: DictionaryFields & { id?: never }, signal?: AbortSignal) {

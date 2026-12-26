@@ -1,5 +1,5 @@
 import {
-  prepareDictionarySave, prepareFunctionsSave, prepareIpaBatch, prepareIpaSave, prepareSettingsSave,
+  prepareDictionarySave, prepareFunctionsSave, prepareIpaBatch, prepareIpaSave, prepareSettingsSave, prepareTemplateSave, previewAssignment,
 } from "../../../app/workspace/config-api.ts";
 import type { DictionarySettings } from "../../../lib/dictionary-data-model.mts";
 import type { Morphology } from "../../../lib/morphology-model.mts";
@@ -17,6 +17,21 @@ export async function checkConfigRequests(id: string, settings: DictionarySettin
   prepareIpaSave(id, ipa);
   // @ts-expect-error A partial preference does not represent the other settings form.
   prepareSettingsSave(id, { searchHighlight: true });
+  const signal = new AbortController().signal;
+  const body = { morphology, coordinateMappings: [] };
+  const draft = await prepareTemplateSave(id, body, signal).send();
+  const confirmedReferences = { referenceCount: 2, targets: [{ tableId: "t", rowId: "r", entryCount: 1 }] };
+  prepareTemplateSave(id, { ...body, confirmReferenceRemoval: true, confirmedReferences }, signal);
+  // @ts-expect-error Removing entry data requires the specific reference counts.
+  prepareTemplateSave(id, { ...body, confirmReferenceRemoval: true }, signal);
+  // @ts-expect-error The reference counts cannot stand in for consent.
+  prepareTemplateSave(id, { ...body, confirmedReferences }, signal);
+  // @ts-expect-error Coordinate changes must refer to the saved axes.
+  prepareTemplateSave(id, { ...body, coordinateMappings: [{ tableId: "t" }] }, signal);
+  const preview = await previewAssignment(id, draft.morphology, signal);
+  preview.sampleEntries[0]?.lostTableIds.includes("t");
+  // @ts-expect-error A preview has no saved version.
+  preview.updatedAt;
   const result = await prepareFunctionsSave(id, morphology).send();
   // @ts-expect-error Function edits must include the template slots.
   prepareFunctionsSave(id, { functions: result.morphology.functions });

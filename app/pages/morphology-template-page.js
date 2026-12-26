@@ -6,7 +6,7 @@ import { FilterActions } from "../components/filter-actions.ts";
 import { aText, t } from "../core/i18n.ts";
 import { appOverlays } from "../core/overlays.ts";
 import { appConfirm, hideSideDrawer, showSideDrawer, showToast } from "../core/dialogs.ts";
-import { api, showApiErrorToast } from "../core/api.ts";
+import { showApiErrorToast } from "../core/api.ts";
 import { showContextMenu } from "../core/context-menu.ts";
 import * as draftModel from "../../lib/morphology-draft-model.mts";
 import * as morphologyModel from "../../lib/morphology-model.mts";
@@ -25,7 +25,9 @@ export default function createMorphologyTemplatePage() {
   // ---- State ----------------------------------------------------------------------------------
 
   function newMorphologyPageState(dictionary) {
-    return {
+    const page = {
+      get save() { return save; },
+      owner: shell.activeDictionaryInstance(),
       dictionaryId: dictionary.id,
       view: "structure",
       selectedTableId: "",
@@ -36,6 +38,8 @@ export default function createMorphologyTemplatePage() {
       pick: null,
       ...morphologyPageBase(dictionary),
     };
+    const save = bindTemplateSave(page);
+    return page;
   }
 
   function morphologyPageBase(dictionary) {
@@ -47,17 +51,17 @@ export default function createMorphologyTemplatePage() {
       lineage: new Map(),
       parentPickerTableId: "",
       undo: null,
-      saving: false,
     };
   }
 
   // The draft survives leaving and returning; it follows the saved module while it has no edits.
   function morphologyPageState(dictionary = shell.activeDictionary()) {
     let page = morphologyPageStates.get(dictionary.id);
-    if (!page) {
+    if (!page || page.owner !== shell.activeDictionaryInstance()) {
+      if (page) cancelMorphologyImpact(page);
       page = newMorphologyPageState(dictionary);
       morphologyPageStates.set(dictionary.id, page);
-    } else if (page.savedJson !== shell.stableJson(dictionary.morphology) && !morphologyPageIsDirty(page)) {
+    } else if (page.savedJson !== shell.stableJson(dictionary.morphology) && !page.save.dirty()) {
       shell.tables.resetRules(page);
       Object.assign(page, morphologyPageBase(dictionary));
     }
@@ -67,13 +71,9 @@ export default function createMorphologyTemplatePage() {
     return page;
   }
 
-  function morphologyPageIsDirty(page) {
-    return draftModel.draftIsDirty(page.draft, page.saved, page.lineage);
-  }
-
   function morphologyTemplatesAreDirty(dictionary = shell.activeDictionary()) {
     const page = dictionary && morphologyPageStates.get(dictionary.id);
-    return Boolean(page && morphologyPageIsDirty(page));
+    return Boolean(page && page.save.dirty());
   }
 
   function discardMorphologyDraft(dictionary = shell.activeDictionary()) {
@@ -89,16 +89,7 @@ export default function createMorphologyTemplatePage() {
     const dictionary = shell.activeDictionary();
     const page = morphologyPageStates.get(dictionary.id);
     if (!page) return true;
-    // Leaving during a save follows its outcome: a successful save leaves, a failed or cancelled
-    // one stays with the draft and its undo record.
-    if (page.savePromise && !(await page.savePromise)) return false;
-    if (morphologyPageIsDirty(page)) {
-      const left = await shell.confirmUnsavedChanges(t("unsavedMorphologyTablesConfirm"), {
-        save: () => saveMorphologyTemplates(),
-        discard: () => discardMorphologyDraft(dictionary),
-      });
-      if (!left) return false;
-    }
+    if (!await page.save.leave() || attachedPage !== page || page.owner !== shell.activeDictionaryInstance()) return false;
     morphologyFinishDrag();
     if (page.trial.entryStatus === "loading") resetMorphologyTrialEntry(page);
     cancelMorphologyImpact(page);
@@ -227,7 +218,7 @@ export default function createMorphologyTemplatePage() {
     if (page !== attachedPage) return;
     const problems = morphologyDraftProblems(page);
     syncMorphologyImpact(page, dictionary, problems);
-    shell.tables.status(page, morphologyPageIsDirty(page));
+    shell.tables.status(page);
     shell.tables.drawer(page, morphologyCompactTrial.matches);
     const structure = page.view === "structure";
     shell.tables.publish(page, {
@@ -912,105 +903,89 @@ export default function createMorphologyTemplatePage() {
     }
   }
 
-  // Saves the draft snapshot taken now. Deletions that drop entry data ask first and resend the same
-  // snapshot with the confirmed summary; the draft stays locked until the attempt ends. A call while
-  // a save is running returns that save, so the leave check can wait for it and nothing is sent twice.
-  function saveMorphologyTemplates() {
-    const dictionary = shell.activeDictionary();
-    const page = morphologyPageState(dictionary);
-    if (!page.savePromise) {
-      page.savePromise = runMorphologySave(dictionary, page).finally(() => {
-        page.savePromise = null;
-      });
-    }
-    return page.savePromise;
-  }
-
-  async function runMorphologySave(dictionary, page) {
-    const instance = shell.activeDictionaryInstance();
-    if (!instance) return false;
-    const panel = dom.panel;
-    if (page.parentPickerTableId) closeMorphologyParentPicker();
-    const problems = morphologyDraftProblems(page);
-    if (problems.ruleErrors.length || problems.cycles.length || problems.cellErrors.length) {
-      morphologyLocateProblem(problems);
-      return false;
-    }
-    if (!morphologyPageIsDirty(page)) return true;
-    const snapshot = {
-      morphology: draftModel.morphologyForSave(page.draft),
-      coordinateMappings: draftModel.coordinateMappingsForSave(page.draft, page.saved, page.lineage),
-    };
-    const clearedTemplateReferences = draftModel.clearedTemplateReferenceCount(page.saved, page.draft, page.lineage);
-    const focus = morphologyFocusSnapshot(panel);
-    const drawerFocus = Boolean(document.activeElement.closest(".morphology-drawer"));
-    page.saving = true;
-    shell.tables.status(page, true);
-    let confirmation = {};
+  function bindTemplateSave(page) {
+    const { panel } = dom;
+    let focus = null;
+    let drawerFocus = false;
     let navigateTo = "";
-    try {
-      for (;;) {
-        try {
-          const saved = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/morphology`, {
-            method: "PUT",
-            body: JSON.stringify({ ...snapshot, ...confirmation }),
-          });
-          const savedDictionary = shell.moduleSaved(instance, saved);
-          if (!savedDictionary || shell.activeDictionaryInstance() !== instance) return false;
-          const keep = { view: page.view, selectedTableId: page.selectedTableId, trial: page.trial, formTrial: page.formTrial };
-          shell.tables.commitRules(page);
-          Object.assign(page, morphologyPageBase(savedDictionary), keep);
-          cancelMorphologyImpact(page);
-          showToast(t("dictionarySaved"));
-          return true;
-        } catch (error) {
-          if (error.code !== "morphology_references_in_use" || shell.activeDictionaryInstance() !== instance) throw error;
-          // The modal drawer would cover the dialog. page.drawer is kept, so the render below
-          // reopens the drawer, unless the answer leaves the page.
-          const drawer = panel.querySelector(".morphology-drawer[open]");
-          if (drawer) hideSideDrawer(drawer);
-          const answer = await shell.tables.confirmRemoval(page, error.details, clearedTemplateReferences);
-          if (shell.activeDictionaryInstance() !== instance) return false;
-          if (answer.entryId) {
-            navigateTo = answer.entryId;
-            page.drawer = null;
-            return false;
-          }
-          if (!answer.confirmed) return false;
-          confirmation = {
-            confirmReferenceRemoval: true,
-            confirmedReferences: {
-              referenceCount: error.details.referenceCount,
-              targets: error.details.targets.map(({ tableId, rowId, columnId, entryCount }) => ({
-                tableId, ...(rowId ? { rowId } : {}), ...(columnId ? { columnId } : {}), entryCount,
-              })),
-            },
-          };
+    const current = () => shell.activeView() === "morphology-tables" && attachedPage === page && shell.activeDictionaryInstance() === page.owner;
+    return shell.openTemplateSave({
+      page,
+      instance: shell.activeDictionaryInstance,
+      moduleSaved: shell.moduleSaved,
+      validate() {
+        if (!current()) return false;
+        if (page.parentPickerTableId) closeMorphologyParentPicker();
+        const problems = morphologyDraftProblems(page);
+        if (!problems.ruleErrors.length && !problems.cycles.length && !problems.cellErrors.length) return true;
+        morphologyLocateProblem(problems);
+        return false;
+      },
+      lock() {
+        focus = morphologyFocusSnapshot(panel);
+        drawerFocus = Boolean(document.activeElement?.closest(".morphology-drawer"));
+        navigateTo = "";
+        shell.tables.status(page);
+      },
+      async confirm(info, cleared) {
+        if (!current()) return false;
+        const drawer = panel.querySelector(".morphology-drawer[open]");
+        if (drawer) hideSideDrawer(drawer);
+        const answer = await shell.tables.confirmRemoval(page, info, cleared);
+        if (!current()) return false;
+        if (answer.entryId) {
+          navigateTo = answer.entryId;
+          page.drawer = null;
         }
-      }
-    } catch (error) {
-      if (shell.activeDictionaryInstance() === instance) morphologyReportSaveError(page, error);
-      else console.error("Template save failed after changing dictionaries", error);
-      return false;
-    } finally {
-      page.saving = false;
-      // A successful save replaced the dictionary object; rendering the one captured before the
-      // request would read the old module as "saved" and reset the page to it.
-      if (shell.activeView() === "morphology-tables" && shell.activeDictionaryInstance() === instance) {
+        return answer.confirmed;
+      },
+      apply(dictionary) {
+        shell.tables.commitRules(page);
+        Object.assign(page, morphologyPageBase(dictionary));
+        cancelMorphologyImpact(page);
+      },
+      prompt(actions, unconfirmed) {
+        return shell.confirmUnsavedChanges(t(unconfirmed ? "draftSaveUnconfirmed" : "unsavedMorphologyTablesConfirm"), {
+          save: actions.save,
+          async discard() {
+            if (!await actions.discard() || !current()) return false;
+            discardMorphologyDraft();
+            return true;
+          },
+        });
+      },
+      saved() { if (current()) showToast(t("dictionarySaved")); },
+      failed(error, unconfirmed) {
+        if (!current()) return;
+        if (unconfirmed) showApiErrorToast(error, "draftSaveUnconfirmed");
+        else morphologyReportSaveError(page, error);
+      },
+      refreshFailed(error) { showApiErrorToast(error, "configRefreshFailed"); },
+      unlock() {
+        if (!current()) return;
         const located = Boolean(page.pendingFocus);
-        renderMorphologyTemplatePage(shell.activeDictionary());
+        renderMorphologyTemplatePage();
         // Inert fields lose focus in both layouts. A validation target, navigation
         // or a newer modal always takes precedence over the old selection.
-        if (focus && !located && !navigateTo) afterPageUpdate(page, () => {
-          if (drawerFocus && !page.drawer) return;
-          const snapshot = focus.key === "save" && !morphologyPageIsDirty(page) ? { key: `view:${page.view}` } : focus;
-          if (drawerFocus || document.activeElement === document.body) morphologyRestoreFocus(panel, snapshot, { preventScroll: true });
+        if (focus && !located && !navigateTo) {
+          const snapshot = focus.key === "save" && !page.save.dirty() ? { key: `view:${page.view}` } : focus;
+          afterPageUpdate(page, () => {
+            if (drawerFocus && !page.drawer) return;
+            if (drawerFocus || document.activeElement === document.body) morphologyRestoreFocus(panel, snapshot, { preventScroll: true });
+          });
+        }
+        const target = navigateTo;
+        if (target) setTimeout(() => {
+          if (current() && !page.save.saving) void shell.navigateToEntryFromReport(target);
         });
-      }
-      if (navigateTo) setTimeout(() => {
-        if (shell.activeDictionaryInstance() === instance) void shell.navigateToEntryFromReport(navigateTo);
-      });
-    }
+      },
+    });
+  }
+
+  async function revertTemplate(page) {
+    if (!await page.save.revert() || page !== attachedPage || shell.activeDictionaryInstance() !== page.owner) return;
+    discardMorphologyDraft();
+    renderMorphologyTemplatePage();
   }
 
   function morphologyReportSaveError(page, error) {
@@ -1109,16 +1084,7 @@ export default function createMorphologyTemplatePage() {
     const isCurrent = () => page.impact.controller === controller && shell.activeDictionaryInstance() === instance
       && morphologyPageStates.get(dictionary.id) === page;
     try {
-      const result = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/morphology/assignment-preview`, {
-        method: "POST",
-        signal: controller.signal,
-        body: JSON.stringify({
-          slots: draft.slots.map((slot) => ({
-            id: slot.id,
-            tables: slot.tables.map(({ id, matchRules }) => ({ id, matchRules })),
-          })),
-        }),
-      });
+      const result = await shell.previewAssignment(dictionary.id, draft, controller.signal);
       if (!isCurrent()) return;
       Object.assign(page.impact, { status: "ready", result: { ...result, key }, controller: null });
     } catch (error) {
@@ -1270,11 +1236,10 @@ export default function createMorphologyTemplatePage() {
         renderMorphologyTemplatePage();
         break;
       case "save":
-        void saveMorphologyTemplates();
+        void page.save.submit();
         break;
       case "discard":
-        discardMorphologyDraft();
-        renderMorphologyTemplatePage();
+        void revertTemplate(page);
         break;
       case "undo":
         morphologyUndo();
@@ -1531,7 +1496,7 @@ export default function createMorphologyTemplatePage() {
       }
       event.preventDefault();
       if (!event.repeat && !dom.panel.inert) {
-        saveMorphologyTemplates().catch((error) => console.error(error));
+        attachedPage?.save.submit().catch((error) => console.error(error));
       }
       return true;
     },

@@ -5,7 +5,8 @@
 import type { DictionarySettings, UiDensity, UiSkin } from "./dictionary-data-model.mts";
 import type { EntryFilter, EntryQuerySort, EntrySearchQuery } from "./entry-query-model.mts";
 import type { IpaRule, IpaSyllableSettings } from "./ipa-model.mts";
-import type { EntryMorphologyTable, Morphology, MorphologyMode } from "./morphology-model.mts";
+import type { CoordinateMapping } from "./morphology-draft-model.mts";
+import type { EntryMorphologyTable, Morphology, MorphologyMode, MorphologyTable } from "./morphology-model.mts";
 import type { SourceReference } from "./source-reference-model.mts";
 
 // Entry details are complete. A saved example always identifies its corpus item.
@@ -233,6 +234,21 @@ export interface SettingsSaveResponse extends DictionaryWrite {
   settings: DictionarySettings;
 }
 
+export interface MorphologyReferences {
+  referenceCount: number;
+  targets: { tableId: string; rowId?: string; columnId?: string; entryCount: number }[];
+}
+
+export interface TemplateSnapshot {
+  morphology: Morphology;
+  coordinateMappings: CoordinateMapping[];
+}
+
+export type TemplateSubmission = TemplateSnapshot & (
+  | { confirmReferenceRemoval?: never; confirmedReferences?: never }
+  | { confirmReferenceRemoval: true; confirmedReferences: MorphologyReferences }
+);
+
 export interface MorphologySaveResponse extends DictionaryWrite {
   morphology: Morphology;
 }
@@ -404,8 +420,17 @@ export interface ApiEndpoints {
   "PUT /api/dictionaries/:id/morphology": {
     // The functions page submits the whole module. The template editor
     // uses a separate envelope for coordinate mappings and confirmations.
-    body: Morphology;
+    body: Morphology | TemplateSubmission;
     response: MorphologySaveResponse;
+  };
+  "POST /api/dictionaries/:id/morphology/assignment-preview": {
+    body: { slots: { id: string; tables: Pick<MorphologyTable, "id" | "matchRules">[] }[] };
+    response: {
+      changedEntryCount: number;
+      gainedByTable: { tableId: string; entryCount: number }[];
+      lostByTable: { tableId: string; entryCount: number }[];
+      sampleEntries: { entryId: string; lemma: string; gainedTableIds: string[]; lostTableIds: string[] }[];
+    };
   };
   "POST /api/dictionaries/:id/entries/batch": {
     body: IpaBatch;

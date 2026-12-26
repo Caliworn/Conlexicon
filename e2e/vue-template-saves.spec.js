@@ -1,0 +1,70 @@
+const { test, expect } = require("./support/fixtures");
+const { api, exitPrompt, holdRequests, openView } = require("./support/app");
+
+const panel = page => page.locator("#morphologyTablesPanel");
+const view = page => page.locator("#morphologyTablesView");
+const name = page => panel(page).getByRole("textbox", { name: "标题", exact: true });
+const stored = async app => (await api(app, "GET", "/api/dictionaries/" + app.dictionaryId)).morphology.slots[0].tables[0].title;
+
+async function start(page) {
+  await openView(page, "morphology-tables");
+  await panel(page).locator(".morphology-table-card").first().click();
+  await name(page).fill("New table name");
+  await expect(view(page).getByRole("button", { name: "保存", exact: true })).toBeEnabled();
+  const writes = await holdRequests(page, "PUT", /\/morphology$/);
+  await name(page).press("Control+s");
+  await writes.reach(1);
+  await expect(panel(page)).toHaveJSProperty("inert", true);
+  return writes;
+}
+
+test("a pending template save consumes just the first destination", async ({ page, app }) => {
+  const writes = await start(page);
+  await page.keyboard.press("Control+s");
+  await openView(page, "tags");
+  await openView(page, "docs");
+  expect(writes.count()).toBe(1);
+  await expect(panel(page)).toBeVisible();
+  await writes.pass(0);
+  await expect(page.locator(".view.active")).toHaveId("tagsView");
+  expect(await stored(app)).toBe("New table name");
+  expect(writes.count()).toBe(1);
+});
+
+test.describe("recovering an incomplete template save receipt", () => {
+  test.use({ allowedConsoleErrors: [/^Error: Missing or mismatched configuration receipt\b|^HTTP 500 GET \/api\/dictionaries\/[^/]+$|^Error: Test failure\b/] });
+
+  for (const missing of ["morphology", "updatedAt"]) {
+    test("a commit without " + missing + " in its receipt keeps the draft until a verified discard", async ({ app, page }) => {
+      const writes = await start(page);
+      const response = await writes.route(0).fetch();
+      const incomplete = await response.json();
+      expect(await stored(app)).toBe("New table name");
+      delete incomplete[missing];
+      await writes.route(0).fulfill({ response, json: incomplete });
+      await expect(panel(page)).toHaveJSProperty("inert", false);
+      await expect(page.locator(".toast").filter({ hasText: "保存结果未确认" })).toBeVisible();
+      await expect(name(page)).toHaveValue("New table name");
+      expect(await exitPrompt(page)).toBe(true);
+      await name(page).fill("newer notes");
+      const reads = await holdRequests(page, "GET", /\/api\/dictionaries\/[^/]+$/);
+      await openView(page, "docs");
+      const prompt = page.getByRole("dialog", { name: "确认操作" });
+      await expect(prompt).toContainText("保存结果未确认");
+      await prompt.getByRole("button", { name: "放弃更改" }).click();
+      await reads.reach(1);
+      await reads.fail(0);
+      await expect(panel(page)).toHaveJSProperty("inert", false);
+      await expect(view(page)).toBeVisible();
+      await expect(name(page)).toHaveValue("newer notes");
+      const discard = view(page).getByRole("button", { name: "放弃更改" });
+      await discard.click();
+      await reads.reach(2);
+      await reads.pass(1);
+      await expect(name(page)).toHaveValue("New table name");
+      await expect(discard).toBeDisabled();
+      expect(await exitPrompt(page)).toBe(false);
+      expect(writes.count()).toBe(1);
+    });
+  }
+});

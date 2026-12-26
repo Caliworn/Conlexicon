@@ -1,4 +1,5 @@
 
+import type { Removal, TemplateSave } from "../app/workspace/template-save.ts";
 import { shallowRef } from "vue";
 import { aText } from "../app/core/i18n.ts";
 import { normalizeStructuralKey } from "../lib/search-normalization-model.mts";
@@ -19,7 +20,7 @@ interface TemplateSession {
   drawer: { pane: "trial" | "properties" } | null;
   pick: PickTarget | null;
   parentPickerTableId: string;
-  saving: boolean;
+  save: TemplateSave;
   undo: { message: string } | null;
 }
 
@@ -125,10 +126,6 @@ function structureFor(page: TemplateSession, identity: Identity, inputs: Depende
 export type Structure = ReturnType<typeof structureFor>;
 export type GridEditor = NonNullable<ReturnType<typeof gridFor>>;
 
-interface Removal {
-  targets: { tableId: string; rowId?: string; columnId?: string; label: string; entryCount: number }[];
-  references: { entryId: string; lemma?: string }[];
-}
 export interface RemovalPrompt {
   targets: { key: string; text: string }[];
   samples: Removal["references"];
@@ -151,9 +148,9 @@ export function createTemplatePage() {
   const details = shallowRef(false);
   const removal = shallowRef<RemovalPrompt | null>(null);
 
-  function status(page: TemplateSession, changed: boolean) {
-    dirty.value = changed;
-    saving.value = page.saving;
+  function status(page: TemplateSession) {
+    dirty.value = page.save.dirty();
+    saving.value = page.save.saving;
     undo.value = page.undo?.message ?? "";
   }
   function drawer(page: TemplateSession, compact: boolean) {

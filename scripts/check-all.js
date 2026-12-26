@@ -22,6 +22,7 @@ const CHECK_GROUPS = [
       "check-entry-reads.js",
       "check-dictionaries.js",
       "check-config-save.js",
+      "check-template-save.js",
       "check-exit-autosave.js",
       "check-overlay-stack.js",
       "check-prompts.js",

@@ -117,6 +117,14 @@ export function createConfigSave<T extends Receipt>(form: Configuration<T>) {
     });
   }
 
+  // The template editor also has a standalone Discard button. An
+  // unconfirmed write requires the same recovery as choosing Discard
+  // while navigating. Only one caller can own that refresh.
+  function revert() {
+    if (pending || deciding) return Promise.resolve(false);
+    return discard();
+  }
+
   async function retryCreation() {
     deciding = true;
     try {
@@ -158,7 +166,7 @@ export function createConfigSave<T extends Receipt>(form: Configuration<T>) {
   }
 
   return {
-    submit, leave, dirty, runBatch,
+    submit, leave, dirty, runBatch, revert,
     get saving() { return Boolean(pending); },
     get deciding() { return deciding; },
     get unconfirmed() { return unconfirmed(); },
