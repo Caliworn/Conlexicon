@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, shallowRef } from "vue";
-import { readCorpusPage } from "../app/workspace/corpus-api.ts";
 import { GlossView } from "../app/components/gloss-view.ts";
 import { GlossText } from "./gloss.ts";
 import { isPlainRecord } from "../lib/plain-record.mts";
@@ -46,7 +45,7 @@ function schedule(immediate = false) {
   async function load() {
     if (!owns() || !query) return;
     try {
-      const response = await readCorpusPage(id, { q: query, limit: "8" }, controller.signal);
+      const response = await actions.searchExamples(id, query, controller.signal);
       if (!owns()) return;
       if (!isPlainRecord(response) || !Array.isArray(response.items) || !response.items.every(candidate)) {
         throw new Error("Invalid corpus items response");

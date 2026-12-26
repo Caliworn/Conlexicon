@@ -19,7 +19,7 @@ import { createConfigBindings } from "./app/workspace/config-bindings.ts";
 import { createCorpusQuery, CORPUS_PAGE_SIZE } from "./app/workspace/corpus-query.ts";
 import {
   deleteCorpusItem, moveCorpusItem, renameCorpusGroup, unlinkCorpusDefinition,
-  readCorpusItem, readCorpusLinks, readCorpusExpex,
+  readCorpusItem, readCorpusLinks, readCorpusExpex, readCorpusPage,
 } from "./app/workspace/corpus-api.ts";
 import { readDictionaryIndex, readDictionaryWorkspace } from "./app/workspace/dictionary-api.ts";
 import { deleteEntry, readEntry } from "./app/workspace/entry-api.ts";
@@ -3236,6 +3236,7 @@ function handleAppShortcut(event) {
     activeDictionaryInstance,
     dictionarySettings,
     selectedEntryLemma: () => selectedEntry()?.lemma || "",
+    searchExamples: (id, query, signal) => readCorpusPage(id, { q: query, limit: "8" }, signal),
     corpusItemLabel,
     corpusGroupLabel,
     openCorpusItem: (id) => corpusPage.commands.openItem(id),

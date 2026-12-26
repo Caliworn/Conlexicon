@@ -1,5 +1,10 @@
 {
   "extends": "./tsconfig.browser.json",
   "compilerOptions": { "strict": true, "checkJs": false },
+  "vueCompilerOptions": {
+    "strictTemplates": true,
+    "dataAttributes": ["data-*"],
+    "htmlAttributes": ["aria-*", "id"]
+  },
   "include": ["ui/**/*.ts", "ui/**/*.vue", "app/**/*", "scripts/type-tests/browser/**/*.ts"]
 }

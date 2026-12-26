@@ -3,7 +3,7 @@
   "private": true,
   "description": "Conlexicon Vue 3 experiment with a same-origin Node and SQLite backend",
   "scripts": {
-    "check:types": "node scripts/check-types.mjs && vue-tsc -p tsconfig.vue.json --noEmit",
+    "check:types": "node scripts/check-types.mjs && vue-tsc -p tsconfig.vue.json --noEmit && node scripts/check-vue.mjs",
     "check:e2e": "npm run check:types && playwright test",
     "build": "vite build",
     "dev": "vite build --watch",

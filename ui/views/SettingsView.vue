@@ -3,13 +3,17 @@ import { vMasonry } from "../masonry.ts";
 import { useSortable } from "../sortable.ts";
 import { useWorkbench } from "../application.ts";
 
-import { nextTick, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { ENTRY_SEARCH_FIELD_KEYS } from "../../lib/entry-search-model.mts";
 import { labels } from "../../app/core/page-registry.ts";
 
 const { actions, tr, state, screen, views: { forms, settings } } = useWorkbench();
 const vSortable = useSortable(".tool-order-card");
 const { fields, rules, tools, sections } = settings;
+const nfc = computed({
+  get: () => fields.search.normalization.unicodeNormalization === "nfc",
+  set(enabled: boolean) { fields.search.normalization.unicodeNormalization = enabled ? "nfc" : "none"; },
+});
 const glossKeys = ["preamble", "gla", "glb", "glc", "ft"] as const;
 const ruleList = ref<HTMLElement>();
 const sectionLabels: Record<string, string> = {
@@ -138,7 +142,7 @@ async function addRule() {
           </div>
           <label class="toggle-row">
             <span>{{ tr('searchNfcHelp') }}</span>
-            <input id="searchNfcInput" v-model="fields.search.normalization.unicodeNormalization" true-value="nfc" false-value="none" type="checkbox">
+            <input id="searchNfcInput" v-model="nfc" type="checkbox">
           </label>
           <label class="toggle-row">
             <span>{{ tr('searchCaseFoldingHelp') }}</span>
