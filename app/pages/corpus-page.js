@@ -2,6 +2,7 @@
 // with its live Gloss preview, links to definitions, saving and auto-save. Item paths and labels
 // stay in the shell, because the entry editor's example search and the quality page use them too
 // (docs/APP_SHELL_SPEC.md 5.3).
+import { VirtualList } from "../components/virtual-list.ts";
 import { aText, formatText, t } from "../core/i18n.ts";
 import { appConfirm, appInfoDialog, appTextPrompt, showToast } from "../core/dialogs.ts";
 import { api, showApiErrorToast } from "../core/api.ts";
@@ -37,7 +38,7 @@ export default function createCorpusPage() {
 
   function init(shellApi) {
     shell = shellApi;
-    corpusVirtualList = shell.createVirtualListState(CORPUS_ITEM_ROW_HEIGHT, shell.rows);
+    corpusVirtualList = VirtualList.create(CORPUS_ITEM_ROW_HEIGHT, shell.rows, shell.listEffects);
     stackedMediaQuery = window.matchMedia("(max-width: 980px)");
     dom.panel = document.querySelector("#corpusPanel");
     dom.browserSlot = document.querySelector("#corpusBrowserSlot");
@@ -306,12 +307,12 @@ export default function createCorpusPage() {
       if (loading && corpusVirtualList.resetToken === listKey && corpusVirtualList.items.length) {
         return;
       }
-      shell.renderVirtualListEmpty(dom.itemList, corpusVirtualList, {
+      corpusVirtualList.empty(dom.itemList, {
         title: loading ? t("loading") : t(searchKey ? "noCorpusMatches" : "noCorpusItems"),
       });
       return;
     }
-    shell.renderVirtualList(dom.itemList, corpusVirtualList, rows, {
+    corpusVirtualList.render(dom.itemList, rows, {
       resetToken: listKey,
       getKey: corpusRowKey,
       getEstimatedHeight: (row) => (row.kind === "group" ? CORPUS_GROUP_ROW_HEIGHT : CORPUS_ITEM_ROW_HEIGHT),
@@ -549,7 +550,7 @@ export default function createCorpusPage() {
     renderCorpusList();
     requestAnimationFrame(() => {
       if (!current()) return;
-      shell.scrollVirtualListItemIntoView(corpusVirtualList, `item:${itemId}`, "auto");
+      corpusVirtualList.scrollTo(`item:${itemId}`, "auto");
     });
   }
 
@@ -658,7 +659,7 @@ export default function createCorpusPage() {
       [...listState.sources.keys()].filter((key) => key.startsWith("search:")).forEach((key) => listState.sources.delete(key));
       renderCorpusList();
       if (moved) {
-        shell.scrollVirtualListItemIntoView(corpusVirtualList, `item:${itemId}`, "auto");
+        corpusVirtualList.scrollTo(`item:${itemId}`, "auto");
       }
       queueCorpusMoveRequest(listState, dictionary, sourceKey, itemId, body, moved ? move.to : -1);
     }).catch((error) => console.error(error));
@@ -733,7 +734,7 @@ export default function createCorpusPage() {
       return null;
     }
     const y = clientY - list.getBoundingClientRect().top + list.scrollTop;
-    const rowIndex = shell.virtualListIndexAt(offsets, y);
+    const rowIndex = VirtualList.indexAt(offsets, y);
     if (rowIndex === headerIndex) {
       return 0;
     }
@@ -1004,7 +1005,7 @@ export default function createCorpusPage() {
       await resetCorpusListData(saved);
       if (shell.activeDictionaryInstance() !== instance) return false;
       renderCorpusEditor();
-      shell.scrollVirtualListItemIntoView(corpusVirtualList, `group:${to}`, "auto");
+      corpusVirtualList.scrollTo(`group:${to}`, "auto");
       return true;
     } finally {
       corpusGroupRenameInFlight = false;
@@ -1329,7 +1330,7 @@ export default function createCorpusPage() {
 
   function renderCorpus(dictionary = shell.activeDictionary()) {
     if (!dictionary) {
-      shell.renderVirtualListEmpty(dom.itemList, corpusVirtualList, { title: "" });
+      corpusVirtualList.empty(dom.itemList, { title: "" });
       shell.editor.close();
       return;
     }
@@ -1393,6 +1394,7 @@ export default function createCorpusPage() {
     exitAutosave: () => corpusDraftState?.queue.exit() ?? null,
     resumeAutosave: () => corpusDraftState?.queue.resume(),
     dispose() {
+      corpusVirtualList?.dispose();
       opening = revealing = null;
       finishCorpusDrag();
       clearTimeout(corpusSearchTimer);

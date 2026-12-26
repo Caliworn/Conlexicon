@@ -1,5 +1,6 @@
 // Existing editing, query, persistence and layout controllers. Vue owns the view tree
 // and supplies application state and the lifetime for these effects.
+import { VirtualList } from "./app/components/virtual-list.ts";
 import { firstSlotPast } from "./app/core/ordering.ts";
 import { QueryPageCache } from "./lib/query-page-cache.mts";
 import { aText, currentLanguage, formatText, t } from "./app/core/i18n.ts";
@@ -231,8 +232,15 @@ function syncUiDensity() {
   renderEntryListContent();
   scheduleListSidebarLayoutRefresh();
 }
-const virtualLists = new Set();
-const entryVirtualList = createVirtualListState(entryCardEstimatedHeight(), views.entries);
+const listEffects = { afterUpdate: views.afterUpdate, scheduleEdgeFade };
+const entryVirtualList = VirtualList.create(entryCardEstimatedHeight(), views.entries, {
+  ...listEffects,
+  updated: () => entryListNavigator?.update(),
+  empty() {
+    entryListNavigatorLayout = { items: null, rows: [], total: 0 };
+    setEntryListNavigatorActive(false);
+  },
+});
 // Heights of the query windows of each list mode, and the mode whose rows the list last drew.
 const entryWindowHeights = createQueryWindowHeights();
 const rootWindowHeights = createQueryWindowHeights();
@@ -252,10 +260,6 @@ function cancelSegmentJump() {
   entryListPendingJump = null;
   entryListJumpTarget = null;
 }
-const VIRTUAL_LIST_RESIZE_EPSILON = 0.5;
-const VIRTUAL_LIST_RENDER_THROTTLE_MS = 50;
-const VIRTUAL_LIST_HEIGHT_CACHE_WIDTH_BUCKET = 24;
-const VIRTUAL_LIST_HEIGHT_CACHE_LIMIT = 50000;
 const STALE_CONTENT_UPDATE_DELAY_MS = 200;
 let staleContentUpdateSequence = 0;
 let entryListHasSettledContent = false;
@@ -670,7 +674,7 @@ function flushPendingEntryCardScroll() {
     // Until the row is rendered (its window or its group's derived entries
     // still loading), the request stays pending and a later render flushes it.
     if (
-      scrollVirtualListItemIntoViewStable(entryVirtualList, key, stableScrollOptions)
+      entryVirtualList.scrollStable(key, stableScrollOptions)
       && pendingEntryCardScroll?.entryId === entryId
     ) {
       pendingEntryCardScroll = null;
@@ -791,16 +795,16 @@ function remeasureEntryVirtualList() {
   if (!container || container.offsetParent === null) {
     return;
   }
-  const anchor = virtualListAnchor(entryVirtualList);
+  const anchor = entryVirtualList.capture();
   const width = Math.round(container.clientWidth);
   if (entryVirtualList.width && width && entryVirtualList.width !== width) {
     entryVirtualList.sizes.clear();
   }
   entryVirtualList.width = width;
-  rebuildVirtualListOffsets(entryVirtualList);
-  restoreVirtualListAnchor(entryVirtualList, anchor);
-  clampVirtualListScroll(entryVirtualList);
-  renderVirtualListWindow(entryVirtualList);
+  entryVirtualList.rebuildOffsets();
+  entryVirtualList.restore(anchor);
+  entryVirtualList.clamp();
+  entryVirtualList.renderWindow();
 }
 
 function entryVirtualListScrollPin() {
@@ -823,18 +827,18 @@ function syncEntryVirtualListAfterBrowserLayoutChange(options = {}) {
   }
   const scrollPin = options.scrollPin || entryVirtualListScrollPin();
   if (options.widthChanged) {
-    const anchor = virtualListAnchor(entryVirtualList);
+    const anchor = entryVirtualList.capture();
     entryVirtualList.sizes.clear();
     entryVirtualList.width = Math.round(container.clientWidth);
-    rebuildVirtualListOffsets(entryVirtualList);
-    restoreVirtualListAnchor(entryVirtualList, anchor);
+    entryVirtualList.rebuildOffsets();
+    entryVirtualList.restore(anchor);
   } else if (scrollPin?.wasAtBottom) {
     container.scrollTop = Math.max(0, (entryVirtualList.offsets[entryVirtualList.offsets.length - 1] || 0) - container.clientHeight);
   } else {
     container.scrollTop = scrollPin?.scrollTop || 0;
   }
-  clampVirtualListScroll(entryVirtualList);
-  renderVirtualListWindow(entryVirtualList);
+  entryVirtualList.clamp();
+  entryVirtualList.renderWindow();
 }
 
 function renderAvailability() {
@@ -904,322 +908,6 @@ function renderEntryListStatus() {
     rootExpansionMode !== "manual" || rootToggledGroups.size > 0);
 }
 
-function createVirtualListState(estimatedItemHeight, surface) {
-  const list = {
-    surface,
-    container: null,
-    pendingPatch: null,
-    items: [],
-    indexByKey: new Map(),
-    offsets: [0],
-    sizes: new Map(),
-    estimatedItemHeight,
-    resetToken: "",
-    renderItem: null,
-    frame: 0,
-    width: 0,
-    resizeObserver: null,
-    viewportObserver: null,
-    scrollHandler: null,
-    lastRenderAt: 0,
-    renderThrottleTimer: 0,
-    sizeCacheKeys: new Map(),
-    heightCache: new Map(),
-    onRangeChange: null,
-  };
-  virtualLists.add(list);
-  return list;
-}
-
-function disposeList(list) {
-  list.container?.removeEventListener("scroll", list.scrollHandler);
-  list.resizeObserver?.disconnect();
-  list.viewportObserver?.disconnect();
-  list.pendingPatch = null;
-  list.container = null;
-  clearTimeout(list.renderThrottleTimer);
-  cancelAnimationFrame(list.frame);
-}
-
-function clampVirtualListScroll(virtualList) {
-  const container = virtualList.container;
-  if (!container) {
-    return;
-  }
-  const totalHeight = virtualList.offsets[virtualList.offsets.length - 1] || 0;
-  const maxScrollTop = Math.max(0, totalHeight - container.clientHeight);
-  if (container.scrollTop > maxScrollTop) {
-    container.scrollTop = maxScrollTop;
-  }
-}
-
-function initializeVirtualList(virtualList, container) {
-  if (virtualList.container === container) {
-    return;
-  }
-  if (virtualList.container && virtualList.scrollHandler) {
-    virtualList.container.removeEventListener("scroll", virtualList.scrollHandler);
-  }
-  virtualList.resizeObserver?.disconnect();
-  virtualList.viewportObserver?.disconnect();
-  if (virtualList.renderThrottleTimer) {
-    clearTimeout(virtualList.renderThrottleTimer);
-    virtualList.renderThrottleTimer = 0;
-  }
-  virtualList.container = container;
-  virtualList.scrollHandler = () => scheduleVirtualListThrottledRender(virtualList);
-  container.addEventListener("scroll", virtualList.scrollHandler, { passive: true });
-  if (typeof ResizeObserver === "undefined") {
-    return;
-  }
-  // A measured height applies at once, also mid-scroll. The observer runs after
-  // layout and before paint, so the position corrected for it is the first one
-  // painted; holding heights back until scrolling stops made content jump when
-  // rows rendered above the viewport differed from their estimates.
-  virtualList.resizeObserver = new ResizeObserver((entries) => {
-    // Read before any size changes: scrollTop still matches the old offsets.
-    const anchor = virtualListAnchor(virtualList);
-    let changed = false;
-    entries.forEach((entry) => {
-      const key = entry.target.dataset.virtualKey;
-      const sizeCacheKey = entry.target.dataset.virtualSizeKey || "";
-      const item = virtualListItemByKey(virtualList, key);
-      if (!item || (sizeCacheKey && item.sizeCacheKey !== sizeCacheKey)) {
-        return;
-      }
-      const height = entry.borderBoxSize?.[0]?.blockSize || entry.target.getBoundingClientRect().height;
-      const current = virtualList.sizes.get(key) || 0;
-      if (key && height > 0 && Math.abs(current - height) > VIRTUAL_LIST_RESIZE_EPSILON) {
-        rememberVirtualListHeight(virtualList, item.sizeCacheKey, height);
-        virtualList.sizes.set(key, height);
-        changed = true;
-      }
-    });
-    if (!changed) {
-      return;
-    }
-    rebuildVirtualListOffsets(virtualList);
-    restoreVirtualListAnchor(virtualList, anchor);
-    clampVirtualListScroll(virtualList);
-    scheduleVirtualListRender(virtualList);
-  });
-  virtualList.viewportObserver = new ResizeObserver((entries) => {
-    const width = Math.round(entries[0]?.contentRect?.width || container.clientWidth);
-    if (virtualList.width && width && width !== virtualList.width) {
-      virtualList.width = width;
-      virtualList.sizes.clear();
-      refreshVirtualListCachedSizes(virtualList);
-      rebuildVirtualListOffsets(virtualList);
-    } else {
-      virtualList.width = width;
-    }
-    scheduleVirtualListRender(virtualList);
-  });
-  virtualList.viewportObserver.observe(container);
-}
-
-function virtualListWidthBucket(virtualList, container = virtualList.container) {
-  const width = Math.round(virtualList.width || container?.clientWidth || 0);
-  if (!width) {
-    return 0;
-  }
-  return Math.max(0, Math.round(width / VIRTUAL_LIST_HEIGHT_CACHE_WIDTH_BUCKET) * VIRTUAL_LIST_HEIGHT_CACHE_WIDTH_BUCKET);
-}
-
-function virtualListSizeCacheKey(virtualList, rawKey, container = virtualList.container) {
-  if (!rawKey) {
-    return "";
-  }
-  return `${virtualListWidthBucket(virtualList, container)}|${rawKey}`;
-}
-
-function virtualListItemByKey(virtualList, key) {
-  const index = virtualList.indexByKey.get(key);
-  return index === undefined ? null : virtualList.items[index] || null;
-}
-
-function rememberVirtualListHeight(virtualList, sizeCacheKey, height) {
-  if (!sizeCacheKey || !(height > 0)) {
-    return;
-  }
-  if (virtualList.heightCache.has(sizeCacheKey)) {
-    virtualList.heightCache.delete(sizeCacheKey);
-  }
-  virtualList.heightCache.set(sizeCacheKey, height);
-  while (virtualList.heightCache.size > VIRTUAL_LIST_HEIGHT_CACHE_LIMIT) {
-    const oldestKey = virtualList.heightCache.keys().next().value;
-    virtualList.heightCache.delete(oldestKey);
-  }
-}
-
-function cachedVirtualListHeight(virtualList, sizeCacheKey) {
-  const height = virtualList.heightCache.get(sizeCacheKey);
-  return height > 0 ? height : 0;
-}
-
-function refreshVirtualListCachedSizes(virtualList) {
-  virtualList.sizeCacheKeys.clear();
-  virtualList.items.forEach((item) => {
-    item.sizeCacheKey = virtualListSizeCacheKey(virtualList, item.rawSizeCacheKey);
-    if (item.sizeCacheKey) {
-      virtualList.sizeCacheKeys.set(item.key, item.sizeCacheKey);
-      const cachedHeight = cachedVirtualListHeight(virtualList, item.sizeCacheKey);
-      if (cachedHeight) {
-        virtualList.sizes.set(item.key, cachedHeight);
-      }
-    }
-  });
-}
-
-function rebuildVirtualListOffsets(virtualList) {
-  const offsets = new Array(virtualList.items.length + 1);
-  offsets[0] = 0;
-  virtualList.items.forEach((item, index) => {
-    const height = virtualList.sizes.get(item.key) || item.estimatedHeight || virtualList.estimatedItemHeight;
-    offsets[index + 1] = offsets[index] + height;
-  });
-  virtualList.offsets = offsets;
-}
-
-function virtualListIndexAt(offsets, position) {
-  let low = 0;
-  let high = Math.max(0, offsets.length - 2);
-  while (low <= high) {
-    const middle = Math.floor((low + high) / 2);
-    if (offsets[middle + 1] <= position) {
-      low = middle + 1;
-    } else if (offsets[middle] > position) {
-      high = middle - 1;
-    } else {
-      return middle;
-    }
-  }
-  return Math.min(low, Math.max(0, offsets.length - 2));
-}
-
-function virtualListAnchor(virtualList) {
-  if (!virtualList.container || !virtualList.items.length) {
-    return null;
-  }
-  // "At the bottom" is read from the rendered list, not the offsets: rows not yet
-  // measured can make the two differ, and the browser has already clamped
-  // scrollTop to the rendered height.
-  const container = virtualList.container;
-  const renderedBottom = container.scrollHeight - (container.scrollTop + container.clientHeight);
-  const stickToBottom = container.scrollHeight > container.clientHeight && renderedBottom <= 2;
-  const index = virtualListIndexAt(virtualList.offsets, container.scrollTop);
-  return {
-    key: virtualList.items[index]?.key || "",
-    offset: container.scrollTop - virtualList.offsets[index],
-    bottomOffset: Math.max(0, renderedBottom),
-    stickToBottom,
-  };
-}
-
-function restoreVirtualListAnchor(virtualList, anchor) {
-  if (!anchor?.key || !virtualList.container) {
-    return;
-  }
-  if (anchor.stickToBottom) {
-    const totalHeight = virtualList.offsets[virtualList.offsets.length - 1] || 0;
-    virtualList.container.scrollTop = Math.max(0, totalHeight - virtualList.container.clientHeight - Math.max(0, anchor.bottomOffset || 0));
-    return;
-  }
-  const index = virtualList.indexByKey.get(anchor.key);
-  if (index !== undefined) {
-    virtualList.container.scrollTop = Math.max(0, virtualList.offsets[index] + anchor.offset);
-  }
-}
-
-function scheduleVirtualListRender(virtualList) {
-  if (virtualList.frame) {
-    return;
-  }
-  virtualList.frame = requestAnimationFrame(() => {
-    virtualList.frame = 0;
-    virtualList.lastRenderAt = performance.now();
-    renderVirtualListWindow(virtualList);
-  });
-}
-
-function scheduleVirtualListThrottledRender(virtualList) {
-  const elapsed = performance.now() - (virtualList.lastRenderAt || 0);
-  if (elapsed >= VIRTUAL_LIST_RENDER_THROTTLE_MS) {
-    scheduleVirtualListRender(virtualList);
-    return;
-  }
-  if (virtualList.renderThrottleTimer) {
-    return;
-  }
-  virtualList.renderThrottleTimer = setTimeout(() => {
-    virtualList.renderThrottleTimer = 0;
-    scheduleVirtualListRender(virtualList);
-  }, Math.max(0, VIRTUAL_LIST_RENDER_THROTTLE_MS - elapsed));
-}
-
-const VIRTUAL_LIST_FOCUSABLE = 'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
-
-function renderVirtualListWindow(virtualList) {
-  const { container, items, offsets, surface } = virtualList;
-  if (!container || !items.length || !virtualList.renderItem) {
-    return;
-  }
-  const viewportHeight = Math.max(container.clientHeight, 1);
-  const overscan = Math.max(500, viewportHeight);
-  const start = virtualListIndexAt(offsets, Math.max(0, container.scrollTop - overscan));
-  const end = Math.min(items.length, virtualListIndexAt(offsets, container.scrollTop + viewportHeight + overscan) + 1);
-  const focused = container.contains(document.activeElement) ? document.activeElement : null;
-  const focusedRow = focused?.closest(".virtual-list-row");
-  const focusedKey = focusedRow?.dataset.virtualKey;
-  const focusedIndex = focusedRow ? [...focusedRow.querySelectorAll(VIRTUAL_LIST_FOCUSABLE)].indexOf(focused) : -1;
-  const windowItems = items.slice(start, end);
-  const oldRows = surface.view.rows;
-  surface.show(windowItems, virtualList.renderItem, offsets[start], Math.max(0, offsets.at(-1) - offsets[end]));
-  if (oldRows !== surface.view.rows) {
-    // Vue patches keyed siblings together. Only the most recent window can
-    // attach measurements or recover focus lost while moving a retained row.
-    const patch = {};
-    virtualList.pendingPatch = patch;
-    virtualList.resizeObserver?.disconnect();
-    views.afterUpdate(() => {
-      if (virtualList.pendingPatch !== patch) return;
-      virtualList.pendingPatch = null;
-      const rows = [...container.querySelectorAll(".virtual-list-row")];
-      rows.forEach(row => virtualList.resizeObserver?.observe(row));
-      const layer = appOverlays.top();
-      if (focusedKey && document.activeElement === document.body && (!layer || layer.element.contains(container))) {
-        const row = rows.find(node => node.dataset.virtualKey === focusedKey);
-        const targets = row ? [...row.querySelectorAll(VIRTUAL_LIST_FOCUSABLE)] : [];
-        (targets[focusedIndex] || targets[0])?.focus({ preventScroll: true });
-      }
-    });
-  }
-  virtualList.onRangeChange?.({
-    start,
-    end,
-    visibleStart: virtualListIndexAt(offsets, container.scrollTop),
-    visibleEnd: Math.min(items.length, virtualListIndexAt(offsets, container.scrollTop + viewportHeight) + 1),
-    items: windowItems.map((item) => item.value),
-  });
-  if (container === elements.entryList) {
-    entryListNavigator?.update();
-  }
-  // The rendered window changes the content height without resizing the list.
-  if (container.hasAttribute("data-edge-fade")) {
-    scheduleEdgeFade(container);
-  }
-}
-
-// Positioning a virtual list row keeps it clear of the edge fades.
-function virtualListEdgeInset(virtualList) {
-  const container = virtualList.container;
-  if (!container?.hasAttribute("data-edge-fade")) {
-    return 0;
-  }
-  const fade = Number.parseFloat(getComputedStyle(container).getPropertyValue("--edge-fade-size"));
-  return Math.min(fade, container.clientHeight / 4);
-}
-
 // Normal mode positions by result index: an entry covers one result and an
 // unloaded window its whole range. Root mode rows carry a weight instead, their
 // estimated height (lib/root-group-layout.mts), and cover that much each.
@@ -1246,7 +934,7 @@ function setEntryListNavigatorActive(active) {
     frame: elements.entryListUpdateFrame,
     list: elements.entryList,
     getLayout: entryListNavigatorRows,
-    renderWindow: () => renderVirtualListWindow(entryVirtualList),
+    renderWindow: () => entryVirtualList.renderWindow(),
     setLoadsHeld: (held) => {
       entryListNavigatorHoldsLoads = held;
       if (held) {
@@ -1325,7 +1013,7 @@ function rootViewportGroupIndex() {
     return 0;
   }
   const position = container.scrollTop + container.clientHeight / 2;
-  const index = virtualListIndexAt(offsets, position);
+  const index = VirtualList.indexAt(offsets, position);
   const height = offsets[index + 1] - offsets[index];
   return rootRowGroupIndex(items[index].value, height > 0 ? (position - offsets[index]) / height : 0);
 }
@@ -1437,7 +1125,7 @@ function jumpEntryListToSegment(bucket) {
   elements.entryList.scrollTop = listNavigator.scrollTopForIndex(entryListNavigatorRows(), bucket.start);
   // Bound to the query it was made in: the same index in another query is another entry.
   entryListPendingJump = { kind: rootMode ? "root" : "entry", index: bucket.target, queryKey: entryListOverviewKey() };
-  renderVirtualListWindow(entryVirtualList);
+  entryVirtualList.renderWindow();
   alignEntryListJump();
 }
 
@@ -1461,204 +1149,9 @@ function alignEntryListJump() {
   // clears it of the top edge fade.
   elements.entryList.scrollTop = entryVirtualList.offsets[index];
   entryListJumpTarget = target;
-  scrollVirtualListItemIntoViewStable(entryVirtualList, entryVirtualList.items[index].key, {
+  entryVirtualList.scrollStable(entryVirtualList.items[index].key, {
     alignStart: true,
     isCurrent: () => target === entryListJumpTarget && target.queryKey === entryListOverviewKey() && state.activeView === "editor",
-  });
-}
-
-function renderVirtualList(container, virtualList, items, options) {
-  initializeVirtualList(virtualList, container);
-  // Also while the list is scrolling: rows that change height above the
-  // viewport would otherwise move what is on screen.
-  const preservedAnchor = virtualList.resetToken === options.resetToken
-    ? virtualListAnchor(virtualList)
-    : null;
-  if (virtualList.renderThrottleTimer) {
-    clearTimeout(virtualList.renderThrottleTimer);
-    virtualList.renderThrottleTimer = 0;
-  }
-  container.classList.add("virtualized-list");
-  const resetScroll = virtualList.resetToken !== options.resetToken;
-  virtualList.resetToken = options.resetToken;
-  virtualList.renderItem = options.renderItem;
-  virtualList.onRangeChange = typeof options.onRangeChange === "function" ? options.onRangeChange : null;
-  const previousSizeCacheKeys = virtualList.sizeCacheKeys;
-  const nextSizeCacheKeys = new Map();
-  virtualList.items = items.map((value) => {
-    const key = String(options.getKey(value));
-    const estimatedHeight = options.getEstimatedHeight?.(value) || virtualList.estimatedItemHeight;
-    const rawSizeCacheKey = String(options.getSizeCacheKey?.(value, key) || `${options.resetToken}|${key}|${estimatedHeight}`);
-    const sizeCacheKey = virtualListSizeCacheKey(virtualList, rawSizeCacheKey, container);
-    nextSizeCacheKeys.set(key, sizeCacheKey);
-    const previousSizeCacheKey = previousSizeCacheKeys.get(key);
-    if (previousSizeCacheKey !== sizeCacheKey) {
-      virtualList.sizes.delete(key);
-    }
-    const cachedHeight = cachedVirtualListHeight(virtualList, sizeCacheKey);
-    if (cachedHeight && (!virtualList.sizes.get(key) || previousSizeCacheKey !== sizeCacheKey)) {
-      virtualList.sizes.set(key, cachedHeight);
-    }
-    return {
-      key,
-      estimatedHeight,
-      rawSizeCacheKey,
-      sizeCacheKey,
-      value,
-    };
-  });
-  virtualList.sizeCacheKeys = nextSizeCacheKeys;
-  virtualList.indexByKey = new Map(virtualList.items.map((item, index) => [item.key, index]));
-  if (resetScroll) {
-    virtualList.sizes.clear();
-    refreshVirtualListCachedSizes(virtualList);
-  }
-  rebuildVirtualListOffsets(virtualList);
-  if (resetScroll) {
-    container.scrollTop = 0;
-  }
-  clampVirtualListScroll(virtualList);
-  restoreVirtualListAnchor(virtualList, preservedAnchor);
-  renderVirtualListWindow(virtualList);
-  // Before the window rendered, the old spacers could be shorter than the new
-  // offsets and the browser clamped the bottom position; reapply it.
-  if (preservedAnchor?.stickToBottom) {
-    const owner = virtualList.items;
-    views.afterUpdate(() => {
-      if (virtualList.items === owner && virtualList.container) restoreVirtualListAnchor(virtualList, preservedAnchor);
-    });
-  }
-}
-
-function renderVirtualListEmpty(container, virtualList, content) {
-  initializeVirtualList(virtualList, container);
-  if (virtualList.renderThrottleTimer) {
-    clearTimeout(virtualList.renderThrottleTimer);
-    virtualList.renderThrottleTimer = 0;
-  }
-  virtualList.resizeObserver?.disconnect();
-  virtualList.items = [];
-  virtualList.onRangeChange = null;
-  virtualList.indexByKey.clear();
-  virtualList.sizeCacheKeys.clear();
-  virtualList.offsets = [0];
-  container.classList.remove("virtualized-list");
-  if (container === elements.entryList) {
-    setEntryListNavigatorActive(false);
-  }
-  virtualList.pendingPatch = null;
-  virtualList.surface.clear(content);
-  if (container.hasAttribute("data-edge-fade")) {
-    scheduleEdgeFade(container);
-  }
-}
-
-function scrollVirtualListItemIntoView(virtualList, key, behavior = "smooth") {
-  const index = virtualList.indexByKey.get(key);
-  const container = virtualList.container;
-  if (index === undefined || !container) {
-    return false;
-  }
-  const inset = virtualListEdgeInset(virtualList);
-  const start = virtualList.offsets[index] - inset;
-  const end = virtualList.offsets[index + 1] + inset;
-  const viewportStart = container.scrollTop;
-  const viewportEnd = viewportStart + container.clientHeight;
-  let top = viewportStart;
-  if (start < viewportStart) {
-    top = Math.max(0, start);
-  } else if (end > viewportEnd) {
-    top = Math.max(0, end - container.clientHeight);
-  }
-  if (top !== viewportStart) {
-    container.scrollTo({ top, behavior });
-  }
-  scheduleVirtualListRender(virtualList);
-  return true;
-}
-
-function virtualListNearestScrollTop(virtualList, index) {
-  const container = virtualList.container;
-  if (!container) {
-    return 0;
-  }
-  const inset = virtualListEdgeInset(virtualList);
-  const start = virtualList.offsets[index] - inset;
-  const end = virtualList.offsets[index + 1] + inset;
-  const viewportStart = container.scrollTop;
-  const viewportEnd = viewportStart + container.clientHeight;
-  if (start < viewportStart) {
-    return Math.max(0, start);
-  }
-  if (end > viewportEnd) {
-    return Math.max(0, end - container.clientHeight);
-  }
-  return viewportStart;
-}
-
-function virtualListRowForKey(container, key) {
-  return [...container.querySelectorAll(".virtual-list-row")]
-    .find((row) => row.dataset.virtualKey === key) || null;
-}
-
-function scrollVirtualListItemIntoViewStable(virtualList, key, options = {}) {
-  const index = virtualList.indexByKey.get(key);
-  const container = virtualList.container;
-  if (index === undefined || !container) {
-    return false;
-  }
-  const top = virtualListNearestScrollTop(virtualList, index);
-  if (Math.abs(container.scrollTop - top) > 0.5) {
-    container.scrollTop = top;
-  }
-  clampVirtualListScroll(virtualList);
-  renderVirtualListWindow(virtualList);
-  stabilizeVirtualListItemScroll(virtualList, key, options);
-  return true;
-}
-
-function stabilizeVirtualListItemScroll(virtualList, key, options = {}) {
-  const maxAttempts = options.maxAttempts ?? 8;
-  const attempt = options.attempt ?? 0;
-  if (attempt >= maxAttempts || (options.isCurrent && !options.isCurrent())) {
-    return;
-  }
-  requestAnimationFrame(() => {
-    if (options.isCurrent && !options.isCurrent()) {
-      return;
-    }
-    const container = virtualList.container;
-    const index = virtualList.indexByKey.get(key);
-    if (!container || index === undefined) {
-      return;
-    }
-    const row = virtualListRowForKey(container, key);
-    if (row) {
-      const rowRect = row.getBoundingClientRect();
-      const containerRect = container.getBoundingClientRect();
-      const inset = virtualListEdgeInset(virtualList);
-      let delta = 0;
-      if (options.alignStart || rowRect.top < containerRect.top + inset) {
-        delta = rowRect.top - containerRect.top - inset;
-      } else if (rowRect.bottom > containerRect.bottom - inset) {
-        delta = rowRect.bottom - containerRect.bottom + inset;
-      }
-      if (Math.abs(delta) > 0.5) {
-        container.scrollTop += delta;
-        clampVirtualListScroll(virtualList);
-      }
-    } else {
-      const top = virtualListNearestScrollTop(virtualList, index);
-      if (Math.abs(container.scrollTop - top) > 0.5) {
-        container.scrollTop = top;
-        clampVirtualListScroll(virtualList);
-      }
-    }
-    renderVirtualListWindow(virtualList);
-    stabilizeVirtualListItemScroll(virtualList, key, {
-      ...options,
-      attempt: attempt + 1,
-    });
   });
 }
 
@@ -1700,7 +1193,7 @@ function renderEntryListContent() {
   if (!dictionary) {
     finishStaleContentUpdate("list");
     entryListHasSettledContent = false;
-    renderVirtualListEmpty(elements.entryList, entryVirtualList, emptyState(t("noDictionary")));
+    entryVirtualList.empty(elements.entryList, emptyState(t("noDictionary")));
     return;
   }
 
@@ -1732,7 +1225,7 @@ function renderEntryListWithoutResults(failure) {
     finishStaleContentUpdate("list");
   }
   entryListHasSettledContent = false;
-  renderVirtualListEmpty(elements.entryList, entryVirtualList, failed
+  entryVirtualList.empty(elements.entryList, failed
     ? emptyState(failure, aText("请刷新或稍后重试。", "Refresh or try again later."))
     : emptyState(aText("加载中", "Loading"), ""));
 }
@@ -1746,7 +1239,7 @@ function entryListEmptyState() {
 
 function renderEntryRows({ id, total, windows }) {
   if (!total) {
-    renderVirtualListEmpty(elements.entryList, entryVirtualList, entryListEmptyState());
+    entryVirtualList.empty(elements.entryList, entryListEmptyState());
     return;
   }
 
@@ -1784,7 +1277,7 @@ function renderEntryRows({ id, total, windows }) {
     naturalHeight: () => cardHeight,
     sizeCacheKey,
   });
-  renderVirtualList(elements.entryList, entryVirtualList, rows, {
+  entryVirtualList.render(elements.entryList, rows, {
     resetToken: entryVirtualResetToken(),
     getKey: (row) => row.kind === "window-placeholder"
       ? `window-placeholder:entries:${row.windowPageIndex}`
@@ -1807,7 +1300,7 @@ function windowsInRange(range) {
 
 function renderRootGroupRows({ id, total, windows, metrics, entries }) {
   if (!total) {
-    renderVirtualListEmpty(elements.entryList, entryVirtualList, entryListEmptyState());
+    entryVirtualList.empty(elements.entryList, entryListEmptyState());
     return;
   }
 
@@ -1861,7 +1354,7 @@ function renderRootGroupRows({ id, total, windows, metrics, entries }) {
     sizeCacheKey: (row) => (row.kind === "derived-placeholder" ? "" : sizeCacheKey(row)),
   });
   setEntryListNavigatorActive(true);
-  renderVirtualList(elements.entryList, entryVirtualList, rows, {
+  entryVirtualList.render(elements.entryList, rows, {
     resetToken: entryVirtualResetToken(),
     getKey: (row) => row.kind === "window-placeholder"
       ? `window-placeholder:root-groups:${row.windowPageIndex}`
@@ -2086,7 +1579,7 @@ function settleQueryWindowScales(heights, rows, { naturalHeight, sizeCacheKey })
     pageRows.forEach((row) => {
       const rawKey = sizeCacheKey(row);
       const height = rawKey
-        ? cachedVirtualListHeight(entryVirtualList, virtualListSizeCacheKey(entryVirtualList, String(rawKey)))
+        ? entryVirtualList.heightFor(entryVirtualList.sizeKey(String(rawKey)))
         : 0;
       if (height) {
         cached += height;
@@ -3584,13 +3077,9 @@ function handleAppShortcut(event) {
       confirmUnsavedChanges,
       showView,
       corpusChanged: dictionaries.corpusChanged,
-      createVirtualListState,
+      listEffects,
       rows: views.corpusRows,
       editor: views.corpus,
-      renderVirtualList,
-      renderVirtualListEmpty,
-      scrollVirtualListItemIntoView,
-      virtualListIndexAt,
       measureStickySidebarHeights,
       definitionOwnParts,
       definitionSummaryPartsText,
@@ -3720,7 +3209,7 @@ function handleAppShortcut(event) {
   function dispose() {
     lifetime.abort();
     appearance.dispose();
-    virtualLists.forEach(disposeList);
+    entryVirtualList.dispose();
     views.quick.dispose();
     views.network.dispose();
     appPages.dispose();

@@ -37,6 +37,7 @@ const CHECK_GROUPS = [
       "check-entry-query-model.js",
       "check-query-page-cache.js",
       "check-list-navigator.js",
+      "check-virtual-list.js",
       "check-query-window-heights.js",
       "check-root-group-layout.js",
       "check-liquid-glass-geometry.js",

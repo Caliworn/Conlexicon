@@ -1,0 +1,112 @@
+// Exercise the real viewport controller with deterministic geometry and
+// manually delivered observer records. Browser interaction is checked in
+// entry-list, virtual-lists, vue-list and corpus specs.
+const assert = require("node:assert/strict");
+const { VirtualList } = require("../app/components/virtual-list.ts");
+
+const frames = new Map(), pending = [], observers = [];
+let frameId = 0;
+class Box extends EventTarget {
+  constructor() {
+    super();
+    this.classList = new Set();
+    this.classList.remove = this.classList.delete;
+    this.clientHeight = 120;
+    this.clientWidth = 480;
+    this.scrollHeight = 4000;
+    this.scrollTop = 0;
+    this.rows = [];
+  }
+  querySelectorAll() { return this.rows; }
+  hasAttribute() { return false; }
+  contains(node) { return this.rows.includes(node); }
+  scrollTo({ top }) { this.scrollTop = top; }
+}
+class Observer {
+  constructor(send) {
+    this.send = send;
+    this.nodes = new Set();
+    observers.push(this);
+  }
+  observe(node) { this.nodes.add(node); }
+  disconnect() { this.nodes.clear(); }
+}
+globalThis.document = { activeElement: null };
+globalThis.HTMLElement = Box;
+globalThis.ResizeObserver = Observer;
+globalThis.requestAnimationFrame = fn => {
+  frames.set(++frameId, fn);
+  return frameId;
+};
+globalThis.cancelAnimationFrame = id => frames.delete(id);
+
+const box = new Box();
+const surface = {
+  view: { rows: [] },
+  show(items, project, before, after) {
+    this.view.rows = items.map(({ key, value }) => ({ key, label: project(value) }));
+    box.rows = items.map(({ key, sizeCacheKey }) => {
+      const row = new Box();
+      row.dataset = { virtualKey: key, virtualSizeKey: sizeCacheKey };
+      return row;
+    });
+    this.before = before;
+    this.after = after;
+  },
+  clear() { box.rows = this.view.rows = []; },
+};
+let range;
+const list = VirtualList.create(40, surface, { afterUpdate: fn => pending.push(fn) });
+const render = (items, token = "entries") => list.render(box, items, {
+  getKey: value => String(value),
+  renderItem: value => value,
+  resetToken: token,
+  onRangeChange(next) { range = next; },
+});
+const flush = () => pending.splice(0).forEach(fn => fn());
+const rows = Array.from({ length: 100 }, (_, i) => i);
+
+render(rows);
+const previous = box.rows[0];
+box.scrollTop = 205;
+render(rows);
+flush();
+assert.equal(observers.length, 2);
+assert.deepEqual(observers[0].nodes, new Set(box.rows));
+assert.equal(observers[0].nodes.has(previous), false);
+assert.deepEqual([range.visibleStart, range.visibleEnd], [5, 9]);
+assert.ok(surface.view.rows.length < 30);
+assert.equal(surface.before + surface.after + 40 * range.items.length, 4000);
+const measure = (target, blockSize) => observers[0].send([{ target, borderBoxSize: [{ blockSize }] }]);
+measure(previous, 150);
+assert.equal(list.sizes.size, 0, "ignore a disconnected row reusing the same key");
+measure(box.rows[0], 95);
+assert.equal(list.sizes.get("0"), 95);
+assert.equal(box.scrollTop, 260, "retain the same row and offset after a measurement above it");
+
+render(rows.slice(1));
+assert.equal(list.sizes.has("0"), false);
+assert.equal(list.heightCache.size, 1);
+render(rows);
+assert.equal(list.sizes.get("0"), 95, "returning to the same width reuses a detached row height");
+list.width = box.clientWidth;
+observers[1].send([{ contentRect: { width: box.clientWidth + 100 } }]);
+assert.equal(list.sizes.size, 0, "width buckets do not share measurements");
+assert.equal(box.scrollTop, 205);
+
+render(rows.map(i => i + 100), "roots");
+assert.equal(box.scrollTop, 0);
+list.scrollStable("160");
+assert.ok(frames.size > 0);
+list.dispose();
+flush();
+assert.equal(frames.size, 0);
+assert.ok(observers.every(observer => !observer.nodes.size));
+assert.equal(surface.view.rows.length + list.items.length + list.sizes.size + list.heightCache.size, 0);
+render(rows);
+box.dispatchEvent(new Event("scroll"));
+observers[1].send([{ contentRect: { width: 999 } }]);
+assert.equal(list.container, null);
+assert.equal(frames.size, 0);
+assert.equal(list.renderThrottleTimer, 0);
+console.log("Virtual list ownership, measurements, anchor, window and disposal checks passed.");

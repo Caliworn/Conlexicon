@@ -1,19 +1,12 @@
 import { shallowReactive } from "vue";
 
-interface VirtualItem<T> {
-  key: string;
-  sizeCacheKey: string;
-  value: T;
-}
-export interface EmptyList {
-  title: string;
-  body?: string;
-}
+import type { VirtualItem, ListMessage } from "../app/components/virtual-list.ts";
+
 export interface VisibleWindow<T> {
   before: number;
   after: number;
   rows: VirtualItem<T>[];
-  empty: EmptyList | null;
+  empty: ListMessage | null;
 }
 
 // Keep the full set of keys, offsets, measurements and query windows outside
@@ -38,7 +31,7 @@ export function createViewport<T>() {
     view.empty = null;
     if (rows.length !== view.rows.length || rows.some((row, i) => row !== view.rows[i])) view.rows = rows;
   }
-  function clear(empty: EmptyList) {
+  function clear(empty: ListMessage) {
     previous.clear();
     view.rows = [];
     view.empty = empty;
