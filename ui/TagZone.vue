@@ -62,7 +62,7 @@ function addBlur(event: FocusEvent) {
             <span class="chip-label" data-tooltip-overflow>{{ row.tag }}</span>
           </button>
         </li>
-        <li v-else class="tag-row" :class="flags(row)" :data-tag="row.tag" :tabindex="row.tag === selected ? 0 : -1"
+        <li v-else class="tag-row" :class="flags(row)" :aria-label="row.tag" :data-tag="row.tag" :tabindex="row.tag === selected ? 0 : -1"
           aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" @keydown="page.rowKey($event, row)"
           @focusin="page.focusIn(row)" @contextmenu="page.menu($event, row)">
           <button class="ipa-rule-drag-handle tag-drag-handle" type="button" data-tag-control="handle"

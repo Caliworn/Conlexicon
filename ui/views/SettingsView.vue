@@ -86,7 +86,7 @@ async function addRule() {
           <p class="muted-text">{{ tr('entrySectionOrderHelp') }}</p>
           <div class="tool-order-list" id="entrySectionOrderList" v-sortable="sections.reorder" role="list">
             <article v-for="item in sections.items" :key="item" :data-entry-section="item" class="tool-order-card" role="listitem"
-              draggable="true" tabindex="0" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+              :aria-label="tr(sectionLabels[item] || item)" draggable="true" tabindex="0" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
               <span class="tool-order-handle" aria-hidden="true">⋮⋮</span>
               <strong>{{ tr(sectionLabels[item] || item) }}</strong>
             </article>
@@ -98,7 +98,7 @@ async function addRule() {
           <p class="muted-text">{{ tr('toolNavigationOrderHelp') }}</p>
           <div class="tool-order-list" id="toolNavOrderList" v-sortable="tools.reorder" role="list">
             <article v-for="item in tools.items" :key="item" :data-view="item" class="tool-order-card" role="listitem"
-              draggable="true" tabindex="0" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
+              :aria-label="tr(toolLabels[item] || item)" draggable="true" tabindex="0" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">
               <span class="tool-order-handle" aria-hidden="true">⋮⋮</span>
               <strong>{{ tr(toolLabels[item] || item) }}</strong>
             </article>

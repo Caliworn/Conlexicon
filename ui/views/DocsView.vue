@@ -55,7 +55,7 @@ const modes = ["split", "edit", "preview"] as const;
 
     <section class="docs-panel" ref="panel" id="docsPanel" :data-mode="display.mode" :hidden="!screen.online || !screen.hasDictionary">
       <div class="docs-editor-pane">
-        <textarea ref="input" id="docsMarkdownInput" @input="edit" @scroll.passive="docs.scrollEditor" spellcheck="false"></textarea>
+        <textarea ref="input" id="docsMarkdownInput" :aria-label="tr('languageDocs') + ' · Markdown'" @input="edit" @scroll.passive="docs.scrollEditor" spellcheck="false"></textarea>
         <div class="docs-editor-mirror" ref="mirror" id="docsEditorMirror" aria-hidden="true"></div>
       </div>
       <article class="markdown-preview" ref="preview" id="docsPreview" @scroll.passive="docs.scrollPreview" @load.capture="docs.imageLoaded"></article>

@@ -65,7 +65,12 @@ export function useToolbarPanel(toolbar: ReturnType<typeof createToolbar>, type:
       if (type !== "sort") {
         const items = [...host.querySelectorAll<HTMLElement>("button, input")]
           .filter(item => item.tabIndex >= 0 && !item.matches(":disabled") && item.getClientRects().length);
-        if (document.activeElement !== (event.shiftKey ? items[0] : items.at(-1))) return;
+        if (document.activeElement !== (event.shiftKey ? items[0] : items.at(-1))) {
+          // Teleport places the panel outside the drawer's DOM subtree.
+          // Let native Tab advance inside it before the drawer wraps focus.
+          event.stopPropagation();
+          return;
+        }
       } else toolbar.close();
       // Continue from the trigger in the toolbar's visual order.
       button.value?.focus({ preventScroll: true });
