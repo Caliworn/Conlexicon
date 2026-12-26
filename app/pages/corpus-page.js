@@ -3,7 +3,7 @@
 // stay in the shell, because the entry editor's example search and the quality page use them too
 // (docs/APP_SHELL_SPEC.md 5.3).
 import { aText, currentLanguage, formatText, t } from "../core/i18n.js";
-import { escapeHtml, observeAutoHeightTextareas } from "../core/dom.js";
+import { escapeHtml } from "../core/dom.js";
 import { appConfirm, appInfoDialog, appTextPrompt, showToast } from "../core/dialogs.js";
 import { api, showApiErrorToast } from "../core/api.ts";
 import { showContextMenu } from "../core/context-menu.js";
@@ -17,6 +17,9 @@ export default (() => {
   let corpusSearchTimer = null;
   let corpusPreviewFrame = null;
   let corpusListState = null;
+  let opening = null;
+  let revealing = null;
+  let leaving = false;
   // While a group rename is in flight, neither the auto-save timer nor the
   // page-hide flush sends the corpus item, so no save can restore the old group.
   let corpusGroupRenameInFlight = false;
@@ -40,148 +43,35 @@ export default (() => {
     stackedMediaQuery = window.matchMedia("(max-width: 980px)");
     dom.panel = document.querySelector("#corpusPanel");
     dom.browserSlot = document.querySelector("#corpusBrowserSlot");
-    dom.newItemButton = document.querySelector("#newCorpusItemButton");
     dom.searchInput = document.querySelector("#corpusSearchInput");
     dom.itemList = document.querySelector("#corpusItemList");
     dom.editor = document.querySelector("#corpusEditor");
-    dom.syntaxButton = document.querySelector("#corpusSyntaxButton");
-    dom.newItemButton.addEventListener("click", () => {
-      startNewCorpusDraft().catch((error) => console.error(error));
-    });
-    dom.searchInput.addEventListener("input", () => {
-      clearTimeout(corpusSearchTimer);
-      corpusSearchTimer = setTimeout(() => {
-        const viewState = activeCorpusViewState();
-        viewState.query = dom.searchInput.value;
-        renderCorpusList();
-      }, 250);
-    });
-    dom.itemList.addEventListener("click", (event) => {
-      const menuButton = event.target.closest("[data-corpus-group-menu]");
-      if (menuButton) {
-        const rect = menuButton.getBoundingClientRect();
-        openCorpusGroupMenu(menuButton.dataset.corpusGroupMenu, { clientX: rect.left, clientY: rect.bottom + 4 }, menuButton);
-        return;
-      }
-      const groupButton = event.target.closest("[data-corpus-group]");
-      if (groupButton) {
-        const { collapsedGroups } = activeCorpusViewState();
-        const group = groupButton.dataset.corpusGroup;
-        if (collapsedGroups.has(group)) {
-          collapsedGroups.delete(group);
-        } else {
-          collapsedGroups.add(group);
-        }
-        renderCorpusList();
-        return;
-      }
-      const itemButton = event.target.closest("[data-corpus-item-id]");
-      if (itemButton) {
-        selectCorpusItem(itemButton.dataset.corpusItemId).catch((error) => console.error(error));
-      }
-    });
-    dom.itemList.addEventListener("contextmenu", (event) => {
-      const header = event.target.closest("[data-corpus-group-row]");
-      if (header) {
-        event.preventDefault();
-        openCorpusGroupMenu(header.dataset.corpusGroupRow, event, header.querySelector("[data-corpus-group-menu]"));
-        return;
-      }
-      const card = event.target.closest("[data-corpus-item-id]");
-      if (card) {
-        event.preventDefault();
-        openCorpusItemMenu(card.dataset.corpusItemId, event, card);
-      }
-    });
-    dom.itemList.addEventListener("keydown", (event) => {
-      const card = event.target.closest?.(".corpus-item-card[draggable='true']");
-      if (!card || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-        || !["ArrowUp", "ArrowDown"].includes(event.key)) {
-        return;
-      }
-      event.preventDefault();
-      moveCorpusItemBy(card.dataset.corpusItemId, event.key === "ArrowUp" ? -1 : 1);
-    });
-    dom.itemList.addEventListener("dragstart", startCorpusDrag);
-    dom.itemList.addEventListener("dragover", (event) => {
-      if (!corpusDrag) {
-        return;
-      }
-      event.preventDefault();
-      corpusDrag.clientY = event.clientY;
-      corpusDrag.inside = true;
-      updateCorpusDropMarker();
-      event.dataTransfer.dropEffect = corpusDrag.slot === null ? "none" : "move";
-      runCorpusDragAutoScroll();
-    });
-    dom.itemList.addEventListener("dragleave", (event) => {
-      if (corpusDrag && !dom.itemList.contains(event.relatedTarget)) {
-        corpusDrag.inside = false;
-        corpusDrag.marker.remove();
-      }
-    });
-    dom.itemList.addEventListener("drop", (event) => {
-      if (!corpusDrag) {
-        return;
-      }
-      event.preventDefault();
-      const { itemId, slot } = corpusDrag;
-      finishCorpusDrag();
-      if (slot !== null) {
-        dropCorpusItem(itemId, slot);
-      }
-    });
-    dom.editor.addEventListener("submit", (event) => {
-      event.preventDefault();
-      saveCorpus().catch((error) => console.error(error));
-    });
-    dom.editor.addEventListener("input", () => {
-      syncCorpusEditorToDraft();
-      scheduleCorpusPreview();
-      corpusDraftState?.queue.edited();
-    });
-    // A format button keeps the content box focused, so its selection stays visible.
-    dom.editor.addEventListener("mousedown", (event) => {
-      if (event.target.closest("[data-gloss-command]")) {
-        event.preventDefault();
-      }
-    });
-    dom.editor.addEventListener("click", (event) => {
-      if (jumpToGlossSource(event)) {
-        return;
-      }
-      if (event.target.closest('[data-action="save-corpus-item"]')) {
-        saveCorpus().catch((error) => console.error(error));
-        return;
-      }
-      if (event.target.closest('[data-action="delete-corpus-item"]')) {
-        deleteCorpusItem(corpusDraftState?.item).catch((error) => console.error(error));
-        return;
-      }
-      if (event.target.closest('[data-action="copy-corpus-expex"]')) {
-        copyCorpusExpex(corpusDraftState.item).catch((error) => console.error(error));
-        return;
-      }
-      const formatButton = event.target.closest("[data-gloss-command]");
-      if (formatButton) {
-        GlossView.applyInlineMark(dom.editor.querySelector("textarea[data-gloss-format]"), formatButton.dataset.glossCommand);
-        return;
-      }
-      const unlinkButton = event.target.closest("[data-corpus-unlink]");
-      if (unlinkButton) {
-        unlinkCorpusDefinition(unlinkButton.dataset.corpusUnlink).catch((error) => console.error(error));
-        return;
-      }
-      const entryButton = event.target.closest("[data-corpus-open-entry]");
-      if (entryButton) {
-        shell.navigateToEntryFromReport(entryButton.dataset.corpusOpenEntry).catch((error) => console.error(error));
-      }
-    });
-    dom.syntaxButton.addEventListener("click", () => {
-      appInfoDialog(t("corpusSyntaxTitle"), {
-        html: corpusSyntaxInfoHtml(),
-      });
-    });
+  }
+
+  function search() {
+    clearTimeout(corpusSearchTimer);
+    const instance = shell.activeDictionaryInstance();
+    revealing = null;
+    corpusSearchTimer = setTimeout(() => {
+      if (instance !== shell.activeDictionaryInstance()) return;
+      const viewState = activeCorpusViewState();
+      viewState.query = dom.searchInput.value;
+      renderCorpusList();
+    }, 250);
+  }
+
+  function toggleGroup(group) {
+    const { collapsedGroups } = activeCorpusViewState();
+    if (collapsedGroups.has(group)) collapsedGroups.delete(group);
+    else collapsedGroups.add(group);
+    renderCorpusList();
+  }
+
+  function moveKey(id, event) {
+    if (!event.currentTarget.draggable || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+      || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    moveCorpusItemBy(id, event.key === "ArrowUp" ? -1 : 1);
   }
 
   // The corpus help is structured text with code, so each language keeps its
@@ -394,9 +284,7 @@ export default (() => {
       }
       listState.groups = groups;
       listState.status = "success";
-      if (!corpusDraftState) {
-        renderCorpusEditor();
-      }
+      renderCorpusEditor();
     } catch (error) {
       if (corpusListState !== listState) {
         return;
@@ -552,7 +440,7 @@ export default (() => {
     const loading = searchKey
       ? corpusListSource(searchKey).total === null
       : corpusListState.status === "loading";
-    dom.panel.classList.toggle("is-empty", !loading && !rows.length && !searchKey);
+    shell.editor.view.listEmpty = !loading && !rows.length && !searchKey;
     if (!rows.length) {
       // Keep the current window while a save refreshes the same list.
       if (loading && corpusVirtualList.resetToken === listKey && corpusVirtualList.items.length) {
@@ -600,6 +488,8 @@ export default (() => {
   // Saved items use the last server response as the baseline. A new draft's
   // anchor is the item it is created after, if it is still in that group.
   function setCorpusDraft(dictionary, item, { anchorItemId = "" } = {}) {
+    opening = null;
+    revealing = null;
     const instance = shell.activeDictionaryInstance();
     const draftState = {
       dictionaryId: dictionary.id,
@@ -625,7 +515,7 @@ export default (() => {
       saved: () => draftState.saved,
       apply: (result) => applyCorpusItemSaved(draftState, result),
       failureChanged(problem) {
-        dom.editor.querySelector("[data-corpus-save-actions]").hidden = !problem && shell.dictionarySettings().corpusAutoSave;
+        shell.editor.view.autoSave = !problem && shell.dictionarySettings().corpusAutoSave;
         if (!problem) return;
         shell.reportDraftFailure(draftState.queue, corpusUnconfirmedKey(draftState));
         if (problem.kind === "unconfirmed") {
@@ -637,7 +527,8 @@ export default (() => {
     });
     corpusDraftState?.queue.cancelTimer();
     corpusDraftState = draftState;
-    renderCorpusEditor({ force: true });
+    draftState.key = shell.editor.open(draftState.draft);
+    renderCorpusEditor();
     if (item.id) {
       void loadCorpusItemLinks(dictionary, corpusDraftState);
     }
@@ -661,15 +552,22 @@ export default (() => {
       setCorpusDraft(dictionary, cached);
       return true;
     }
+    const request = {};
+    opening = request;
+    const instance = shell.activeDictionaryInstance();
+    const previous = corpusDraftState;
+    const current = () => opening === request && instance === shell.activeDictionaryInstance()
+      && activeCorpusViewState().selectedItemId === itemId && previous === corpusDraftState
+      && !previous?.queue.dirty();
     try {
       const { item } = await api(corpusItemApiPath(dictionary, itemId));
-      if (shell.activeDictionary()?.id !== dictionary.id || activeCorpusViewState().selectedItemId !== itemId) {
+      if (!current()) {
         return false;
       }
       setCorpusDraft(dictionary, item);
       return true;
     } catch (error) {
-      if (shell.activeDictionary()?.id !== dictionary.id || activeCorpusViewState().selectedItemId !== itemId) {
+      if (!current()) {
         return false;
       }
       if (error.code === "corpus_item_not_found") {
@@ -722,7 +620,20 @@ export default (() => {
 
   // Leaving the edited item saves it under auto-save; otherwise the user
   // chooses to save, discard or stay. Resolves false when the user stays.
+  // Item choices and cross-page jumps compete for the same in-flight write.
+  // Only the first destination can consume the answer.
   async function resolveCorpusDraft() {
+    if (leaving) return false;
+    leaving = true;
+    const instance = shell.activeDictionaryInstance();
+    try {
+      return await resolveCurrentDraft() && instance === shell.activeDictionaryInstance();
+    } finally {
+      leaving = false;
+    }
+  }
+
+  async function resolveCurrentDraft() {
     const draft = corpusDraftState;
     if (!draft) return true;
     const { queue } = draft;
@@ -749,23 +660,35 @@ export default (() => {
     }
     activeCorpusViewState().selectedItemId = itemId;
     corpusDraftState = null;
+    revealing = null;
     renderCorpusList();
+    renderCorpusEditor();
     await openCorpusDraft(dictionary, itemId);
   }
 
   // Opens the group holding an item, loads its window and scrolls to it.
   async function revealCorpusItem(dictionary, itemId) {
+    const request = {};
+    const owner = corpusDraftState;
+    const list = corpusListState;
+    revealing = request;
+    const current = () => revealing === request && list === corpusListState && owner === corpusDraftState
+      && owner.instance === shell.activeDictionaryInstance() && shell.activeView() === "corpus";
     const { location } = await api(corpusItemApiPath(dictionary, itemId));
+    if (!current()) return;
     const viewState = activeCorpusViewState();
     viewState.query = "";
     dom.searchInput.value = "";
     viewState.collapsedGroups.delete(location.group);
     if (!corpusListState.groups) {
       await loadCorpusGroups(dictionary);
+      if (!current()) return;
     }
     await loadCorpusPage(dictionary, `group:${location.group}`, Math.floor(location.index / CORPUS_PAGE_SIZE));
+    if (!current()) return;
     renderCorpusList();
     requestAnimationFrame(() => {
+      if (!current()) return;
       shell.scrollVirtualListItemIntoView(corpusVirtualList, `item:${itemId}`, "auto");
     });
   }
@@ -1019,7 +942,7 @@ export default (() => {
     corpusDrag = null;
     cancelAnimationFrame(drag.scrollFrame);
     drag.marker.remove();
-    dom.itemList.querySelectorAll(".corpus-item-card.dragging").forEach((card) => card.classList.remove("dragging"));
+    shell.rows.update("item:" + drag.itemId, row => ({ ...row, dragging: false }));
   }
 
   function startCorpusDrag(event) {
@@ -1036,7 +959,7 @@ export default (() => {
     const marker = document.createElement("div");
     marker.className = "list-drop-marker";
     corpusDrag = { itemId, sourceKey, slot: null, clientY: event.clientY, inside: true, marker, scrollFrame: 0 };
-    card.classList.add("dragging");
+    shell.rows.update("item:" + itemId, row => ({ ...row, dragging: true }));
     // The card can be recycled while the list scrolls; dragend still reaches it.
     card.addEventListener("dragend", finishCorpusDrag, { once: true });
     event.dataTransfer.effectAllowed = "move";
@@ -1234,11 +1157,7 @@ export default (() => {
     if (draftState?.instance === instance && draftState.saved.group === from) {
       draftState.saved.group = to;
       draftState.item = { ...draftState.item, group: to };
-      const groupInput = dom.editor.querySelector('.corpus-form [data-field="group"]');
-      // Setting the value clears only this field's undo history.
-      if (groupInput && groupInput.value.trim() === from) {
-        groupInput.value = to;
-      }
+      shell.editor.rename(draftState.key, from, to);
       syncCorpusEditorToDraft();
       if (draftState.draft.group.trim() === from) {
         draftState.draft.group = to;
@@ -1276,24 +1195,6 @@ export default (() => {
 
   // Ctrl/Cmd+click on an item or word of the preview puts the caret at its
   // start in the content box. A plain click or drag still selects text to copy.
-  function jumpToGlossSource(event) {
-    const mark = (event.ctrlKey || event.metaKey) && event.target.closest("[data-corpus-preview] [data-gloss-source]");
-    if (!mark) {
-      return false;
-    }
-    const textarea = dom.editor.querySelector('[data-field="content"]');
-    const start = glossModel.glossSourceStart(textarea.value, {
-      area: mark.dataset.glossSource,
-      index: Number(mark.dataset.glossIndex),
-      line: Number(mark.dataset.glossLine),
-    });
-    if (start !== -1) {
-      textarea.setSelectionRange(start, start);
-      textarea.focus();
-    }
-    return true;
-  }
-
   // The item being edited is copied as it is in the form.
   async function copyCorpusExpex(item) {
     syncCorpusEditorToDraft();
@@ -1329,95 +1230,36 @@ export default (() => {
     return `<span class="corpus-content">${GlossView.bodyHtml(parsed.gloss, settings, { marked: true })}</span>`;
   }
 
-  // The open form is kept while it shows the same item, so renders never replace
-  // the fields being typed in or their undo history. Language changes and
-  // explicit discards rebuild the form.
-  function renderCorpusEditor({ force = false } = {}) {
-    const draftState = corpusDraftState;
-    if (!draftState) {
+  function renderCorpusEditor() {
+    const draft = corpusDraftState;
+    if (!draft) {
       const hasItems = Boolean(corpusListState?.groups?.length);
       const selecting = Boolean(activeCorpusViewState().selectedItemId);
-      dom.editor.innerHTML = `<p class="corpus-empty-editor">${escapeHtml(t(selecting ? "loading" : hasItems ? "noCorpusSelection" : "noCorpusItems"))}</p>`;
+      shell.editor.close(t(selecting ? "loading" : hasItems ? "noCorpusSelection" : "noCorpusItems"));
       return;
     }
-    const groupNames = (corpusListState?.groups || []).map((group) => group.name).filter(Boolean);
-    const autoSave = shell.dictionarySettings().corpusAutoSave && !draftState.queue.failure;
-    const currentForm = dom.editor.querySelector(".corpus-form");
-    if (!force && currentForm?.dataset.corpusItemId === draftState.itemId) {
-      currentForm.querySelector("[data-corpus-meta]").textContent = shell.corpusGroupLabel(draftState.saved.group);
-      currentForm.querySelector("#corpusGroupOptions").innerHTML = groupNames.map((name) => `<option value="${escapeHtml(name)}"></option>`).join("");
-      currentForm.querySelector("[data-corpus-preview]").innerHTML = renderCorpusContentHtml(draftState.draft.content);
-      currentForm.querySelector("[data-corpus-save-actions]").hidden = autoSave;
-      renderCorpusLinks();
-      return;
-    }
-    dom.editor.innerHTML = `
-      <form class="corpus-form" data-corpus-item-id="${escapeHtml(draftState.itemId)}" autocomplete="off">
-        <div class="form-heading compact-heading">
-          <div>
-            <p class="eyebrow" data-i18n="corpusItem">${escapeHtml(t("corpusItem"))}</p>
-            <p class="corpus-item-meta" data-corpus-meta>${escapeHtml(shell.corpusGroupLabel(draftState.saved.group))}</p>
-          </div>
-          <div class="corpus-item-actions" data-corpus-saved-actions${draftState.itemId ? "" : " hidden"}>
-            <button class="secondary-button" data-control-tone="neutral" type="button" data-action="copy-corpus-expex" data-i18n="copyExpex">${escapeHtml(t("copyExpex"))}</button>
-            <button class="danger-ghost" data-control-tone="danger" data-control-emphasis="tinted" type="button" data-action="delete-corpus-item" data-i18n="deleteCorpusItem">${escapeHtml(t("deleteCorpusItem"))}</button>
-          </div>
-        </div>
-        <div class="corpus-rendered" data-corpus-preview>${renderCorpusContentHtml(draftState.draft.content)}</div>
-        <div class="form-grid">
-          <label><span data-i18n="corpusItemName">${escapeHtml(t("corpusItemName"))}</span><input data-field="name" maxlength="160"></label>
-          <label><span data-i18n="corpusItemGroup">${escapeHtml(t("corpusItemGroup"))}</span><input data-field="group" maxlength="160" list="corpusGroupOptions"></label>
-        </div>
-        <datalist id="corpusGroupOptions">${groupNames.map((name) => `<option value="${escapeHtml(name)}"></option>`).join("")}</datalist>
-        <div class="corpus-content-field">
-          <div class="corpus-content-head">
-            <label for="corpusContentInput" data-i18n="corpusItemContent">${escapeHtml(t("corpusItemContent"))}</label>
-            ${GlossView.formatToolsHtml()}
-          </div>
-          <textarea id="corpusContentInput" data-field="content" data-gloss-format data-auto-height rows="7" spellcheck="false"></textarea>
-        </div>
-        <div class="form-actions" data-corpus-save-actions${autoSave ? " hidden" : ""}>
-          <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" type="button" data-action="save-corpus-item" data-i18n="saveCorpus">${escapeHtml(t("saveCorpus"))}</button>
-        </div>
-        <section class="corpus-subsection">
-          <div class="subsection-title"><h3 data-i18n="corpusItemLinks">${escapeHtml(t("corpusItemLinks"))}</h3></div>
-          <div class="corpus-link-list" data-corpus-links></div>
-        </section>
-      </form>
-    `;
-    const form = dom.editor.querySelector(".corpus-form");
-    form.querySelector('[data-field="name"]').value = draftState.draft.name;
-    form.querySelector('[data-field="group"]').value = draftState.draft.group;
-    form.querySelector('[data-field="content"]').value = draftState.draft.content;
-    observeAutoHeightTextareas(form);
+    Object.assign(shell.editor.view, {
+      id: draft.itemId, group: shell.corpusGroupLabel(draft.saved.group),
+      groups: (corpusListState?.groups || []).map(group => group.name).filter(Boolean),
+      autoSave: shell.dictionarySettings().corpusAutoSave && !draft.queue.failure,
+      preview: renderCorpusContentHtml(draft.draft.content),
+    });
     renderCorpusLinks();
   }
 
   function renderCorpusLinks() {
-    const host = dom.editor.querySelector("[data-corpus-links]");
-    const draftState = corpusDraftState;
-    if (!host || !draftState) {
-      return;
-    }
-    if (draftState.linksStatus !== "success") {
-      host.innerHTML = `<p class="muted-text">${escapeHtml(t(draftState.linksStatus === "error" ? "corpusLoadFailed" : "loading"))}</p>`;
-      return;
-    }
-    if (!draftState.links.length) {
-      host.innerHTML = `<p class="muted-text" data-i18n="noCorpusItemLinks">${escapeHtml(t("noCorpusItemLinks"))}</p>`;
-      return;
-    }
-    host.innerHTML = `<ul>${draftState.links.map((link) => `
-      <li>
-        <span class="corpus-link-text"><strong>${escapeHtml(link.lemma)}</strong> ${shell.definitionSummaryItemHtml(corpusLinkSummaryItem(link))}</span>
-        <span class="corpus-link-actions">
-          <button class="secondary-button" data-control-tone="neutral" type="button" data-corpus-open-entry="${escapeHtml(link.entryId)}" data-i18n="openEntry">${escapeHtml(t("openEntry"))}</button>
-          <button class="danger-ghost" data-control-tone="danger" data-control-emphasis="tinted" type="button" data-corpus-unlink="${escapeHtml(link.definitionId)}" data-app-tooltip="always" data-i18n-aria-label="unlinkExample" aria-label="${escapeHtml(t("unlinkExample"))}">
-            ${shell.UNLINK_ICON_HTML}
-          </button>
-        </span>
-      </li>
-    `).join("")}</ul>`;
+    const draft = corpusDraftState;
+    if (!draft || shell.editor.view.fields?.key !== draft.key) return;
+    shell.editor.view.linkStatus = draft.linksStatus !== "success"
+      ? draft.linksStatus === "error" ? "corpusLoadFailed" : "loading"
+      : draft.links.length ? "" : "noCorpusItemLinks";
+    shell.editor.view.links = draft.links.map(link => {
+      const { number, parts, meaning } = corpusLinkSummaryItem(link);
+      return {
+        entryId: link.entryId, lemma: link.lemma, definitionId: link.definitionId,
+        summary: { number, parts: shell.definitionSummaryPartsText(parts), text: meaning },
+      };
+    });
   }
 
   // The linked definition as a summary item, numbered by its place in the entry.
@@ -1476,28 +1318,20 @@ export default (() => {
   }
 
   function syncCorpusEditorToDraft() {
-    const form = dom.editor.querySelector(".corpus-form");
-    const draftState = corpusDraftState;
-    if (!form || !draftState || form.dataset.corpusItemId !== draftState.itemId) {
-      return;
-    }
-    draftState.draft = {
-      name: form.querySelector('[data-field="name"]').value,
-      group: form.querySelector('[data-field="group"]').value,
-      content: form.querySelector('[data-field="content"]').value,
-    };
+    const draft = corpusDraftState;
+    if (draft) draft.draft = shell.editor.read(draft.key) ?? draft.draft;
   }
 
-  function scheduleCorpusPreview() {
-    if (corpusPreviewFrame !== null) {
-      cancelAnimationFrame(corpusPreviewFrame);
-    }
+  function edited() {
+    opening = null;
+    syncCorpusEditorToDraft();
+    corpusDraftState?.queue.edited();
+    if (corpusPreviewFrame !== null) cancelAnimationFrame(corpusPreviewFrame);
+    const owner = corpusDraftState;
     corpusPreviewFrame = requestAnimationFrame(() => {
       corpusPreviewFrame = null;
-      const preview = dom.editor.querySelector("[data-corpus-preview]");
-      if (preview && corpusDraftState) {
-        preview.innerHTML = renderCorpusContentHtml(corpusDraftState.draft.content);
-      }
+      if (!owner || owner !== corpusDraftState) return;
+      shell.editor.view.preview = renderCorpusContentHtml(owner.draft.content);
       refreshCorpusDraftRow();
     });
   }
@@ -1513,16 +1347,17 @@ export default (() => {
       // The response may have been lost after a commit. Reload the selected
       // item on return rather than restoring the previous local baseline.
       corpusDraftState = null;
-      renderCorpusEditor({ force: true });
+      renderCorpusEditor();
       return;
     }
     if (corpusDraftState.itemId) {
       corpusDraftState.draft = { ...corpusDraftState.saved };
+      corpusDraftState.key = shell.editor.open(corpusDraftState.draft);
       refreshCorpusDraftRow();
     } else {
       corpusDraftState = null;
     }
-    renderCorpusEditor({ force: true });
+    renderCorpusEditor();
   }
 
   // Saved text goes back into every cached window; a new group changes the item
@@ -1533,14 +1368,9 @@ export default (() => {
     draftState.itemId = result.item.id;
     draftState.item = result.item;
     draftState.saved = corpusTextOf(result.item);
-    const form = dom.editor.querySelector(".corpus-form");
-    if (created) {
-      // Adopt the server ID without replacing the fields or their undo history.
-      activeCorpusViewState().selectedItemId = result.item.id;
-      form.dataset.corpusItemId = result.item.id;
-      form.querySelector("[data-corpus-saved-actions]").hidden = false;
-    }
-    form.querySelector("[data-corpus-meta]").textContent = shell.corpusGroupLabel(draftState.saved.group);
+    if (created) activeCorpusViewState().selectedItemId = result.item.id;
+    shell.editor.view.id = result.item.id;
+    shell.editor.view.group = shell.corpusGroupLabel(draftState.saved.group);
     const savedDictionary = shell.corpusChanged(draftState.instance, result);
     if (savedDictionary && corpusListState?.instance === draftState.instance) {
       if (created || groupChanged) {
@@ -1604,7 +1434,7 @@ export default (() => {
     dom.searchInput.value = "";
     setCorpusDraft(dictionary, { id: "", name: "", group, content: "" }, { anchorItemId });
     renderCorpusList();
-    dom.editor.querySelector('[data-field="content"]').focus();
+    await shell.editor.focus(corpusDraftState.key);
   }
 
   function corpusLinkSummary(links) {
@@ -1657,7 +1487,7 @@ export default (() => {
   function renderCorpus(dictionary = shell.activeDictionary()) {
     if (!dictionary) {
       shell.renderVirtualListEmpty(dom.itemList, corpusVirtualList, { title: "" });
-      dom.editor.innerHTML = "";
+      shell.editor.close();
       return;
     }
     if (corpusDraftState && corpusDraftState.instance !== shell.activeDictionaryInstance()) {
@@ -1690,11 +1520,9 @@ export default (() => {
     refreshCorpusEditorLocale();
   }
 
-  // The editor keeps its form between renders, so a language change rebuilds it
-  // even while the corpus page is hidden.
   function refreshCorpusEditorLocale() {
     syncCorpusEditorToDraft();
-    renderCorpusEditor({ force: true });
+    renderCorpusEditor();
   }
 
   return {
@@ -1703,6 +1531,11 @@ export default (() => {
     render: (dictionary) => renderCorpus(dictionary),
     renderLocale: (dictionary) => renderCorpusLocale(dictionary),
     onEntryDeleted,
+    onOtherPageShown() {
+      opening = revealing = null;
+      clearTimeout(corpusSearchTimer);
+      finishCorpusDrag();
+    },
     updateLayout: () => updateCorpusBrowserHeight(),
     confirmLeave: () => (shell.activeDictionary() ? resolveCorpusDraft() : true),
     handleSaveShortcut(event) {
@@ -1718,8 +1551,62 @@ export default (() => {
     resumeAutosave: () => corpusDraftState?.queue.resume(),
     commands: {
       openItem: openCorpusItem,
-      // The editor keeps its form between renders, so a language change rebuilds it even while
-      // the page is hidden.
+      search, edited, moveKey,
+      toggle: toggleGroup,
+      dragStart: startCorpusDrag,
+      dragOver(event) {
+        if (!corpusDrag) {
+          return;
+        }
+        event.preventDefault();
+        corpusDrag.clientY = event.clientY;
+        corpusDrag.inside = true;
+        updateCorpusDropMarker();
+        event.dataTransfer.dropEffect = corpusDrag.slot === null ? "none" : "move";
+        runCorpusDragAutoScroll();
+      },
+      dragLeave(event) {
+        if (corpusDrag && !dom.itemList.contains(event.relatedTarget)) {
+          corpusDrag.inside = false;
+          corpusDrag.marker.remove();
+        }
+      },
+      drop(event) {
+        if (!corpusDrag) {
+          return;
+        }
+        event.preventDefault();
+        const { itemId, slot } = corpusDrag;
+        finishCorpusDrag();
+        if (slot !== null) {
+          dropCorpusItem(itemId, slot);
+        }
+      },
+      save: saveCorpus, select: selectCorpusItem,
+      create: () => startNewCorpusDraft(),
+      syntax: () => appInfoDialog(t("corpusSyntaxTitle"), { html: corpusSyntaxInfoHtml() }),
+      remove: () => deleteCorpusItem(corpusDraftState?.item),
+      copy: () => copyCorpusExpex(corpusDraftState.item),
+      unlink: unlinkCorpusDefinition,
+      openEntry: id => shell.navigateToEntryFromReport(id),
+      itemMenu: (id, event) => openCorpusItemMenu(id, event, event.currentTarget),
+      groupMenu(name, event) {
+        const control = event.currentTarget;
+        if (event.type === "contextmenu") {
+          openCorpusGroupMenu(name, event, control.querySelector("[data-corpus-group-menu]"));
+        } else {
+          const rect = control.getBoundingClientRect();
+          openCorpusGroupMenu(name, { clientX: rect.left, clientY: rect.bottom + 4 }, control);
+        }
+      },
+      dispose() {
+        opening = revealing = null;
+        finishCorpusDrag();
+        clearTimeout(corpusSearchTimer);
+        cancelAnimationFrame(corpusPreviewFrame);
+        corpusDraftState?.queue.cancelTimer();
+        corpusDraftState = corpusListState = null;
+      },
       refreshEditorLocale: refreshCorpusEditorLocale,
       cancelScheduledSave: () => corpusDraftState?.queue.cancelTimer(),
       forgetViewState(dictionaryId) {
@@ -1727,6 +1614,7 @@ export default (() => {
         if (corpusDraftState?.dictionaryId === dictionaryId) {
           corpusDraftState.queue.cancelTimer();
           corpusDraftState = null;
+          shell.editor.close();
         }
         if (corpusListState?.dictionaryId === dictionaryId) {
           corpusListState = null;

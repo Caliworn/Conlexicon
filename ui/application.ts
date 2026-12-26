@@ -1,3 +1,4 @@
+import { createCorpusEditor } from "./corpus.ts";
 import { createEntryList, type CorpusRow } from "./list-rows.ts";
 import { createViewport } from "./virtual.ts";
 import { createNetwork } from "./network.ts";
@@ -50,7 +51,7 @@ export function createApplication() {
   const functions = reactive({ leftV: "", rightV: "" });
   const docs = shallowReactive({ mode: "split", narrow: false, auto: false });
   const views = {
-    entries: createEntryList(), corpusRows: createViewport<CorpusRow>(),
+    entries: createEntryList(), corpusRows: createViewport<CorpusRow>(), corpus: createCorpusEditor(),
     network: createNetwork(), quick: createQuickEntry(tr), editor: createEditor(), settings: createSettingsDraft(), ipa: createIpaDraft(), manager, tags, functions, docs, afterUpdate: nextTick,
   };
   const controller = createWorkbench(state, screen, views);

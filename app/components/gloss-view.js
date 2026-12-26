@@ -65,20 +65,10 @@ export const GlossView = (() => {
   }
 
   const GLOSS_FORMAT_COMMANDS = Object.freeze([
-    { command: "textbf", key: "b", label: "glossFormatBold", glyph: '<b aria-hidden="true">B</b>' },
-    { command: "textit", key: "i", label: "glossFormatItalic", glyph: '<i aria-hidden="true">I</i>' },
-    { command: "textsc", key: "k", label: "glossFormatSmallCaps", glyph: '<span class="gloss-format-small-caps" aria-hidden="true">Sc</span>' },
+    { command: "textbf", key: "b", label: "glossFormatBold" },
+    { command: "textit", key: "i", label: "glossFormatItalic" },
+    { command: "textsc", key: "k", label: "glossFormatSmallCaps" },
   ]);
-
-  function glossFormatToolsHtml() {
-    return `
-      <div class="gloss-format-tools" role="toolbar" data-i18n-aria-label="glossFormatTools" aria-label="${escapeHtml(t("glossFormatTools"))}">
-        ${GLOSS_FORMAT_COMMANDS.map(({ command, key, label, glyph }) => `
-          <button class="secondary-button gloss-format-button" data-control-tone="neutral" type="button" data-gloss-command="${command}" aria-keyshortcuts="Control+${key.toUpperCase()} Meta+${key.toUpperCase()}" data-app-tooltip="always" data-app-tooltip-label="${escapeHtml(`${t(label)}  Ctrl ${key.toUpperCase()}`)}" data-i18n-aria-label="${label}" aria-label="${escapeHtml(t(label))}">${glyph}</button>
-        `).join("")}
-      </div>
-    `;
-  }
 
   // The edit goes through execCommand so that it joins the box's undo history
   // and fires input like typing does; assigning the value would do neither.
@@ -288,7 +278,7 @@ export const GlossView = (() => {
     exampleHtml: renderExampleHtml,
     bodyHtml: renderGlossBodyHtml,
     markedWordsHtml: glossMarkedWordsHtml,
-    formatToolsHtml: glossFormatToolsHtml,
+    formatCommands: GLOSS_FORMAT_COMMANDS,
     applyInlineMark: applyGlossInlineMark,
     handleBraceInput: handleGlossBraceInput,
     handleFormatShortcut: handleGlossFormatShortcut,

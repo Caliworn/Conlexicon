@@ -4371,8 +4371,6 @@ function featureResultActiveFilterAction(source, variants, activeCategory, activ
   };
 }
 
-// The broken form of the chain that marks linked corpus items.
-const UNLINK_ICON_HTML = '<svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m18.84 12.25 1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71M5.17 11.75l-1.71 1.71a5 5 0 0 0 7.07 7.07l1.71-1.71M8 2v3M2 8h3M16 19v3M19 16h3"></path></svg>';
 
 function applyEntrySummaryTooltip(element, summary, label) {
   element.dataset.appTooltip = "always";
@@ -5329,15 +5327,14 @@ function handleAppShortcut(event) {
       corpusChanged: dictionaries.corpusChanged,
       createVirtualListState,
       rows: views.corpusRows,
+      editor: views.corpus,
       renderVirtualList,
       renderVirtualListEmpty,
       scrollVirtualListItemIntoView,
       virtualListIndexAt,
       measureStickySidebarHeights,
       definitionOwnParts,
-      definitionSummaryItemHtml,
       definitionSummaryPartsText,
-      UNLINK_ICON_HTML,
       navigateToEntryFromReport,
       corpusApiPath,
       corpusItemLabel,
@@ -5473,6 +5470,7 @@ function handleAppShortcut(event) {
     virtualLists.forEach(disposeList);
     views.quick.dispose();
     views.network.dispose();
+    corpusPage.commands.dispose();
     stickyViewHeaderObserver.disconnect();
     window.clearTimeout(entrySearchDebounceTimer);
     cancelAnimationFrame(listSidebarHeightFrame);
@@ -5486,6 +5484,7 @@ function handleAppShortcut(event) {
     unregisterSurface: button => liquidGlassOpticalEngine.unregisterMappedSurface(button),
     ipa: ipaPage.commands,
     docs: docsPage.commands,
+    corpus: corpusPage.commands,
     editor: editorPage.commands,
     activeDictionaryInstance,
     dictionarySettings,
