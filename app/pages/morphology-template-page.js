@@ -2,6 +2,7 @@
 // in a structure view (slots, rules, inheritance, assignment trial) and a tables view (rows,
 // columns, cells, word-form trial). The controller owns transitions, persistence and keyboard/drag
 // operations. Vue owns both layouts, the preview, the confirmation and the input nodes.
+import { FilterActions } from "../components/filter-actions.ts";
 import { aText, t } from "../core/i18n.js";
 import { scheduleEdgeFade, syncEdgeFades } from "../core/dom.js";
 import { appOverlays } from "../core/overlays.ts";
@@ -1050,8 +1051,10 @@ export default (() => {
     if (counts.status !== "ready") return;
     const page = morphologyPageState(dictionary);
     const label = shell.tables.title(draftModel.findTable(page.saved, tableId));
-    const variant = shell.morphologyFeatureVariant("table", tableId, shell.activeFilterValueTitleDescriptor("activeFilterMorphologyTable", label), counts.counts.get(tableId) || 0);
-    const action = shell.featureResultActiveFilterAction(counts.response.source, [variant], "table", tableId);
+    const action = FilterActions.feature(counts.response.source, [{
+      category: "table", value: tableId, titleDescriptor: FilterActions.value("activeFilterMorphologyTable", label),
+      resultCount: counts.counts.get(tableId) || 0,
+    }], "table", tableId);
     await shell.activateFilter(action);
   }
 

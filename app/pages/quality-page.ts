@@ -5,15 +5,12 @@ import { appInfoDialog } from "../core/dialogs.js";
 import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
 import type { QualitySummary, ResultSource } from "../../lib/api-contract.mts";
 import type { DictionaryInstance } from "../workspace/entry-writes.ts";
-import type { FilterVariant } from "../workspace/entry-filters.ts";
+import { FilterActions, type FilterAction as Action } from "../components/filter-actions.ts";
 import type { Source, QualitySelection, CorpusItem, Issue, createQualityQueries } from "../workspace/quality-api.ts";
 
 type Category = QualitySelection & { key: string; label: string };
 type Queries = ReturnType<typeof createQualityQueries>;
 type Result = ReturnType<Queries["show"]>;
-type Title = { key: string };
-interface Variant { key: string; titleDescriptor: Title; category: string; value: string; resultCount: number }
-interface Action { type: "active-filter"; variants: FilterVariant[] }
 interface QualityShell {
   activeDictionary(): Dictionary | null;
   activeDictionaryInstance(): DictionaryInstance | undefined;
@@ -24,7 +21,6 @@ interface QualityShell {
   qualityIssueText(issue: Issue): { title: string; detail: string };
   qualitySelectorEntryCount(summary: QualitySummary, group: string, value: string): number;
   corpusItemLabel(item: CorpusItem): string;
-  featureResultActiveFilterAction(source: ResultSource, variants: Variant[], group: string, value: string): Action | null;
   activateFilter(action: Action): Promise<boolean>;
   navigateToEntryFromReport(id: string): Promise<unknown>;
   openTagManager(tags: string[]): void;
@@ -98,7 +94,7 @@ function project(shell: QualityShell, active: Category, result: Result) {
     const variants = group?.categories.map(row => ({
       key: row.key, category: row.group, value: row.value, resultCount: row.count ?? 0, titleDescriptor: { key: titles[row.key] },
     })) ?? [];
-    filter = shell.featureResultActiveFilterAction(shell.QUALITY_SOURCE, variants, active.group, active.value);
+    filter = FilterActions.feature(shell.QUALITY_SOURCE, variants, active.group, active.value);
   }
   const { status, rows } = result.rows;
   const items = rows.map(row => ({

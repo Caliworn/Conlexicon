@@ -396,10 +396,7 @@ for (const [selector, family] of standardButtonShadows) {
 const classicDefinitions = new Set(classicLightTokenValues.keys());
 // Selection keyboard behavior is tested independently of layout or data loading.
 {
-  const vm = require("node:vm");
-  const context = vm.createContext({});
-  vm.runInContext(app.slice(app.indexOf("function handleSelectionKeydown("),
-    app.indexOf('function morphologyFeatureVariant(')), context);
+  const { handleSelectionKeydown } = require("../app/core/selection.ts");
   for (const role of ["tab", "radio"]) {
     let focused = -1;
     let clicked = -1;
@@ -411,13 +408,18 @@ const classicDefinitions = new Set(classicLightTokenValues.keys());
     }));
     const group = { querySelectorAll() { return items; } };
     let prevented = false;
-    context.handleSelectionKeydown({ key: "ArrowRight",
+    handleSelectionKeydown({ key: "ArrowRight",
       target: { closest() { return items[0]; } }, preventDefault() { prevented = true; } });
     assert(prevented && focused === 2, "Selection arrows skip disabled items");
     assert.equal(clicked, role === "radio" ? 2 : -1, "Tabs use manual activation; radios activate with arrows");
-    context.handleSelectionKeydown({ key: "Home",
+    handleSelectionKeydown({ key: "Home",
       target: { closest() { return items[2]; } }, preventDefault() {} });
     assert.equal(focused, 0, "Home returns to first enabled item");
+    for (const reason of [{ isComposing: true }, { keyCode: 229 }, { defaultPrevented: true }]) {
+      handleSelectionKeydown({ ...reason, key: "End",
+        target: { closest() { return items[0]; } }, preventDefault() { assert.fail("Cannot intercept this key"); } });
+      assert.equal(focused, 0, "A composition or handled key leaves the selection untouched");
+    }
   }
 }
 const selectedSelector = '[data-control-selection][data-control-tone="neutral"]';

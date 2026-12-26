@@ -3,6 +3,7 @@
 import { QueryPageCache } from "./lib/query-page-cache.mts";
 import { aText, currentLanguage, formatText, setCurrentLanguage, t } from "./app/core/i18n.js";
 import { escapeHtml, initAutoHeightTextareas, initEdgeFades, isSaveShortcutEvent, scheduleEdgeFade, syncEdgeFades } from "./app/core/dom.js";
+import { handleSelectionKeydown } from "./app/core/selection.ts";
 import { appPages } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
 import { configFormControls } from "./app/core/config-form.ts";
@@ -29,7 +30,9 @@ import { createDictionaries } from "./app/workspace/dictionaries.ts";
 import { openQuickEntrySession } from "./app/workspace/quick-entry.ts";
 import { closeContextMenu, showContextMenu } from "./app/core/context-menu.js";
 import { GlossView } from "./app/components/gloss-view.js";
-import analysisPage from "./app/pages/analysis-page.js";
+import analysisPage from "./app/pages/analysis-page.ts";
+import { FilterActions } from "./app/components/filter-actions.ts";
+import { createAnalysisQueries } from "./app/workspace/analysis-api.ts";
 import corpusPage from "./app/pages/corpus-page.js";
 import docsPage from "./app/pages/docs-page.js";
 import editorPage from "./app/pages/editor-page.js";
@@ -48,7 +51,6 @@ import { createEngine as createLiquidGlassEngine } from "./lib/liquid-glass-engi
 import * as listNavigator from "./lib/list-navigator.mts";
 import { createQueryWindowHeights } from "./lib/query-window-heights.mts";
 import * as rootGroupLayout from "./lib/root-group-layout.mts";
-import * as entryQueryModel from "./lib/entry-query-model.mts";
 import * as entrySearchModel from "./lib/entry-search-model.mts";
 import * as glossModel from "./lib/gloss-model.mts";
 import * as ipaModel from "./lib/ipa-model.mts";
@@ -272,27 +274,11 @@ function cancelSegmentJump() {
   entryListPendingJump = null;
   entryListJumpTarget = null;
 }
-const masonryLayouts = new WeakMap();
 const VIRTUAL_LIST_RESIZE_EPSILON = 0.5;
 const VIRTUAL_LIST_RENDER_THROTTLE_MS = 50;
 const VIRTUAL_LIST_HEIGHT_CACHE_WIDTH_BUCKET = 24;
 const VIRTUAL_LIST_HEIGHT_CACHE_LIMIT = 50000;
 const STALE_CONTENT_UPDATE_DELAY_MS = 200;
-const ANALYSIS_OVERVIEW_QUERY_WIDGETS = [
-  { id: "lexicon", type: "lexiconSummary" },
-  { id: "coverage", type: "coverageBreakdown" },
-  { id: "parts", type: "partDistribution" },
-  { id: "activity", type: "activityPreview", limit: 5 },
-];
-const ANALYSIS_TAG_QUERY_WIDGETS = [
-  { id: "parts", type: "partDistribution" },
-  { id: "partSets", type: "partSetDistribution" },
-  { id: "tags", type: "tagFrequency" },
-  { id: "tagSets", type: "tagSetDistribution" },
-];
-const ANALYSIS_ORTHOGRAPHY_QUERY_WIDGETS = [
-  { id: "orthography", type: "orthographyDistribution" },
-];
 let staleContentUpdateSequence = 0;
 let entryListHasSettledContent = false;
 let entryDetailHasSettledContent = false;
@@ -2828,77 +2814,6 @@ function stabilizeVirtualListItemScroll(virtualList, key, options = {}) {
   });
 }
 
-function setupMasonryLayout(container, itemSelector, itemGap) {
-  if (!container) {
-    return;
-  }
-  let layout = masonryLayouts.get(container);
-  if (!layout) {
-    layout = {
-      frame: 0,
-      itemGap,
-      itemSelector,
-      observer: typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => scheduleMasonryLayout(container)),
-    };
-    masonryLayouts.set(container, layout);
-  }
-  layout.itemGap = itemGap;
-  layout.itemSelector = itemSelector;
-  container.classList.add("masonry-layout");
-  layout.observer?.disconnect();
-  layout.observer?.observe(container);
-  masonryLayoutItems(container, itemSelector).forEach((item) => {
-    item.classList.add("masonry-item");
-    layout.observer?.observe(item);
-  });
-  scheduleMasonryLayout(container);
-}
-
-function masonryLayoutItems(container, itemSelector) {
-  return [...container.children].filter((item) => item.matches(itemSelector));
-}
-
-function scheduleMasonryLayout(container) {
-  const layout = masonryLayouts.get(container);
-  if (!layout || layout.frame) {
-    return;
-  }
-  layout.frame = requestAnimationFrame(() => {
-    layout.frame = 0;
-    updateMasonryLayout(container);
-  });
-}
-
-function updateMasonryLayout(container) {
-  const layout = masonryLayouts.get(container);
-  if (!layout || !container.getClientRects().length) {
-    return;
-  }
-  const rowHeight = Number.parseFloat(getComputedStyle(container).gridAutoRows);
-  const rowGap = Number.parseFloat(getComputedStyle(container).rowGap) || 0;
-  if (!Number.isFinite(rowHeight) || rowHeight <= 0) {
-    return;
-  }
-  masonryLayoutItems(container, layout.itemSelector).forEach((item) => {
-    const height = item.getBoundingClientRect().height;
-    const span = Math.max(1, Math.ceil((height + layout.itemGap) / (rowHeight + rowGap)));
-    item.style.gridRowEnd = `span ${span}`;
-  });
-}
-
-function disconnectMasonryLayoutsWithin(root) {
-  root?.querySelectorAll(".masonry-layout").forEach((container) => {
-    const layout = masonryLayouts.get(container);
-    if (layout?.frame) {
-      cancelAnimationFrame(layout.frame);
-    }
-    layout?.observer?.disconnect();
-    masonryLayouts.delete(container);
-  });
-}
-
 /* Starts what the entry list needs: its query, the tag usage and the facts of the
    filter bar. Drawing never does. The events that change the query, bring the
    editor back or drop its results call this. A read that matches the current
@@ -3884,35 +3799,8 @@ function activeFilterDisplayTitle(dictionary = activeDictionary()) {
   return filter ? activeFilterTitleText(filter.titleDescriptor, dictionary) : "";
 }
 
-function activeFilterTitleDescriptor(key, options = {}) {
-  return {
-    key,
-    ...(options.labelKey ? { labelKey: options.labelKey } : {}),
-    ...(Object.hasOwn(options, "value") ? { value: String(options.value ?? "") } : {}),
-    ...(options.valueKey ? { valueKey: options.valueKey } : {}),
-    ...(options.valueType ? { valueType: options.valueType } : {}),
-    ...(Array.isArray(options.values) ? { values: options.values.map((value) => String(value ?? "")) } : {}),
-  };
-}
-
-function activeFilterValueTitleDescriptor(labelKey, value, options = {}) {
-  return activeFilterTitleDescriptor("activeFilterFieldValue", {
-    labelKey,
-    value,
-    valueKey: options.valueKey,
-    valueType: options.valueType,
-  });
-}
-
-function normalizeActiveFilterTitleDescriptor(descriptor) {
-  if (!descriptor || typeof descriptor !== "object" || typeof descriptor.key !== "string") {
-    return activeFilterTitleDescriptor("activeFilterMode");
-  }
-  return activeFilterTitleDescriptor(descriptor.key, descriptor);
-}
-
 function activeFilterTitleText(descriptor, dictionary = activeDictionary()) {
-  const normalized = normalizeActiveFilterTitleDescriptor(descriptor);
+  const normalized = descriptor?.key ? descriptor : { key: "activeFilterMode" };
   if (normalized.key !== "activeFilterFieldValue") {
     return t(normalized.key);
   }
@@ -3929,16 +3817,13 @@ function activeFilterTitleText(descriptor, dictionary = activeDictionary()) {
   });
 }
 
-function tagActiveFilterAction(tag, options = {}) {
+function tagActiveFilterAction(tag) {
   const dictionary = activeDictionary();
   if (!dictionary || !tag) {
     return null;
   }
-  return entryFilterAction(activeFilterValueTitleDescriptor("tags", tag, { valueType: "tag" }), {
+  return FilterActions.structure(FilterActions.value("tags", tag, { valueType: "tag" }), {
     tags: { values: [tag], mode: "any" },
-  }, {
-    allowEmptyActive: Boolean(options.allowEmptyActive),
-    available: options.allowEmptyActive ? true : undefined,
   });
 }
 
@@ -3949,9 +3834,9 @@ function currentEntryPartFilter() {
 function entryPartFilterAction(part) {
   const normalizedPart = part || NO_PART_FILTER_VALUE;
   const titleDescriptor = normalizedPart === NO_PART_FILTER_VALUE
-    ? activeFilterValueTitleDescriptor("activeFilterPartOfSpeech", "", { valueKey: "noPart" })
-    : activeFilterValueTitleDescriptor("activeFilterPartOfSpeech", normalizedPart, { valueType: "tag" });
-  return entryFilterAction(titleDescriptor, { part: normalizedPart });
+    ? FilterActions.value("activeFilterPartOfSpeech", "", { valueKey: "noPart" })
+    : FilterActions.value("activeFilterPartOfSpeech", normalizedPart, { valueType: "tag" });
+  return FilterActions.structure(titleDescriptor, { part: normalizedPart });
 }
 
 function refreshActiveFilter() {
@@ -4083,161 +3968,17 @@ function renderTagTooltipRow(label, value, chipClasses) {
   `;
 }
 
-// The analysis pages differ only in the request they send, the cache key and
-// the page that shows the result; everything else is shared.
-function analysisDictionaryQueryKey(dictionary) {
-  return stableJson({ dictionaryId: dictionary.id, updatedAt: dictionary.updatedAt });
-}
-
-function analysisFeatureSummaryBody(type) {
-  return { source: { type, version: 1, options: {} }, responseMode: "summary" };
-}
-
-const ANALYSIS_QUERIES = {
-  overview: {
-    endpoint: "query",
-    body: () => ({ widgets: ANALYSIS_OVERVIEW_QUERY_WIDGETS }),
-    key: analysisDictionaryQueryKey,
-  },
-  tags: {
-    endpoint: "query",
-    body: () => ({ widgets: ANALYSIS_TAG_QUERY_WIDGETS }),
-    key: analysisDictionaryQueryKey,
-  },
-  orthography: {
-    endpoint: "query",
-    body: () => ({ widgets: ANALYSIS_ORTHOGRAPHY_QUERY_WIDGETS }),
-    key: analysisDictionaryQueryKey,
-  },
-  rootFamilies: {
-    endpoint: "query",
-    body: () => ({ widgets: [{ id: "families", type: "rootFamilyRanking" }] }),
-    key: analysisDictionaryQueryKey,
-  },
-  activity: {
-    endpoint: "query",
-    body: () => ({ widgets: [{ id: "activity", type: "activityDistribution" }] }),
-    key: analysisDictionaryQueryKey,
-  },
-  morphology: {
-    endpoint: "features/query",
-    body: () => analysisFeatureSummaryBody("morphologyAnalysis"),
-    key: analysisDictionaryQueryKey,
-  },
-  ipaDistribution: {
-    endpoint: "features/query",
-    body: () => analysisFeatureSummaryBody("ipaDistribution"),
-    // Only these settings change the distribution.
-    key: (dictionary) => {
-      const { syllable } = dictionarySettings(dictionary).ipa;
-      return stableJson({
-        dictionaryId: dictionary.id,
-        updatedAt: dictionary.updatedAt,
-        phonemeUnits: ipaModel.phonemeUnits(syllable),
-        separator: syllable.separator,
-      });
-    },
-  },
-  ipaCompare: {
-    endpoint: "features/query",
-    body: () => analysisFeatureSummaryBody("ipaAutoCompare"),
-    key: (dictionary) => stableJson({
-      dictionaryId: dictionary.id,
-      updatedAt: dictionary.updatedAt,
-      ipaSettings: dictionarySettings(dictionary).ipa,
-    }),
-  },
-};
-
-const analysisQueryStates = new Map(Object.keys(ANALYSIS_QUERIES).map((name) => [name, {
-  key: "",
-  status: "idle",
-  response: null,
-  error: null,
-  requestId: 0,
-}]));
-
-function analysisQueryStateFor(name, dictionary) {
-  const stored = analysisQueryStates.get(name);
-  const key = ANALYSIS_QUERIES[name].key(dictionary);
-  if (stored.owner !== activeDictionaryInstance() || stored.key !== key) {
-    return { key, status: "idle", response: null, error: null, requestId: stored.requestId };
-  }
-  return stored;
-}
-
-async function loadAnalysisQuery(name, dictionary, { force = false } = {}) {
-  if (!dictionary?.id) {
-    return;
-  }
-  const query = ANALYSIS_QUERIES[name];
-  const key = query.key(dictionary);
-  const owner = activeDictionaryInstance();
-  if (!owner || owner.id !== dictionary.id) return;
-  const current = analysisQueryStates.get(name);
-  if (!force && current.owner === owner && current.key === key && ["loading", "ready"].includes(current.status)) {
-    return;
-  }
-  const requestId = current.requestId + 1;
-  analysisQueryStates.set(name, { owner, key, status: "loading", response: null, error: null, requestId });
-  // A newer request or a changed key makes this response stale.
-  const isCurrent = () => {
-    const latest = analysisQueryStates.get(name);
-    return latest.requestId === requestId && latest.owner === owner && latest.key === key && dictionaries.loaded(owner);
-  };
-  try {
-    const response = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/analysis/${query.endpoint}`, {
-      method: "POST",
-      body: JSON.stringify(query.body()),
-    });
-    if (!isCurrent()) {
-      return;
+const { load: loadAnalysisQuery, state: analysisQueryStateFor, forget: forgetAnalysisQueries } = createAnalysisQueries({
+  owner: activeDictionaryInstance,
+  loaded: dictionaries.loaded,
+  ipa: (dictionary) => dictionarySettings(dictionary).ipa,
+  changed(name) {
+    if (name === "morphology" && state.activeView === "morphology-tables") {
+      morphologyTemplatePage.commands.renderDerived(activeDictionary());
     }
-    analysisQueryStates.set(name, { owner, key, status: "ready", response, error: null, requestId });
-  } catch (error) {
-    if (!isCurrent()) {
-      return;
-    }
-    analysisQueryStates.set(name, { owner, key, status: "error", response: null, error, requestId });
-    console.error(error);
-  }
-  if (name === "morphology" && state.activeView === "morphology-tables" && activeDictionary()?.id === dictionary.id) {
-    appPages.get("morphology-tables").commands.renderDerived(activeDictionary());
-  }
-  if (state.activeView === "analysis" && activeDictionary()?.id === dictionary.id) {
-    appPages.get("analysis").commands.queryLoaded(name);
-  }
-}
-
-function handleSelectionKeydown(event) {
-  const item = event.target.closest('[role="tab"], [role="radio"]');
-  const group = item?.closest('[role="tablist"], [role="radiogroup"]');
-  const radio = item?.getAttribute("role") === "radio";
-  const key = radio && event.key === "ArrowDown" ? "ArrowRight"
-    : radio && event.key === "ArrowUp" ? "ArrowLeft" : event.key;
-  if (!group || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) return;
-  const items = [...group.querySelectorAll('[role="tab"], [role="radio"]')]
-    .filter((node) => !node.disabled && node.getAttribute("aria-disabled") !== "true");
-  const index = items.indexOf(item);
-  if (index < 0) return;
-  event.preventDefault();
-  const next = key === "Home" ? 0 : key === "End" ? items.length - 1
-    : (index + (key === "ArrowRight" ? 1 : -1) + items.length) % items.length;
-  items.forEach((node, i) => { node.tabIndex = i === next ? 0 : -1; });
-  items[next].focus();
-  if (item.getAttribute("role") === "radio") items[next].click();
-}
-
-function morphologyFeatureVariant(category, value, titleDescriptor, resultCount, scope = "") {
-  return {
-    key: `${category}:${value}:${scope}`,
-    category,
-    value,
-    scope,
-    titleDescriptor,
-    resultCount,
-  };
-}
+    if (state.activeView === "analysis") analysisPage.commands.queryLoaded(name);
+  },
+});
 
 function qualityIssueText(issue) {
   const titles = {
@@ -4303,67 +4044,6 @@ function qualityIssueSeverityLabel(severity) {
   };
   return labels[severity];
 }
-
-function entryFilterAction(titleDescriptor, filter, options = {}) {
-  const available = options.available
-    ?? (options.resultCount === undefined ? true : Number(options.resultCount) > 0);
-  if (!available && !options.allowEmptyActive) {
-    return null;
-  }
-  const createVariant = (variantTitleDescriptor, variantFilter, variant = {}) => {
-    const search = variant.search ? entryQueryModel.normalizeEntrySearch(variant.search) : null;
-    return {
-      titleDescriptor: normalizeActiveFilterTitleDescriptor(variantTitleDescriptor),
-      filter: entryQueryModel.normalizeEntryFilter(variantFilter),
-      searchScope: search ? { fields: search.fields, fuzzyFields: search.fuzzyFields } : null,
-      initialSearchText: search?.text || "",
-      ...(variant.resultCount !== undefined && { available: Number(variant.resultCount) > 0 }),
-    };
-  };
-  const variants = [
-    createVariant(titleDescriptor, filter, { search: options.search }),
-    ...(options.variants || []).map((variant) => createVariant(
-      variant.titleDescriptor,
-      variant.filter,
-      variant,
-    )),
-  ];
-  return {
-    type: "active-filter",
-    variants,
-  };
-}
-
-function featureResultActiveFilterAction(source, variants, activeCategory, activeValue = "", activeScope = "") {
-  const normalizedVariants = (variants || []).map((variant) => ({
-    titleDescriptor: normalizeActiveFilterTitleDescriptor(variant.titleDescriptor),
-    resultSource: source,
-    category: variant.category || variant.key,
-    value: String(variant.value ?? ""),
-    scope: String(variant.scope ?? ""),
-    resultCount: Math.max(0, Number(variant.resultCount) || 0),
-  }));
-  const active = normalizedVariants.find((variant) => (
-    variant.category === activeCategory
-    && variant.value === String(activeValue ?? "")
-    && variant.scope === String(activeScope ?? "")
-  ));
-  if (!active || active.resultCount <= 0) {
-    return null;
-  }
-  return {
-    type: "active-filter",
-    variants: [
-      active,
-      ...normalizedVariants.filter((variant) => (
-        variant.category !== active.category
-        || variant.value !== active.value
-        || variant.scope !== active.scope
-      )),
-    ],
-  };
-}
-
 
 function stableJson(value) {
   if (Array.isArray(value)) {
@@ -4540,7 +4220,8 @@ function adjacentLoadedEntryId(entryId) {
 // Drops what the pages keep for a dictionary that was deleted or overwritten by an import.
 function forgetDictionaryViewStates(dictionaryId) {
   dictionaries.retire(dictionaryId);
-  appPages.get("analysis").commands.forgetViewState(dictionaryId);
+  forgetAnalysisQueries(dictionaryId);
+  analysisPage.commands.forgetViewState(dictionaryId);
   appPages.get("quality").commands.forgetViewState(dictionaryId);
   appPages.get("corpus").commands.forgetViewState(dictionaryId);
   appPages.get("morphology-tables").commands.forgetViewState(dictionaryId);
@@ -5244,17 +4925,10 @@ function handleAppShortcut(event) {
     });
     appPages.get("analysis").init({
       activeDictionary,
-      activeDictionaryId: () => state.activeDictionaryId,
       NO_PART_FILTER_VALUE,
       analysisQueryStateFor,
       loadAnalysisQuery,
       activateFilter,
-      entryFilterAction,
-      featureResultActiveFilterAction,
-      morphologyFeatureVariant,
-      activeFilterTitleDescriptor,
-      activeFilterTitleText,
-      activeFilterValueTitleDescriptor,
       activeTagDisplayIdentity,
       tagIsPart,
       navigateToEntryFromReport,
@@ -5262,9 +4936,15 @@ function handleAppShortcut(event) {
       openTemplateTable: (tableId) => appPages.get("morphology-tables").commands.openTable(tableId),
       rememberProcessScroll,
       restoreProcessScroll,
-      setupMasonryLayout,
-      disconnectMasonryLayoutsWithin,
-      syncOpticalSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
+      publish(report) {
+        if (report === views.analysis.value) return;
+        views.analysis.value = report;
+        views.afterUpdate(() => {
+          if (report !== views.analysis.value) return;
+          syncEdgeFades();
+          liquidGlassOpticalEngine.syncMappedSurfaces();
+        });
+      },
     });
     appPages.get("quality").init({
       activeDictionary,
@@ -5284,7 +4964,6 @@ function handleAppShortcut(event) {
       qualityIssueText,
       qualitySelectorEntryCount,
       activateFilter,
-      featureResultActiveFilterAction,
       navigateToEntryFromReport,
       corpusItemLabel,
       openCorpusItem: (itemId) => appPages.get("corpus").commands.openItem(itemId),
@@ -5333,9 +5012,6 @@ function handleAppShortcut(event) {
       showView,
       confirmUnsavedChanges,
       activateFilter,
-      activeFilterValueTitleDescriptor,
-      featureResultActiveFilterAction,
-      morphologyFeatureVariant,
       navigateToEntryFromReport,
       moduleSaved: dictionaries.moduleSaved,
       analysisQueryStateFor,
@@ -5457,6 +5133,8 @@ function handleAppShortcut(event) {
     corpusPage.commands.dispose();
     morphologyTemplatePage.commands.dispose();
     qualityPage.commands.dispose();
+    analysisPage.commands.dispose();
+    forgetAnalysisQueries();
     stickyViewHeaderObserver.disconnect();
     window.clearTimeout(entrySearchDebounceTimer);
     cancelAnimationFrame(listSidebarHeightFrame);
@@ -5473,6 +5151,7 @@ function handleAppShortcut(event) {
     corpus: corpusPage.commands,
     template: morphologyTemplatePage.commands.events,
     quality: qualityPage.commands,
+    analysis: analysisPage.commands,
     editor: editorPage.commands,
     activeDictionaryInstance,
     dictionarySettings,

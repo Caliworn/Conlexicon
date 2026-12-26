@@ -123,3 +123,166 @@ test.describe("quality issue windows", () => {
     expect(windows).toHaveLength(4);
   });
 });
+
+const mainTab = (page, id) => page.locator(`#analysisView [data-analysis-page="${id}"]`);
+const subTab = (page, id) => page.locator(`#analysisView [data-analysis-subpage="${id}"]`);
+const headings = page => page.locator("#analysisView .analysis-card-header h3");
+const analytics = /\/analysis\/(?:features\/)?query$/;
+
+test("all analytics categories use eight reads, including the count shared with same-title templates", async ({ page }) => {
+  const reads = [];
+  page.on("request", request => {
+    if (analytics.test(request.url())) reads.push(request.postDataJSON());
+  });
+  await openView(page, "analysis");
+  await expect(summary(page)).toHaveText("60");
+  await mainTab(page, "overview").press("ArrowRight");
+  await expect(mainTab(page, "entries")).toBeFocused();
+  await expect(headings(page)).toHaveText(["词性分布", "词性组合", "其他标签分布", "标签集合分布"]);
+  await subTab(page, "tags").press("ArrowRight");
+  await expect(subTab(page, "forms")).toBeFocused();
+  await expect(subTab(page, "tags")).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(headings(page)).toHaveCount(4);
+  await expect(headings(page).first()).toHaveText("词长分布");
+  await subTab(page, "roots").click();
+  await expect(headings(page)).toHaveText(["词根家族（按衍生词数）"]);
+  await mainTab(page, "ipa").click();
+  await expect(headings(page)).toHaveText(["音节数分布", "IPA 覆盖"]);
+  await subTab(page, "units").click();
+  await expect(headings(page)).toHaveText(["IPA 音位频率（次数 / 词条）", "IPA 首音分布", "IPA 尾音分布"]);
+  await subTab(page, "mismatches").click();
+  await expect(headings(page)).toHaveText(["自动生成检查"]);
+  await expect(page.locator("#analysisPanel .analysis-fact-list dd")).toHaveCount(5);
+  await mainTab(page, "activity").click();
+  await expect(headings(page)).toHaveText(["编辑词条（按日期）"]);
+  await subTab(page, "created").click();
+  await expect(headings(page)).toHaveText(["新增词条（按日期）"]);
+  await mainTab(page, "morphology").click();
+  await expect(headings(page)).toHaveText(["模板分配", "分配模式", "形态表使用"]);
+  await subTab(page, "overrides").click();
+  await expect(headings(page)).toHaveText(["覆写总览", "覆写词条（按单元格数）", "覆写词条（按表格）"]);
+  await subTab(page, "usage").click();
+  const links = page.locator("#analysisPanel [data-morphology-template-table]");
+  await expect(links).toHaveCount(7);
+  const target = await links.nth(4).getAttribute("data-morphology-template-table");
+  await links.nth(4).click();
+  await expect(page.locator("#morphologyTablesView .morphology-table-card.is-selected")).toHaveAttribute("data-table-id", target);
+  await openView(page, "analysis");
+  await expect(subTab(page, "usage")).toHaveAttribute("aria-selected", "true");
+  expect(reads).toHaveLength(8);
+  expect(reads.filter(request => request.source?.type === "morphologyAnalysis")).toHaveLength(1);
+});
+
+test("returning a slow IPA result preserves the focused tab and keyboard-accessible facts", async ({ page }) => {
+  await openView(page, "analysis");
+  await expect(summary(page)).toHaveText("60");
+  const held = [];
+  await page.route(/\/analysis\/features\/query$/, async route => {
+    if (route.request().postDataJSON().source.type === "ipaDistribution") held.push(route);
+    else await route.continue();
+  });
+  await mainTab(page, "ipa").click();
+  await expect.poll(() => held.length).toBe(1);
+  const response = await held[0].fetch();
+  await subTab(page, "units").click();
+  await subTab(page, "units").press("ArrowRight");
+  await expect(subTab(page, "mismatches")).toBeFocused();
+  await held[0].fulfill({ response });
+  await expect(headings(page).last()).toHaveText("IPA 尾音分布");
+  await expect(subTab(page, "mismatches")).toBeFocused();
+  await page.keyboard.press("Enter");
+  const fact = page.locator("#analysisPanel .analysis-fact-list [data-active-filter-id]").first();
+  await expect(fact).toBeVisible();
+  const count = await fact.locator("dd").textContent();
+  const label = await fact.locator("dt").textContent();
+  await fact.press("Space");
+  await expect(page.locator("#activeFilterLabel")).toContainText(label);
+  await expect(page.locator("#entryListStatusCount")).toHaveText(count + " 条");
+  await openView(page, "analysis");
+  await subTab(page, "distribution").click();
+  await expect(headings(page).first()).toHaveText("音节数分布");
+  expect(held).toHaveLength(1);
+});
+
+test.describe("analysis failures", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 503 POST .*\/analysis\/query$|^Error: report offline\b/] });
+  test("a failed overview retries only on request, with no background locale retry", async ({ page }) => {
+    let calls = 0;
+    await page.route(/\/analysis\/query$/, async route => {
+      if (++calls === 1) await route.fulfill({ status: 503, json: { error: { message: "report offline" } } });
+      else await route.continue();
+    });
+    await openView(page, "analysis");
+    const retry = page.locator("#analysisView [data-analysis-retry=overview]");
+    await expect(retry).toHaveText("重试");
+    await page.locator("#languageToggleButton").click();
+    await expect(retry).toHaveText("Retry");
+    await openView(page, "editor");
+    await openView(page, "analysis");
+    await expect(retry).toHaveText("Retry");
+    expect(calls).toBe(1);
+    await retry.click();
+    await expect(summary(page)).toHaveText("60");
+    expect(calls).toBe(2);
+  });
+});
+
+test("empty reports have no active filters on zeroes and no invalid ratios", async ({ page, app }) => {
+  await replace(page, app, snapshot => { snapshot.entries = []; });
+  await openView(page, "analysis");
+  await expect(summary(page)).toHaveText("0");
+  const panel = page.locator("#analysisPanel");
+  await expect(panel.locator("[data-active-filter-id]")).toHaveCount(0);
+  await expect(panel).not.toContainText(/NaN|Infinity|undefined/);
+  await mainTab(page, "ipa").click();
+  await expect(panel).toContainText("0/0");
+  await expect(panel.locator("[data-active-filter-id]")).toHaveCount(0);
+  await mainTab(page, "entries").click();
+  await expect(panel).toContainText("暂无组合");
+  await subTab(page, "roots").click();
+  await expect(panel).toContainText("暂无衍生关系");
+});
+
+test.describe("analysis combination limits", () => {
+  test.use({ entryCount: 120 });
+  test("part and tag combinations reveal distinct windows and an exact set filters a single stored row", async ({ page, app }) => {
+    await replace(page, app, snapshot => {
+      const pairs = [];
+      for (let i = 0; i < 17; i++) {
+        snapshot.tagRegistry.push({ tag: "p" + i, partOfSpeech: true, displayLabel: "" });
+        for (let j = 0; j < i; j++) pairs.push(["p" + i, "p" + j]);
+      }
+      snapshot.entries.forEach((entry, index) => {
+        entry.tags = [...pairs[index], "category" + index];
+      });
+    });
+    let requests = 0;
+    page.on("request", request => { if (analytics.test(request.url())) requests++; });
+    await openView(page, "analysis");
+    await expect(summary(page)).toHaveText("120");
+    await mainTab(page, "entries").click();
+    const card = page.locator("#analysisPanel .analysis-tag-set-card");
+    const parts = card.first().locator(".analysis-tag-set-row");
+    const tags = card.last().locator(".analysis-tag-set-row");
+    await expect(parts).toHaveCount(100);
+    await expect(tags).toHaveCount(100);
+    await page.locator("[data-analysis-tag-sets-more]").click();
+    await expect(tags).toHaveCount(120);
+    await expect(parts).toHaveCount(100);
+    await page.locator("[data-analysis-part-sets-more]").click();
+    await expect(parts).toHaveCount(120);
+    await expect(tags).toHaveCount(120);
+    const last = tags.last();
+    const tag = await last.locator(".analysis-tag-set-chip").filter({ hasText: "category" }).textContent();
+    await last.click();
+    await expect(page.locator("#activeFilterLabel")).toContainText(tag.trim());
+    await expect(page.locator("#entryListStatusCount")).toHaveText("1 条");
+    const selected = await page.locator("#entryList .entry-card[data-entry-id]").first().getAttribute("data-entry-id");
+    const entry = await api(app, "GET", "/api/dictionaries/" + app.dictionaryId + "/entries/" + selected);
+    expect(entry.tags).toContain(tag.trim());
+    await openView(page, "analysis");
+    await expect(tags).toHaveCount(120);
+    expect(requests).toBe(2);
+  });
+});
