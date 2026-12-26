@@ -63,7 +63,7 @@ async function geometry(page) {
   });
 }
 
-module.exports = async function visual({ app, page, go, stable, settle, output, emit, kind, workers }) {
+module.exports = async function visual({ app, page, go, stable, settle, output, emit, kind, workers, entryCount }) {
   const directory = path.join(output, kind);
   fs.mkdirSync(directory);
   const apiPath = "/api/dictionaries/" + app.dictionaryId;
@@ -159,6 +159,9 @@ module.exports = async function visual({ app, page, go, stable, settle, output, 
       };
     });
     emit({ action: "network-bounds", skin, ...bounds });
+    // The opening frame alone cannot show whether the lowest node is
+    // reachable. Preserve the same bottom position that was just measured.
+    await check("network-end");
     await page.setViewportSize(desktop);
     await page.keyboard.press("Escape");
     await page.locator("#lexicalNetworkOverlay").waitFor({ state: "hidden" });
@@ -166,6 +169,17 @@ module.exports = async function visual({ app, page, go, stable, settle, output, 
     await page.locator("#entryList .root-entry-group").first().waitFor();
     await settle(page);
     await check("roots");
+    // The standard fixture has a derived row in the first viewport.
+    // Custom dictionaries can have no derivations at all.
+    if (entryCount === 60) {
+      await page.locator("#expandAllRootsButton").click();
+      const children = page.locator("#entryList .derived-entry-row");
+      await expect(children.first()).toBeInViewport();
+      await settle(page);
+      await check("roots-open");
+      await page.locator("#collapseAllRootsButton").click();
+      await expect(children).toHaveCount(0);
+    }
     await page.keyboard.press("Control+Enter");
     await page.locator("#quickEntryDialog").waitFor();
     await check("quick");
