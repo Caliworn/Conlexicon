@@ -65,10 +65,13 @@ async function withServer(lanDebug, fn, rootDir = ROOT_DIR) {
     await context.repository.ensureDataStore();
     await new Promise((resolve, reject) => {
       server.once("error", reject);
-      server.listen(0, listenHost, resolve);
+      // Exercise even the LAN Host/Origin rules over loopback. Check the
+      // requested bind separately; never expose a writable fixture.
+      assert.equal(listenHost, lanDebug === "1" ? "0.0.0.0" : "127.0.0.1");
+      server.listen(0, "127.0.0.1", resolve);
     });
     port = server.address().port;
-    await fn({ port, server, repository: context.repository, lanAddresses });
+    await fn({ port, server, repository: context.repository, lanAddresses, listenHost });
   } finally {
     if (server.listening) {
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
@@ -260,8 +263,9 @@ async function checkLanMode() {
   for (const value of ["0", "true", "2"]) {
     await withServer(value, async ({ server }) => assert.equal(server.address().address, "127.0.0.1"));
   }
-  await withServer("1", async ({ port, server, lanAddresses }) => {
-    assert.equal(server.address().address, "0.0.0.0");
+  await withServer("1", async ({ port, server, lanAddresses, listenHost }) => {
+    assert.equal(listenHost, "0.0.0.0");
+    assert.equal(server.address().address, "127.0.0.1");
     assert.deepEqual(new Set(lanAddresses), new Set(addresses));
     for (const address of addresses) {
       const host = `${address}:${port}`;

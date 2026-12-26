@@ -53,15 +53,38 @@ function requestJson(port, method, pathname, body, headers = {}) {
   });
 }
 
-function startServer({ dataDir, port, lanDebug = "" }) {
+// Only the warning test runs this entry in an isolated child. Drive the
+// unmodified startup source with a local environment fixture. Check the
+// requested bind before the real socket opens, with no LAN flag in the
+// process environment and no wildcard listener, even temporarily.
+async function testWarningOnLoopback() {
+  const { compileFunction } = require("node:vm");
+  const { createRequire } = require("node:module");
+  const filename = path.join(ROOT_DIR, "server.js");
+  const entry = compileFunction(await fs.readFile(filename, "utf8"), ["require", "__dirname", "process"], { filename });
+  assert.equal(process.env.CONLEXICON_LAN_DEBUG, "");
+  assert.ok(process.env.CONLEXICON_DATA_DIR && process.env.PORT);
+  const listen = http.Server.prototype.listen;
+  http.Server.prototype.listen = function listenOnLoopback(port, host, ready) {
+    assert.equal(host, "0.0.0.0");
+    return listen.call(this, port, "127.0.0.1", () => {
+      assert.equal(this.address().address, "127.0.0.1");
+      ready();
+    });
+  };
+  entry(createRequire(filename), ROOT_DIR, { env: { ...process.env, CONLEXICON_LAN_DEBUG: "1" } });
+}
+
+function startServer({ dataDir, port, testWarning = false }) {
   return new Promise((resolve, reject) => {
     const env = {
       ...process.env,
       CONLEXICON_DATA_DIR: dataDir,
       PORT: String(port),
-      CONLEXICON_LAN_DEBUG: lanDebug,
+      CONLEXICON_LAN_DEBUG: "",
     };
-    const child = spawn(process.execPath, ["server.js"], {
+    const command = testWarning ? [__filename, "--warning-on-loopback"] : ["server.js"];
+    const child = spawn(process.execPath, command, {
       cwd: ROOT_DIR,
       env,
       stdio: ["ignore", "pipe", "pipe"],
@@ -178,7 +201,7 @@ async function checkSqliteServer() {
 async function checkLanDebugStartup() {
   await withTempDataDir("conlexicon-lan-startup-", async (dataDir) => {
     const port = await availablePort();
-    const server = await startServer({ dataDir, port, lanDebug: "1" });
+    const server = await startServer({ dataDir, port, testWarning: true });
     try {
       assert.equal((await requestJson(port, "GET", "/api/state")).status, 200);
       assert.match(server.stdout(), new RegExp(`Conlexicon running at http://localhost:${port} \\(sqlite repository\\)`));
@@ -197,7 +220,8 @@ async function main() {
 }
 
 if (require.main === module) {
-  main().catch((error) => {
+  const run = process.argv[2] === "--warning-on-loopback" ? testWarningOnLoopback : main;
+  run().catch((error) => {
     console.error(error);
     process.exitCode = 1;
   });
