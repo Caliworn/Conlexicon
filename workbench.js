@@ -5,7 +5,7 @@ import { QueryPageCache } from "./lib/query-page-cache.mts";
 import { aText, currentLanguage, formatText, t } from "./app/core/i18n.js";
 import { initAutoHeightTextareas, initEdgeFades, isSaveShortcutEvent, scheduleEdgeFade, syncEdgeFades } from "./app/core/dom.js";
 import { handleSelectionKeydown } from "./app/core/selection.ts";
-import { appPages } from "./app/core/page-registry.ts";
+import { createPageRegistry } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
 import { configFormControls } from "./app/core/config-form.ts";
 import { appEditSwitchPrompt, appInfoDialog, showToast } from "./app/core/dialogs.ts";
@@ -30,20 +30,20 @@ import { createDictionaries } from "./app/workspace/dictionaries.ts";
 import { openQuickEntrySession } from "./app/workspace/quick-entry.ts";
 import { closeContextMenu, showContextMenu } from "./app/core/context-menu.ts";
 import { GlossView } from "./app/components/gloss-view.js";
-import analysisPage from "./app/pages/analysis-page.ts";
+import createAnalysisPage from "./app/pages/analysis-page.ts";
 import { FilterActions } from "./app/components/filter-actions.ts";
 import { createAnalysisQueries } from "./app/workspace/analysis-api.ts";
-import corpusPage from "./app/pages/corpus-page.js";
-import docsPage from "./app/pages/docs-page.js";
-import editorPage from "./app/pages/editor-page.js";
-import ipaPage from "./app/pages/ipa-page.js";
-import managerPage from "./app/pages/manager-page.js";
-import morphologyFunctionsPage from "./app/pages/morphology-functions-page.js";
-import morphologyTemplatePage from "./app/pages/morphology-template-page.js";
-import qualityPage from "./app/pages/quality-page.ts";
+import createCorpusPage from "./app/pages/corpus-page.js";
+import createDocsPage from "./app/pages/docs-page.js";
+import createEditorPage from "./app/pages/editor-page.js";
+import createIpaPage from "./app/pages/ipa-page.js";
+import createManagerPage from "./app/pages/manager-page.js";
+import createMorphologyFunctionsPage from "./app/pages/morphology-functions-page.js";
+import createMorphologyTemplatePage from "./app/pages/morphology-template-page.js";
+import createQualityPage from "./app/pages/quality-page.ts";
 import { createQualityQueries } from "./app/workspace/quality-api.ts";
-import settingsPage from "./app/pages/settings-page.js";
-import tagsPage from "./app/pages/tags-page.ts";
+import createSettingsPage from "./app/pages/settings-page.js";
+import createTagsPage from "./app/pages/tags-page.ts";
 import * as dictionaryDataModel from "./lib/dictionary-data-model.mts";
 import { createEngine as createLiquidGlassEngine } from "./lib/liquid-glass-engine.mts";
 import * as listNavigator from "./lib/list-navigator.mts";
@@ -55,8 +55,20 @@ import * as morphologyModel from "./lib/morphology-model.mts";
 import * as searchNormalizationModel from "./lib/search-normalization-model.mts";
 import * as tagModel from "./lib/tag-model.mts";
 
-// Every page, in the order the shell's page loops visit them (docs/APP_SHELL_SPEC.md 5.4).
-const PAGES = [
+// A fresh set of page sessions per application, including queues and scroll positions.
+export function createWorkbench(state, screen, views) {
+const analysisPage = createAnalysisPage();
+const corpusPage = createCorpusPage();
+const docsPage = createDocsPage();
+const editorPage = createEditorPage();
+const ipaPage = createIpaPage();
+const managerPage = createManagerPage();
+const morphologyFunctionsPage = createMorphologyFunctionsPage();
+const morphologyTemplatePage = createMorphologyTemplatePage();
+const qualityPage = createQualityPage();
+const settingsPage = createSettingsPage();
+const tagsPage = createTagsPage();
+const appPages = createPageRegistry([
   analysisPage,
   corpusPage,
   docsPage,
@@ -68,10 +80,7 @@ const PAGES = [
   qualityPage,
   settingsPage,
   tagsPage,
-];
-PAGES.forEach((page) => appPages.register(page));
-
-export function createWorkbench(state, screen, views) {
+]);
 
 let backendAvailable = true;
 const { appearance, toolbar, shell } = views;
@@ -571,9 +580,9 @@ function scrollPageTo(top) {
 
 function rememberProcessScroll() {
   if (state.activeView === "analysis") {
-    appPages.get("analysis").commands.rememberScroll(pageScrollTop());
+    analysisPage.commands.rememberScroll(pageScrollTop());
   } else if (state.activeView === "quality") {
-    appPages.get("quality").commands.rememberScroll(pageScrollTop());
+    qualityPage.commands.rememberScroll(pageScrollTop());
   }
 }
 
@@ -584,11 +593,11 @@ function restoreProcessScroll() {
   requestAnimationFrame(() => {
     if (state.activeView === "docs") {
       // The docs view fits the viewport; only its panes scroll.
-      appPages.get("docs").commands.restorePaneScroll();
+      docsPage.commands.restorePaneScroll();
     } else if (state.activeView === "analysis") {
-      scrollPageTo(appPages.get("analysis").commands.rememberedScroll());
+      scrollPageTo(analysisPage.commands.rememberedScroll());
     } else if (state.activeView === "quality") {
-      scrollPageTo(appPages.get("quality").commands.rememberedScroll());
+      scrollPageTo(qualityPage.commands.rememberedScroll());
     }
   });
 }
@@ -619,7 +628,7 @@ function applyLocale() {
 }
 
 function refreshEditableSurfaceLocale() {
-  appPages.get("corpus").commands.refreshEditorLocale();
+  corpusPage.commands.refreshEditorLocale();
 }
 
 function applyAppearance() {
@@ -873,7 +882,7 @@ function renderAvailability() {
   screen.online = backendAvailable;
   screen.hasDictionary = Boolean(activeDictionary());
   // Never allow the previous dictionary's form to be edited during a switch.
-  screen.changing = appPages.get("manager").commands.changingWorkspace();
+  screen.changing = managerPage.commands.changingWorkspace();
 }
 
 function renderToolNav() {
@@ -2575,7 +2584,7 @@ function rootGroupLocated(entryId, outcome, rootId) {
 
 // The editor page's commands; the page registers itself from its own file.
 function editorCommands() {
-  return appPages.get("editor").commands;
+  return editorPage.commands;
 }
 
 // Navigation away from the entry resolves an open partial or full edit first.
@@ -3044,11 +3053,11 @@ function forgetDictionaryViewStates(dictionaryId) {
   dictionaries.retire(dictionaryId);
   forgetAnalysisQueries(dictionaryId);
   analysisPage.commands.forgetViewState(dictionaryId);
-  appPages.get("quality").commands.forgetViewState(dictionaryId);
-  appPages.get("corpus").commands.forgetViewState(dictionaryId);
-  appPages.get("morphology-tables").commands.forgetViewState(dictionaryId);
+  qualityPage.commands.forgetViewState(dictionaryId);
+  corpusPage.commands.forgetViewState(dictionaryId);
+  morphologyTemplatePage.commands.forgetViewState(dictionaryId);
   entryConditions.forget(dictionaryId);
-  appPages.get("docs").commands.forgetDraft(dictionaryId);
+  docsPage.commands.forgetDraft(dictionaryId);
 }
 
 // POST returns the new, empty dictionary. Adopt it before reloading the
@@ -3127,7 +3136,7 @@ async function showView(view) {
   if (view !== state.activeView && !(await leaveActiveView())) {
     return;
   }
-  if (!(await appPages.get("manager").commands.ensureWorkspace())) return;
+  if (!(await managerPage.commands.ensureWorkspace())) return;
   announcePageShown(view);
   // Rendering a configuration page fills its form with the saved values.
   if (view === state.activeView && appPages.get(view).formIsDirty?.()) {
@@ -3358,7 +3367,7 @@ function handleAppShortcut(event) {
       qualityIssueText, qualityIssueModuleLabel, qualityIssueSeverityLabel,
       rootSearchExpandsGroups, estimatedHeight: () => entryVirtualList.estimatedItemHeight,
     });
-    appPages.get("editor").init({
+    editorPage.init({
       editor: views.editor,
       network: views.network,
       afterUpdate: views.afterUpdate,
@@ -3373,7 +3382,7 @@ function handleAppShortcut(event) {
         entryDetailHasSettledContent = value;
       },
       syncGlassSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
-      openCorpusItem: (itemId) => appPages.get("corpus").commands.openItem(itemId),
+      openCorpusItem: (itemId) => corpusPage.commands.openItem(itemId),
       renderPartFilter,
       renderEntries,
       refreshEntryList,
@@ -3454,7 +3463,7 @@ function handleAppShortcut(event) {
     }, { passive: true });
     views.quick.init({
       activeDictionaryInstance,
-      isChangingDictionary: appPages.get("manager").commands.isChangingDictionary,
+      isChangingDictionary: managerPage.commands.isChangingDictionary,
       activeView: () => state.activeView,
       backendAvailable: () => backendAvailable,
       dictionarySettings,
@@ -3504,7 +3513,7 @@ function handleAppShortcut(event) {
       entrySummaryHint,
       hideAppTooltip,
     });
-    appPages.get("docs").init({
+    docsPage.init({
       display: views.docs,
       afterUpdate: views.afterUpdate,
       lifetime: lifetime.signal,
@@ -3521,7 +3530,7 @@ function handleAppShortcut(event) {
       confirmUnsavedChanges,
       showView,
     });
-    appPages.get("morphology-functions").init({
+    morphologyFunctionsPage.init({
       draft: views.functions,
       bindModuleForm,
       prepareSave: prepareFunctionsSave,
@@ -3529,7 +3538,7 @@ function handleAppShortcut(event) {
       showView,
       normalizeMorphology,
     });
-    appPages.get("ipa").init({
+    ipaPage.init({
       draft: views.ipa,
       signal: lifetime.signal,
       bindModuleForm,
@@ -3543,7 +3552,7 @@ function handleAppShortcut(event) {
       stableJson,
       stickyViewHeaderObserver,
     });
-    appPages.get("settings").init({
+    settingsPage.init({
       draft: views.settings,
       bindModuleForm,
       prepareSave: prepareSettingsSave,
@@ -3553,10 +3562,10 @@ function handleAppShortcut(event) {
       renderToolNav,
       stableJson,
       entrySectionLabel,
-      cancelScheduledDocsSave: () => appPages.get("docs").commands.cancelScheduledSave(),
-      cancelScheduledCorpusSave: () => appPages.get("corpus").commands.cancelScheduledSave(),
+      cancelScheduledDocsSave: () => docsPage.commands.cancelScheduledSave(),
+      cancelScheduledCorpusSave: () => corpusPage.commands.cancelScheduledSave(),
     });
-    appPages.get("manager").init({
+    managerPage.init({
       manager: views.manager,
       bindConfigForm,
       renderAvailability,
@@ -3578,7 +3587,7 @@ function handleAppShortcut(event) {
       forgetDeletedDictionary,
       resetAfterImport,
     });
-    appPages.get("tags").init({
+    tagsPage.init({
       table: views.tags,
       activeView: () => state.activeView,
       activeDictionary,
@@ -3597,7 +3606,7 @@ function handleAppShortcut(event) {
       showView,
       openTagEntries,
     });
-    appPages.get("analysis").init({
+    analysisPage.init({
       activeDictionary,
       NO_PART_FILTER_VALUE,
       analysisQueryStateFor,
@@ -3606,8 +3615,8 @@ function handleAppShortcut(event) {
       activeTagDisplayIdentity,
       tagIsPart,
       navigateToEntryFromReport,
-      openTagManager: (tags) => appPages.get("tags").commands.open(tags),
-      openTemplateTable: (tableId) => appPages.get("morphology-tables").commands.openTable(tableId),
+      openTagManager: (tags) => tagsPage.commands.open(tags),
+      openTemplateTable: (tableId) => morphologyTemplatePage.commands.openTable(tableId),
       rememberProcessScroll,
       restoreProcessScroll,
       publish(report) {
@@ -3620,7 +3629,7 @@ function handleAppShortcut(event) {
         });
       },
     });
-    appPages.get("quality").init({
+    qualityPage.init({
       activeDictionary,
       activeDictionaryInstance,
       activeView: () => state.activeView,
@@ -3640,12 +3649,12 @@ function handleAppShortcut(event) {
       activateFilter,
       navigateToEntryFromReport,
       corpusItemLabel,
-      openCorpusItem: (itemId) => appPages.get("corpus").commands.openItem(itemId),
-      openTagManager: (tags) => appPages.get("tags").commands.open(tags),
+      openCorpusItem: (itemId) => corpusPage.commands.openItem(itemId),
+      openTagManager: (tags) => tagsPage.commands.open(tags),
       rememberProcessScroll,
       restoreProcessScroll,
     });
-    appPages.get("corpus").init({
+    corpusPage.init({
       openCorpusQueue: draftSaves.corpus,
       deleteCorpusItem,
       moveCorpusItem,
@@ -3676,7 +3685,7 @@ function handleAppShortcut(event) {
       corpusItemLabel,
       corpusGroupLabel,
     });
-    appPages.get("morphology-tables").init({
+    morphologyTemplatePage.init({
       afterUpdate: views.afterUpdate,
       tables: views.tables,
       activeDictionary,
@@ -3800,10 +3809,7 @@ function handleAppShortcut(event) {
     virtualLists.forEach(disposeList);
     views.quick.dispose();
     views.network.dispose();
-    corpusPage.commands.dispose();
-    morphologyTemplatePage.commands.dispose();
-    qualityPage.commands.dispose();
-    analysisPage.commands.dispose();
+    appPages.dispose();
     forgetAnalysisQueries();
     stickyViewHeaderObserver.disconnect();
     toolbar.dispose();

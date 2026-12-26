@@ -49,7 +49,7 @@ interface TagsShell {
   openTagEntries(tag: string): void;
 }
 
-export default (() => {
+export default function createTagsPage() {
   let shell: TagsShell;
   let queue: Promise<boolean> = Promise.resolve(true);
   let leaving = false;
@@ -145,4 +145,4 @@ export default (() => {
       },
     },
   } satisfies PageDescriptor;
-})();
+}

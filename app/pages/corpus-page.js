@@ -10,7 +10,7 @@ import { showContextMenu } from "../core/context-menu.ts";
 import { GlossView } from "../components/gloss-view.js";
 import * as glossModel from "../../lib/gloss-model.mts";
 
-export default (() => {
+export default function createCorpusPage() {
   let shell;
   const dom = {};
   let stackedMediaQuery;
@@ -1411,6 +1411,14 @@ export default (() => {
     hasUnsavedChangesOnExit: () => corpusGroupRenameInFlight || (corpusDraftState?.queue.protectExit() ?? false),
     exitAutosave: () => corpusDraftState?.queue.exit() ?? null,
     resumeAutosave: () => corpusDraftState?.queue.resume(),
+    dispose() {
+      opening = revealing = null;
+      finishCorpusDrag();
+      clearTimeout(corpusSearchTimer);
+      cancelAnimationFrame(corpusPreviewFrame);
+      corpusDraftState?.queue.cancelTimer();
+      corpusDraftState = corpusListState = null;
+    },
     commands: {
       openItem: openCorpusItem,
       search, edited, moveKey,
@@ -1461,14 +1469,6 @@ export default (() => {
           openCorpusGroupMenu(name, { clientX: rect.left, clientY: rect.bottom + 4 }, control);
         }
       },
-      dispose() {
-        opening = revealing = null;
-        finishCorpusDrag();
-        clearTimeout(corpusSearchTimer);
-        cancelAnimationFrame(corpusPreviewFrame);
-        corpusDraftState?.queue.cancelTimer();
-        corpusDraftState = corpusListState = null;
-      },
       refreshEditorLocale: refreshCorpusEditorLocale,
       cancelScheduledSave: () => corpusDraftState?.queue.cancelTimer(),
       forgetViewState(dictionaryId) {
@@ -1484,4 +1484,4 @@ export default (() => {
       },
     },
   };
-})();
+}

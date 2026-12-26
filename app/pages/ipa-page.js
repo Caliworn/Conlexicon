@@ -5,7 +5,7 @@ import { submitFormFromSaveShortcut } from "../core/dom.js";
 import { appConfirm, appInfoDialog, showToast } from "../core/dialogs.ts";
 import { showApiErrorToast } from "../core/api.ts";
 
-export default (() => {
+export default function createIpaPage() {
   let shell;
   let config;
   let batch = null;
@@ -173,4 +173,4 @@ export default (() => {
     hasUnsavedChangesOnExit: () => config.protectExit(),
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.ipaForm, event),
   };
-})();
+}

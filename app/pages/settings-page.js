@@ -7,7 +7,7 @@ import { searchNormalizationValidationMessage } from "../core/api.ts";
 import * as entrySearchModel from "../../lib/entry-search-model.mts";
 import * as searchNormalizationModel from "../../lib/search-normalization-model.mts";
 
-export default (() => {
+export default function createSettingsPage() {
   let shell;
   let config;
   const dom = {};
@@ -80,4 +80,4 @@ export default (() => {
     hasUnsavedChangesOnExit: () => config.protectExit(),
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.settingsForm, event),
   };
-})();
+}

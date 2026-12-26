@@ -7,7 +7,7 @@ import { submitFormFromSaveShortcut } from "../core/dom.js";
 import { appConfirm, refreshConfirmMessage, showToast } from "../core/dialogs.ts";
 import { api, showApiErrorToast } from "../core/api.ts";
 
-export default (() => {
+export default function createManagerPage() {
   let shell;
   const dom = {};
   let config;
@@ -355,4 +355,4 @@ export default (() => {
     hasUnsavedChangesOnExit: () => !awaitingReload && config.protectExit(),
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.form, event),
   };
-})();
+}

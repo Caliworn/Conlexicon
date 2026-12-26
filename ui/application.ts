@@ -20,20 +20,7 @@ import { shallowRef, nextTick, reactive, inject, shallowReactive, type Injection
 import { createWorkbench } from "../workbench.js";
 import { formatText, t } from "../app/core/i18n.js";
 
-export const labels = {
-  "editor": "entryEditor",
-  "docs": "languageDocs",
-  "corpus": "corpus",
-  "analysis": "analysis",
-  "quality": "qualityCheck",
-  "ipa": "ipaConfig",
-  "tags": "tagManager",
-  "morphology-functions": "morphologyFunctions",
-  "morphology-tables": "morphologyTables",
-  "settings": "otherSettings",
-  "manager": "dictionaryManager",
-};
-export type View = keyof typeof labels;
+import { labels, type View } from "../app/core/page-registry.ts";
 
 export function createApplication() {
   const appearance = createAppearance();

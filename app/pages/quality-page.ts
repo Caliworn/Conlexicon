@@ -116,7 +116,7 @@ function project(shell: QualityShell, active: Category, result: Result) {
 
 export type QualityReport = ReturnType<typeof project>;
 
-export default (() => {
+export default function createQualityPage() {
   let shell: QualityShell;
   let queries: Queries;
   const history = new Map<string, { key: string; last: Map<Source, string>; scroll: Map<string, number> }>();
@@ -156,6 +156,7 @@ export default (() => {
     },
     render, renderLocale: render, onEntryDeleted: render,
     onOtherPageShown() { shell.publish(null); },
+    dispose() { queries.forget(); history.clear(); },
     commands: {
       select,
       source(source: Source) { select(context().last.get(source) ?? (source === "corpus" ? "corpus" : "issues")); },
@@ -169,7 +170,6 @@ export default (() => {
       rememberScroll(top: number) { const state = context(); state.scroll.set(state.key, top); },
       rememberedScroll() { const state = context(); return state.scroll.get(state.key) ?? 0; },
       forgetViewState(id: string) { history.delete(id); queries.forget(id); },
-      dispose() { queries.forget(); history.clear(); },
     },
   } satisfies PageDescriptor;
-})();
+}

@@ -5,7 +5,7 @@ import { submitFormFromSaveShortcut } from "../core/dom.js";
 import { appConfirm, showToast } from "../core/dialogs.ts";
 import * as morphologyModel from "../../lib/morphology-model.mts";
 
-export default (() => {
+export default function createMorphologyFunctionsPage() {
   let shell;
   let config;
   const dom = {};
@@ -76,4 +76,4 @@ export default (() => {
     hasUnsavedChangesOnExit: () => config.protectExit(),
     handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.form, event),
   };
-})();
+}

@@ -3,12 +3,24 @@
 // (docs/APP_SHELL_SPEC.md 5.4).
 import type { ExitSave } from "../../lib/exit-autosave.mts";
 
-// The loaded dictionary as the shell holds it. Only the fields typed pages read are declared;
-// the rest are typed when the dictionary data model is converted.
-export interface Dictionary {
-  id: string;
-  updatedAt: string;
-}
+import type { DictionaryWorkspace } from "../../lib/api-contract.mts";
+
+export type Dictionary = DictionaryWorkspace;
+
+export const labels = {
+  "editor": "entryEditor",
+  "docs": "languageDocs",
+  "corpus": "corpus",
+  "analysis": "analysis",
+  "quality": "qualityCheck",
+  "ipa": "ipaConfig",
+  "tags": "tagManager",
+  "morphology-functions": "morphologyFunctions",
+  "morphology-tables": "morphologyTables",
+  "settings": "otherSettings",
+  "manager": "dictionaryManager",
+};
+export type View = keyof typeof labels;
 
 export interface RenderOptions {
   preserveEditorSurface?: boolean;
@@ -17,7 +29,7 @@ export interface RenderOptions {
 // The hooks are function-typed properties, not methods: a method's parameters are checked in
 // both directions, so a hook taking a narrower argument than the shell passes would still pass.
 export interface PageDescriptor {
-  id: string;
+  id: View;
   init?: (shell: never) => void;
   render: (dictionary: Dictionary | null, options: RenderOptions) => void;
   renderLocale?: (dictionary: Dictionary | null) => void;
@@ -35,22 +47,31 @@ export interface PageDescriptor {
   renderCounts?: (dictionary: Dictionary) => void;
   onTagUsageLoaded?: () => void;
   updateLayout?: () => void;
-  commands?: Record<string, (...args: never[]) => unknown>;
+  dispose?: () => void;
+  // Commands and init arguments are specific to their page and used via
+  // its factory result. The registry only dispatches the common hooks.
+  commands?: object;
 }
 
-export const appPages = (() => {
-  const pages = new Map<string, PageDescriptor>();
+export function createPageRegistry(descriptors: readonly PageDescriptor[]) {
+  const pages = new Map<View, PageDescriptor>();
+  for (const page of descriptors) {
+    if (pages.has(page.id)) throw new Error(`Page "${page.id}" is already registered.`);
+    pages.set(page.id, page);
+  }
+  for (const id of Object.keys(labels) as View[]) {
+    if (!pages.has(id)) throw new Error(`Missing page "${id}".`);
+  }
   return {
-    register(page: PageDescriptor): void {
-      // A second registration would silently replace the first page's hooks.
-      if (pages.has(page.id)) throw new Error(`Page "${page.id}" is already registered.`);
-      pages.set(page.id, page);
+    get(id: View) {
+      const page = pages.get(id);
+      if (!page) throw new Error(`Unknown page "${id}".`);
+      return page;
     },
-    get(id: string): PageDescriptor | undefined {
-      return pages.get(id);
-    },
-    all(): PageDescriptor[] {
-      return [...pages.values()];
+    all: () => descriptors,
+    dispose() {
+      for (const page of descriptors) page.dispose?.();
+      pages.clear();
     },
   };
-})();
+}

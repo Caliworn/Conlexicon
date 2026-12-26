@@ -13,7 +13,7 @@ import * as draftModel from "../../lib/morphology-draft-model.mts";
 import * as morphologyModel from "../../lib/morphology-model.mts";
 import * as searchNormalizationModel from "../../lib/search-normalization-model.mts";
 
-export default (() => {
+export default function createMorphologyTemplatePage() {
   let shell;
   // The page panel, its header and the header tools; set by init().
   const dom = {};
@@ -1542,15 +1542,15 @@ export default (() => {
       return true;
     },
     hasUnsavedChangesOnExit: (dictionary) => morphologyTemplatesAreDirty(dictionary),
+    dispose() {
+      morphologyCompactTrial?.removeEventListener("change", compactLayoutChanged);
+      morphologyFinishDrag();
+      for (const page of morphologyPageStates.values()) cancelMorphologyImpact(page);
+      morphologyPageStates.clear();
+      releaseTemplateLayout();
+    },
     commands: {
       events,
-      dispose() {
-        morphologyCompactTrial?.removeEventListener("change", compactLayoutChanged);
-        morphologyFinishDrag();
-        for (const page of morphologyPageStates.values()) cancelMorphologyImpact(page);
-        morphologyPageStates.clear();
-        releaseTemplateLayout();
-      },
       forgetViewState(dictionaryId) {
         const page = morphologyPageStates.get(dictionaryId);
         if (page && page === attachedPage) releaseTemplateLayout();
@@ -1563,4 +1563,4 @@ export default (() => {
       renderDerived: (dictionary) => renderMorphologyTemplateDerived(dictionary),
     },
   };
-})();
+}

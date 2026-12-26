@@ -5,7 +5,7 @@ import { useWorkbench } from "../application.ts";
 
 import { nextTick, ref } from "vue";
 import { ENTRY_SEARCH_FIELD_KEYS } from "../../lib/entry-search-model.mts";
-import { labels } from "../application.ts";
+import { labels } from "../../app/core/page-registry.ts";
 
 const { actions, tr, state, screen, views: { settings } } = useWorkbench();
 const vSortable = useSortable(".tool-order-card");

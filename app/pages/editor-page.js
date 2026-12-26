@@ -6,7 +6,7 @@ import { appOverlays } from "../core/overlays.ts";
 import { closeContextMenu } from "../core/context-menu.ts";
 import { showApiErrorToast } from "../core/api.ts";
 
-export default (() => {
+export default function createEditorPage() {
   let shell;
   let editor;
   const dom = {};
@@ -708,4 +708,4 @@ export default (() => {
       insertSymbol: insertSymbolIntoInput, createSource: beginSourceEntry,
     },
   };
-})();
+}

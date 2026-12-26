@@ -1,13 +1,8 @@
 #!/usr/bin/env node
-// File shapes of the front end (docs/APP_SHELL_SPEC.md 5.7). Before the first paint index.html runs
-// two classic scripts, lib/layered-acrylic.ts and boot.ts; it then loads the vendored libraries and
-// workbench.js, the one module, which imports everything under app/. The helper pages load their own
-// module, named after the page, and the Layered Acrylic Lab the acrylic script before it; no page
-// has an inline script. Loading a module only declares: without a DOM every app/ module loads, a
-// component exports the namespace named after its file and a page exports its descriptor. workbench.js
-// registers the pages from one list, which holds every file in app/pages/. Names, imports and their
-// direction, and that classic scripts neither import nor export, are checked by npm run check:types
-// (scripts/check-types.mjs).
+// All app modules and their page factories must load without a DOM. Every
+// navigation target has one factory and one Vue view. A new application owns
+// distinct page sessions, with no mutable registry left over from an old one.
+const ts = require("typescript");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -74,17 +69,38 @@ for (const file of files) {
 const components = files.filter((file) => file.startsWith("app/components/"));
 const pages = files.filter((file) => file.startsWith("app/pages/"));
 
-// The page list in workbench.js: every name in it is a default import from app/pages/, and together
-// they are the files in that folder.
-const app = read("workbench.js");
-const pageImports = new Map([...app.matchAll(/^import (\w+) from "\.\/(app\/pages\/[^"]+)";$/gm)].map((match) => [match[1], match[2]]));
-const list = app.match(/^const PAGES = \[\n((?:  \w+,\n)+)\];\nPAGES\.forEach\(\(page\) => appPages\.register\(page\)\);$/m);
-assert.ok(list, "workbench.js lists the pages in const PAGES = [ … ] and registers each of them");
-const listed = list[1].trim().split(/,\s*/).filter(Boolean);
-for (const name of listed) {
-  assert.ok(pageImports.has(name), `${name} in the page list is a default import from app/pages/`);
+// Check the composition root using syntax, independent of wrapping and whitespace.
+function checkPageList(source, expected) {
+  const file = ts.createSourceFile("workbench.js", source, ts.ScriptTarget.Latest, true);
+  const imports = new Map(), instances = new Map(), lists = [];
+  for (const item of file.statements) {
+    if (ts.isImportDeclaration(item) && item.importClause?.name && ts.isStringLiteral(item.moduleSpecifier)) {
+      imports.set(item.importClause.name.text, item.moduleSpecifier.text.replace(/^\.\//, ""));
+    }
+  }
+  const factory = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name.text === "createWorkbench");
+  assert.ok(factory?.body);
+  for (const item of factory.body.statements.filter(ts.isVariableStatement)) {
+    for (const declaration of item.declarationList.declarations) {
+      const call = declaration.initializer;
+      if (!call || !ts.isCallExpression(call)) continue;
+      const name = call.expression.getText(file);
+      if (name === "createPageRegistry") {
+        assert.ok(ts.isArrayLiteralExpression(call.arguments[0]));
+        lists.push(call.arguments[0].elements.map(node => node.getText(file)));
+      } else if (imports.get(name)?.startsWith("app/pages/")) {
+        instances.set(declaration.name.getText(file), imports.get(name));
+      }
+    }
+  }
+  assert.equal(lists.length, 1, "one registry per application");
+  assert.deepEqual([...instances.values()].sort(), [...expected].sort(), "instantiate every page once per application");
+  assert.deepEqual(lists[0].map(name => instances.get(name)).sort(), [...expected].sort(), "register each instance once");
 }
-assert.deepEqual(listed.map((name) => pageImports.get(name)).sort(), [...pages].sort(), "the page list in workbench.js holds every file in app/pages/");
+const app = read("workbench.js");
+checkPageList(app, pages);
+assert.throws(() => checkPageList(app.replace("  tagsPage,", "  editorPage,"), pages), /register each instance once/);
+assert.throws(() => checkPageList(app.replace("const tagsPage = createTagsPage();", ""), pages), /instantiate every page/);
 
 // The globals the lib/ classic scripts leave, as the browser has them before workbench.js runs. There
 // is no document, so a module that touches the DOM while loading throws.
@@ -111,16 +127,31 @@ async function main() {
     assert.deepEqual(Object.keys(loaded.get(file)), [name], `${file} exports only its namespace ${name}`);
     assert.equal(typeof loaded.get(file)[name], "object", `${file} exports the object ${name}`);
   }
-  const ids = new Set();
+  const ids = new Set(), descriptors = [];
   for (const file of pages) {
     const exported = loaded.get(file);
-    assert.deepEqual(Object.keys(exported), ["default"], `${file} exports only its page descriptor`);
-    const page = exported.default;
+    assert.deepEqual(Object.keys(exported), ["default"], `${file} exports only its page factory`);
+    const page = exported.default();
+    const next = exported.default();
+    assert.notEqual(page, next, file);
+    if (page.commands) assert.notEqual(page.commands, next.commands, file);
+    assert.notEqual(page.render, next.render, file);
+    descriptors.push(page);
     assert.equal(typeof page.id, "string", `${file}: the descriptor has an id`);
     assert.equal(typeof page.render, "function", `page "${page.id}" has render()`);
     assert.ok(!ids.has(page.id), `page id "${page.id}" is used once`);
     ids.add(page.id);
   }
+  const { labels, createPageRegistry } = loaded.get("app/core/page-registry.ts");
+  assert.deepEqual([...ids].sort(), Object.keys(labels).sort());
+  assert.throws(() => createPageRegistry([...descriptors, descriptors[0]]), /already registered/);
+  assert.throws(() => createPageRegistry(descriptors.slice(1)), /Missing page/);
+  const released = [];
+  const registry = createPageRegistry(descriptors.map(page => ({ ...page, dispose: () => released.push(page.id) })));
+  assert.equal(registry.get("editor").id, "editor");
+  registry.dispose();
+  assert.deepEqual(released, [...ids]);
+  assert.throws(() => registry.get("editor"), /Unknown page/);
   console.log("App module checks passed.");
 }
 

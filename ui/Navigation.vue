@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { labels, useWorkbench } from "./application.ts";
+import { useWorkbench } from "./application.ts";
+import { labels } from "../app/core/page-registry.ts";
 
 const { actions, tr, state, screen, views: { appearance, shell } } = useWorkbench();
 const { ui } = shell;

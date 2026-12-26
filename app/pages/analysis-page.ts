@@ -74,7 +74,7 @@ interface History {
   limits: Record<More, number>;
   limitsKey: string;
 }
-export default (() => {
+export default function createAnalysisPage() {
   let shell: AnalysisShell;
   const history = new Map<string, History>();
   function context() {
@@ -125,6 +125,7 @@ export default (() => {
     init(api: AnalysisShell) { shell = api; },
     render, renderLocale: render, onEntryDeleted: render,
     onOtherPageShown() { shell.publish(null); },
+    dispose() { history.clear(); },
     commands: {
       select,
       more(kind: More) { context().limits[kind] += 100; render(shell.activeDictionary()); },
@@ -146,7 +147,6 @@ export default (() => {
       rememberScroll(top: number) { context().scroll.set(route().key, top); },
       rememberedScroll() { return context().scroll.get(route().key) ?? 0; },
       forgetViewState(id: string) { history.delete(id); },
-      dispose() { history.clear(); },
     },
   } satisfies PageDescriptor;
-})();
+}

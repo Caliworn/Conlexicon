@@ -7,7 +7,7 @@ import { escapeHtml } from "../core/dom.js";
 import { showToast } from "../core/dialogs.ts";
 import { showApiErrorToast } from "../core/api.ts";
 
-export default (() => {
+export default function createDocsPage() {
   let shell;
   const dom = {};
   // The mode the user chose. Up to 980px wide there is no split mode, and "split" shows the
@@ -809,4 +809,4 @@ export default (() => {
       forgetDraft,
     },
   };
-})();
+}
