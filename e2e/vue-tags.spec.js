@@ -1,5 +1,5 @@
 const { test, expect } = require("./support/fixtures");
-const { api, openView, holdRequests } = require("./support/app");
+const { api, exitPrompt, openView, holdRequests } = require("./support/app");
 
 const currentSettings = async app => (await api(app, "GET", "/api/dictionaries/" + app.dictionaryId)).settings;
 const loan = async app => (await api(app, "GET", "/api/dictionaries/" + app.dictionaryId + "/tag-registry"))
@@ -14,6 +14,28 @@ for (const field of ["label", "limit"]) {
     return field === "label" ? loan(app).then(item => item.displayLabel)
       : currentSettings(app).then(item => String(item.entryListTagDisplayLimit));
   }
+
+  test("browser exit checks live " + field + " text and pending writes without submitting it", async ({ page, app }) => {
+    await openView(page, "tags");
+    const writes = await holdRequests(page, method, path);
+    const input = page.getByRole("textbox", { name: title, exact: field === "label" });
+    const original = await input.inputValue();
+    expect(await exitPrompt(page)).toBe(false);
+    await input.fill(edited);
+    expect(await exitPrompt(page)).toBe(true);
+    await input.fill(original);
+    expect(await exitPrompt(page)).toBe(false);
+    expect(writes.count()).toBe(0);
+    await input.fill(edited);
+    await input.press("Enter");
+    await writes.reach(1);
+    await input.press("Tab");
+    expect(await exitPrompt(page)).toBe(true);
+    await writes.pass(0);
+    await expect.poll(() => exitPrompt(page)).toBe(false);
+    expect(await saved(app)).toBe(edited);
+    expect(writes.count()).toBe(1);
+  });
 
   test("reverting the " + field + " while its earlier receipt is held saves the later value", async ({ page, app }) => {
     await openView(page, "tags");
@@ -66,6 +88,47 @@ for (const field of ["label", "limit"]) {
     expect(writes).toHaveLength(1);
   });
 }
+
+test("an add draft prompts on browser exit until canceled or saved", async ({ page }) => {
+  await openView(page, "tags");
+  const add = page.getByRole("button", { name: "添加标签", exact: true });
+  const input = page.getByRole("textbox", { name: "添加标签" });
+  await add.click();
+  await input.fill("pending");
+  await input.press("Tab");
+  expect(await exitPrompt(page)).toBe(true);
+  await input.press("Escape");
+  expect(await exitPrompt(page)).toBe(false);
+  await add.click();
+  await input.fill("added");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await expect(page.locator('[data-tag="added"]')).toBeVisible();
+  expect(await exitPrompt(page)).toBe(false);
+});
+
+test("a conflict link reveals a hidden tag but keeps a search that includes both tags", async ({ page }) => {
+  await openView(page, "tags");
+  const source = page.locator('#tagManagerZones [data-tag="loan"]');
+  const target = page.locator('#tagManagerZones [data-tag="n"]');
+  const field = source.locator('[data-tag-control="label"]');
+  const search = page.locator("#tagManagerSearchInput");
+  const conflict = source.locator('[data-tag-target="n"]');
+  await field.fill("noun");
+  await field.press("Enter");
+  await expect(conflict).toBeVisible();
+  await search.fill("loan");
+  await expect(target).toHaveCount(0);
+  await conflict.click();
+  await expect(target).toBeFocused();
+  await expect(target).toBeInViewport();
+  await expect(search).toHaveValue("");
+  await search.fill("noun");
+  await expect(target).toBeVisible();
+  await conflict.press("Enter");
+  await expect(target).toBeFocused();
+  await expect(search).toHaveValue("noun");
+});
 
 test("a later pending switch keeps its value when an unrelated preference finishes", async ({ page, app }) => {
   await openView(page, "tags");
@@ -147,9 +210,11 @@ test.describe("rejected tag changes", () => {
     await writes.refuse(0);
     await expect(page.locator("#toast")).toBeVisible();
     await expect(input).toHaveValue("second");
+    expect(await exitPrompt(page)).toBe(true);
     await expect(input).toBeFocused();
     await input.press("Escape");
     await expect(input).toHaveValue(original);
+    expect(await exitPrompt(page)).toBe(false);
     await input.press("Tab");
     await openView(page, "docs");
     await expect(page.locator("#docsView")).toBeVisible();

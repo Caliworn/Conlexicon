@@ -29,6 +29,7 @@ interface TagsShell {
   table: {
     init(actions: TagActions): void;
     present(owner: DictionaryInstance | undefined, usage: TagUsage, settings: TagPreferences): void;
+    hasDraft(): boolean;
     focusOut(): void;
     leave(): void;
     highlight(tags: string[]): void;
@@ -47,7 +48,7 @@ interface TagsShell {
 
 export default function createTagsPage() {
   let shell: TagsShell;
-  let queue: Promise<boolean> = Promise.resolve(true);
+  let queue: Promise<boolean> | null = null;
   let leaving = false;
 
   function present() {
@@ -64,7 +65,7 @@ export default function createTagsPage() {
     preference?: keyof TagPreferences,
   ) {
     const owner = shell.activeDictionaryInstance();
-    queue = queue.then(async () => {
+    const write = (queue ?? Promise.resolve()).then(async () => {
       if (!owner || !shell.isDictionaryLoaded(owner)) return false;
       let updated: Dictionary | null | undefined;
       try {
@@ -90,7 +91,10 @@ export default function createTagsPage() {
       render(updated);
       return true;
     });
-    return queue;
+    queue = write;
+    return write.finally(() => {
+      if (queue === write) queue = null;
+    });
   }
 
   function registry(intent: TagRegistryChange | Plan) {
@@ -148,6 +152,7 @@ export default function createTagsPage() {
       });
     },
     render, confirmLeave,
+    hasUnsavedChangesOnExit: () => shell.activeView() === "tags" && (queue !== null || shell.table.hasDraft()),
     renderLocale: present,
     onEntryDeleted: dictionary => shell.startTagUsageCheck(dictionary),
     onTagUsageLoaded: present,

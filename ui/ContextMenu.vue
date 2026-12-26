@@ -50,8 +50,18 @@ watch(current, (session, _, cleanup) => {
       items[(position + items.length) % items.length].focus({ preventScroll: true });
     }
   }, { signal, capture: true });
-  window.addEventListener("scroll", closeContextMenu, { signal, passive: true });
-  for (const list of session.scrollContainers ?? []) list.addEventListener("scroll", closeContextMenu, { signal, passive: true });
+  // Focus can scroll synchronously and deliver the event after placement.
+  // Only a move from the position we used actually detaches this menu.
+  function dismissOnMove(scroller: Element) {
+    const { scrollLeft, scrollTop } = scroller;
+    return () => {
+      if (scroller.scrollLeft !== scrollLeft || scroller.scrollTop !== scrollTop) closeContextMenu();
+    };
+  }
+  window.addEventListener("scroll", dismissOnMove(document.documentElement), { signal, passive: true });
+  for (const list of session.scrollContainers ?? []) {
+    list.addEventListener("scroll", dismissOnMove(list), { signal, passive: true });
+  }
   window.addEventListener("resize", place, { signal, passive: true });
   host.querySelector("button")?.focus({ preventScroll: true });
 }, { flush: "post" });

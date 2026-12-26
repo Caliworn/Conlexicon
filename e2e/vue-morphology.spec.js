@@ -75,6 +75,30 @@ for (const mode of ["full", "partial"]) {
   });
 }
 
+test("a scroll already reflected in a morphology menu's position cannot immediately dismiss it", async ({ page, app }) => {
+  await page.setViewportSize({ width: 1280, height: 610 });
+  await prepare(page, app);
+  await page.locator("#displayMorphologySection").click({ button: "right" });
+  const panel = page.locator(".partial-morphology-controls");
+  await action(panel, "toggle").click();
+  const field = cell(panel, "base·B");
+  await field.focus();
+  // Focus can scroll the page synchronously but dispatch scroll after
+  // Shift+F10. Put both operations in the same task to force that ordering.
+  const moved = await field.evaluate(input => {
+    const before = window.scrollY;
+    window.scrollBy({ top: before > 12 ? -10 : 10, behavior: "instant" });
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true }));
+    return window.scrollY !== before;
+  });
+  expect(moved).toBe(true);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const menu = page.getByRole("menu", { name: "格操作" });
+  await expect(menu.getByRole("menuitem", { name: "标为不存在" })).toBeFocused();
+  await page.evaluate(() => window.scrollBy({ top: window.scrollY > 12 ? -10 : 10, behavior: "instant" }));
+  await expect(menu).toBeHidden();
+});
+
 test("dormant overrides survive a tag change and become explicit in the manual list", async ({ page, app }) => {
   const { id, table } = await prepare(page, app);
   await page.locator("#editEntryButton").click();

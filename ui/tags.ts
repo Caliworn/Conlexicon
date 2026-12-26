@@ -28,7 +28,7 @@ export function createTags() {
     rows: null as TagUsageRow[] | null,
     settings: defaultPreferences(), identity: Symbol(),
     query: "", active: { part: "", general: "" }, compact: false,
-    adding: false, addError: "", error: false, highlighted: new Set<string>(),
+    adding: false, addError: "", invalidLimit: false, error: false, highlighted: new Set<string>(),
     owner: undefined as DictionaryInstance | undefined,
   });
   const zones = ref<HTMLElement>(), display = ref<HTMLElement>();
@@ -65,7 +65,13 @@ export function createTags() {
     const group = zone(row.partOfSpeech);
     if (ui.active[group] !== row.tag) ui.active = { ...ui.active, [group]: row.tag };
   }
-  function reveal(tag: string) {
+  async function reveal(tag: string) {
+    if (ui.query && !visible.value.some(item => item.tag === tag)) {
+      const owner = ui.owner;
+      ui.query = "";
+      await nextTick();
+      if (ui.owner !== owner || !ui.rows || appOverlays.top()) return;
+    }
     const row = element(tag);
     row?.scrollIntoView({ block: "nearest" });
     row?.focus({ preventScroll: true });
@@ -90,6 +96,7 @@ export function createTags() {
     ui.addError = "";
   }
   function leave() {
+    ui.invalidLimit = false;
     if (!ui.rows && !ui.error && !ui.highlighted.size && !ui.adding) return;
     ui.rows = null;
     ui.error = false;
@@ -119,6 +126,20 @@ export function createTags() {
     ui.highlighted = new Set(tags);
     pendingReveal = tags[0] ?? "";
     void showPending();
+  }
+  // Blur submits labels and limits, but beforeunload can arrive first.
+  // Read the native text, including IME input, without causing a blur.
+  function hasDraft() {
+    if (ui.adding && zones.value?.querySelector<HTMLInputElement>("[data-tag-add]")?.value.trim()) return true;
+    const field = document.activeElement;
+    if (!(field instanceof HTMLInputElement)) return false;
+    if (display.value?.contains(field) && field.dataset.tagPref === "entryListTagDisplayLimit") {
+      return field.value.trim() !== String(ui.settings.entryListTagDisplayLimit);
+    }
+    if (!zones.value?.contains(field) || field.dataset.tagControl !== "label") return false;
+    const tag = field.closest<HTMLElement>("[data-tag]")?.dataset.tag;
+    const row = ui.rows?.find(item => item.tag === tag);
+    return !!row && field.value.trim() !== row.displayLabel;
   }
   function focusOut() {
     const active = document.activeElement;
@@ -258,7 +279,7 @@ export function createTags() {
   }
 
   return {
-    ui, zones, display, visible, names, labels, colors, focusIn, focusOut, highlight, leave, present, reveal,
+    ui, zones, display, visible, names, labels, colors, focusIn, focusOut, hasDraft, highlight, leave, present, reveal,
     init(api: TagActions) { actions = api; },
     retry: () => actions.retry(), entries: (tag: string) => actions.entries(tag),
     preference<K extends keyof TagPreferences>(field: K, value: TagPreferences[K]) { return actions.preference(field, value); },

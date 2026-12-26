@@ -66,6 +66,24 @@ test("an open entry menu ignores a composition Escape and restores focus on ordi
   await expect(card).toBeFocused();
 });
 
+test("entry menus ignore a queued list scroll but close on the next position change", async ({ page }) => {
+  const list = page.locator("#entryList");
+  const card = list.locator(".entry-card[data-entry-id]").nth(2);
+  await card.evaluate(button => {
+    const list = button.closest("#entryList");
+    list.scrollTop += 12;
+    const rect = button.getBoundingClientRect();
+    button.dispatchEvent(new MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, clientX: rect.left + 5, clientY: rect.top + 5,
+    }));
+  });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const menu = page.getByRole("menu", { name: "词条操作" });
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  await list.evaluate(node => { node.scrollTop += 24; });
+  await expect(menu).toBeHidden();
+});
+
 test("Edge commits a CJK composition in place with one undo step and persists combining IPA", async ({ page, app }) => {
   const { getEntry } = require("./support/app");
   const id = await page.locator("#entryList .entry-card.active").getAttribute("data-entry-id");

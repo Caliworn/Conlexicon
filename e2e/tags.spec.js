@@ -9,20 +9,9 @@ const row = (page, tag) => page.locator(`#tagManagerZones [data-tag="${tag}"]`);
 const menu = (page, tag) => page.getByRole("menu", { name: `${tag} 的更多操作`, exact: true });
 const more = (scope, tag) => scope.getByRole("button", { name: `${tag} 的更多操作`, exact: true });
 
-// The menu closes when the page scrolls, and the scroll that brings a control into view is
-// reported a frame later, so scroll first and let that frame pass before opening the menu.
-// Right after a move the page can also jump to the top and close the menu
-// (docs/AUDIT_OPEN_ISSUES.md, A38); these tests are about the menu, so it is opened again.
 async function openMenu(page, trigger, tag, options = {}) {
-  await expect(async () => {
-    await trigger.scrollIntoViewIfNeeded();
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await trigger.click(options);
-    await expect(menu(page, tag)).toBeVisible({ timeout: 1000 });
-    await page.waitForTimeout(300);
-    await expect(menu(page, tag)).toBeVisible({ timeout: 100 });
-  }).toPass({ timeout: 10000 });
-  return menu(page, tag);
+  await trigger.click(options);
+  await expect(menu(page, tag)).toBeVisible();
 }
 
 async function openTags(page) {
@@ -284,15 +273,22 @@ test("the row menu moves a tag within and between zones", async ({ page, app }) 
   expect((await registryOrder(app, true)).at(-1)).toBe("loan");
   await expect(zone(page, "part").locator('[data-tag="loan"]')).toBeVisible();
 
-  // Reopening the menu of the row just moved can scroll the page to the top and close the
-  // menu (docs/AUDIT_OPEN_ISSUES.md), so another part of speech moves out.
-  await openMenu(page, more(page, "clf"), "clf");
+  // After changing zones the row can be behind the sticky header.
+  // Bring it into view before measuring the effect of the click itself.
+  const trigger = more(page, "loan");
+  const top = await trigger.evaluate(button => {
+    button.scrollIntoView({ block: "center", behavior: "instant" });
+    return window.scrollY;
+  });
+  await openMenu(page, trigger, "loan");
+  await expect(menu(page, "loan").getByRole("menuitem").first()).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(top);
   saved = waitForChange(page);
-  await menu(page, "clf").getByRole("menuitem", { name: "移出词性" }).click();
+  await menu(page, "loan").getByRole("menuitem", { name: "移出词性" }).click();
   await saved;
-  expect((await registryOrder(app, false)).at(-1)).toBe("clf");
-  expect(await registryOrder(app, true)).not.toContain("clf");
-  await expect(zone(page, "general").locator('[data-tag="clf"]')).toBeVisible();
+  expect((await registryOrder(app, false)).at(-1)).toBe("loan");
+  expect(await registryOrder(app, true)).not.toContain("loan");
+  await expect(zone(page, "general").locator('[data-tag="loan"]')).toBeVisible();
 });
 
 test("a tag in use cannot be deleted and an unused one is deleted after confirming", async ({ page, app }) => {
@@ -441,6 +437,23 @@ test("the display panel saves its fields and rejects a limit out of range", asyn
   await expect(page.locator("#entryListTagDisplayLimitHint")).toBeVisible();
   await expect(limit).toHaveValue("5");
   expect((await settings()).entryListTagDisplayLimit).toBe(5);
+
+  // A blur between pointerdown and pointerup must not move this switch away.
+  const include = page.locator('[data-tag-pref="entryListTagsIncludeParts"]');
+  const before = await include.isChecked();
+  await include.click();
+  await expect(include).toBeChecked({ checked: !before });
+  await expect.poll(async () => (await settings()).entryListTagsIncludeParts).toBe(!before);
+  // Blur without Enter can also show the hint in the middle of a click.
+  await limit.fill("18");
+  await expect(page.locator("#entryListTagDisplayLimitHint")).toBeHidden();
+  await include.click();
+  await expect(include).toBeChecked({ checked: before });
+  await expect(limit).toHaveValue("5");
+  await expect(page.locator("#entryListTagDisplayLimitHint")).toBeVisible();
+  await expect.poll(async () => (await settings()).entryListTagsIncludeParts).toBe(before);
+  await limit.fill("6");
+  await expect(page.locator("#entryListTagDisplayLimitHint")).toBeHidden();
 });
 
 test("display options changed in one dictionary show the next dictionary's own values", async ({ page, app }) => {

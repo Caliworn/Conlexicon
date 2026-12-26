@@ -23,7 +23,6 @@ const switches = inlineEdits<SwitchName, boolean>();
 const separators = inlineEdits<"tagListSeparatorStyle", TagListSeparatorStyle>();
 const limits = inlineEdits<"limit", string>();
 const limit = computed(() => limits.read("limit", String(ui.settings.entryListTagDisplayLimit)));
-const invalid = ref(false);
 const groups: { title: string; options: [SwitchName, string][] }[] = [
   { title: "tagDisplayGroupList", options: [
     ["entryListTagsIncludeParts", "tagDisplayIncludeParts"], ["entryListTagFiltering", "tagDisplayFiltering"],
@@ -46,7 +45,7 @@ function changeSeparator(event: Event) {
 }
 function inputLimit(event: Event) {
   if (!(event.currentTarget instanceof HTMLInputElement)) return;
-  invalid.value = false;
+  ui.invalidLimit = false;
   limits.edit("limit", event.currentTarget.value);
 }
 function submitLimit(event: Event) {
@@ -55,8 +54,8 @@ function submitLimit(event: Event) {
   if (!(input instanceof HTMLInputElement)) return;
   event.preventDefault();
   const raw = input.value.trim(), value = Number(raw);
-  invalid.value = !/^\d+$/.test(raw) || value < MIN_ENTRY_LIST_TAG_DISPLAY_LIMIT || value > MAX_ENTRY_LIST_TAG_DISPLAY_LIMIT;
-  if (invalid.value) limits.discard("limit");
+  ui.invalidLimit = !/^\d+$/.test(raw) || value < MIN_ENTRY_LIST_TAG_DISPLAY_LIMIT || value > MAX_ENTRY_LIST_TAG_DISPLAY_LIMIT;
+  if (ui.invalidLimit) limits.discard("limit");
   else void limits.commit("limit", String(value), String(ui.settings.entryListTagDisplayLimit),
     () => tags.preference("entryListTagDisplayLimit", value));
 }
@@ -70,6 +69,7 @@ function open() {
 function close() {
   if (!opened || !host.value) return;
   tags.focusOut();
+  ui.invalidLimit = false;
   hideSideDrawer(host.value);
   opened = false;
   emit("close");
@@ -119,13 +119,13 @@ defineExpose({ open, wide });
       </div>
       <div v-for="group in groups" :key="group.title" class="tag-display-group">
         <h4>{{ tr(group.title) }}</h4>
-        <label v-if="group.title === 'tagDisplayGroupList'">
+        <label v-if="group.title === 'tagDisplayGroupList'" class="tag-display-limit">
           <span>{{ tr('tagDisplayLimit') }}</span>
           <input id="entryListTagDisplayLimitInput" data-tag-pref="entryListTagDisplayLimit" type="text"
             inputmode="numeric" placeholder="3" v-draft="limit" @input="inputLimit"
             @keydown.enter="submitLimit" @blur="submitLimit">
-          <small class="field-help">{{ tr('entryListTagDisplayLimitHelp') }}</small>
-          <small class="tag-display-hint" id="entryListTagDisplayLimitHint" role="status" :hidden="!invalid">{{ tr('entryListTagDisplayLimitInvalid') }}</small>
+          <small class="field-help" :aria-hidden="ui.invalidLimit">{{ tr('entryListTagDisplayLimitHelp') }}</small>
+          <small class="tag-display-hint" id="entryListTagDisplayLimitHint" role="status" :aria-hidden="!ui.invalidLimit">{{ tr('entryListTagDisplayLimitInvalid') }}</small>
         </label>
         <label v-for="[key, label] in group.options" :key="key" class="toggle-row">
           <span>{{ tr(label) }}</span>

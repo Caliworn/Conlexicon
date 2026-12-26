@@ -5450,6 +5450,17 @@ span.pending-source {
   font-size: 0.85rem;
 }
 
+/* Keep the switches still when blur swaps help and validation text
+   between pointerdown and click. Both translations size the same row. */
+.tag-display-limit > small {
+  grid-area: 3 / 1;
+  line-height: 1.55;
+}
+
+.tag-display-limit > small[aria-hidden="true"] {
+  visibility: hidden;
+}
+
 .tag-display-hint {
   color: var(--ui-danger);
 }
