@@ -2,6 +2,7 @@
 // manually delivered observer records. Browser interaction is checked in
 // entry-list, virtual-lists, vue-list and corpus specs.
 const assert = require("node:assert/strict");
+const { SidebarLayout } = require("../app/components/sidebar-layout.ts");
 const { VirtualList } = require("../app/components/virtual-list.ts");
 
 const frames = new Map(), pending = [], observers = [];
@@ -109,4 +110,59 @@ observers[1].send([{ contentRect: { width: 999 } }]);
 assert.equal(list.container, null);
 assert.equal(frames.size, 0);
 assert.equal(list.renderThrottleTimer, 0);
-console.log("Virtual list ownership, measurements, anchor, window and disposal checks passed.");
+// Sticky height changes keep bottom-pinned lists at the end. A mid-list
+// reader keeps the same scrollTop, including when a transition is extended.
+const viewport = new Box();
+viewport.offsetParent = {};
+const values = new Map();
+let widthChecks = 0, layouts = 0;
+const style = {
+  getPropertyValue: key => values.get(key),
+  setProperty(key, value) {
+    if (key === "--entry-browser-height") viewport.clientHeight = parseInt(value, 10);
+    if (key === "--scrollbar-width") widthChecks++;
+    values.set(key, value);
+  },
+  removeProperty: key => values.delete(key),
+};
+globalThis.window = Object.assign(new EventTarget(), { innerHeight: 640 });
+globalThis.document = {
+  documentElement: { style }, body: { append() {} },
+  createElement: () => ({ style: {}, offsetWidth: 100, clientWidth: 90, remove() {} }),
+};
+globalThis.getComputedStyle = () => ({ paddingBottom: "20px" });
+const sidebar = SidebarLayout.create({
+  container: viewport, offsets: [0, 4000], clamp() {}, renderWindow() {},
+}, {
+  elements: () => ({
+    workspace: {}, entryBrowser: { style }, entryBrowserSlot: { style }, contentGrid: { getBoundingClientRect: () => ({ top: 50 }) },
+  }),
+  mobile: () => false, editor: () => true, scrollTop: () => 130, updatePage: () => { layouts++; },
+});
+const owner = new AbortController();
+sidebar.init(owner.signal);
+assert.equal(values.get("--scrollbar-width"), "10px");
+viewport.scrollTop = 3880;
+sidebar.update();
+assert.equal(values.get("--entry-browser-slot-min-height"), "440px");
+assert.equal(viewport.scrollTop, 3430);
+viewport.scrollTop = 300;
+window.innerHeight = 740;
+sidebar.schedule();
+sidebar.duringTransition(10000);
+sidebar.schedule();
+sidebar.duringTransition(10000);
+assert.equal(frames.size, 1);
+const [frame, callback] = frames.entries().next().value;
+frames.delete(frame);
+callback();
+assert.equal(layouts, 2);
+assert.equal(viewport.scrollTop, 300);
+assert.equal(frames.size, 1);
+owner.abort();
+window.dispatchEvent(new Event("resize"));
+sidebar.schedule();
+sidebar.duringTransition(10000);
+assert.equal(widthChecks, 1);
+assert.equal(frames.size, 0);
+console.log("Virtual list ownership, sticky layout, measurements, anchor, window and disposal checks passed.");

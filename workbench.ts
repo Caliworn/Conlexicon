@@ -4,12 +4,12 @@ import type { ApiResponse, DictionaryIndexRow, RootGroup, EntrySummary } from ".
 import type { EntryRequirement } from "./lib/entry-edit-model.mts";
 import type { View, RenderOptions } from "./app/core/page-registry.ts";
 import type { FilterTitle, FilterAction } from "./app/components/filter-actions.ts";
-import type { Segment } from "./app/components/list-segments.ts";
 import type { EntryRow } from "./app/components/entry-row-layout.ts";
 import type { QueryWindow } from "./app/workspace/query-windows.ts";
 import type { ViewState } from "./ui/application.ts";
+import { SidebarLayout } from "./app/components/sidebar-layout.ts";
 import { VirtualList } from "./app/components/virtual-list.ts";
-import { ListSegments } from "./app/components/list-segments.ts";
+import { EntryNavigator } from "./app/components/entry-navigator.ts";
 import { createListOverview } from "./app/workspace/list-overview.ts";
 import { createListCache } from "./app/workspace/list-cache.ts";
 import { saveTagChange, saveTagPreference } from "./app/workspace/tag-api.ts";
@@ -66,7 +66,6 @@ import { EntryLabels } from "./app/components/entry-labels.ts";
 import { QualityLabels } from "./app/components/quality-labels.ts";
 import { stableJson } from "./app/core/values.ts";
 import { createEngine as createLiquidGlassEngine } from "./lib/liquid-glass-engine.mts";
-import * as listNavigator from "./lib/list-navigator.mts";
 import { EntryRowLayout } from "./app/components/entry-row-layout.ts";
 import * as rootGroupLayout from "./lib/root-group-layout.mts";
 import * as glossModel from "./lib/gloss-model.mts";
@@ -217,9 +216,6 @@ const dictionaries = createDictionaries({
 });
 let entryCardScrollRequestId = 0;
 let pendingEntryCardScroll: { entryId: string; options: ScrollOptions } | null = null;
-let listSidebarHeightFrame = 0;
-let listSidebarLayoutRefreshFrame = 0;
-let listSidebarLayoutRefreshUntil = 0;
 // Estimated entry card heights per density; measured cards replace them.
 // The compact card is about 91px with a one-line definition (styles.css
 // "Compact density"); both keep the comfortable estimate's ~10% margin.
@@ -252,39 +248,29 @@ function syncUiDensity() {
     return;
   }
   renderEntryListContent();
-  scheduleListSidebarLayoutRefresh();
+  sidebar.duringTransition();
 }
 const listEffects = { afterUpdate: views.afterUpdate, scheduleEdgeFade };
 const entryVirtualList = VirtualList.create<EntryRow, EntryCard>(entryCardEstimatedHeight(), views.entries, {
   ...listEffects,
-  updated: () => entryListNavigator?.update(),
-  empty() {
-    entryListNavigatorLayout = EntryRowLayout.layoutRows([]);
-    setEntryListNavigatorActive(false);
-  },
+  updated: () => rail.update(),
+  empty: () => rail.empty(),
 });
-// Both modes use one navigator; results without an overview still get a thumb.
-let entryListNavigator: listNavigator.ListNavigator<Segment> | null = null;
-let entryListNavigatorHoldsLoads = false;
-let entryListNavigatorLayout = EntryRowLayout.layoutRows([]);
-const listOverview = createListOverview(syncEntryListOverview);
-const projectSegments = ListSegments.create();
-// A tick press waiting for its window to load.
-type Jump = { kind: "entry" | "root"; index: number; query: NonNullable<ReturnType<typeof currentListQuery>> };
-let entryListPendingJump: Jump | null = null;
-let entryListJumpTarget: Jump | null = null;
-
-function cancelSegmentJump() {
-  entryListPendingJump = null;
-  entryListJumpTarget = null;
-}
-
+const rail = EntryNavigator.create(entryVirtualList, {
+  elements: () => elements, active: editorIsActive, roots: () => rootMode, query: currentListQuery,
+  createOverview: createListOverview, expansion: rootExpansionState, toggles: rootToggledGroupRecords,
+  abandonSelectionScroll: abandonEntryCardScroll,
+});
 let elements: ReturnType<typeof shell.elements>;
+const sidebar = SidebarLayout.create(entryVirtualList, {
+  elements: () => elements, mobile: mobileShellMode, editor: editorIsActive, scrollTop: pageScrollTop,
+  updatePage: () => appPages.get(state.activeView).updateLayout?.(),
+});
 
 function finishAppBoot() {
   requestAnimationFrame(() => {
     if (lifetime.signal.aborted) return;
-    updateListSidebarHeight();
+    sidebar.update();
     document.body.classList.remove("app-booting");
     document.body.classList.add("app-boot-settling");
     requestAnimationFrame(() => {
@@ -366,7 +352,7 @@ function render(options: RenderOptions = {}) {
   renderToolNav();
   renderActiveView(options);
   restoreProcessScroll();
-  scheduleListSidebarHeightUpdate();
+  sidebar.schedule();
   liquidGlassOpticalEngine.syncMappedSurfaces();
 }
 
@@ -382,7 +368,7 @@ function renderLocaleChange() {
   renderToolNav();
   renderLocaleActiveView();
   restoreProcessScroll();
-  scheduleListSidebarHeightUpdate();
+  sidebar.schedule();
   liquidGlassOpticalEngine.syncMappedSurfaces();
 }
 
@@ -543,150 +529,12 @@ function focusCurrentEntryInBrowser() {
     shell.open("entries");
     return;
   }
-  scheduleListSidebarLayoutRefresh();
+  sidebar.duringTransition();
   requestAnimationFrame(() => {
     if (lifetime.signal.aborted) return;
-    remeasureEntryVirtualList();
+    sidebar.remeasure();
     flushPendingEntryCardScroll();
   });
-}
-
-// The slot's resting height keeps the sticky sidebar from lengthening its own scroll container.
-function measureStickySidebarHeights(anchor: HTMLElement, stickyOffset: number, { minHeight = 0, minBottomGap = 20 } = {}) {
-  const workspace = elements.workspace;
-  const scrollsInWorkspace = mobileShellMode();
-  const viewportTop = scrollsInWorkspace ? workspace.getBoundingClientRect().top + workspace.clientTop : 0;
-  const viewportHeight = scrollsInWorkspace ? workspace.clientHeight : window.innerHeight;
-  const scrollTop = pageScrollTop();
-  const top = anchor.getBoundingClientRect().top;
-  const bottomPadding = Number.parseFloat(getComputedStyle(workspace).paddingBottom) || 0;
-  const bottom = viewportTop + viewportHeight - Math.max(minBottomGap, bottomPadding);
-  const stickyTop = viewportTop + stickyOffset;
-  const heightAt = (anchorTop: number) => Math.round(Math.max(minHeight, bottom - Math.max(stickyTop, anchorTop)));
-  return { height: heightAt(top), restingHeight: heightAt(top + scrollTop) };
-}
-
-// Classic scrollbars take this much width; overlay scrollbars take none (styles.css keeps some
-// pages' layout steady with it). Browser zoom changes it, and zooming fires resize.
-function measureScrollbarWidth() {
-  const probe = document.createElement("div");
-  probe.style.cssText = "position: absolute; visibility: hidden; overflow: scroll; width: 100px; height: 100px;";
-  document.body.append(probe);
-  document.documentElement.style.setProperty("--scrollbar-width", `${probe.offsetWidth - probe.clientWidth}px`);
-  probe.remove();
-}
-
-function updateEntryBrowserHeight() {
-  const browser = elements.entryBrowser;
-  const slot = elements.entryBrowserSlot;
-  if (!browser || !slot || browser.hidden || state.activeView !== "editor" || mobileShellMode()) {
-    clearEntryBrowserLayoutVariables();
-    return;
-  }
-  const { height, restingHeight } = measureStickySidebarHeights(elements.contentGrid, 20, { minHeight: 220 });
-  const nextHeight = `${height}px`;
-  const nextSlotMinHeight = `${restingHeight}px`;
-  if (
-    browser.style.getPropertyValue("--entry-browser-height") === nextHeight
-    && slot.style.getPropertyValue("--entry-browser-slot-min-height") === nextSlotMinHeight
-  ) {
-    return;
-  }
-  const scrollPin = entryVirtualListScrollPin();
-  browser.style.setProperty("--entry-browser-height", nextHeight);
-  slot.style.setProperty("--entry-browser-slot-min-height", nextSlotMinHeight);
-  syncEntryVirtualListAfterBrowserLayoutChange({ scrollPin });
-}
-
-function updateListSidebarHeight() {
-  updateEntryBrowserHeight();
-  appPages.get(state.activeView).updateLayout?.();
-}
-
-function clearEntryBrowserLayoutVariables() {
-  const browser = elements.entryBrowser;
-  const slot = elements.entryBrowserSlot;
-  if (!browser || !slot) {
-    return;
-  }
-  browser.style.removeProperty("--entry-browser-height");
-  slot.style.removeProperty("--entry-browser-slot-min-height");
-}
-
-function scheduleListSidebarHeightUpdate() {
-  if (listSidebarHeightFrame) {
-    return;
-  }
-  listSidebarHeightFrame = requestAnimationFrame(() => {
-    listSidebarHeightFrame = 0;
-    updateListSidebarHeight();
-  });
-}
-
-function scheduleListSidebarLayoutRefresh(duration = 240) {
-  listSidebarLayoutRefreshUntil = Math.max(listSidebarLayoutRefreshUntil, performance.now() + duration);
-  if (listSidebarLayoutRefreshFrame) {
-    return;
-  }
-  const refresh = () => {
-    listSidebarLayoutRefreshFrame = 0;
-    updateListSidebarHeight();
-    if (performance.now() < listSidebarLayoutRefreshUntil) {
-      listSidebarLayoutRefreshFrame = requestAnimationFrame(refresh);
-    }
-  };
-  listSidebarLayoutRefreshFrame = requestAnimationFrame(refresh);
-}
-
-function remeasureEntryVirtualList() {
-  const container = entryVirtualList.container;
-  if (!container || container.offsetParent === null) {
-    return;
-  }
-  const anchor = entryVirtualList.capture();
-  const width = Math.round(container.clientWidth);
-  if (entryVirtualList.width && width && entryVirtualList.width !== width) {
-    entryVirtualList.sizes.clear();
-  }
-  entryVirtualList.width = width;
-  entryVirtualList.rebuildOffsets();
-  entryVirtualList.restore(anchor);
-  entryVirtualList.clamp();
-  entryVirtualList.renderWindow();
-}
-
-function entryVirtualListScrollPin() {
-  const container = entryVirtualList.container;
-  if (!container) {
-    return null;
-  }
-  const totalHeight = entryVirtualList.offsets[entryVirtualList.offsets.length - 1] || 0;
-  const maxScrollTop = Math.max(0, totalHeight - container.clientHeight);
-  return {
-    scrollTop: container.scrollTop,
-    wasAtBottom: maxScrollTop > 0 && container.scrollTop >= maxScrollTop - 2,
-  };
-}
-
-function syncEntryVirtualListAfterBrowserLayoutChange(options: { widthChanged?: boolean; scrollPin?: ReturnType<typeof entryVirtualListScrollPin> } = {}) {
-  const container = entryVirtualList.container;
-  if (!container || container.offsetParent === null) {
-    return;
-  }
-  const scrollPin = options.scrollPin || entryVirtualListScrollPin();
-  if (options.widthChanged) {
-    const anchor = entryVirtualList.capture();
-    entryVirtualList.sizes.clear();
-    entryVirtualList.width = Math.round(container.clientWidth);
-    entryVirtualList.rebuildOffsets();
-    entryVirtualList.restore(anchor);
-  } else if (scrollPin?.wasAtBottom) {
-    container.scrollTop = Math.max(0, (entryVirtualList.offsets[entryVirtualList.offsets.length - 1] || 0) - container.clientHeight);
-  } else {
-    container.scrollTop = scrollPin?.scrollTop || 0;
-  }
-  entryVirtualList.clamp();
-  entryVirtualList.renderWindow();
 }
 
 function renderAvailability() {
@@ -756,140 +604,6 @@ function renderEntryListStatus() {
     rootExpansionMode !== "manual" || rootToggledGroups.size > 0);
 }
 
-// Normal mode positions by result index: an entry covers one result and an
-// unloaded window its whole range. Root mode rows carry a weight instead, their
-// estimated height (lib/root-group-layout.mts), and cover that much each.
-function entryListNavigatorRows() {
-  const { items } = entryVirtualList;
-  if (entryListNavigatorLayout.items !== items) {
-    entryListNavigatorLayout = EntryRowLayout.layoutRows(items);
-  }
-  return { rows: entryListNavigatorLayout.rows, offsets: entryVirtualList.offsets, total: entryListNavigatorLayout.total };
-}
-
-function setEntryListNavigatorActive(active: boolean) {
-  entryListNavigator ||= listNavigator.createListNavigator<Segment>({
-    frame: elements.entryListUpdateFrame,
-    list: elements.entryList,
-    getLayout: entryListNavigatorRows,
-    renderWindow: () => entryVirtualList.renderWindow(),
-    setLoadsHeld: (held) => {
-      entryListNavigatorHoldsLoads = held;
-      if (held) {
-        cancelSegmentJump();
-        abandonEntryCardScroll();
-      }
-    },
-    requestOverview: requestEntryListOverview,
-    jumpToSegment: jumpEntryListToSegment,
-    formatCount: (buckets) => {
-      const count = buckets.reduce((total, bucket) => total + bucket.items, 0);
-      return rootMode
-        ? aText(`${count.toLocaleString()} 组`, `${count.toLocaleString()} ${count === 1 ? "group" : "groups"}`)
-        : aText(`${count.toLocaleString()} 条`, `${count.toLocaleString()} ${count === 1 ? "entry" : "entries"}`);
-    },
-    formatPosition: entryListPositionText,
-  });
-  entryListNavigator.setActive(active && state.activeView === "editor");
-  if (active && state.activeView === "editor") {
-    syncEntryListOverview();
-  }
-}
-
-// The bubble's position. Normal mode counts results. Root mode positions by
-// weight but reads in groups: exact on a loaded row, and inside a window that
-// has not loaded an even share of its groups, which is approximate while its
-// groups differ in height (expand all, or a search).
-function entryListPositionText(index: number) {
-  const { rows, total } = entryListNavigatorRows();
-  if (!rootMode) {
-    return `${Math.min(total, Math.floor(index) + 1).toLocaleString()} / ${total.toLocaleString()}`;
-  }
-  let low = 0;
-  let high = rows.length - 1;
-  while (low < high) {
-    const middle = (low + high + 1) >> 1;
-    if (rows[middle].start <= index) {
-      low = middle;
-    } else {
-      high = middle - 1;
-    }
-  }
-  const groupIndex = EntryRowLayout.rootIndex(entryVirtualList.items[low].value, (index - rows[low].start) / rows[low].count);
-  const position = (groupIndex + 1).toLocaleString();
-  const groups = (EntryRowLayout.rootIndex(entryVirtualList.items[rows.length - 1].value, 1) + 1).toLocaleString();
-  return aText(`${position} / ${groups} 组`, `${position} / ${groups} groups`);
-}
-
-// The group at the middle of the list's viewport. Locating an entry that
-// belongs to several root groups picks the group nearest to it.
-function rootViewportGroupIndex() {
-  const { container, offsets, items } = entryVirtualList;
-  if (!items.length || !container) {
-    return 0;
-  }
-  const position = container.scrollTop + container.clientHeight / 2;
-  const index = VirtualList.indexAt(offsets, position);
-  const height = offsets[index + 1] - offsets[index];
-  return EntryRowLayout.rootIndex(items[index].value, height > 0 ? (position - offsets[index]) / height : 0);
-}
-
-// Only a hover can start an overview read. A new search or a 409 rebuild
-// has a new query object, even if its conditions match the previous one.
-function requestEntryListOverview() {
-  const query = currentListQuery();
-  if (state.activeView === "editor" && query?.status === "success") listOverview.hover(query, rootMode);
-}
-
-function syncEntryListOverview() {
-  if (state.activeView !== "editor") return;
-  const query = currentListQuery();
-  const result = query?.status === "success" ? listOverview.get(query, rootMode) : null;
-  entryListNavigator?.setOverview(projectSegments(
-    result, entryVirtualList.estimatedItemHeight, rootExpansionState(), result?.root ? rootToggledGroupRecords() : [],
-  ));
-}
-
-// A tick press scrolls to the estimate at once, then lands on the segment's
-// first entry, or first root, once its window has loaded.
-function jumpEntryListToSegment(bucket: Segment) {
-  const query = currentListQuery();
-  if (state.activeView !== "editor" || query?.status !== "success" || !listOverview.get(query, rootMode)) return;
-  abandonEntryCardScroll();
-  cancelSegmentJump();
-  elements.entryList.scrollTop = listNavigator.scrollTopForIndex(entryListNavigatorRows(), bucket.start);
-  // Bound to the query it was made in: the same index in another query is another entry.
-  entryListPendingJump = { kind: rootMode ? "root" : "entry", index: bucket.target, query };
-  entryVirtualList.renderWindow();
-  alignEntryListJump();
-}
-
-function alignEntryListJump() {
-  if (entryListPendingJump === null) {
-    return;
-  }
-  if (entryListPendingJump.query !== currentListQuery()) {
-    entryListPendingJump = null;
-    return;
-  }
-  const target = entryListPendingJump;
-  const index = entryVirtualList.items.findIndex(({ value }) => (
-    value.kind === target.kind && (value.kind === "root" ? value.groupIndex : value.resultIndex) === target.index
-  ));
-  if (index < 0) {
-    return;
-  }
-  entryListPendingJump = null;
-  // At the very top the row anchors measurement fixes; the stable scroll then
-  // clears it of the top edge fade.
-  elements.entryList.scrollTop = entryVirtualList.offsets[index];
-  entryListJumpTarget = target;
-  entryVirtualList.scrollStable(entryVirtualList.items[index].key, {
-    alignStart: true,
-    isCurrent: () => target === entryListJumpTarget && target.query === currentListQuery() && state.activeView === "editor",
-  });
-}
-
 /* Starts what the entry list needs: its query, the tag usage and the facts of the
    filter bar. Drawing never does. The events that change the query, bring the
    editor back or drop its results call this. A read that matches the current
@@ -926,7 +640,7 @@ function renderEntries() {
 function renderEntryListContent() {
   const dictionary = activeDictionary();
   if (!dictionary) {
-    listOverview.reset();
+    rail.reset();
     reading.list.finish();
     reading.list.settled = false;
     entryVirtualList.empty(elements.entryList, emptyState(t("noDictionary")));
@@ -940,7 +654,7 @@ function renderEntryListContent() {
       : aText("无法加载词条列表", "Could not load entries"));
     return;
   }
-  listOverview.retain(query, rootMode);
+  rail.retain(query);
   if (query.total) {
     const { rows, options } = rowLayout.build(query);
     entryVirtualList.render(elements.entryList, rows, {
@@ -949,13 +663,12 @@ function renderEntryListContent() {
       onRangeChange(range) {
         if (state.activeView !== "editor" || currentListQuery() !== query) return;
         const windows = new Set(range.items.map(row => row.windowPageIndex));
-        const load = !entryListNavigatorHoldsLoads;
+        const load = !rail.holding;
         if ("metrics" in query) rootGroupQuery.show(windows, { load, open: EntryRowLayout.openGroups(range.items) });
         else entryQuery.show(windows, { load });
       },
     });
-    setEntryListNavigatorActive(true);
-    alignEntryListJump();
+    rail.show();
   } else {
     entryVirtualList.empty(elements.entryList, entryListEmptyState());
   }
@@ -972,7 +685,7 @@ function renderEntryListWithoutResults(failure: string) {
     return;
   }
   if (failed) {
-    listOverview.reset();
+    rail.reset();
     reading.list.finish();
   }
   reading.list.settled = false;
@@ -1145,7 +858,7 @@ function renderEditorEntrySelection() {
   closeContextMenu();
   editorCommands().refreshDetail();
   views.network.render();
-  scheduleListSidebarHeightUpdate();
+  sidebar.schedule();
 }
 
 function showEntryContextMenu(event: MouseEvent, entry: EntrySummary, options: ScrollOptions = {}) {
@@ -1295,7 +1008,7 @@ function prepareRootModeEntryNavigation(entryId: string, options: ScrollOptions 
 }
 
 function scheduleEntryCardScroll(entryId: string, options: ScrollOptions = {}) {
-  cancelSegmentJump();
+  rail.cancel();
   if (!entryId) {
     return;
   }
@@ -1318,8 +1031,7 @@ function abandonEntryCardScroll() {
 function setRootMode(value: boolean) {
   if (rootMode === value) return;
   rootMode = value;
-  listOverview.reset();
-  cancelSegmentJump();
+  rail.reset();
   abandonEntryCardScroll();
 }
 
@@ -1341,7 +1053,7 @@ function ensureQueryWindowForEntryScroll(entryId: string, options: ScrollOptions
   const rootId = rootGroupQuery.locate(entryId, {
     rootId: options.rootId,
     // Measured once per scroll request.
-    near: () => (options.nearGroupIndex ??= rootViewportGroupIndex()),
+    near: () => (options.nearGroupIndex ??= rail.nearestGroup()),
   });
   if (rootId) openLocatedRootGroup(entryId, rootId);
 }
@@ -1756,8 +1468,7 @@ async function leaveActiveView() {
 
 function announcePageShown(view: View) {
   if (view !== "editor") {
-    cancelSegmentJump();
-    entryListNavigator?.setActive(false);
+    rail.hide();
   }
   appPages.all().forEach((page) => {
     if (page.id !== view) {
@@ -1934,8 +1645,7 @@ function handleAppShortcut(event: KeyboardEvent) {
       parts: (summary) => serializeTagList(arrangedTags(summary.parts || [])
         .map(part => tagIdentityText(activeTagDisplayIdentity(part)))),
     });
-    measureScrollbarWidth();
-    window.addEventListener("resize", measureScrollbarWidth, { signal });
+    sidebar.init(signal);
     document.addEventListener("keydown", handleSelectionKeydown, { signal });
     views.entries.init({
       entryConditions, dictionarySettings, activeDictionary, entryOwnPartText,
@@ -2009,9 +1719,7 @@ function handleAppShortcut(event: KeyboardEvent) {
       showView,
     });
     // Scrolling by hand cancels a tick press still waiting for its window.
-    ["wheel", "touchstart", "keydown"].forEach((type) => {
-      elements.entryList.addEventListener(type, cancelSegmentJump, { signal, passive: true });
-    });
+    rail.init(signal);
     document.addEventListener("pointerdown", () => {
       document.body.dataset.inputModality = "pointer";
     }, { signal, capture: true, passive: true });
@@ -2033,7 +1741,7 @@ function handleAppShortcut(event: KeyboardEvent) {
     }, { signal });
     window.addEventListener("scroll", () => {
       rememberProcessScroll();
-      scheduleListSidebarHeightUpdate();
+      sidebar.schedule();
     }, { signal, passive: true });
     views.quick.init({
       activeDictionaryInstance,
@@ -2239,7 +1947,7 @@ function handleAppShortcut(event: KeyboardEvent) {
       listEffects,
       rows: views.corpusRows,
       editor: views.corpus,
-      measureStickySidebarHeights,
+      measureStickySidebarHeights: sidebar.measure,
       definitionOwnParts,
       definitionSummaryPartsText,
       navigateToEntryFromReport,
@@ -2265,7 +1973,7 @@ function handleAppShortcut(event: KeyboardEvent) {
       loadAnalysisQuery,
       startTagUsageCheck: tagUsage.start,
       loadedTagUsageRows: tagUsage.loaded,
-      measureStickySidebarHeights,
+      measureStickySidebarHeights: sidebar.measure,
       measureStickyViewHeader: views.measurements.measureStickyViewHeader,
       mobileShellMode,
       serializeTagList,
@@ -2349,16 +2057,16 @@ function handleAppShortcut(event: KeyboardEvent) {
         toolbar.close();
         appearance.close();
       },
-      layout: scheduleListSidebarLayoutRefresh,
+      layout: sidebar.duringTransition,
       revealEntries() {
-        remeasureEntryVirtualList();
+        sidebar.remeasure();
         flushPendingEntryCardScroll();
       },
     }, lifetime.signal);
     compactDensityMediaQuery.addEventListener("change", syncUiDensity, { signal });
     window.addEventListener("resize", () => {
       syncUiDensity();
-      scheduleListSidebarLayoutRefresh(120);
+      sidebar.duringTransition(120);
       views.network.scheduleLayout();
     }, { signal });
     appearance.init({
@@ -2372,15 +2080,13 @@ function handleAppShortcut(event: KeyboardEvent) {
   function dispose() {
     lifetime.abort();
     appearance.dispose();
-    cancelSegmentJump();
     abandonEntryCardScroll();
     entryReads.dispose();
     entryQuery.dispose();
     entryFilters.dispose();
     rootGroupQuery.dispose();
     tagUsage.dispose();
-    listOverview.reset();
-    entryListNavigator?.dispose();
+    rail.dispose();
     queryPageCache.clear();
     reading.dispose();
     entryVirtualList.dispose();
@@ -2390,8 +2096,6 @@ function handleAppShortcut(event: KeyboardEvent) {
     forgetAnalysisQueries();
     toolbar.dispose();
     views.measurements.dispose();
-    cancelAnimationFrame(listSidebarHeightFrame);
-    cancelAnimationFrame(listSidebarLayoutRefreshFrame);
     liquidGlassOpticalEngine.setEnabled(false);
   }
 
@@ -2464,13 +2168,13 @@ function handleAppShortcut(event: KeyboardEvent) {
     onActiveFilterCycleButtonClick: cycleActiveFilterVariant,
     onActiveFilterExitButtonClick: clearActiveFilter,
     onFocusEntryListButtonClick: focusCurrentEntryInBrowser,
-    onWorkspaceScroll: scheduleListSidebarHeightUpdate,
+    onWorkspaceScroll: sidebar.schedule,
     onMorphologyTablesInfoButtonClick: () => {
       appInfoDialog(t("morphologyTablesInfoTitle"), { topic: "morphology" });
     },
     onAppShellTransitionend: (event: TransitionEvent) => {
       if (event.propertyName === "grid-template-columns") {
-        scheduleListSidebarHeightUpdate();
+        sidebar.schedule();
       }
     },
   };
