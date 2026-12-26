@@ -396,7 +396,35 @@ async function checkTagRecovery() {
   assert.deepEqual(data.get(A).tagRegistry, []);
 }
 
+async function checkDispose() {
+  const counts = Promise.withResolvers(), activation = Promise.withResolvers();
+  let workspaceSignal, countSignal;
+  const { data, state, token, activate } = await setup(signal => {
+    countSignal = signal;
+    return counts.promise;
+  });
+  const queued = data.refreshCounts(token);
+  state.read = (_id, signal) => {
+    workspaceSignal = signal;
+    return activation.promise;
+  };
+  const change = activate(B);
+  data.dispose();
+  assert.equal(workspaceSignal.aborted, true);
+  assert.equal(countSignal.aborted, true);
+  assert.equal(data.loaded(token), false);
+  counts.resolve({ dictionaries: [row(A)] });
+  activation.resolve(workspace(B));
+  await Promise.all([change, queued]);
+  assert.equal(data.moduleSaved(token, { ...version, docs: { markdown: "late" } }), null);
+  data.adopt(workspace(B));
+  assert.deepEqual(data.list(), []);
+  assert.deepEqual(state.counted, []);
+  assert.deepEqual(state.resumed, []);
+}
+
 async function main() {
+  await checkDispose();
   await checkTagRecovery();
   await checkExternalCounts();
   await checkIndex();

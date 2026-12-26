@@ -14,9 +14,20 @@ import Navigation from "./Navigation.vue";
 import NetworkOverlay from "./NetworkOverlay.vue";
 import QuickEntry from "./QuickEntry.vue";
 import Overlays from "./Overlays.vue";
-import { useWorkbench } from "./application.ts";
+import { provide, onMounted, onBeforeUnmount } from "vue";
+import { application, createApplication } from "./application.ts";
 
-const { actions, tr, screen, views: { shell } } = useWorkbench();
+// The workspace and all its DOM references belong to this root component.
+// Let Vue release them with the component, including on an early unmount.
+const workspace = createApplication();
+provide(application, workspace);
+onMounted(() => {
+  workspace.connect();
+  void workspace.start();
+});
+onBeforeUnmount(workspace.dispose);
+
+const { actions, tr, screen, views: { shell } } = workspace;
 const { ui } = shell;
 </script>
 

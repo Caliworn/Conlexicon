@@ -91,6 +91,7 @@ export default function createSettingsPage() {
   return {
     id: "settings",
     init,
+    dispose() { config?.dispose(); },
     commands: { submit: () => config.submitForm() },
     render: (dictionary) => fillSettingsForm(dictionary),
     formIsDirty: () => config.dirty(),

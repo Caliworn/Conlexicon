@@ -60,6 +60,8 @@ function load(source: DictionaryWorkspace): Slot {
 }
 
 export function createDictionaries(reads: Reads, read = readDictionaryWorkspace, readIndex = readDictionaryIndex) {
+  const lifetime = new AbortController();
+  const readSignal = (signal = AbortSignal.timeout(30_000)) => AbortSignal.any([lifetime.signal, signal]);
   let records = new Map<string, Slot>();
   const list = () => Array.from(records.values(), (row) => row.snapshot);
   const get = (id: string) => records.get(id)?.snapshot;
@@ -82,7 +84,7 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace,
     const request = Symbol();
     recounts.set(token, request);
     try {
-      const index = await readIndex(AbortSignal.timeout(30_000));
+      const index = await readIndex(readSignal());
       const row = records.get(token.id);
       if (row?.instance !== token || row.snapshot.summary !== before || recounts.get(token) !== request) return;
       const summary = index.dictionaries.find(item => item.id === token.id)?.summary;
@@ -126,10 +128,12 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace,
   // Fetch first. If loading fails, the previous editor, its instance and
   // its cached reads must still refer to the same dictionary.
   async function refresh(index: Pick<ApiResponse<"GET /api/state">, "activeDictionaryId" | "dictionaries">, signal?: AbortSignal) {
+    if (lifetime.signal.aborted) return;
     const active = index.dictionaries.find((row) => row.id === index.activeDictionaryId);
     const previous = records.get(index.activeDictionaryId);
     const fresh = active && (!previous?.instance || previous.snapshot.updatedAt !== active.updatedAt)
-      ? await read(active.id, signal) : undefined;
+      ? await read(active.id, readSignal(signal)) : undefined;
+    if (lifetime.signal.aborted) return;
     const next = new Map<string, Slot>();
     for (const row of index.dictionaries) {
       const current = records.get(row.id);
@@ -148,6 +152,7 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace,
   }
 
   function adopt(created: ApiResponse<"POST /api/dictionaries">) {
+    if (lifetime.signal.aborted) return;
     forgetInstance(created.id);
     records.set(created.id, load({ ...created, summary: { entryCount: 0, rootCount: 0 } }));
   }
@@ -207,7 +212,7 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace,
   // Refresh only the part that may have been written. A later receipt can
   // replace our snapshot during this read, even for the same instance.
   async function reconcileTags(token: DictionaryInstance, preference?: keyof TagPreferences) {
-    const signal = AbortSignal.timeout(30_000);
+    const signal = readSignal();
     while (loaded(token)) {
       const current = workspace(token.id);
       if (!current) return null;
@@ -283,6 +288,10 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace,
   }
 
   return {
+    dispose() {
+      records.clear();
+      lifetime.abort();
+    },
     list, get, workspace, instance, loaded, refresh, refreshCounts, adopt, retire, profileSaved,
     entries, beginIpaBatch, moduleSaved, corpusChanged, invalidateLinkedEntries, reconcileTags, tagsChanged, tagPreferencesSaved,
   };

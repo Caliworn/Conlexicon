@@ -177,3 +177,33 @@ test("configuration bindings keep a pending leave and an equivalent new dictiona
   assert.equal(accepted, await receipt.promise);
   assert.equal(lastMessage, "dictionarySaved");
 });
+
+for (const stage of ["prompt", "write", "refused", "refresh"]) {
+  test("retiring a form during " + stage + " releases no destination or UI effect", async () => {
+    const { view, form } = setup();
+    if (stage === "refresh") view.refresh = Promise.withResolvers();
+    const submitted = stage === "prompt" ? null : form.submit();
+    const leaving = form.leave();
+    await Promise.resolve();
+    if (stage === "refresh") {
+      view.request.resolve({ value: "draft" });
+      await Promise.resolve();
+      assert.equal(view.saved, "draft");
+    }
+    const before = [...view.events];
+    form.dispose();
+    if (stage === "refused") view.request.reject(new Error("no reply"));
+    else view.request.resolve({ value: "draft" });
+    view.answer.resolve("save");
+    view.refresh?.resolve();
+    if (submitted) assert.equal(await submitted, false);
+    assert.equal(await leaving, false);
+    assert.equal(form.saving, false);
+    assert.equal(await form.submit(), false);
+    assert.equal(await form.leave(), false);
+    assert.equal(await form.revert(), false);
+    assert.equal(await form.runBatch(async () => true), false);
+    assert.deepEqual(view.events, before);
+    if (view.signal) assert.equal(view.signal.aborted, false, "retiring a form does not cancel its write");
+  });
+}

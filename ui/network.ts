@@ -87,6 +87,8 @@ function describe(shell: NetworkContext, current: Graph, width: number, relation
   };
 }
 
+export type NetworkScene = ReturnType<typeof describe>;
+
 export function createNetwork() {
   let shell: NetworkContext;
   let layer: Layer | null = null;
@@ -97,7 +99,7 @@ export function createNetwork() {
   let viewport: HTMLElement | undefined;
   let trigger: HTMLElement | undefined;
   const visible = ref(false);
-  const scene = shallowRef<ReturnType<typeof describe>>();
+  const scene = shallowRef<NetworkScene>();
   function dispose() {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;

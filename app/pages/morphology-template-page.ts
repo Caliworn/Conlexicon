@@ -1492,7 +1492,10 @@ export default function createMorphologyTemplatePage() {
     dispose() {
       morphologyCompactTrial?.removeEventListener("change", compactLayoutChanged);
       drag.finish();
-      for (const page of morphologyPageStates.values()) cancelMorphologyImpact(page);
+      for (const page of morphologyPageStates.values()) {
+        page.save.dispose();
+        cancelMorphologyImpact(page);
+      }
       morphologyPageStates.clear();
       releaseTemplateLayout();
     },
@@ -1501,7 +1504,10 @@ export default function createMorphologyTemplatePage() {
       forgetViewState(dictionaryId: string) {
         const page = morphologyPageStates.get(dictionaryId);
         if (page && page === attachedPage) releaseTemplateLayout();
-        if (page) cancelMorphologyImpact(page);
+        if (page) {
+          page.save.dispose();
+          cancelMorphologyImpact(page);
+        }
         morphologyPageStates.delete(dictionaryId);
       },
       // Opened from the analysis page.

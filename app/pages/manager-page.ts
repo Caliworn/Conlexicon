@@ -66,6 +66,7 @@ export default function createManagerPage() {
   let overwriting = false;
   // Only a failed read blocks subsequent navigation. A switch cannot
   // destroy the displayed workspace and can leave it usable on read failure.
+  const lifetime = new AbortController();
   let pendingRefresh: Refresh | null = null;
   let reloading: Refresh | null = null;
   // A deletion happens before asking about the selected profile draft.
@@ -78,14 +79,14 @@ export default function createManagerPage() {
   // A shortcut can open quick entry after a change starts but before its
   // response replaces the dictionary. Include the workspace refresh, too.
   async function withDictionaryChange<T>(change: () => Promise<T>) {
-    if (changingDictionary || config.saving || config.deciding) return;
+    if (lifetime.signal.aborted || changingDictionary || config.saving || config.deciding) return;
     changingDictionary = true;
     shell.renderAvailability();
     try {
       return await change();
     } finally {
       changingDictionary = false;
-      shell.renderAvailability();
+      if (!lifetime.signal.aborted) shell.renderAvailability();
     }
   }
 
@@ -114,10 +115,12 @@ export default function createManagerPage() {
           shell.forgetDeletedDictionary(change.id);
         }
       });
+      if (lifetime.signal.aborted) return false;
       pendingRefresh = null;
       showToast(changeNotice(change, shell.activeDictionaryId()));
       return !change.keepDraft;
     } catch (error) {
+      if (lifetime.signal.aborted) return false;
       if (change.kind !== "activate") pendingRefresh = change;
       const key = change.kind === "activate" ? "dictionarySwitchRefreshFailed"
         : !change.confirmed ? "dictionaryChangeCheckFailed"
@@ -130,6 +133,7 @@ export default function createManagerPage() {
   }
 
   async function submitChange(change: DictionaryChange): Promise<Outcome> {
+    if (lifetime.signal.aborted) return "locked";
     const { kind, id } = change;
     let confirmed = true;
     overwriting = change.kind === "import" && change.mode === "overwrite";
@@ -137,6 +141,7 @@ export default function createManagerPage() {
     try {
       await shell.changeDictionary(change, AbortSignal.timeout(30_000));
     } catch (error) {
+      if (lifetime.signal.aborted) return "locked";
       if (writeRefused(error)) {
         const key = kind === "import" ? "importFailed" : kind === "delete" ? "dictionaryDeleteFailed" : "dictionarySwitchFailed";
         showApiErrorToast(error, key);
@@ -147,10 +152,11 @@ export default function createManagerPage() {
     } finally {
       if (overwriting) {
         overwriting = false;
-        shell.renderAvailability();
+        if (!lifetime.signal.aborted) shell.renderAvailability();
       }
     }
 
+    if (lifetime.signal.aborted) return "locked";
     if (change.kind === "import") shell.resetAfterImport(id, change.mode === "overwrite");
     if (kind === "delete" && confirmed) shell.forgetDeletedDictionary(id);
     const keepDraft = !confirmed && kind === "delete" && config.dirty();
@@ -183,13 +189,14 @@ export default function createManagerPage() {
     listReview = review;
     renderDictionaryManager();
     try {
-      const index = await shell.readDictionaryIndex(AbortSignal.timeout(30_000));
+      const index = await shell.readDictionaryIndex(AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)]));
       review.dictionaries = index.dictionaries;
     } catch (error) {
+      if (lifetime.signal.aborted) return;
       review.status = "dictionaryListLoadFailed";
       console.error("Could not check the dictionary list after creation", error);
     }
-    if (listReview === review) renderDictionaryManager();
+    if (!lifetime.signal.aborted && listReview === review) renderDictionaryManager();
   }
 
   function renderDictionaryManager() {
@@ -361,6 +368,7 @@ export default function createManagerPage() {
     return withDictionaryChange(async () => {
       try {
         const imported: unknown = JSON.parse(await file.text());
+        if (lifetime.signal.aborted) return;
         if (!isPlainRecord(imported)) throw new Error("Invalid file");
         const dictionary = dictionaryFromImportPayload(imported);
         if (!dictionary) throw new Error("Invalid file");
@@ -409,6 +417,7 @@ export default function createManagerPage() {
   return {
     id: "manager",
     init,
+    dispose() { lifetime.abort(); config?.dispose(); },
     commands: {
       submit: () => config.submitForm(),
       configure, activate, exportDictionary, prepareNewDictionary, importData,

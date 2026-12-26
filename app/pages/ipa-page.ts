@@ -155,6 +155,7 @@ export default function createIpaPage() {
   return {
     id: "ipa",
     init,
+    dispose() { batch = null; config?.dispose(); },
     render: renderIpa,
     commands: {
       submit: () => config.submitForm(),

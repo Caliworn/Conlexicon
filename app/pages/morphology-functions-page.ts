@@ -79,6 +79,7 @@ export default function createMorphologyFunctionsPage() {
     // applyLocale() covers this page's text; refilling the form would drop unsaved input.
     id: "morphology-functions",
     init,
+    dispose() { config?.dispose(); },
     commands: { submit: () => config.submitForm() },
     render: (dictionary) => fillMorphologyFunctionsForm(dictionary),
     formIsDirty: () => config.dirty(),

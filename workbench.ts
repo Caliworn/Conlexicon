@@ -295,6 +295,7 @@ export function createWorkbench(
 
   async function applyServerState(source: ActiveIndex, signal?: AbortSignal, reconcile?: (index: ActiveIndex) => void) {
     await dictionaries.refresh(source, signal);
+    if (lifetime.signal.aborted) return;
     // Only publish the change after all reads have succeeded. Reconciliation
     // can still compare the outgoing selection with the incoming index.
     reconcile?.(source);
@@ -1233,11 +1234,15 @@ export function createWorkbench(
   }
 
   async function refreshState(signal?: AbortSignal, reconcile?: (index: ActiveIndex) => void) {
+    if (lifetime.signal.aborted) return;
     const ticket = appearance.startRead();
-    const serverState = await readDictionaryIndex(signal);
+    const readSignal = signal ? AbortSignal.any([lifetime.signal, signal]) : lifetime.signal;
+    const serverState = await readDictionaryIndex(readSignal);
+    readSignal.throwIfAborted();
     screen.connection = "online";
     appearance.accept(ticket, serverState);
-    await applyServerState(serverState, signal, reconcile);
+    await applyServerState(serverState, readSignal, reconcile);
+    if (lifetime.signal.aborted) return;
     entryQuery.reset();
     tagUsage.reset();
     resumeEditorView();
@@ -1248,7 +1253,7 @@ export function createWorkbench(
     if (view !== state.activeView && !(await leaveActiveView())) {
       return;
     }
-    if (!(await managerPage.commands.ensureWorkspace())) return;
+    if (!(await managerPage.commands.ensureWorkspace()) || lifetime.signal.aborted) return;
     announcePageShown(view);
     // Rendering a configuration page fills its form with the saved values.
     if (view === state.activeView && appPages.get(view).formIsDirty?.()) {
@@ -1269,12 +1274,15 @@ export function createWorkbench(
   // goes through this: the scroll position is remembered, then the page's own unsaved check and
   // the pending entry edits get their say. False means the user stayed.
   async function leaveActiveView() {
+    if (lifetime.signal.aborted) return false;
     rememberProcessScroll();
     const page = appPages.get(state.activeView);
     if (page.confirmLeave && !(await page.confirmLeave())) {
       return false;
     }
-    return closePendingEditsForPageSwitch({ resumeList: false });
+    if (lifetime.signal.aborted) return false;
+    const ready = await closePendingEditsForPageSwitch({ resumeList: false });
+    return ready && !lifetime.signal.aborted;
   }
 
   function announcePageShown(view: View) {
@@ -1890,6 +1898,7 @@ export function createWorkbench(
 
   function dispose() {
     lifetime.abort();
+    dictionaries.dispose();
     appearance.dispose();
     entryLocation.abandon();
     entryReads.dispose();

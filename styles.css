@@ -8903,7 +8903,9 @@ body:has(> :is(.modal-overlay, .network-overlay):not([hidden])) .app-nav {
   position: relative;
   min-width: 0;
   min-height: 0;
-  height: auto;
+  /* Keep the preferred desktop height within the actual remaining grid
+     track. A short window must scroll inside this viewport. */
+  height: min(72vh, 760px);
   max-height: 100%;
   overflow: auto;
   scrollbar-gutter: stable;
