@@ -2,16 +2,9 @@
 // applies it and decides whether navigation and a new selection can proceed.
 import { normalizeEntryFilter, normalizeEntrySearch, type EntryFilter, type EntrySearchQuery } from "../../lib/entry-query-model.mts";
 import type { ResultSource } from "../../lib/api-contract.mts";
-import type { FilterVariant, StructureVariant } from "../workspace/entry-filters.ts";
+import type { FilterTitle, FilterVariant, StructureVariant } from "../workspace/entry-filters.ts";
 
-export type FilterTitle = {
-  key: string;
-  labelKey?: string;
-  value?: string;
-  valueKey?: string;
-  valueType?: "tag" | "tagList";
-  values?: string[];
-};
+export type { FilterTitle } from "../workspace/entry-filters.ts";
 export type FilterAction = { type: "active-filter"; variants: FilterVariant[] };
 type Condition = {
   titleDescriptor: FilterTitle;
@@ -27,7 +20,7 @@ type Feature = {
   scope?: string;
 };
 
-function value(labelKey: string, value: string, options: Pick<FilterTitle, "valueKey" | "valueType"> = {}): FilterTitle {
+function value(labelKey: string, value: string, options: { valueKey?: string; valueType?: "tag" } = {}): FilterTitle {
   return { key: "activeFilterFieldValue", labelKey, value, ...options };
 }
 

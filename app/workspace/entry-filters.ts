@@ -6,7 +6,12 @@ import { readFilterFacts, type ResultFilter, type StructureFilter } from "./entr
 
 type Dictionary = Pick<DictionaryIndexRow, "id" | "updatedAt">;
 // Only the view reads the title. It is worded again after a language switch.
-interface Titled { titleDescriptor: Readonly<Record<string, unknown>> }
+export type FilterTitle = { key: string; labelKey?: string; valueKey?: string } & (
+  | { valueType: "tagList"; values: string[] }
+  | { valueType: "tag"; value: string }
+  | { valueType?: undefined; value?: string }
+);
+interface Titled { titleDescriptor: Readonly<FilterTitle> }
 
 export interface StructureVariant extends StructureFilter, Titled {
   // The fields to search in, when the filter came with its own.

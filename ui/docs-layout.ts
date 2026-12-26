@@ -622,7 +622,7 @@ export function createDocsLayout() {
   return {
     display, mount, show, replace, restorePaneScroll,
     read: () => dom.input.value,
-    hidden: () => dom.panel.hidden,
+    hidden: () => Boolean(dom.panel.hidden),
     edit: handleDocsInput,
     scrollEditor: () => handlePaneScroll("editor"),
     scrollPreview: () => handlePaneScroll("preview"),

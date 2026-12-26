@@ -31,7 +31,7 @@ export async function checkEntryQuery(
   // @ts-expect-error An entry that is not in the results has no window.
   located.location.windowIndex;
   // @ts-expect-error A filter by result names what it counted.
-  filters.open([{ titleDescriptor: {}, resultSource: variant.resultSource }]);
+  filters.open([{ titleDescriptor: { key: "missingCategory" }, resultSource: variant.resultSource }]);
   // @ts-expect-error The active variant changes by opening or cycling a filter.
   filters.current().resultCount = 1;
   // @ts-expect-error An unknown order would fall back to the default on the server.

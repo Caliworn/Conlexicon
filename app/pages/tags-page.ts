@@ -41,7 +41,7 @@ interface TagsShell {
   reconcileTags: Dictionaries["reconcileTags"];
   tagsChanged: Dictionaries["tagsChanged"];
   tagPreferencesSaved: Dictionaries["tagPreferencesSaved"];
-  showView(view: string): Promise<unknown>;
+  showView(view: "tags"): Promise<unknown>;
   openTagEntries(tag: string): void;
 }
 

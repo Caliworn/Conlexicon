@@ -17,7 +17,7 @@
 //     import node: built-ins; CommonJS require() is left to Node's rules;
 //   - an import against the layers, type-only imports included: core imports core; the workspace
 //     uses core, shared models and itself; pages and components can refer to workspace types but
-//     get its operations from the shell. Only the application provider imports workbench.js.
+//     get its operations from the shell. Only the application provider imports workbench.ts.
 //     Front-end layers and helpers may import the shared, browser and geometry modules. Shared
 //     modules import only each other; browser modules import shared, browser and geometry ones;
 //     geometry imports only geometry; the worker imports geometry; server.js and the server
@@ -114,8 +114,12 @@ function viewProject() {
   return files;
 }
 
-function readView(file, source, problems) {
+function checkSuppression(file, source, problems) {
   if (/@(?:ts|vue)-(?:ignore|nocheck|skip|expect-error)\b/.test(source)) problems.push(`${file}: unexpected type suppression`);
+}
+
+function readView(file, source, problems) {
+  checkSuppression(file, source, problems);
   if (!file.endsWith(".vue")) return source;
   const { descriptor, errors } = parseSfc(source, { filename: file });
   if (errors.length) problems.push(...errors.map(reason => `${file}: ${reason}`));
@@ -134,7 +138,9 @@ function sourceFiles() {
   const files = ts.sys.readDirectory(ROOT_DIR, [".ts", ".mts", ".cts", ".tsx", ".vue"],
     ["lib/vendor", "**/node_modules", "**/.tmp", "**/test-results"],
     ["*", ...dirs.map((dir) => `${dir}/**/*`)]);
-  files.push(...ts.sys.readDirectory(path.join(ROOT_DIR, "ui"), [".js", ".jsx", ".mjs", ".cjs"]));
+  for (const dir of ["app", "ui"]) {
+    files.push(...ts.sys.readDirectory(path.join(ROOT_DIR, dir), [".js", ".jsx", ".mjs", ".cjs"]));
+  }
   return files.map((file) => path.relative(ROOT_DIR, file).split(path.sep).join("/"));
 }
 
@@ -146,6 +152,7 @@ function checkCoverage(sources, browser, worker, server, pageScripts, ui = []) {
   const frontEnd = new Set(pageScripts);
   for (const file of sources) {
     if (!listed.has(file)) problems.push(`${file}: not listed or included in any TypeScript project`);
+    if (file.startsWith("app/") && !file.endsWith(".ts")) problems.push(`${file}: app modules must use TypeScript`);
     if (file.startsWith("ui/") && (!ui.includes(file) || !/\.(?:ts|vue)$/.test(file))) problems.push(`${file}: missing TypeScript or SFC root in ${VUE_CONFIG}`);
     if (file.startsWith("ui/") || file.startsWith("app/") || file.startsWith("scripts/type-tests/browser/") || file === "scripts/browser-globals.d.ts") frontEnd.add(file);
     if (file.startsWith("scripts/type-tests/server/") && !serverFiles.has(file)) problems.push(`${file}: missing from ${SERVER_CONFIG}`);
@@ -177,7 +184,7 @@ function readConfig(config) {
 
 // The layers of the lib/ modules, from the configs that list them, and of the pages' scripts, from
 // their script tags: own scripts without type="module" are classic, the module entries other than
-// workbench.js are the helper pages'.
+// workbench.ts are the helper pages'.
 function readLayers(browser, worker, server) {
   const lib = (files) => new Set(files.filter((file) => /^lib\/[^/]+\.m?ts$/.test(file)));
   const browserLib = lib(browser.files);
@@ -226,7 +233,7 @@ export function checkTypes({ root, files, readFile, exists, layers, options, ui 
   host.directoryExists = ((directoryExists) => (dir) => ownDirs.has(path.normalize(dir)) || (directoryExists ? directoryExists(dir) : fs.existsSync(dir)))(host.directoryExists);
 
   const layerOf = (file) => {
-    if (file === "workbench.js") return "shell";
+    if (file === "workbench.ts") return "shell";
     if (file.startsWith("ui/")) return file.endsWith(".vue") ? "sfc" : "ui";
     if (file.startsWith("scripts/type-tests/browser/")) return "browserTest";
     if (file.startsWith("scripts/type-tests/server/")) return "serverTest";
@@ -256,6 +263,7 @@ export function checkTypes({ root, files, readFile, exists, layers, options, ui 
   for (const sourceFile of [...compilerSources, ...setupSources]) {
     const file = relative(sourceFile.fileName);
     const view = ui.includes(file);
+    if (file.startsWith("app/") || layerOf(file) === "shell") checkSuppression(file, sourceFile.text, problems);
     // Vue checks the original project, never the setup-script fragments.
     if (!view) program.getSyntacticDiagnostics(sourceFile).forEach(report);
     const imports = sourceFile.statements.filter(ts.isImportDeclaration);
@@ -305,12 +313,12 @@ export function checkTypes({ root, files, readFile, exists, layers, options, ui 
       if (!isOwn(absolute(target)) && !ui.includes(target)) problems.push(`${file}: imports ${target} outside this project's root files`);
       const from = layerOf(file);
       const to = layerOf(target);
-      if (file === "ui/application.ts" && target === "workbench.js") return;
+      if (file === "ui/application.ts" && target === "workbench.ts") return;
       if (from === "shell" && to === "ui" && kind === "type") return;
       if ((from === "ui" || from === "sfc") && to === "page" && kind === "type") return;
       if (from === "sfc" && to === "workspace" && kind === "type") return;
-      if (target === "workbench.js") {
-        problems.push(`${file}: imports workbench.js; the shell passes what others need through init(shell)`);
+      if (target === "workbench.ts") {
+        problems.push(`${file}: imports workbench.ts; the shell passes what others need through init(shell)`);
       } else if (target === "lib/api-contract.mts" && kind !== "type") {
         problems.push(`${file}: the API contract is type-only; use import type`);
       } else if (to === "workspace" && (from === "page" || from === "component")) {
@@ -402,6 +410,8 @@ const COUNTER_EXAMPLES = [
   ["an unreachable Vue view", { "ui/main.ts": "", "ui/A.vue": setup("") }, /unreachable component/],
   ["a JS setup script", { "ui/View.vue": '<script setup>const a = 1</script><template>{{a}}</template>' }, /TypeScript setup/],
   ["SFC raw HTML", { "ui/View.vue": setup("").replace("<p>", '<p v-html="html">') }, /unsafe template HTML/],
+  ["an unchecked workspace", { "app/workspace/view.ts": "// @ts-nocheck\nexport const value = 0;" }, /type suppression/],
+  ["an unchecked shell", { "workbench.ts": "// @ts-ignore\nexport const value = 0;" }, /type suppression/],
   ["a composable using explicit any", { "ui/view.ts": "const draft: any = null" }, /explicit any/],
   ["an SFC type suppression", { "ui/View.vue": setup("// @ts-ignore") }, /type suppression/],
   ["a Vue script importing an npm package other than Vue", { "ui/view.ts": 'import "vendor"' }, /imports "vendor"/],
@@ -417,7 +427,7 @@ const COUNTER_EXAMPLES = [
   ["the workspace importing a component type", { "app/components/c.ts": "export type Form = string;", "app/workspace/w.ts": 'export type { Form } from "../components/c.ts";' }, /a workspace module imports the component module/],
   ["the workspace importing a browser module", { ...BROWSER_LIB, "app/workspace/w.ts": 'export { b } from "../../lib/b.mts";' }, /a workspace module imports the browser module/],
   ["a runtime import of the API contract", { "lib/api-contract.mts": "export type Id = string;", "app/core/a.ts": 'import "../../lib/api-contract.mts";' }, /the API contract is type-only/],
-  ["a worker URL missing from the worker project", { "workbench.js": 'export const options = { workerUrl: "lib/unlisted.mts" };' }, /lib\/unlisted.mts must be a worker entry/],
+  ["a worker URL missing from the worker project", { "workbench.ts": 'export const options = { workerUrl: "lib/unlisted.mts" };' }, /lib\/unlisted.mts must be a worker entry/],
   ["a computed worker URL", { "lab.ts": 'const url = "lib/w.mts"; export const options = { workerUrl: url };' }, /workerUrl requires a literal worker entry/],
   ["wrong cache transform in a variable", { ...CACHE, "app/core/b.ts": `
     import { QueryPageCache } from "../../lib/s.mts";
@@ -443,7 +453,7 @@ const COUNTER_EXAMPLES = [
   ["a page importing a page", { ...CORE, "app/pages/q.js": "export default {};\n", "app/pages/p.js": 'import q from "./q.js";\nexport default q;\n' }, /a page module imports the page module app\/pages\/q.js/],
   ["a multi-line import against the layers", { ...CORE, "app/components/c.js": "export const C = {};\n", "app/core/b.js": 'import {\n  // the component\n  C,\n} from "../components/c.js";\nexport const b = C;\n' }, /a core module imports the component module/],
   ["a re-export against the layers", { ...CORE, "app/pages/q.js": "export default {};\n", "app/core/b.js": 'export { default } from "../pages/q.js";\n' }, /a core module imports the page module app\/pages\/q.js/],
-  ["importing workbench.js", { ...CORE, "workbench.js": "export const shell = 1;\n", "app/components/c.js": 'import { shell } from "../../workbench.js";\nexport const C = shell;\n' }, /imports workbench.js/],
+  ["importing workbench.ts", { ...CORE, "workbench.ts": "export const shell = 1;\n", "app/components/c.js": 'import { shell } from "../../workbench.ts";\nexport const C = shell;\n' }, /imports workbench.ts/],
   ["an import cycle", { "app/core/a.js": 'import { b } from "./b.js";\nexport const a = () => b;\n', "app/core/b.js": 'import { a } from "./a.js";\nexport const b = () => a;\n' }, /import cycle: app\/core\/([ab]).js -> app\/core\/(?!\1)[ab].js -> app\/core\/\1.js/],
   ["a type error in TypeScript", { ...TYPES, "app/pages/p.ts": 'import { a } from "../core/a.ts";\nexport default { id: a.toUpperCase() };\n' }, /Property 'toUpperCase' does not exist on type '1'/],
   ["an implicit any in TypeScript", { "app/core/b.ts": "export function f(value) {\n  return value;\n}\n" }, /Parameter 'value' implicitly has an 'any' type/],
@@ -513,7 +523,7 @@ const ACCEPTED = [
     "app/workspace/w.ts": 'import { a } from "../core/a.ts"; import type { Id } from "../../lib/s.mts"; export const load = (id: Id) => id + a;',
     "app/pages/p.ts": 'import type { load } from "../workspace/w.ts"; export type Read = typeof load;',
     "app/components/c.ts": 'export type Read = typeof import("../workspace/w.ts").load;',
-    "workbench.js": 'import { load } from "./app/workspace/w.ts"; export const config = { load, workerUrl: "lib/w.mts" };',
+    "workbench.ts": 'import { load } from "./app/workspace/w.ts"; export const config = { load, workerUrl: "lib/w.mts" };',
   }],
   ["cache loads with and without a transform", { ...CACHE, "app/core/b.ts": `
     import { QueryPageCache } from "../../lib/s.mts";
@@ -586,6 +596,7 @@ const server = readConfig(SERVER_CONFIG);
 const layers = readLayers(browser, worker, server);
 const ui = viewProject();
 const coverageCases = [
+  ["app/pages/unchecked.js", /app modules must use TypeScript/],
   ["ui/Excluded.vue", /missing TypeScript or SFC root/],
   ["forgotten.ts", /not listed or included/],
   ["scripts/nested/types.d.ts", /not listed or included/],
@@ -613,7 +624,7 @@ const readFile = (file) => {
     throw error;
   }
 };
-const coverage = checkCoverage(sourceFiles(), browser, worker, server, ["workbench.js", "ui/main.ts", ...layers.classic, ...layers.helper], ui);
+const coverage = checkCoverage(sourceFiles(), browser, worker, server, ["workbench.ts", "ui/main.ts", ...layers.classic, ...layers.helper], ui);
 const problems = [...coverage, ...[browser, worker, server].flatMap(({ options, files }) => checkTypes({
   root: ROOT_DIR, files, readFile, exists: existsExactly, layers, options, ui: files === browser.files ? ui : [],
 }))];

@@ -71,7 +71,7 @@ interface Shell {
   deleteEntry: typeof deleteEntry;
   closeMobileDrawers(): void;
   activeDictionaryInstance(): DictionaryInstance | undefined;
-  openEntryEdit(opening: Opening, form: EntryForm): Session;
+  openEntryEdit(owner: DictionaryInstance, opening: Opening, form: EntryForm): Session;
   dictionarySettings(): DictionarySettings;
   loadSelectedDetail: EntryReads["loadSelected"];
   relationState: EntryReads["relationState"];
@@ -143,8 +143,8 @@ export default function createEditorPage() {
     if (entry) return shell.applyTagFilter(entry, tag);
   }
 
-  function startEdit(form: HTMLFormElement, opening: Opening, returnEntryId = ""): Edit {
-    const session = shell.openEntryEdit(opening, {
+  function startEdit(owner: DictionaryInstance, form: HTMLFormElement, opening: Opening, returnEntryId = ""): Edit {
+    const session = shell.openEntryEdit(owner, opening, {
       invalid: (missing) => {
         shell.closeMobileDrawers();
         showToast(shell.requirementMessage(missing));
@@ -293,7 +293,7 @@ export default function createEditorPage() {
     opening: { entry: EntryDetail } | { draft: NewEntryDraft; sourceBinding?: SourceBinding },
     owner: DictionaryInstance, returnId = "", summaries?: EntrySummary[],
   ) {
-    const edit = startEdit(editor.form(), { ...opening, ...editor.fields.full }, returnId);
+    const edit = startEdit(owner, editor.form(), { ...opening, ...editor.fields.full }, returnId);
     shell.detailRequest.finish();
     const initial = edit.session.initial;
     const relations = shell.relationState(initial.id);
@@ -366,7 +366,7 @@ export default function createEditorPage() {
     }
     partialEditHost = host;
     editor.attachPartial(entry, sourceSummaries(shell.relationState(entry.id)), owner);
-    startEdit(form, { ...editor.fields[section], entry });
+    startEdit(owner, form, { ...editor.fields[section], entry });
     await shell.afterUpdate();
     // Definitions open on the meaning; the tags field before it is secondary.
     if (!editor.ownsPartial(key) || appOverlays.top()) return;

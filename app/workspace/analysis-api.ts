@@ -5,9 +5,9 @@ import { isPlainRecord } from "../../lib/plain-record.mts";
 import { normalizeEntryFilter } from "../../lib/entry-query-model.mts";
 import { phonemeUnits, type IpaSettings } from "../../lib/ipa-model.mts";
 import type { DictionaryInstance } from "./entry-writes.ts";
-import type { ResultSource } from "../../lib/api-contract.mts";
+import type { DictionaryWorkspace, ResultSource } from "../../lib/api-contract.mts";
 
-type Dictionary = { id: string; updatedAt: string };
+type Dictionary = Pick<DictionaryWorkspace, "id" | "updatedAt" | "settings">;
 const requests = {
   overview: [
     { id: "lexicon", type: "lexiconSummary" }, { id: "coverage", type: "coverageBreakdown" },

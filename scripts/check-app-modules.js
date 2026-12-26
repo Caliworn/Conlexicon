@@ -58,7 +58,7 @@ assert.ok(html.indexOf('src="boot.ts"') < html.indexOf('id="conlexicon"'), "boot
 const classicScripts = PAGE_SCRIPTS["index.html"].filter((script) => script.startsWith("classic lib/")).map((script) => script.split(" ")[1]);
 
 // app/package.json marks app/ as modules for Node; the browser takes the type from the script tag.
-assert(!served.has("workbench.js"), "the shell is only served from the Vite build");
+assert(!served.has("workbench.ts"), "the shell is only served from the Vite build");
 const files = appFiles("app").filter((file) => file !== "app/package.json");
 assert.deepEqual(JSON.parse(read("app/package.json")), { type: "module" }, "app/package.json only sets the module type");
 for (const file of files) {
@@ -71,7 +71,7 @@ const pages = files.filter((file) => file.startsWith("app/pages/"));
 
 // Check the composition root using syntax, independent of wrapping and whitespace.
 function checkPageList(source, expected) {
-  const file = ts.createSourceFile("workbench.js", source, ts.ScriptTarget.Latest, true);
+  const file = ts.createSourceFile("workbench.ts", source, ts.ScriptTarget.Latest, true);
   const imports = new Map(), instances = new Map(), lists = [];
   for (const item of file.statements) {
     if (ts.isImportDeclaration(item) && item.importClause?.name && ts.isStringLiteral(item.moduleSpecifier)) {
@@ -97,12 +97,12 @@ function checkPageList(source, expected) {
   assert.deepEqual([...instances.values()].sort(), [...expected].sort(), "instantiate every page once per application");
   assert.deepEqual(lists[0].map(name => instances.get(name)).sort(), [...expected].sort(), "register each instance once");
 }
-const app = read("workbench.js");
+const app = read("workbench.ts");
 checkPageList(app, pages);
 assert.throws(() => checkPageList(app.replace("  tagsPage,", "  editorPage,"), pages), /register each instance once/);
 assert.throws(() => checkPageList(app.replace("const tagsPage = createTagsPage();", ""), pages), /instantiate every page/);
 
-// The globals the lib/ classic scripts leave, as the browser has them before workbench.js runs. There
+// The globals the lib/ classic scripts leave, as the browser has them before workbench.ts runs. There
 // is no document, so a module that touches the DOM while loading throws.
 async function loadModules() {
   globalThis.window = globalThis;

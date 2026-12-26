@@ -18,7 +18,7 @@ interface QuickContext {
   activeView(): string;
   backendAvailable(): boolean;
   dictionarySettings(): DictionarySettings;
-  showView(view: string): Promise<unknown>;
+  showView(view: "editor" | "manager"): Promise<unknown>;
   closeMobileDrawers(): void;
   confirmUnsavedChanges(message: string, actions: { save(): Promise<boolean> }): Promise<boolean>;
   parseTagListText(text: string): string[];
@@ -26,7 +26,7 @@ interface QuickContext {
   arrangedTags(tags: string[]): string[];
   generateIpaFromLemma(lemma: string): string;
   requirementMessage(missing: EntryRequirement[]): string;
-  openQuickEntrySession(read: () => QuickEntryFields): Session;
+  openQuickEntrySession(owner: DictionaryInstance, read: () => QuickEntryFields): Session;
   renderAfterEntryCreated(): void;
   beginNewEntry(draft: Session["draft"]): Promise<boolean>;
   focusLemmaInput(): void;
@@ -354,7 +354,7 @@ export function createQuickEntry(tr: (key: string) => string) {
     if (shell.activeView() !== "editor" || active.value || shell.isChangingDictionary()
       || dictionary !== shell.activeDictionaryInstance() || !panel.value) return false;
     shell.closeMobileDrawers();
-    const state: Opening = opening(shell.openQuickEntrySession(() => read(state)));
+    const state: Opening = opening(shell.openQuickEntrySession(dictionary, () => read(state)));
     active.value = state;
     layer = appOverlays.open({
       element: panel.value, trapFocus: true,

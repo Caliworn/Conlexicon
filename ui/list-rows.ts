@@ -11,7 +11,7 @@ import { createViewport } from "./virtual.ts";
 
 interface EntryListContext {
   entryConditions: EntryConditions;
-  activeDictionary(): SearchDictionary;
+  activeDictionary(): SearchDictionary | null;
   dictionarySettings(): DictionarySettings;
   rootSearchExpandsGroups(): boolean;
   entryOwnPartText(entry: ListEntry, dictionary: undefined, options: { raw: boolean }): string;
@@ -37,7 +37,7 @@ function snippets(context: EntryListContext, entry: ListEntry, mark: (field: str
   if (!conditions.normalizedText()) return [];
   const { fields, fuzzyFields, normalizeText } = conditions.options();
   const first = entry.definitionPreviews.findIndex(item => item.meaning.trim());
-  const hits = entry.searchHits ?? entrySearchValueRecords(entry, context.activeDictionary(), { fields, normalizeText })
+  const hits = entry.searchHits ?? entrySearchValueRecords(entry, context.activeDictionary() ?? undefined, { fields, normalizeText })
     .filter(({ field, value }) => textMatches(value, conditions.text(), { fuzzy: fuzzyFields.has(field), normalizeText }));
   return hits.filter(hit => Object.hasOwn(snippetLabels, hit.field)
       && (hit.field !== "definitions" || hit.sourcePosition !== first))

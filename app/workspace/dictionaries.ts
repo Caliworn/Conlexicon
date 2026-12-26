@@ -62,6 +62,12 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace,
   let records = new Map<string, Slot>();
   const list = () => Array.from(records.values(), (row) => row.snapshot);
   const get = (id: string) => records.get(id)?.snapshot;
+  // A retired profile is still listed in the manager until refresh.
+  // Only an active instance has editable modules.
+  function workspace(id: string) {
+    const row = records.get(id);
+    return row?.instance ? row.snapshot : null;
+  }
   const instance = (id: string) => records.get(id)?.instance;
   const loaded = (token: DictionaryInstance | undefined) => token !== undefined && instance(token.id) === token;
 
@@ -193,8 +199,8 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace,
   async function reconcileTags(token: DictionaryInstance, preference?: keyof TagPreferences) {
     const signal = AbortSignal.timeout(30_000);
     while (loaded(token)) {
-      const current = get(token.id);
-      if (!current || !("settings" in current)) return null;
+      const current = workspace(token.id);
+      if (!current) return null;
       const fresh = await read(token.id, signal);
       if (!loaded(token)) return null;
       if (get(token.id) !== current) continue;
@@ -267,7 +273,7 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace,
   }
 
   return {
-    list, get, instance, loaded, refresh, refreshCounts, adopt, retire, profileSaved,
+    list, get, workspace, instance, loaded, refresh, refreshCounts, adopt, retire, profileSaved,
     entries, beginIpaBatch, moduleSaved, corpusChanged, reconcileTags, tagsChanged, tagPreferencesSaved,
   };
 }

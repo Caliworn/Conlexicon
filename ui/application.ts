@@ -21,12 +21,12 @@ import { createTags } from "./tags.ts";
 import type { AnalysisReport } from "../app/pages/analysis-page.ts";
 import type { QualityReport } from "../app/pages/quality-page.ts";
 import { shallowRef, nextTick, reactive, inject, shallowReactive, type InjectionKey } from "vue";
-import { createWorkbench } from "../workbench.js";
+import { createWorkbench } from "../workbench.ts";
 import { formatText, t } from "../app/core/i18n.ts";
 
 import { labels, type View } from "../app/core/page-registry.ts";
 
-export function createApplication() {
+function createViewState() {
   const appearance = createAppearance();
   const state = shallowReactive({
     activeDictionaryId: "", selectedEntryId: "", selectedDictionaryConfigId: "",
@@ -74,9 +74,16 @@ export function createApplication() {
     entries: createEntryList(), corpusRows: createViewport<CorpusRow>(), corpus: createCorpusEditor(),
     network: createNetwork(), quick: createQuickEntry(tr), editor: createEditor(), settings: createSettingsDraft(), ipa: createIpaDraft(), manager, tags, functions, docs, afterUpdate: nextTick,
   };
-  const controller = createWorkbench(state, screen, views);
   function local(zh: string, en: string) { return screen.language === "zh" ? zh : en; }
-  return { state, screen, views, tr, local, ...controller };
+  return { state, screen, views, tr, local };
+}
+
+export type ViewState = ReturnType<typeof createViewState>;
+
+export function createApplication() {
+  const ui = createViewState();
+  const controller = createWorkbench(ui.state, ui.screen, ui.views);
+  return { ...ui, ...controller };
 }
 
 export const application: InjectionKey<ReturnType<typeof createApplication>> = Symbol("Conlexicon");

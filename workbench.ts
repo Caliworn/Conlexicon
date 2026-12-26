@@ -1,5 +1,13 @@
 // Existing editing, query, persistence and layout controllers. Vue owns the view tree
 // and supplies application state and the lifetime for these effects.
+import type { ApiResponse, DictionaryIndexRow, RootGroup, EntrySummary } from "./lib/api-contract.mts";
+import type { EntryRequirement } from "./lib/entry-edit-model.mts";
+import type { View, RenderOptions } from "./app/core/page-registry.ts";
+import type { FilterTitle, FilterAction } from "./app/components/filter-actions.ts";
+import type { Segment } from "./app/components/list-segments.ts";
+import type { EntryRow } from "./app/components/entry-row-layout.ts";
+import type { QueryWindow } from "./app/workspace/query-windows.ts";
+import type { ViewState } from "./ui/application.ts";
 import { VirtualList } from "./app/components/virtual-list.ts";
 import { ListSegments } from "./app/components/list-segments.ts";
 import { createListOverview } from "./app/workspace/list-overview.ts";
@@ -9,7 +17,7 @@ import { createTagUsage } from "./app/workspace/tag-usage.ts";
 import { aText, currentLanguage, formatText, t } from "./app/core/i18n.ts";
 import { isSaveShortcutEvent } from "./app/core/dom.ts";
 import { handleSelectionKeydown } from "./app/core/selection.ts";
-import { createPageRegistry } from "./app/core/page-registry.ts";
+import { createPageRegistry, labels } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
 import { configFormControls } from "./app/core/config-form.ts";
 import { appEditSwitchPrompt, appInfoDialog, showToast } from "./app/core/dialogs.ts";
@@ -66,7 +74,20 @@ import * as searchNormalizationModel from "./lib/search-normalization-model.mts"
 import { parseTagListText } from "./lib/tag-model.mts";
 
 // A fresh set of page sessions per application, including queues and scroll positions.
-export function createWorkbench(state, screen, views) {
+interface ScrollOptions {
+  rootId?: string;
+  nearGroupIndex?: number;
+  reportMissing?: boolean;
+}
+type LocationOutcome = "loaded" | "missing" | "failed";
+type ActiveIndex = ApiResponse<"GET /api/state"> & { selectedEntryId: string; selectedDictionaryConfigId: string };
+type ToggledGroup = rootGroupLayout.ToggledRootGroup & { queryKey: string; queryId: number };
+type ConfirmActions = { save?(): Promise<boolean> | false; discard?(): Promise<boolean> | void | boolean };
+type EntryCard = ReturnType<ViewState["views"]["entries"]["project"]>;
+
+export function createWorkbench(
+  state: ViewState["state"], screen: ViewState["screen"], views: ViewState["views"],
+) {
 const analysisPage = createAnalysisPage();
 const corpusPage = createCorpusPage();
 const docsPage = createDocsPage();
@@ -112,12 +133,12 @@ const liquidGlassOpticalEngine = createLiquidGlassEngine({
 });
 let lastPointerPosition = "";
 let rootMode = false;
-let rootExpansionMode = "manual";
+let rootExpansionMode: "manual" | "all" = "manual";
 // Root groups the user toggled against the mode: expanded by hand, or collapsed
 // under "expand all". A value records where the group sits in the query it was
 // last loaded in (null until then), so a window that is no longer loaded can
 // still be sized (recordToggledRootGroups).
-const rootToggledGroups = new Map();
+const rootToggledGroups = new Map<string, ToggledGroup | null>();
 // The group in which an entry was last chosen or located.
 let rootNavigationContextId = "";
 // A filter was just opened or changed and its first result is to be selected.
@@ -195,7 +216,7 @@ const dictionaries = createDictionaries({
   },
 });
 let entryCardScrollRequestId = 0;
-let pendingEntryCardScroll = null;
+let pendingEntryCardScroll: { entryId: string; options: ScrollOptions } | null = null;
 let listSidebarHeightFrame = 0;
 let listSidebarLayoutRefreshFrame = 0;
 let listSidebarLayoutRefreshUntil = 0;
@@ -234,7 +255,7 @@ function syncUiDensity() {
   scheduleListSidebarLayoutRefresh();
 }
 const listEffects = { afterUpdate: views.afterUpdate, scheduleEdgeFade };
-const entryVirtualList = VirtualList.create(entryCardEstimatedHeight(), views.entries, {
+const entryVirtualList = VirtualList.create<EntryRow, EntryCard>(entryCardEstimatedHeight(), views.entries, {
   ...listEffects,
   updated: () => entryListNavigator?.update(),
   empty() {
@@ -243,21 +264,22 @@ const entryVirtualList = VirtualList.create(entryCardEstimatedHeight(), views.en
   },
 });
 // Both modes use one navigator; results without an overview still get a thumb.
-let entryListNavigator = null;
+let entryListNavigator: listNavigator.ListNavigator<Segment> | null = null;
 let entryListNavigatorHoldsLoads = false;
 let entryListNavigatorLayout = EntryRowLayout.layoutRows([]);
 const listOverview = createListOverview(syncEntryListOverview);
 const projectSegments = ListSegments.create();
 // A tick press waiting for its window to load.
-let entryListPendingJump = null;
-let entryListJumpTarget = null;
+type Jump = { kind: "entry" | "root"; index: number; query: NonNullable<ReturnType<typeof currentListQuery>> };
+let entryListPendingJump: Jump | null = null;
+let entryListJumpTarget: Jump | null = null;
 
 function cancelSegmentJump() {
   entryListPendingJump = null;
   entryListJumpTarget = null;
 }
 
-let elements;
+let elements: ReturnType<typeof shell.elements>;
 
 function finishAppBoot() {
   requestAnimationFrame(() => {
@@ -291,7 +313,7 @@ async function loadState() {
   finishAppBoot();
 }
 
-async function applyServerState(source, signal) {
+async function applyServerState(source: ActiveIndex, signal?: AbortSignal) {
   await dictionaries.refresh(source, signal);
   Object.assign(state, {
     activeDictionaryId: source.activeDictionaryId || "",
@@ -302,7 +324,7 @@ async function applyServerState(source, signal) {
 }
 
 function activeDictionary() {
-  return dictionaries.get(state.activeDictionaryId) ?? null;
+  return dictionaries.workspace(state.activeDictionaryId);
 }
 
 const entryLabels = EntryLabels.create(activeDictionary);
@@ -318,13 +340,13 @@ const {
 } = entryLabels;
 const { qualityIssueText, qualityIssueModuleLabel, qualityIssueSeverityLabel } = QualityLabels;
 
-function normalize(value) {
+function normalize(value: string) {
   return searchNormalizationModel.normalizeSearchText(value, {
     locale: currentLanguage === "zh" ? "zh-CN" : "en-US",
   });
 }
 
-function render(options = {}) {
+function render(options: RenderOptions = {}) {
   closeContextMenu();
   ensureValidAppState();
   if (state.activeView !== "editor") {
@@ -366,7 +388,7 @@ function renderAppearanceChange() {
   liquidGlassOpticalEngine.syncMappedSurfaces();
 }
 
-function renderActiveView(options = {}) {
+function renderActiveView(options: RenderOptions = {}) {
   appPages.get(state.activeView).render(activeDictionary(), options);
 }
 
@@ -379,7 +401,7 @@ function pageScrollTop() {
   return mobileShellMode() ? elements.workspace.scrollTop : window.scrollY;
 }
 
-function scrollPageTo(top) {
+function scrollPageTo(top: number) {
   (mobileShellMode() ? elements.workspace : window).scrollTo({ top, behavior: "auto" });
 }
 
@@ -422,7 +444,7 @@ function ensureValidAppState() {
     state.selectedDictionaryConfigId = state.activeDictionaryId;
   }
 
-  if (!["editor", "manager", "analysis", "quality", "settings", "docs", "corpus", "morphology-functions", "morphology-tables", "ipa", "tags"].includes(state.activeView)) {
+  if (!Object.hasOwn(labels, state.activeView)) {
     state.activeView = "editor";
   }
 }
@@ -522,7 +544,7 @@ function focusCurrentEntryInBrowser() {
 }
 
 // The slot's resting height keeps the sticky sidebar from lengthening its own scroll container.
-function measureStickySidebarHeights(anchor, stickyOffset, { minHeight = 0, minBottomGap = 20 } = {}) {
+function measureStickySidebarHeights(anchor: HTMLElement, stickyOffset: number, { minHeight = 0, minBottomGap = 20 } = {}) {
   const workspace = elements.workspace;
   const scrollsInWorkspace = mobileShellMode();
   const viewportTop = scrollsInWorkspace ? workspace.getBoundingClientRect().top + workspace.clientTop : 0;
@@ -532,7 +554,7 @@ function measureStickySidebarHeights(anchor, stickyOffset, { minHeight = 0, minB
   const bottomPadding = Number.parseFloat(getComputedStyle(workspace).paddingBottom) || 0;
   const bottom = viewportTop + viewportHeight - Math.max(minBottomGap, bottomPadding);
   const stickyTop = viewportTop + stickyOffset;
-  const heightAt = (anchorTop) => Math.round(Math.max(minHeight, bottom - Math.max(stickyTop, anchorTop)));
+  const heightAt = (anchorTop: number) => Math.round(Math.max(minHeight, bottom - Math.max(stickyTop, anchorTop)));
   return { height: heightAt(top), restingHeight: heightAt(top + scrollTop) };
 }
 
@@ -638,7 +660,7 @@ function entryVirtualListScrollPin() {
   };
 }
 
-function syncEntryVirtualListAfterBrowserLayoutChange(options = {}) {
+function syncEntryVirtualListAfterBrowserLayoutChange(options: { widthChanged?: boolean; scrollPin?: ReturnType<typeof entryVirtualListScrollPin> } = {}) {
   const container = entryVirtualList.container;
   if (!container || container.offsetParent === null) {
     return;
@@ -667,7 +689,7 @@ function renderAvailability() {
 }
 
 function renderToolNav() {
-  screen.order = dictionarySettings().toolNavOrder;
+  screen.order = dictionarySettings().toolNavOrder.filter((id): id is View => Object.hasOwn(labels, id));
 }
 
 function renderHeader() {
@@ -678,7 +700,7 @@ function renderHeader() {
   screen.dictionaryMeta = dictionary ? dictionaryStatsText(dictionary) + language : "";
 }
 
-async function applyEntryFilterDraft(part) {
+async function applyEntryFilterDraft(part: string) {
   if (!activeDictionary()) return false;
   if (part) return activateFilter(entryPartFilterAction(part));
   entryFilters.clear();
@@ -737,8 +759,8 @@ function entryListNavigatorRows() {
   return { rows: entryListNavigatorLayout.rows, offsets: entryVirtualList.offsets, total: entryListNavigatorLayout.total };
 }
 
-function setEntryListNavigatorActive(active) {
-  entryListNavigator ||= listNavigator.createListNavigator({
+function setEntryListNavigatorActive(active: boolean) {
+  entryListNavigator ||= listNavigator.createListNavigator<Segment>({
     frame: elements.entryListUpdateFrame,
     list: elements.entryList,
     getLayout: entryListNavigatorRows,
@@ -770,7 +792,7 @@ function setEntryListNavigatorActive(active) {
 // weight but reads in groups: exact on a loaded row, and inside a window that
 // has not loaded an even share of its groups, which is approximate while its
 // groups differ in height (expand all, or a search).
-function entryListPositionText(index) {
+function entryListPositionText(index: number) {
   const { rows, total } = entryListNavigatorRows();
   if (!rootMode) {
     return `${Math.min(total, Math.floor(index) + 1).toLocaleString()} / ${total.toLocaleString()}`;
@@ -787,7 +809,7 @@ function entryListPositionText(index) {
   }
   const groupIndex = EntryRowLayout.rootIndex(entryVirtualList.items[low].value, (index - rows[low].start) / rows[low].count);
   const position = (groupIndex + 1).toLocaleString();
-  const groups = (EntryRowLayout.rootIndex(entryVirtualList.items.at(-1).value, 1) + 1).toLocaleString();
+  const groups = (EntryRowLayout.rootIndex(entryVirtualList.items[rows.length - 1].value, 1) + 1).toLocaleString();
   return aText(`${position} / ${groups} 组`, `${position} / ${groups} groups`);
 }
 
@@ -795,7 +817,7 @@ function entryListPositionText(index) {
 // belongs to several root groups picks the group nearest to it.
 function rootViewportGroupIndex() {
   const { container, offsets, items } = entryVirtualList;
-  if (!items.length) {
+  if (!items.length || !container) {
     return 0;
   }
   const position = container.scrollTop + container.clientHeight / 2;
@@ -822,7 +844,7 @@ function syncEntryListOverview() {
 
 // A tick press scrolls to the estimate at once, then lands on the segment's
 // first entry, or first root, once its window has loaded.
-function jumpEntryListToSegment(bucket) {
+function jumpEntryListToSegment(bucket: Segment) {
   const query = currentListQuery();
   if (state.activeView !== "editor" || query?.status !== "success" || !listOverview.get(query, rootMode)) return;
   abandonEntryCardScroll();
@@ -936,7 +958,7 @@ function renderEntryListContent() {
 // The current query has no results yet: it failed, is loading, or has not started
 // because a typed search waits for its delay or a write-back is still being
 // recorded. Only a failure replaces rows that are already on screen.
-function renderEntryListWithoutResults(failure) {
+function renderEntryListWithoutResults(failure: string) {
   const failed = currentListQuery()?.status === "error";
   if (!failed && reading.list.settled) {
     return;
@@ -966,12 +988,12 @@ function rootExpansionState() {
   return { expandAll: rootExpansionMode === "all", search: rootSearchExpandsGroups() };
 }
 
-function rootGroupIsExpanded(group) {
+function rootGroupIsExpanded(group: RootGroup) {
   return rootGroupLayout.groupIsExpanded(group, rootExpansionState(), rootToggledGroups.has(group.root.id));
 }
 
 // Navigating to a derived entry needs its group open.
-function expandRootGroup(rootId) {
+function expandRootGroup(rootId: string) {
   if (rootExpansionMode === "all") {
     rootToggledGroups.delete(rootId);
   } else if (!rootToggledGroups.has(rootId)) {
@@ -989,7 +1011,7 @@ function recordLoadedRootGroups() {
 
 // A group index holds only for the query it was read in: after the search or the
 // sort changes, a toggled group counts again once its window has loaded.
-function recordToggledRootGroups(window, queryKey, queryId) {
+function recordToggledRootGroups(window: Readonly<QueryWindow<RootGroup>>, queryKey: string, queryId: number) {
   window.items.forEach(({ root, derivedCount, matchedDerivedCount }, position) => {
     if (rootToggledGroups.has(root.id)) {
       rootToggledGroups.set(root.id, { queryKey, queryId, groupIndex: window.offset + position, derivedCount, matchedDerivedCount });
@@ -1000,11 +1022,11 @@ function recordToggledRootGroups(window, queryKey, queryId) {
 // The toggled groups whose place in the current query is known.
 function rootToggledGroupRecords() {
   const query = rootGroupQuery.current();
-  return [...rootToggledGroups.values()].filter(record => record && record.queryId === query?.id && record.queryKey === query?.key);
+  return [...rootToggledGroups.values()].filter((record): record is ToggledGroup => record !== null && record.queryId === query?.id && record.queryKey === query?.key);
 }
 
 function rootToggledGroupsByWindow() {
-  const byWindow = new Map();
+  const byWindow = new Map<number, rootGroupLayout.ToggledRootGroup[]>();
   rootToggledGroupRecords().forEach((record) => {
     const index = Math.floor(record.groupIndex / ROOT_GROUP_WINDOW_SIZE);
     byWindow.set(index, [...(byWindow.get(index) || []), record]);
@@ -1039,7 +1061,7 @@ function selectArrivedEntry() {
   if (filtered) scheduleEntryCardScroll(firstEntry.id);
 }
 
-function entryResultsArrived(first) {
+function entryResultsArrived(first: boolean) {
   if (first) {
     selectArrivedEntry();
     if (entryFilters.current()) renderPartFilter();
@@ -1048,7 +1070,7 @@ function entryResultsArrived(first) {
   flushPendingEntryCardScroll();
 }
 
-function rootGroupsArrived(first) {
+function rootGroupsArrived(first: boolean) {
   if (first) renderPartFilter();
   renderEntries();
   flushPendingEntryCardScroll();
@@ -1061,19 +1083,20 @@ function keepSelectedEntry() {
 
 // The query of either mode can expire. Only the one on screen starts the list again: the
 // other is read anew when its mode is back.
-function restartListAfterStale(inRootMode) {
+function restartListAfterStale(inRootMode: boolean) {
   queryPageCache.invalidateDictionary(state.activeDictionaryId);
   void dictionaries.refreshCounts(activeDictionaryInstance());
   if (rootMode !== inRootMode) return;
   // The entry may have other roots now, so the group it was in only says where to look.
-  const group = entryVirtualList.items[entryVirtualList.indexByKey.get(`root:${rootNavigationContextId}`)];
-  const nearGroupIndex = group?.value.groupIndex;
+  const groupIndex = entryVirtualList.indexByKey.get(`root:${rootNavigationContextId}`);
+  const group = groupIndex === undefined ? undefined : entryVirtualList.items[groupIndex].value;
+  const nearGroupIndex = group?.kind === "root" ? group.groupIndex : undefined;
   refreshEntryList();
   // An entry that was being located is looked for in the new results.
   if (!pendingEntryCardScroll) scheduleEntryCardScroll(state.selectedEntryId, { nearGroupIndex });
 }
 
-function toggleRoot(group) {
+function toggleRoot(group: RootGroup) {
   // Collapsing drops the derived entries; expanding retries a failed load.
   if (rootGroupIsExpanded(group) || rootGroupQuery.current()?.entries.get(group.root.id)?.status === "error") {
     rootGroupQuery.dropEntries(group.root.id);
@@ -1117,7 +1140,7 @@ function renderEditorEntrySelection() {
   scheduleListSidebarHeightUpdate();
 }
 
-function showEntryContextMenu(event, entry, options = {}) {
+function showEntryContextMenu(event: MouseEvent, entry: EntrySummary, options: ScrollOptions = {}) {
   showContextMenu(event, t("entryContextMenu"), [
     {
       key: "edit",
@@ -1136,19 +1159,19 @@ function showEntryContextMenu(event, entry, options = {}) {
       disabledReason: editorCommands().isSaving() ? t("savingEntry") : "",
       handler: () => editorCommands().deleteEntry(entry),
     },
-  ], { returnFocus: event.currentTarget, scrollContainers: [elements.entryList], onClose: syncAppTooltipVisibility });
+  ], { returnFocus: event.currentTarget instanceof HTMLElement ? event.currentTarget : null, scrollContainers: [elements.entryList], onClose: syncAppTooltipVisibility });
 }
 
 // A cancelled switch ends the whole action, also when the entry was already selected.
-async function editEntryFromContextMenu(entryId, options = {}) {
+async function editEntryFromContextMenu(entryId: string, options: ScrollOptions = {}) {
   const switched = await switchToEntry(entryId, options);
   if (switched && state.selectedEntryId === entryId) {
     await editorCommands().beginEditEntry();
   }
 }
 
-function updateEntryQualityIssueTooltipPlacement(issueElement) {
-  const tooltip = issueElement?.querySelector(".entry-quality-issue-tooltip");
+function updateEntryQualityIssueTooltipPlacement(issueElement: Element) {
+  const tooltip = issueElement.querySelector<HTMLElement>(".entry-quality-issue-tooltip");
   const scrollContainer = issueElement?.closest(".entry-list") || elements.entryList;
   if (!tooltip || !scrollContainer) {
     return;
@@ -1189,7 +1212,7 @@ function updateHoveredEntryQualityIssueTooltipPlacement() {
 
 // Resolves to whether the entry ended up selected; false when the switch was cancelled, the
 // entry no longer exists or another selection came first.
-async function switchToEntry(entryId, options = {}) {
+async function switchToEntry(entryId: string, options: ScrollOptions = {}) {
   if (!entryId || !activeDictionary()) return false;
 
   const ready = await closePendingEditsForPageSwitch();
@@ -1227,7 +1250,7 @@ async function switchToEntry(entryId, options = {}) {
   return true;
 }
 
-async function navigateToEntryFromReport(entryId) {
+async function navigateToEntryFromReport(entryId: string) {
   if (!entryId) {
     return;
   }
@@ -1239,7 +1262,7 @@ async function navigateToEntryFromReport(entryId) {
   await switchToEntry(entryId);
 }
 
-function prepareRootModeEntryNavigation(entryId, options = {}) {
+function prepareRootModeEntryNavigation(entryId: string, options: ScrollOptions = {}) {
   if (!rootMode) {
     return options;
   }
@@ -1263,7 +1286,7 @@ function prepareRootModeEntryNavigation(entryId, options = {}) {
   return { ...options, rootId };
 }
 
-function scheduleEntryCardScroll(entryId, options = {}) {
+function scheduleEntryCardScroll(entryId: string, options: ScrollOptions = {}) {
   cancelSegmentJump();
   if (!entryId) {
     return;
@@ -1284,7 +1307,7 @@ function abandonEntryCardScroll() {
 }
 
 // An entry that was being located in one mode must not move the list of the other.
-function setRootMode(value) {
+function setRootMode(value: boolean) {
   if (rootMode === value) return;
   rootMode = value;
   listOverview.reset();
@@ -1292,7 +1315,7 @@ function setRootMode(value) {
   abandonEntryCardScroll();
 }
 
-function entryLocated(entryId, outcome) {
+function entryLocated(entryId: string, outcome: LocationOutcome) {
   if (outcome === "loaded") {
     renderEntries();
     flushPendingEntryCardScroll();
@@ -1302,7 +1325,7 @@ function entryLocated(entryId, outcome) {
   }
 }
 
-function ensureQueryWindowForEntryScroll(entryId, options) {
+function ensureQueryWindowForEntryScroll(entryId: string, options: ScrollOptions) {
   if (!rootMode) {
     entryQuery.locate(entryId);
     return;
@@ -1315,16 +1338,16 @@ function ensureQueryWindowForEntryScroll(entryId, options) {
   if (rootId) openLocatedRootGroup(entryId, rootId);
 }
 
-function openLocatedRootGroup(entryId, rootId) {
+function openLocatedRootGroup(entryId: string, rootId: string) {
   rootNavigationContextId = rootId;
   if (rootId !== entryId) expandRootGroup(rootId);
 }
 
 // An entry chosen while a typed search waits for its delay is not located yet,
 // so the answer can still be for the one before it.
-function rootGroupLocated(entryId, outcome, rootId) {
+function rootGroupLocated(entryId: string, outcome: LocationOutcome, rootId?: string) {
   if (pendingEntryCardScroll?.entryId !== entryId) return;
-  if (outcome === "loaded") {
+  if (outcome === "loaded" && rootId) {
     openLocatedRootGroup(entryId, rootId);
     pendingEntryCardScroll.options.rootId = rootId;
   }
@@ -1337,7 +1360,7 @@ function editorCommands() {
 }
 
 // Navigation away from the entry resolves an open partial or full edit first.
-function closePendingEditsForPageSwitch(options) {
+function closePendingEditsForPageSwitch(options?: { resumeList?: boolean }) {
   return editorCommands().closePendingEdits(options);
 }
 
@@ -1347,7 +1370,7 @@ function editorSurfaceIsOpen() {
   return editorCommands().editorSurfaceIsOpen();
 }
 
-async function activateFilter(action) {
+async function activateFilter(action: (FilterAction & { preferredEntryId?: string }) | null) {
   const dictionary = activeDictionary();
   if (!dictionary || !action?.variants?.length) {
     return false;
@@ -1363,9 +1386,9 @@ async function activateFilter(action) {
 
   entryFilters.open(action.variants);
   setRootMode(false);
-  const { initialSearchText } = entryFilters.current();
-  if (initialSearchText) {
-    entryConditions.setText(initialSearchText);
+  const current = entryFilters.current();
+  if (current && "initialSearchText" in current && current.initialSearchText) {
+    entryConditions.setText(current.initialSearchText);
   }
   announcePageShown("editor");
   state.activeView = "editor";
@@ -1383,24 +1406,14 @@ async function activateFilter(action) {
   return true;
 }
 
-async function applyTagFilter(entry, tag) {
+async function applyTagFilter(entry: { id?: string }, tag: string) {
   const dictionary = activeDictionary();
   if (!dictionary || !tag) {
     return;
   }
 
-  if (tagIsPart(tag, dictionary)) {
-    await activateFilter({
-      ...entryPartFilterAction(tag),
-      preferredEntryId: entry.id,
-    });
-    return;
-  }
-
-  await activateFilter({
-    ...tagActiveFilterAction(tag),
-    preferredEntryId: entry.id,
-  });
+  const action = tagIsPart(tag, dictionary) ? entryPartFilterAction(tag) : tagActiveFilterAction(tag);
+  if (action) await activateFilter({ ...action, preferredEntryId: entry.id });
 }
 
 function clearActiveFilter() {
@@ -1420,25 +1433,24 @@ function activeFilterDisplayTitle(dictionary = activeDictionary()) {
   return filter ? activeFilterTitleText(filter.titleDescriptor, dictionary) : "";
 }
 
-function activeFilterTitleText(descriptor, dictionary = activeDictionary()) {
-  const normalized = descriptor?.key ? descriptor : { key: "activeFilterMode" };
-  if (normalized.key !== "activeFilterFieldValue") {
-    return t(normalized.key);
+function activeFilterTitleText(descriptor: FilterTitle, dictionary = activeDictionary()) {
+  if (descriptor.key !== "activeFilterFieldValue") {
+    return t(descriptor.key);
   }
-  const value = normalized.valueKey
-    ? t(normalized.valueKey)
-    : normalized.valueType === "tagList"
-      ? normalized.values.map((tag) => tagIdentityText(activeTagDisplayIdentity(tag, dictionary))).join(" + ")
-      : normalized.valueType === "tag"
-      ? tagIdentityText(activeTagDisplayIdentity(normalized.value, dictionary))
-      : normalized.value;
-  return formatText(normalized.key, {
-    label: t(normalized.labelKey || "activeFilterMode"),
+  const value = descriptor.valueKey
+    ? t(descriptor.valueKey)
+    : descriptor.valueType === "tagList"
+      ? descriptor.values.map((tag) => tagIdentityText(activeTagDisplayIdentity(tag, dictionary))).join(" + ")
+      : descriptor.valueType === "tag"
+      ? tagIdentityText(activeTagDisplayIdentity(descriptor.value, dictionary))
+      : descriptor.value;
+  return formatText(descriptor.key, {
+    label: t(descriptor.labelKey || "activeFilterMode"),
     value,
   });
 }
 
-function tagActiveFilterAction(tag) {
+function tagActiveFilterAction(tag: string) {
   const dictionary = activeDictionary();
   if (!dictionary || !tag) {
     return null;
@@ -1449,10 +1461,11 @@ function tagActiveFilterAction(tag) {
 }
 
 function currentEntryPartFilter() {
-  return entryFilters.current()?.filter?.part || "";
+  const current = entryFilters.current();
+  return current && "filter" in current ? current.filter.part : "";
 }
 
-function entryPartFilterAction(part) {
+function entryPartFilterAction(part: string) {
   const normalizedPart = part || NO_PART_FILTER_VALUE;
   const titleDescriptor = normalizedPart === NO_PART_FILTER_VALUE
     ? FilterActions.value("activeFilterPartOfSpeech", "", { valueKey: "noPart" })
@@ -1482,7 +1495,7 @@ function cycleActiveFilterVariant() {
   render({ preserveEditorSurface: editorSurfaceIsOpen() });
 }
 
-function dictionaryStatsText(dictionary) {
+function dictionaryStatsText(dictionary: DictionaryIndexRow | null) {
   if (!dictionary) {
     return "";
   }
@@ -1491,17 +1504,17 @@ function dictionaryStatsText(dictionary) {
   return `${entryCount ?? "—"} ${t("entries")} · ${rootCount ?? "—"} ${t("roots")}`;
 }
 
-function dictionaryEntryCount(dictionary) {
+function dictionaryEntryCount(dictionary: DictionaryIndexRow | null) {
   const summaryCount = dictionary?.summary?.entryCount;
-  return Number.isFinite(summaryCount) ? summaryCount : null;
+  return summaryCount ?? null;
 }
 
-function dictionaryRootCountSummary(dictionary) {
+function dictionaryRootCountSummary(dictionary: DictionaryIndexRow | null) {
   const summaryCount = dictionary?.summary?.rootCount;
-  return Number.isFinite(summaryCount) ? summaryCount : null;
+  return summaryCount ?? null;
 }
 
-function refreshEntryRelationConsumers(entryId) {
+function refreshEntryRelationConsumers(entryId: string) {
   const entry = selectedEntry();
   if (entry?.id === entryId) {
     editorCommands().relationLoaded(entry);
@@ -1512,7 +1525,7 @@ function refreshEntryRelationConsumers(entryId) {
 const { load: loadAnalysisQuery, state: analysisQueryStateFor, forget: forgetAnalysisQueries } = createAnalysisQueries({
   owner: activeDictionaryInstance,
   loaded: dictionaries.loaded,
-  ipa: (dictionary) => dictionarySettings(dictionary).ipa,
+  ipa: dictionary => dictionary.settings.ipa,
   changed(name) {
     if (name === "morphology" && state.activeView === "morphology-tables") {
       morphologyTemplatePage.commands.renderDerived(activeDictionary());
@@ -1521,9 +1534,9 @@ const { load: loadAnalysisQuery, state: analysisQueryStateFor, forget: forgetAna
   },
 });
 
-async function confirmUnsavedChanges(message, actions = {}) {
+async function confirmUnsavedChanges(message: string, actions: ConfirmActions) {
   const action = await appEditSwitchPrompt(message);
-  if (action === "cancel" || action === false) {
+  if (action === "cancel") {
     return false;
   }
   try {
@@ -1554,7 +1567,7 @@ const { bindModuleForm, bindConfigForm } = createConfigBindings({
 
 // The Vue root mounts each native form once. Keyboard submissions retain
 // the browser's own validation and arrive at that form's submit handler.
-function controls(ref) {
+function controls(ref: { value?: HTMLFormElement }) {
   if (!ref.value) throw new Error("Missing configuration form");
   return configFormControls(ref.value, {
     signal: lifetime.signal, pageScrollTop, scrollPageTo, closeMobileDrawers,
@@ -1563,7 +1576,7 @@ function controls(ref) {
 }
 
 // The tags page opens the entry list filtered by a tag from its counts and row menus.
-async function openTagEntries(tag) {
+async function openTagEntries(tag: string) {
   await showView("editor");
   if (state.activeView === "editor") {
     await applyTagFilter({}, tag);
@@ -1572,7 +1585,7 @@ async function openTagEntries(tag) {
 
 // Corpus item paths and labels; the entry editor's example search and the quality page use
 // them as well as the corpus page.
-function corpusItemLabel(item) {
+function corpusItemLabel(item: { name: string; content: string }) {
   if (item.name) {
     return item.name;
   }
@@ -1591,19 +1604,19 @@ function corpusItemLabel(item) {
   return text || t("corpusItemFallback");
 }
 
-function corpusGroupLabel(name) {
+function corpusGroupLabel(name: string) {
   return name || t("corpusUngrouped");
 }
 
-function generateIpaFromLemma(lemma, ipaSettings = activeDictionary()?.settings?.ipa) {
+function generateIpaFromLemma(lemma: string, ipaSettings = activeDictionary()?.settings.ipa) {
   return ipaModel.generateIpaFromLemma(lemma, ipaSettings);
 }
 
-function emptyState(title, body) {
+function emptyState(title: string, body?: string) {
   return { title, body };
 }
 
-function requirementMessage(missing) {
+function requirementMessage(missing: EntryRequirement[]) {
   return missing.map(({ key }) => t(key)).join(currentLanguage === "en" ? " · " : "；");
 }
 
@@ -1612,11 +1625,11 @@ function activeDictionaryInstance() {
 }
 
 function loadedEntryNavigationIds() {
-  const ids = [];
-  const seen = new Set();
+  const ids: string[] = [];
+  const seen = new Set<string>();
   entryVirtualList.items.forEach((item) => {
     const row = item.value;
-    const entryId = row?.entry?.id || row?.group?.root?.id || "";
+    const entryId = "entry" in row ? row.entry.id : row.kind === "root" ? row.group.root.id : "";
     if (entryId && !seen.has(entryId)) {
       seen.add(entryId);
       ids.push(entryId);
@@ -1625,7 +1638,7 @@ function loadedEntryNavigationIds() {
   return ids;
 }
 
-function adjacentLoadedEntryId(entryId) {
+function adjacentLoadedEntryId(entryId: string) {
   const ids = loadedEntryNavigationIds();
   const index = ids.indexOf(entryId);
   if (index < 0) {
@@ -1635,7 +1648,7 @@ function adjacentLoadedEntryId(entryId) {
 }
 
 // Drops what the pages keep for a dictionary that was deleted or overwritten by an import.
-function forgetDictionaryViewStates(dictionaryId) {
+function forgetDictionaryViewStates(dictionaryId: string) {
   dictionaries.retire(dictionaryId);
   forgetAnalysisQueries(dictionaryId);
   analysisPage.commands.forgetViewState(dictionaryId);
@@ -1648,7 +1661,7 @@ function forgetDictionaryViewStates(dictionaryId) {
 
 // POST returns the new, empty dictionary. Adopt it before reloading the
 // index so a failed refresh cannot turn a confirmed creation into a retry.
-function adoptCreatedDictionary(created) {
+function adoptCreatedDictionary(created: ApiResponse<"POST /api/dictionaries">) {
   const dictionaryId = created.id;
   dictionaries.adopt(created);
   state.selectedDictionaryConfigId = dictionaryId;
@@ -1658,7 +1671,7 @@ function adoptCreatedDictionary(created) {
   editorCommands().closeEditor();
 }
 
-function forgetDeletedDictionary(dictionaryId) {
+function forgetDeletedDictionary(dictionaryId: string) {
   forgetDictionaryViewStates(dictionaryId);
   state.selectedDictionaryConfigId = "";
   state.selectedEntryId = "";
@@ -1666,7 +1679,7 @@ function forgetDeletedDictionary(dictionaryId) {
   editorCommands().closeEditor();
 }
 
-function resetAfterImport(dictionaryId, overwrite) {
+function resetAfterImport(dictionaryId: string, overwrite: boolean) {
   if (overwrite) {
     forgetDictionaryViewStates(dictionaryId);
     resetRootExpansionState();
@@ -1675,7 +1688,7 @@ function resetAfterImport(dictionaryId, overwrite) {
   editorCommands().closeEditor();
 }
 
-async function activateDictionary(dictionaryId) {
+async function activateDictionary(dictionaryId: string) {
   const dictionary = dictionaries.get(dictionaryId);
   if (!dictionary) {
     return;
@@ -1702,7 +1715,7 @@ async function activateDictionary(dictionaryId) {
   }
 }
 
-async function refreshState(signal, selectedId = state.selectedDictionaryConfigId) {
+async function refreshState(signal?: AbortSignal, selectedId = state.selectedDictionaryConfigId) {
   const ticket = appearance.startRead();
   const serverState = await readDictionaryIndex(signal);
   backendAvailable = true;
@@ -1718,7 +1731,7 @@ async function refreshState(signal, selectedId = state.selectedDictionaryConfigI
   render();
 }
 
-async function showView(view) {
+async function showView(view: View) {
   if (view !== state.activeView && !(await leaveActiveView())) {
     return;
   }
@@ -1750,7 +1763,7 @@ async function leaveActiveView() {
   return closePendingEditsForPageSwitch({ resumeList: false });
 }
 
-function announcePageShown(view) {
+function announcePageShown(view: View) {
   if (view !== "editor") {
     cancelSegmentJump();
     entryListNavigator?.setActive(false);
@@ -1776,9 +1789,10 @@ const draftSaves = createDraftSaves({
 
 // A background failure must not spend the toast's lifetime in a hidden
 // tab. As with other toasts, only the most recent notice is shown.
-let deferredDraftNotice = null;
-function reportDraftFailure(queue, unconfirmedKey) {
+let deferredDraftNotice: (() => void) | null = null;
+function reportDraftFailure(queue: { failure: { kind: string; error?: unknown } | null; dirty(): boolean }, unconfirmedKey: string) {
   const { failure } = queue;
+  if (!failure) return;
   const notify = () => {
     if (failure.kind === "unconfirmed") showToast(apiErrorToastMessage(failure.error, unconfirmedKey, " "));
     else showApiErrorToast(failure.error, "saveFailed");
@@ -1809,18 +1823,20 @@ function resumeAutomaticModuleSaves() {
   for (const page of appPages.all()) page.resumeAutosave?.(dictionary);
 }
 
-function isEditableShortcutTarget(target) {
-  return Boolean(target?.closest?.("input, textarea, select, [contenteditable='true'], [contenteditable=''], [role='textbox']"));
+function isEditableShortcutTarget(target: EventTarget | null) {
+  return Boolean(target instanceof Element && target.closest("input, textarea, select, [contenteditable='true'], [contenteditable=''], [role='textbox']"));
 }
 
 // Ctrl/Cmd+Enter opens quick entry; adding Shift opens the full editor.
-function isNewEntryShortcutEvent(event) {
+function isNewEntryShortcutEvent(event: KeyboardEvent) {
   return (event.ctrlKey || event.metaKey)
     && !event.altKey
     && event.key === "Enter";
 }
 
-async function startNewEntry(fullEditor) {
+function editorIsActive() { return state.activeView === "editor"; }
+
+async function startNewEntry(fullEditor: boolean) {
   if (!backendAvailable) {
     return;
   }
@@ -1830,21 +1846,19 @@ async function startNewEntry(fullEditor) {
   }
   if (state.activeView !== "editor") {
     await showView("editor");
-    if (state.activeView !== "editor") {
-      return;
-    }
+    if (!editorIsActive()) return;
   }
   await editorCommands().beginNewEntry();
 }
 
-function handleNewEntryButtonClick(event) {
+function handleNewEntryButtonClick(event: MouseEvent) {
   const fullEditor = (dictionarySettings().newEntryButtonAction === "full") !== event.shiftKey;
   startNewEntry(fullEditor).catch((error) => console.error(error));
 }
 
 // It listens in the capture phase, ahead of the document handler that routes keys through
 // the overlay stack, so it asks the top layer itself.
-function handleNewEntryShortcut(event) {
+function handleNewEntryShortcut(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229 || !isNewEntryShortcutEvent(event)) {
     return false;
   }
@@ -1878,9 +1892,7 @@ function handleNewEntryShortcut(event) {
 async function focusEntrySearch() {
   if (state.activeView !== "editor") {
     await showView("editor");
-    if (state.activeView !== "editor") {
-      return;
-    }
+    if (!editorIsActive()) return;
   }
   if (mobileShellMode()) {
     shell.open("entries");
@@ -1894,7 +1906,7 @@ function showShortcutHelp() {
 
 // Ctrl/Cmd+K works while typing, because it only moves focus. Ctrl/Cmd+E and ?
 // wait until focus has left editable fields, like the new-entry shortcuts.
-function handleAppShortcut(event) {
+function handleAppShortcut(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) {
     return false;
   }
@@ -1921,12 +1933,8 @@ function handleAppShortcut(event) {
 }
 
   const lifetime = new AbortController();
-  function listen(target, event, handler, options) {
-    const settings = typeof options === "boolean" ? { capture: options } : options;
-    target.addEventListener(event, handler, { ...settings, signal: lifetime.signal });
-  }
-
   function connect() {
+    const { signal } = lifetime;
     elements = shell.elements();
     views.sources.init({
       activeDictionaryInstance, entrySummaryHint,
@@ -1935,8 +1943,8 @@ function handleAppShortcut(event) {
         .map(part => tagIdentityText(activeTagDisplayIdentity(part)))),
     });
     measureScrollbarWidth();
-    listen(window, "resize", measureScrollbarWidth);
-    listen(document, "keydown", handleSelectionKeydown);
+    window.addEventListener("resize", measureScrollbarWidth, { signal });
+    document.addEventListener("keydown", handleSelectionKeydown, { signal });
     views.entries.init({
       entryConditions, dictionarySettings, activeDictionary, entryOwnPartText,
       entryDefinitionSummaryItems, definitionSummaryPartsText, entryListChips,
@@ -1979,12 +1987,15 @@ function handleAppShortcut(event) {
       adjacentLoadedEntryId,
       applyTagFilter,
       beginEntryDeletion: dictionaries.entries.beginDeletion,
-      notifyEntryDeleted: (entryId) => appPages.get(state.activeView).onEntryDeleted?.(activeDictionary(), entryId),
+      notifyEntryDeleted(entryId) {
+        const dictionary = activeDictionary();
+        if (dictionary) appPages.get(state.activeView).onEntryDeleted?.(dictionary, entryId);
+      },
       deleteEntry,
       closeMobileDrawers,
       activeDictionaryInstance,
-      openEntryEdit: (opening, form) => openEntryEdit({
-        dictionary: activeDictionaryInstance(),
+      openEntryEdit: (dictionary, opening, form) => openEntryEdit({
+        dictionary,
         activeDictionary: activeDictionaryInstance,
         selectedEntryId: () => state.selectedEntryId,
         settings: dictionarySettings,
@@ -2005,31 +2016,31 @@ function handleAppShortcut(event) {
     });
     // Scrolling by hand cancels a tick press still waiting for its window.
     ["wheel", "touchstart", "keydown"].forEach((type) => {
-      listen(elements.entryList, type, cancelSegmentJump, { passive: true });
+      elements.entryList.addEventListener(type, cancelSegmentJump, { signal, passive: true });
     });
-    listen(document, "pointerdown", () => {
+    document.addEventListener("pointerdown", () => {
       document.body.dataset.inputModality = "pointer";
-    }, { capture: true, passive: true });
-    listen(document, "keydown", () => {
+    }, { signal, capture: true, passive: true });
+    document.addEventListener("keydown", () => {
       delete document.body.dataset.inputModality;
-    }, { capture: true });
-    listen(document, "visibilitychange", () => {
+    }, { signal, capture: true });
+    document.addEventListener("visibilitychange", () => {
       if (document.hidden) hideAppTooltip();
-    });
+    }, { signal });
     [
       glassReducedTransparencyMediaQuery,
       glassForcedColorsMediaQuery,
-    ].forEach((mediaQuery) => listen(mediaQuery, "change", () => {
+    ].forEach((mediaQuery) => mediaQuery.addEventListener("change", () => {
       liquidGlassOpticalEngine.setEnabled(preferences.uiSkin === "liquid-glass");
-    }));
+    }, { signal }));
     // Runs after element handlers, so they can compare against the previous position.
-    listen(document, "pointermove", (event) => {
+    document.addEventListener("pointermove", (event) => {
       lastPointerPosition = `${event.clientX},${event.clientY}`;
-    });
-    listen(window, "scroll", () => {
+    }, { signal });
+    window.addEventListener("scroll", () => {
       rememberProcessScroll();
       scheduleListSidebarHeightUpdate();
-    }, { passive: true });
+    }, { signal, passive: true });
     views.quick.init({
       activeDictionaryInstance,
       isChangingDictionary: managerPage.commands.isChangingDictionary,
@@ -2044,8 +2055,8 @@ function handleAppShortcut(event) {
       arrangedTags,
       generateIpaFromLemma,
       requirementMessage,
-      openQuickEntrySession: (read) => openQuickEntrySession({
-        dictionary: activeDictionaryInstance(),
+      openQuickEntrySession: (dictionary, read) => openQuickEntrySession({
+        dictionary,
         activeDictionary: activeDictionaryInstance,
         settings: dictionarySettings,
         writes: dictionaries.entries,
@@ -2262,35 +2273,35 @@ function handleAppShortcut(event) {
       mobileShellMode,
       serializeTagList,
     });
-    listen(document, "beforeinput", (event) => {
-      if (!event.target.matches?.("textarea.ipa-single-line")) {
+    document.addEventListener("beforeinput", (event) => {
+      if (!(event.target instanceof HTMLTextAreaElement) || !event.target.matches(".ipa-single-line")) {
         return;
       }
       if (event.inputType === "insertLineBreak" || event.inputType === "insertParagraph") {
         event.preventDefault();
       }
-    });
-    listen(document, "input", (event) => {
+    }, { signal });
+    document.addEventListener("input", (event) => {
       const field = event.target;
-      if (!field.matches?.("textarea.ipa-single-line") || !/[\r\n]/.test(field.value)) {
+      if (!(field instanceof HTMLTextAreaElement) || !field.matches(".ipa-single-line") || !/[\r\n]/.test(field.value)) {
         return;
       }
       const start = field.selectionStart ?? field.value.length;
       const end = field.selectionEnd ?? start;
-      const normalizeLineBreaks = (value) => value.replace(/[\r\n]+/g, " ");
+      const normalizeLineBreaks = (value: string) => value.replace(/[\r\n]+/g, " ");
       const nextStart = normalizeLineBreaks(field.value.slice(0, start)).length;
       const nextEnd = normalizeLineBreaks(field.value.slice(0, end)).length;
       field.value = normalizeLineBreaks(field.value);
       field.setSelectionRange(nextStart, nextEnd);
-    }, true);
-    listen(window, "keydown", handleNewEntryShortcut, { capture: true });
-    listen(document, "keydown", (event) => {
+    }, { signal, capture: true });
+    window.addEventListener("keydown", handleNewEntryShortcut, { signal, capture: true });
+    document.addEventListener("keydown", (event) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (appOverlays.handleKeydown(event)) return;
       const layer = appOverlays.top();
-      if (layer && !layer.element.contains(event.target) && !isSaveShortcutEvent(event)) return;
+      if (layer && (!(event.target instanceof Node) || !layer.element.contains(event.target)) && !isSaveShortcutEvent(event)) return;
 
-      if (event.target.matches?.("textarea.ipa-single-line") && event.key === "Enter" && !event.isComposing) {
+      if (event.target instanceof HTMLTextAreaElement && event.target.matches(".ipa-single-line") && event.key === "Enter" && !event.isComposing) {
         event.preventDefault();
         event.target.form?.requestSubmit();
         return;
@@ -2311,26 +2322,26 @@ function handleAppShortcut(event) {
       }
 
       appPages.get(state.activeView).handleSaveShortcut?.(event);
-    });
-    listen(window, "beforeunload", (event) => {
+    }, { signal });
+    window.addEventListener("beforeunload", (event) => {
       flushAutomaticModuleSaves();
       if (!hasUnsavedChangesOnExit()) {
         return;
       }
       event.preventDefault();
       event.returnValue = "";
-    });
-    listen(window, "pagehide", flushAutomaticModuleSaves);
-    listen(window, "pageshow", (event) => {
+    }, { signal });
+    window.addEventListener("pagehide", flushAutomaticModuleSaves, { signal });
+    window.addEventListener("pageshow", (event) => {
       if (event.persisted) resumeAutomaticModuleSaves();
-    });
-    listen(document, "visibilitychange", () => {
+    }, { signal });
+    document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
         flushAutomaticModuleSaves();
       } else {
         resumeAutomaticModuleSaves();
       }
-    });
+    }, { signal });
     shell.init({
       closeMenus() {
         hideAppTooltip();
@@ -2343,12 +2354,12 @@ function handleAppShortcut(event) {
         flushPendingEntryCardScroll();
       },
     }, lifetime.signal);
-    listen(compactDensityMediaQuery, "change", syncUiDensity);
-    listen(window, "resize", () => {
+    compactDensityMediaQuery.addEventListener("change", syncUiDensity, { signal });
+    window.addEventListener("resize", () => {
       syncUiDensity();
       scheduleListSidebarLayoutRefresh(120);
       views.network.scheduleLayout();
-    });
+    }, { signal });
     appearance.init({
       online: () => backendAvailable, appearance: renderAppearanceChange,
       density: syncUiDensity, locale: renderLocaleChange, hideTooltip: hideAppTooltip,
@@ -2379,8 +2390,8 @@ function handleAppShortcut(event) {
 
   const actions = {
     showView, toggleRoot, applyTagFilter, showEntryContextMenu,
-    registerSurface: button => liquidGlassOpticalEngine.registerMappedSurface(button),
-    unregisterSurface: button => liquidGlassOpticalEngine.unregisterMappedSurface(button),
+    registerSurface: (button: HTMLElement) => liquidGlassOpticalEngine.registerMappedSurface(button),
+    unregisterSurface: (button: HTMLElement) => liquidGlassOpticalEngine.unregisterMappedSurface(button),
     functions: morphologyFunctionsPage.commands,
     settings: settingsPage.commands,
     ipa: ipaPage.commands,
@@ -2393,10 +2404,10 @@ function handleAppShortcut(event) {
     activeDictionaryInstance,
     dictionarySettings,
     selectedEntryLemma: () => selectedEntry()?.lemma || "",
-    searchExamples: (id, query, signal) => readCorpusPage(id, { q: query, limit: "8" }, signal),
+    searchExamples: (id: string, query: string, signal: AbortSignal) => readCorpusPage(id, { q: query, limit: "8" }, signal),
     corpusItemLabel,
     corpusGroupLabel,
-    openCorpusItem: (id) => corpusPage.commands.openItem(id),
+    openCorpusItem: (id: string) => corpusPage.commands.openItem(id),
     switchToEntry,
     manager: managerPage.commands,
     hideAppTooltip,
@@ -2433,7 +2444,7 @@ function handleAppShortcut(event) {
       renderPartFilter();
       renderEntries();
     },
-    onEntryListPointerover: (event) => {
+    onEntryListPointerover: (event: PointerEvent) => {
       const issue = event.target instanceof Element ? event.target.closest(".entry-quality-issue") : null;
       if (!issue || !elements.entryList.contains(issue)) {
         return;
@@ -2450,7 +2461,7 @@ function handleAppShortcut(event) {
     onMorphologyTablesInfoButtonClick: () => {
       appInfoDialog(t("morphologyTablesInfoTitle"), { topic: "morphology" });
     },
-    onAppShellTransitionend: (event) => {
+    onAppShellTransitionend: (event: TransitionEvent) => {
       if (event.propertyName === "grid-template-columns") {
         scheduleListSidebarHeightUpdate();
       }
