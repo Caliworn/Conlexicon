@@ -1,7 +1,7 @@
 import { shallowReactive } from "vue";
 import { aText, t } from "../app/core/i18n.js";
-import { appConfirm } from "../app/core/dialogs.js";
-import { showContextMenu } from "../app/core/context-menu.js";
+import { appConfirm } from "../app/core/dialogs.ts";
+import { showContextMenu } from "../app/core/context-menu.ts";
 import type { DictionaryInstance } from "../app/workspace/entry-writes.ts";
 import * as model from "../lib/morphology-model.mts";
 import { axisLabel, choices, contextLabeler, displayMorphology, resolverFor, title, type DefinitionContext } from "./morphology.ts";

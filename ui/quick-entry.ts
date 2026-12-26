@@ -1,7 +1,7 @@
 import { computed, nextTick, ref, shallowReactive, shallowRef, type ObjectDirective } from "vue";
 import { formatText, t } from "../app/core/i18n.js";
 import { appOverlays, type Layer } from "../app/core/overlays.ts";
-import { appConfirm, showToast } from "../app/core/dialogs.js";
+import { appConfirm, showToast } from "../app/core/dialogs.ts";
 import { request, apiErrorToastMessage } from "../app/core/api.ts";
 import { ENTRY_WINDOW_SIZE } from "../app/workspace/entry-query-api.ts";
 import type { openQuickEntrySession } from "../app/workspace/quick-entry.ts";

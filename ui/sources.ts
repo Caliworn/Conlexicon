@@ -1,7 +1,7 @@
 import { shallowReactive } from "vue";
 import { request } from "../app/core/api.ts";
 import { t } from "../app/core/i18n.js";
-import { showToast } from "../app/core/dialogs.js";
+import { showToast } from "../app/core/dialogs.ts";
 import type { EntrySummary } from "../lib/api-contract.mts";
 import type { DictionaryInstance } from "../app/workspace/entry-writes.ts";
 

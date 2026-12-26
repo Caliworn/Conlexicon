@@ -4,7 +4,7 @@
 // follow each other by source line.
 import { t } from "../core/i18n.js";
 import { escapeHtml } from "../core/dom.js";
-import { showToast } from "../core/dialogs.js";
+import { showToast } from "../core/dialogs.ts";
 import { showApiErrorToast } from "../core/api.ts";
 
 export default (() => {

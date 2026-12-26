@@ -7,7 +7,7 @@ import { handleSelectionKeydown } from "./app/core/selection.ts";
 import { appPages } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
 import { configFormControls } from "./app/core/config-form.ts";
-import { appEditSwitchPrompt, appInfoDialog, initDialogs, showToast } from "./app/core/dialogs.js";
+import { appEditSwitchPrompt, appInfoDialog, showToast } from "./app/core/dialogs.ts";
 import { api, apiErrorToastMessage, showApiErrorToast } from "./app/core/api.ts";
 import {
   prepareDictionarySave, prepareFunctionsSave, prepareIpaBatch, prepareIpaSave, prepareSettingsSave,
@@ -28,7 +28,7 @@ import { createEntryReads } from "./app/workspace/entry-reads.ts";
 import { openEntryEdit } from "./app/workspace/entry-edit.ts";
 import { createDictionaries } from "./app/workspace/dictionaries.ts";
 import { openQuickEntrySession } from "./app/workspace/quick-entry.ts";
-import { closeContextMenu, showContextMenu } from "./app/core/context-menu.js";
+import { closeContextMenu, showContextMenu } from "./app/core/context-menu.ts";
 import { GlossView } from "./app/components/gloss-view.js";
 import analysisPage from "./app/pages/analysis-page.ts";
 import { FilterActions } from "./app/components/filter-actions.ts";
@@ -287,76 +287,6 @@ const staleContentUpdates = {
   detail: { token: 0, timer: 0, pending: false, hasStaleContent: false, showing: false },
 };
 
-const SHORTCUT_HELP_GROUPS = Object.freeze([
-  {
-    title: "shortcutGroupGeneral",
-    rows: [
-      ["Ctrl K", "shortcutSearch"],
-      ["Ctrl Enter", "shortcutQuickEntry"],
-      ["Ctrl Shift Enter", "shortcutNewFullEntry"],
-      ["Shift Click", "shortcutShiftClickNew"],
-      ["Ctrl S", "shortcutSave"],
-      ["?", "shortcutHelp"],
-      ["Esc", "shortcutClose"],
-    ],
-  },
-  {
-    title: "shortcutGroupEditing",
-    rows: [
-      ["Ctrl E", "shortcutEditEntry"],
-      ["Ctrl Enter", "shortcutEditSave"],
-      ["Esc", "shortcutEditCancel"],
-      ["Enter", "shortcutSingleLineSave"],
-    ],
-  },
-  {
-    title: "shortcutGroupQuickEntry",
-    rows: [
-      ["Enter", "shortcutQuickNext"],
-      ["Tab", "shortcutQuickFill"],
-      ["↑ / ↓", "shortcutQuickMove"],
-      ["Backspace", "shortcutQuickRemove"],
-      ["Ctrl Enter", "shortcutQuickSubmit"],
-      ["Ctrl S", "shortcutQuickSubmit"],
-      ["Ctrl Shift Enter", "shortcutQuickTransfer"],
-      ["Ctrl /", "shortcutQuickTags"],
-      ["Esc", "shortcutQuickClose"],
-    ],
-  },
-  {
-    title: "shortcutGroupReorder",
-    rows: [
-      ["Alt ↑ / ↓", "shortcutReorderVertical"],
-      ["Alt ← / →", "shortcutReorderHorizontal"],
-    ],
-  },
-  {
-    title: "shortcutGroupGlossFormat",
-    rows: [
-      ["Ctrl B", "shortcutGlossBold"],
-      ["Ctrl I", "shortcutGlossItalic"],
-      ["Ctrl K", "shortcutGlossSmallCaps"],
-      ["Ctrl Click", "shortcutGlossJump"],
-    ],
-  },
-  {
-    title: "shortcutGroupSources",
-    rows: [
-      ["↑ / ↓", "shortcutSourceMove"],
-      ["Enter", "shortcutSourceLink"],
-      ["Esc", "shortcutSourceClose"],
-    ],
-  },
-  {
-    title: "tagManager",
-    rows: [
-      ["↑ / ↓", "shortcutTagMove"],
-      ["Enter", "shortcutTagConfirm"],
-      ["Esc", "shortcutTagCancel"],
-    ],
-  },
-]);
-
 let elements;
 
 function staleContentUpdateElements(surface) {
@@ -486,39 +416,6 @@ function finishAppBoot() {
       document.body.classList.remove("app-boot-settling");
     });
   });
-}
-
-function morphologyTablesInfoHtml() {
-  return `
-    <p>${escapeHtml(t("morphologyRuleMatchingHelp"))}</p>
-    <p>${escapeHtml(t("morphologySlotAssignmentHelp"))}</p>
-    <p>${escapeHtml(t("morphologySavedCountsHelp"))}</p>
-    <div class="syntax-help">
-      <h3>${escapeHtml(t("morphologySyntaxTitle"))}</h3>
-      <p>${escapeHtml(t("morphologySyntaxIntro"))}</p>
-      <ul>
-        <li>${escapeHtml(t("morphologySyntaxLemma"))}</li>
-        <li>${escapeHtml(t("morphologySyntaxReplace"))}</li>
-        <li>${escapeHtml(t("morphologySyntaxCondition"))}</li>
-        <li>${escapeHtml(t("morphologySyntaxContext"))}</li>
-        <li>${escapeHtml(t("morphologySyntaxElse"))}</li>
-        <li>${escapeHtml(t("morphologySyntaxSpacing"))}</li>
-      </ul>
-      <p>${escapeHtml(t("morphologySyntaxExamples"))}</p>
-    </div>
-  `;
-}
-
-function shortcutHelpHtml() {
-  const groups = SHORTCUT_HELP_GROUPS.map(({ title, rows }) => `
-    <section class="shortcut-help-group">
-      <h3>${escapeHtml(t(title))}</h3>
-      <dl>
-        ${rows.map(([keys, label]) => `<div><dt><kbd>${escapeHtml(keys)}</kbd></dt><dd>${escapeHtml(t(label))}</dd></div>`).join("")}
-      </dl>
-    </section>
-  `).join("");
-  return `<div class="shortcut-help"><p>${escapeHtml(t("shortcutHelpIntro"))}</p>${groups}</div>`;
 }
 
 async function loadState() {
@@ -3469,7 +3366,7 @@ function showEntryContextMenu(event, entry, options = {}) {
       disabledReason: editorCommands().isSaving() ? t("savingEntry") : "",
       handler: () => editorCommands().deleteEntry(entry),
     },
-  ], { scrollContainers: [elements.entryList], onClose: syncAppTooltipVisibility });
+  ], { returnFocus: event.currentTarget, scrollContainers: [elements.entryList], onClose: syncAppTooltipVisibility });
 }
 
 // A cancelled switch ends the whole action, also when the entry was already selected.
@@ -4429,7 +4326,7 @@ function handleNewEntryButtonClick(event) {
 // It listens in the capture phase, ahead of the document handler that routes keys through
 // the overlay stack, so it asks the top layer itself.
 function handleNewEntryShortcut(event) {
-  if (!isNewEntryShortcutEvent(event)) {
+  if (event.isComposing || event.keyCode === 229 || !isNewEntryShortcutEvent(event)) {
     return false;
   }
   if (appOverlays.blocksShortcut("newEntry", event)) {
@@ -4471,7 +4368,7 @@ async function focusEntrySearch() {
 }
 
 function showShortcutHelp() {
-  appInfoDialog(t("shortcutHelpTitle"), { html: shortcutHelpHtml() });
+  appInfoDialog(t("shortcutHelpTitle"), { topic: "shortcuts" });
 }
 
 // Ctrl/Cmd+K works while typing, because it only moves focus. Ctrl/Cmd+E and ?
@@ -4570,7 +4467,6 @@ function handleAppShortcut(event) {
       contentGrid: document.querySelector(".content-grid"),
       managerGrid: document.querySelector("#managerGrid"),
     };
-    initDialogs({ tooltip: elements.appTooltip, hideTooltip: hideAppTooltip });
     initEdgeFades();
     initAutoHeightTextareas();
     views.sources.init({
@@ -4601,6 +4497,7 @@ function handleAppShortcut(event) {
       }
     }, true);
     listen(document, "keydown", (event) => {
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || appOverlays.top()) return;
       if (skinPickerOpen && event.key === "Escape") {
         event.preventDefault();
         setSkinPickerOpen(false);
@@ -5048,18 +4945,14 @@ function handleAppShortcut(event) {
     }, true);
     listen(window, "keydown", handleNewEntryShortcut, { capture: true });
     listen(document, "keydown", (event) => {
-      if (event.defaultPrevented) {
-        return;
-      }
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (appOverlays.handleKeydown(event)) return;
+      const layer = appOverlays.top();
+      if (layer && !layer.element.contains(event.target) && !isSaveShortcutEvent(event)) return;
 
       if (event.target.matches?.("textarea.ipa-single-line") && event.key === "Enter" && !event.isComposing) {
         event.preventDefault();
         event.target.form?.requestSubmit();
-        return;
-      }
-
-      // An open dialog, drawer or the lexical network takes Tab and Escape before the page does.
-      if (appOverlays.handleKeydown(event)) {
         return;
       }
 
@@ -5341,9 +5234,7 @@ function handleAppShortcut(event) {
     onFocusEntryListButtonClick: focusCurrentEntryInBrowser,
     onWorkspaceScroll: scheduleListSidebarHeightUpdate,
     onMorphologyTablesInfoButtonClick: () => {
-      appInfoDialog(t("morphologyTablesInfoTitle"), {
-        html: morphologyTablesInfoHtml(),
-      });
+      appInfoDialog(t("morphologyTablesInfoTitle"), { topic: "morphology" });
     },
     onThemeToggleButtonClick: async () => {
       if (themeChangePending) return;

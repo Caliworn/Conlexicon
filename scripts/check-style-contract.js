@@ -310,11 +310,18 @@ assert.equal(mailControlProperties["--control-background"], "transparent",
   "Semantic controls inside Mail must not paint an independent panel block");
 assert(mailControlProperties["--control-hover-background"].includes("--control-tone-color"),
   "Mail hover tint must follow the control tone");
+function dynamicConfirmTone(tag) {
+  return tag.includes('id="confirmAcceptButton"') && tag.includes(`:data-control-tone="prompt?.tone ?? 'accent'"`);
+}
 for (const match of `${app}\n${index}`.matchAll(/<[^>]+\bdata-control-(?:tone|emphasis)="[^"]*"[^>]*>/g)) {
   const tone = match[0].match(/data-control-tone="([^"]+)"/)?.[1];
   const emphasis = match[0].match(/data-control-emphasis="([^"]+)"/)?.[1];
   // A recipe chosen inside a template expression cannot be read from the source.
   if (`${tone}${emphasis}`.includes("${")) continue;
+  if (dynamicConfirmTone(match[0])) {
+    for (const value of ["accent", "danger"]) assert(supportsControlRecipe(value, emphasis));
+    continue;
+  }
   assert(supportsControlRecipe(tone, emphasis),
     `Controls must use a supported semantic recipe: ${tone}/${emphasis}`);
 }
@@ -339,7 +346,7 @@ for (const match of `${app}\n${index}`.matchAll(/<button\b([^>]*class="([^"]+)"[
     expected = ["danger", "tinted"];
   }
   if (!expected) continue;
-  assert(attributes.includes(`data-control-tone="${expected[0]}"`)
+  assert((attributes.includes(`data-control-tone="${expected[0]}"`) || (expected[0] === "accent" && dynamicConfirmTone(attributes)))
     && attributes.includes(`data-control-emphasis="${expected[1]}"`),
   `Migrated button family must explicitly declare its semantic paint: ${classList}`);
 }
@@ -368,18 +375,14 @@ for (const [selector, family] of standardButtonShadows) {
       `Standard button emphasis must select the ${family} shadow family`);
   }
 }
-// Execute the real prompt setup functions: a reused danger dialog must reset to
-// accent for an ordinary confirmation or an edit-switch Save action. The fake
-// button has no classList: prompts switch only the semantic attributes.
+// Exercise the real typed dialog session. The SFC must apply its selected
+// tone with solid emphasis, including after a previous dangerous action.
 {
-  const node = () => ({ dataset: {}, focus() {}, addEventListener() {} });
-  const nodes = new Map();
-  const accept = node();
-  nodes.set("#confirmAcceptButton", accept);
-  // The real module and the core it imports; only the document is a stub.
-  globalThis.document = { querySelector: (selector) => nodes.get(selector) || nodes.set(selector, node()).get(selector) };
-  const dialogs = require("../app/core/dialogs.js");
-  dialogs.initDialogs({ tooltip: node(), hideTooltip() {} });
+  const dialogs = require("../app/core/dialogs.ts");
+  const button = ui("Dialogs.vue").match(/<button[^>]+id="confirmAcceptButton"[^>]*>/)?.[0];
+  assert(button && dynamicConfirmTone(button) && button.includes('data-control-emphasis="solid"'));
+  let current;
+  const dispose = dialogs.initDialogs({ confirmElement: {}, prompt(view) { current = view; }, focus() {} });
   for (const [prompt, tone] of [
     [() => dialogs.appConfirm("delete", { danger: true }), "danger"],
     [() => dialogs.appConfirm("confirm"), "accent"],
@@ -387,11 +390,11 @@ for (const [selector, family] of standardButtonShadows) {
     [() => dialogs.appEditSwitchPrompt("save"), "accent"],
   ]) {
     prompt();
-    assert.equal(accept.dataset.controlTone, tone, "Reused dialog must update its semantic tone");
-    assert.equal(accept.dataset.controlEmphasis, "solid");
-    assert(supportsControlRecipe(accept.dataset.controlTone, accept.dataset.controlEmphasis),
-      "Reused prompts must resolve to a supported recipe");
+    assert.equal(current.tone, tone, "Reused dialog must update its semantic tone");
+    assert(supportsControlRecipe(current.tone, "solid"), "Reused prompts must resolve to a supported recipe");
   }
+  dispose();
+  assert.equal(current, null);
 }
 const classicDefinitions = new Set(classicLightTokenValues.keys());
 // Selection keyboard behavior is tested independently of layout or data loading.

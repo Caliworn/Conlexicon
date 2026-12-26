@@ -3,9 +3,9 @@
 // counts are shared with the entry filter menu and stay in the shell
 // (docs/APP_SHELL_SPEC.md 5.3).
 import { formatText, t } from "../core/i18n.js";
-import { appConfirm, hideSideDrawer, showSideDrawer } from "../core/dialogs.js";
+import { appConfirm, hideSideDrawer, showSideDrawer } from "../core/dialogs.ts";
 import { request, showApiErrorToast } from "../core/api.ts";
-import { showContextMenu } from "../core/context-menu.js";
+import { showContextMenu } from "../core/context-menu.ts";
 import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
 import type { Dictionaries } from "../workspace/dictionaries.ts";
 import type { DictionaryInstance } from "../workspace/entry-writes.ts";
@@ -544,7 +544,6 @@ export default (() => {
         handler: () => shell.openTagEntries(tag),
       }]
       : [];
-    // context-menu.js is JavaScript, and TypeScript takes the type of returnFocus from its default, null.
     showContextMenu(position, formatText("tagManagerMoreFor", { tag }), [
       ...entries,
       ...moves.map(([key, change]) => ({

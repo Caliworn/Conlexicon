@@ -1,6 +1,6 @@
 // The JSON API client and the messages for its errors.
 import { formatText, t } from "./i18n.js";
-import { appConfirm, showToast } from "./dialogs.js";
+import { appConfirm, showToast } from "./dialogs.ts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
 import type { ApiEndpoint, ApiRequest, ApiResponse } from "../../lib/api-contract.mts";
 

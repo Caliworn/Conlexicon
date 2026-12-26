@@ -1,0 +1,100 @@
+// Composition is owned by the focused input. Escape and Ctrl+S may arrive
+// marked as composing, or with the compatibility key code 229.
+const { test, expect } = require("./support/fixtures");
+
+const frame = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+async function composing(target, key, keyCode = 0) {
+  return target.evaluate((node, { key, keyCode }) => {
+    const event = new KeyboardEvent("keydown", {
+      key, keyCode, ctrlKey: key === "s" || key === "Enter", isComposing: keyCode !== 229, bubbles: true, cancelable: true,
+    });
+    node.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, { key, keyCode });
+}
+test("a composing shortcut cannot create a new entry or request an edit save", async ({ page }) => {
+  const calls = [];
+  page.on("request", request => {
+    if (["POST", "PUT"].includes(request.method()) && /\/entries(?:\/[^/]+)?$/.test(request.url())) calls.push(request.url());
+  });
+  const button = page.locator("#editEntryButton");
+  await button.focus();
+  expect(await composing(button, "Enter")).toBe(false);
+  await frame(page);
+  await expect(page.getByRole("dialog", { name: "快速录入" })).toBeHidden();
+  await button.click();
+  const field = page.locator("#lemmaInput");
+  await field.fill("some unfinished text");
+  expect(await composing(field, "s")).toBe(false);
+  expect(await composing(field, "Enter", 229)).toBe(false);
+  await frame(page);
+  expect(calls).toEqual([]);
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("some unfinished text");
+});
+
+test("IME Escape cannot answer the prompt above quick entry", async ({ page }) => {
+  const quick = page.getByRole("dialog", { name: "快速录入" });
+  await page.getByRole("button", { name: "快速录入" }).click();
+  const lemma = quick.getByRole("textbox", { name: "词形" });
+  await lemma.fill("未完");
+  await quick.getByRole("button", { name: "关闭" }).click();
+  const prompt = page.getByRole("dialog", { name: "确认操作" });
+  const accept = prompt.locator("#confirmAcceptButton");
+  await expect(accept).toBeFocused();
+  expect(await composing(accept, "Escape")).toBe(false);
+  expect(await composing(accept, "Escape", 229)).toBe(false);
+  await expect(prompt).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(prompt).toBeHidden();
+  await expect(lemma).toHaveValue("未完");
+});
+
+test("an open entry menu ignores a composition Escape and restores focus on ordinary Escape", async ({ page }) => {
+  const card = page.locator("#entryList .entry-card[data-entry-id]").nth(2);
+  await card.focus();
+  await card.click({ button: "right" });
+  const menu = page.locator(".entry-context-menu");
+  const item = menu.getByRole("menuitem").first();
+  await expect(item).toBeFocused();
+  expect(await composing(item, "Escape")).toBe(false);
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("End");
+  await expect(menu.getByRole("menuitem").last()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(card).toBeFocused();
+});
+
+test("Edge commits a CJK composition in place with one undo step and persists combining IPA", async ({ page, app }) => {
+  const { getEntry } = require("./support/app");
+  const id = await page.locator("#entryList .entry-card.active").getAttribute("data-entry-id");
+  await page.locator("#editEntryButton").click();
+  const field = page.locator("#lemmaInput");
+  const original = await field.inputValue();
+  const handle = await field.elementHandle();
+  await field.press("End");
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    for (const text of ["ci", "词", "词形"]) {
+      await cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+      await expect(field).toHaveValue(original + text);
+      expect(await handle.evaluate(node => document.activeElement === node)).toBe(true);
+    }
+    await cdp.send("Input.insertText", { text: "词形" });
+  } finally {
+    await cdp.detach();
+  }
+  await expect(field).toHaveValue(original + "词形");
+  await field.press("Control+z");
+  await expect(field).toHaveValue(original);
+  await field.press("Control+y");
+  await expect(field).toHaveValue(original + "词形");
+  const ipa = page.locator("#pronunciationInput");
+  await ipa.fill("t͡s.ã");
+  await ipa.press("Control+s");
+  await expect(page.locator("#displayLemma")).toHaveText(original + "词形");
+  const saved = await getEntry(app, id);
+  expect(saved.lemma).toBe(original + "词形");
+  expect(saved.pronunciation.normalize("NFD")).toBe("t͡s.ã".normalize("NFD"));
+});

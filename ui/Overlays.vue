@@ -1,34 +1,12 @@
 <script setup lang="ts">
+import Dialogs from "./Dialogs.vue";
 import { useWorkbench } from "./application.ts";
 
 const { actions, tr } = useWorkbench();
 </script>
 
 <template>
-  <section class="modal-overlay" id="infoDialog" hidden>
-    <article class="modal-panel info-panel" role="dialog" aria-modal="true" aria-labelledby="infoDialogTitle">
-      <div class="modal-header">
-        <h2 id="infoDialogTitle"></h2>
-        <button class="secondary-button" id="closeInfoDialogButton" data-control-tone="neutral" type="button" data-i18n="close">{{ tr('close') }}</button>
-      </div>
-      <div class="info-dialog-body" id="infoDialogBody"></div>
-    </article>
-  </section>
-
-  <section class="modal-overlay" id="confirmDialog" hidden>
-    <article class="modal-panel confirm-panel" role="dialog" aria-modal="true" aria-labelledby="confirmDialogTitle">
-      <div class="modal-header">
-        <h2 id="confirmDialogTitle" data-i18n="confirmTitle">{{ tr('confirmTitle') }}</h2>
-      </div>
-      <input class="confirm-dialog-input" id="confirmDialogInput" type="text" autocomplete="off" spellcheck="false" hidden>
-      <p class="confirm-dialog-message" id="confirmDialogMessage" aria-live="polite"></p>
-      <div class="form-actions confirm-actions">
-        <button class="secondary-button" id="confirmCancelButton" data-control-tone="neutral" type="button" data-i18n="cancel">{{ tr('cancel') }}</button>
-        <button class="danger-ghost" data-control-tone="danger" data-control-emphasis="tinted" id="confirmAlternateButton" type="button" hidden>放弃更改</button>
-        <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="confirmAcceptButton" type="button" data-i18n="confirm">{{ tr('confirm') }}</button>
-      </div>
-    </article>
-  </section>
+  <Dialogs />
 
   <div class="entry-search-config-menu entry-workspace-menu" id="entrySearchConfigMenu" role="dialog" data-i18n-aria-label="currentSearchSettings" aria-label="当前搜索设置" hidden>
     <strong data-i18n="currentSearchSettings">{{ tr('currentSearchSettings') }}</strong>
@@ -60,6 +38,4 @@ const { actions, tr } = useWorkbench();
   <div class="content-update-overlay entry-save-status config-save-status" id="configSaveStatus" role="status" aria-live="polite" hidden>
     <span class="content-update-indicator" data-i18n="savingConfig">{{ tr('savingConfig') }}</span>
   </div>
-  <div class="app-tooltip" id="appTooltip" role="tooltip" hidden></div>
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </template>

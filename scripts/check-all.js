@@ -23,6 +23,7 @@ const CHECK_GROUPS = [
       "check-config-save.js",
       "check-exit-autosave.js",
       "check-overlay-stack.js",
+      "check-prompts.js",
       "check-app-modules.js",
       "check-gloss-model.js",
       "check-quality-model.js",

@@ -4,7 +4,7 @@
 // workspace stay in the shell (docs/APP_SHELL_SPEC.md 5.3).
 import { formatText, t } from "../core/i18n.js";
 import { submitFormFromSaveShortcut } from "../core/dom.js";
-import { appConfirm, refreshConfirmMessage, showToast } from "../core/dialogs.js";
+import { appConfirm, refreshConfirmMessage, showToast } from "../core/dialogs.ts";
 import { api, showApiErrorToast } from "../core/api.ts";
 
 export default (() => {
