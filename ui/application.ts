@@ -1,3 +1,4 @@
+import { createDocsLayout } from "./docs-layout.ts";
 import { createMeasurements } from "./measurements.ts";
 import { createShell } from "./shell.ts";
 import { createToolbar } from "./toolbar.ts";
@@ -55,7 +56,7 @@ export function createApplication() {
   });
   const tags = createTags();
   const functions = reactive({ leftV: "", rightV: "" });
-  const docs = shallowReactive({ mode: "split", narrow: false, auto: false });
+  const docs = createDocsLayout();
   const views = {
     measurements: createMeasurements(),
     forms: {

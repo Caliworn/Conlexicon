@@ -1,49 +1,59 @@
-// The "Language docs" page: a Markdown editor with a live preview, saved by hand or
-// automatically per the dictionary settings (docs/APP_SHELL_SPEC.md 5.3). The view fits the
-// viewport and each visible pane scrolls on its own; in split mode the editor and the preview
-// follow each other by source line.
-import { t } from "../core/i18n.ts";
-import { escapeHtml } from "../core/dom.ts";
-import { showToast } from "../core/dialogs.ts";
-import { showApiErrorToast } from "../core/api.ts";
+// Per mounted pair of panes. Vue owns their containers. The mirror and live
+// Markdown preview each own only their children and source-line measurements.
+import { nextTick, shallowReactive } from "vue";
+import { t } from "../app/core/i18n.ts";
+import { appOverlays } from "../app/core/overlays.ts";
+import type { DictionaryInstance } from "../app/workspace/entry-writes.ts";
+import { createMarkdown } from "./markdown.ts";
 
-export default function createDocsPage() {
-  let shell;
-  const dom = {};
+type Pane = "editor" | "preview";
+type Mode = "edit" | "preview" | "split";
+interface Measurements { lines: number[]; ys: number[]; width: number }
+interface Nodes {
+  panel: HTMLElement;
+  modeControl: HTMLElement;
+  input: HTMLTextAreaElement;
+  preview: HTMLElement;
+  mirror: HTMLElement;
+}
+
+export function createDocsLayout() {
   // The mode the user chose. Up to 980px wide there is no split mode, and "split" shows the
   // editor until the window is wide again.
-  let docsViewMode = "split";
-  let narrowQuery;
-  let docsDraftState = null;
-  // A manual PUT can outlive a discard and even a dictionary switch. Keep
-  // only the submitted version until its reply or a reopen of that instance.
-  const detachedDocs = new Map();
+  let docsViewMode: Mode = "split";
+  const narrowQuery = matchMedia("(max-width: 980px)");
+  const display = shallowReactive({ mode: "split" as Mode, narrow: narrowQuery.matches, auto: false });
+  const renderMarkdownBlocks = createMarkdown();
+  let caretFrame = 0;
+  let disposed = false;
+  let dom: Nodes;
   // The markdown the preview shows; null when it has to be rendered again.
-  let previewMarkdown = null;
+  let previewMarkdown: string | null = null;
   // One entry per top-level block in the preview, in order: its HTML and the source line it
   // starts on. Typing replaces only the blocks whose HTML changed.
-  let previewBlocks = [];
-  let previewBlockLines = [];
+  let previewBlocks: string[] = [];
+  let previewBlockLines: number[] = [];
 
   // Scroll state of the current editing session, kept per dictionary. paneScroll is each pane's
   // last scrollTop, put back when the page is shown again in the same layout. The anchor is the
   // source line at the top of the leading pane: in split mode the pane the user last scrolled
   // or typed in, otherwise the visible one; it places the panes after a mode or layout change.
-  let scrollDictionaryId = null;
+  let scrollOwner: DictionaryInstance | undefined;
   const paneScroll = { editor: 0, preview: 0 };
-  const anchor = { line: 0, pane: "editor" };
+  const anchor: { line: number; pane: Pane } = { line: 0, pane: "editor" };
   // Per pane, the content y where source lines start: ascending lines[] with their ys[], and the
   // pane width they were measured at. Stale tables are measured again before they are used.
-  const tables = { editor: null, preview: null };
+  const empty = (): Measurements => ({ lines: [], ys: [], width: 0 });
+  const tables = { editor: empty(), preview: empty() };
   const stale = { editor: true, preview: true };
   // The scrollTop this page last wrote to a pane, so the scroll event it causes is not taken
   // for the user's.
-  const pendingEcho = { editor: null, preview: null };
+  const pendingEcho: Record<Pane, number | null> = { editor: null, preview: null };
   // Text input in the last frames: an editor scroll then is the browser revealing the caret.
   let caretScrollPending = false;
   let measureFrame = 0;
   let repositionPreview = false;
-  let mirrorLines = [];
+  let mirrorLines: string[] = [];
 
   // Everything that decides where the textarea wraps its text.
   const MIRROR_PROPERTIES = [
@@ -53,38 +63,47 @@ export default function createDocsPage() {
     "word-break", "overflow-wrap", "padding-top", "padding-right", "padding-left", "direction",
   ];
 
-  function init(shellApi) {
-    shell = shellApi;
-    narrowQuery = window.matchMedia("(max-width: 980px)");
-    Object.assign(dom, {
-      panel: document.querySelector("#docsPanel"),
-      modeControl: document.querySelector("#docsModeControl"),
-      input: document.querySelector("#docsMarkdownInput"),
-      mirror: document.querySelector("#docsEditorMirror"),
-      preview: document.querySelector("#docsPreview"),
-    });
-    const resizeObserver = new ResizeObserver(handlePaneResize);
-    resizeObserver.observe(dom.input);
-    resizeObserver.observe(dom.preview);
-    narrowQuery.addEventListener("change", handleBreakpointChange);
-    shell.lifetime.addEventListener("abort", () => {
-      resizeObserver.disconnect();
-      narrowQuery.removeEventListener("change", handleBreakpointChange);
-    }, { once: true });
+  function afterUpdate(task: () => void) {
+    void nextTick(() => { if (!disposed) task(); });
   }
 
-  function renderLanguageDocs(dictionary) {
-    openDocsDraft(dictionary);
-    if ((dictionary?.id ?? null) !== scrollDictionaryId) {
-      scrollDictionaryId = dictionary?.id ?? null;
+  function mount(nodes: Nodes) {
+    dom = nodes;
+    const sizes = new ResizeObserver(handlePaneResize);
+    sizes.observe(dom.input);
+    sizes.observe(dom.preview);
+    narrowQuery.addEventListener("change", handleBreakpointChange);
+    return () => {
+      disposed = true;
+      sizes.disconnect();
+      cancelAnimationFrame(measureFrame);
+      cancelAnimationFrame(caretFrame);
+      narrowQuery.removeEventListener("change", handleBreakpointChange);
+    };
+  }
+
+  function show(instance: DictionaryInstance | undefined, localeChanged: boolean) {
+    if (instance !== scrollOwner) {
+      scrollOwner = instance;
       resetScrollState();
     }
-    shell.display.auto = shell.dictionarySettings(dictionary).docsAutoSave && !docsDraftState?.queue.failure;
+    if (localeChanged && !previewBlocks.length) previewMarkdown = null;
     applyDocsMode();
     syncPreviewContent();
   }
 
+  function replace(markdown: string) {
+    if (dom.input.value !== markdown) {
+      dom.input.value = markdown;
+      stale.editor = true;
+    }
+  }
+
   function resetScrollState() {
+    cancelAnimationFrame(measureFrame);
+    cancelAnimationFrame(caretFrame);
+    measureFrame = caretFrame = 0;
+    caretScrollPending = repositionPreview = false;
     paneScroll.editor = 0;
     paneScroll.preview = 0;
     anchor.line = 0;
@@ -106,13 +125,13 @@ export default function createDocsPage() {
     }
     if (mode === "split") {
       caretScrollPending = true;
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        caretScrollPending = false;
-      }));
+      cancelAnimationFrame(caretFrame);
+      caretFrame = requestAnimationFrame(() => {
+        caretFrame = requestAnimationFrame(() => { caretScrollPending = false; caretFrame = 0; });
+      });
       followCaretInPreview();
     }
     scheduleMeasure();
-    docsDraftState?.queue.edited();
   }
 
   // ---- Modes ----
@@ -122,10 +141,10 @@ export default function createDocsPage() {
   }
 
   function currentDocsMode() {
-    return shell.display.mode;
+    return display.mode;
   }
 
-  function visiblePanes() {
+  function visiblePanes(): Pane[] {
     const mode = currentDocsMode();
     return mode === "split" ? ["editor", "preview"] : mode === "edit" ? ["editor"] : ["preview"];
   }
@@ -139,17 +158,17 @@ export default function createDocsPage() {
   // anchor's source line at the top of the panes that are now visible.
   function applyDocsMode() {
     const mode = effectiveDocsMode();
-    shell.display.narrow = narrowQuery.matches;
+    display.narrow = narrowQuery.matches;
     if (currentDocsMode() === mode) {
       return false;
     }
-    shell.display.mode = mode;
+    display.mode = mode;
     // Split mode starts led by the editor; a single pane leads itself.
     anchor.pane = mode === "preview" ? "preview" : "editor";
     stale.editor = true;
     stale.preview = true;
     syncPreviewContent();
-    shell.afterUpdate(() => {
+    afterUpdate(() => {
       if (currentDocsMode() === mode) restoreToAnchor();
     });
     return true;
@@ -158,9 +177,9 @@ export default function createDocsPage() {
   function handleBreakpointChange() {
     const focused = document.activeElement;
     if (applyDocsMode() && dom.modeControl.contains(focused)) {
-      shell.afterUpdate(() => {
-        if (document.activeElement === focused || document.activeElement === document.body) {
-          dom.modeControl.querySelector('[aria-checked="true"]').focus();
+      afterUpdate(() => {
+        if (panelShown() && !appOverlays.top() && (document.activeElement === focused || document.activeElement === document.body)) {
+          dom.modeControl.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
         }
       });
     }
@@ -183,7 +202,10 @@ export default function createDocsPage() {
     if (blocks.length) {
       patchPreviewBlocks(blocks.map((block) => block.html));
     } else {
-      dom.preview.innerHTML = `<p class="muted-text">${escapeHtml(t("docsPreviewEmpty"))}</p>`;
+      const empty = document.createElement("p");
+      empty.className = "muted-text";
+      empty.textContent = t("docsPreviewEmpty");
+      dom.preview.replaceChildren(empty);
       previewBlocks = [];
     }
     previewBlockLines = blocks.map((block) => block.line);
@@ -217,7 +239,7 @@ export default function createDocsPage() {
   }
 
   // Replaces the blocks between the unchanged start and end. Each block renders to one element.
-  function patchPreviewBlocks(htmls) {
+  function patchPreviewBlocks(htmls: string[]) {
     const previous = previewBlocks;
     if (!previous.length) {
       dom.preview.replaceChildren();
@@ -239,6 +261,7 @@ export default function createDocsPage() {
     }
     if (end > start) {
       const template = document.createElement("template");
+      // Already escaped Markdown with raw HTML disabled and http(s) links only.
       template.innerHTML = htmls.slice(start, end).join("");
       dom.preview.insertBefore(template.content, following);
     }
@@ -246,17 +269,17 @@ export default function createDocsPage() {
   }
 
   // Anchors in one top-level block with their source lines, in document order.
-  function blockAnchors(index) {
+  function blockAnchors(index: number) {
     const block = dom.preview.children[index];
     const nodes = [...block.querySelectorAll("[data-line-offset]")];
     if (block.hasAttribute("data-line-offset")) {
       nodes.unshift(block);
     }
-    return nodes.map((node) => ({ node, line: previewBlockLines[index] + Number(node.dataset.lineOffset) }));
+    return nodes.map((node) => ({ node, line: previewBlockLines[index] + Number(node.getAttribute("data-line-offset")) }));
   }
 
   // The rendered block for a source line: the last anchor at or before it.
-  function previewBlockAt(line) {
+  function previewBlockAt(line: number) {
     if (!previewBlockLines.length) {
       return null;
     }
@@ -281,8 +304,8 @@ export default function createDocsPage() {
   }
 
   // A fenced code block carries its anchor on <code>; the block that shows is the <pre>.
-  function anchorBlock(node) {
-    return node.localName === "code" ? node.parentElement : node;
+  function anchorBlock(node: Element) {
+    return node.localName === "code" && node.parentElement ? node.parentElement : node;
   }
 
   // Viewport y of the top of the preview's scrolled content.
@@ -290,8 +313,8 @@ export default function createDocsPage() {
     return dom.preview.getBoundingClientRect().top + dom.preview.clientTop - dom.preview.scrollTop;
   }
 
-  function handlePreviewLoad(event) {
-    if (event.target.localName !== "img") {
+  function handlePreviewLoad(event: Event) {
+    if (!(event.target instanceof HTMLImageElement)) {
       return;
     }
     stale.preview = true;
@@ -302,7 +325,7 @@ export default function createDocsPage() {
   // ---- Coordinate tables ----
 
   function scheduleMeasure() {
-    if (measureFrame) {
+    if (measureFrame || disposed) {
       return;
     }
     measureFrame = requestAnimationFrame(() => {
@@ -326,7 +349,7 @@ export default function createDocsPage() {
     });
   }
 
-  function measurePane(name) {
+  function measurePane(name: Pane) {
     if (name === "editor") {
       measureEditor();
     } else {
@@ -335,8 +358,8 @@ export default function createDocsPage() {
     stale[name] = false;
   }
 
-  function ensureMeasured(name) {
-    if (stale[name] || !tables[name]) {
+  function ensureMeasured(name: Pane) {
+    if (stale[name]) {
       measurePane(name);
     }
   }
@@ -352,9 +375,9 @@ export default function createDocsPage() {
     });
     dom.mirror.style.width = `${input.clientWidth}px`;
     syncMirrorLines(input.value.split("\n"));
-    const lines = [];
-    const ys = [];
-    const children = dom.mirror.children;
+    const lines: number[] = [];
+    const ys: number[] = [];
+    const children = dom.mirror.getElementsByTagName("div");
     for (let index = 0; index < children.length; index += 1) {
       lines.push(index);
       ys.push(children[index].offsetTop);
@@ -366,9 +389,9 @@ export default function createDocsPage() {
   }
 
   // Only the lines between the unchanged start and end are rewritten.
-  function syncMirrorLines(lines) {
+  function syncMirrorLines(lines: string[]) {
     const previous = mirrorLines;
-    const children = dom.mirror.children;
+    const children = dom.mirror.getElementsByTagName("div");
     let start = 0;
     while (start < previous.length && start < lines.length && previous[start] === lines[start]) {
       start += 1;
@@ -403,8 +426,8 @@ export default function createDocsPage() {
   // start at the top and the end of the source is the end of the content.
   function measurePreview() {
     const contentTop = previewContentTop();
-    const lines = [];
-    const ys = [];
+    const lines: number[] = [];
+    const ys: number[] = [];
     let lastY = 0;
     previewBlockLines.forEach((blockLine, index) => {
       blockAnchors(index).forEach(({ node, line }) => {
@@ -429,15 +452,15 @@ export default function createDocsPage() {
   }
 
   // Fractional source line at a content y, between the anchors around it.
-  function lineAtOffset(table, y) {
+  function lineAtOffset(table: Measurements, y: number) {
     return interpolate(table.ys, table.lines, y);
   }
 
-  function offsetAtLine(table, line) {
+  function offsetAtLine(table: Measurements, line: number) {
     return interpolate(table.lines, table.ys, line);
   }
 
-  function interpolate(keys, values, key) {
+  function interpolate(keys: number[], values: number[], key: number) {
     if (!keys.length) {
       return 0;
     }
@@ -463,12 +486,12 @@ export default function createDocsPage() {
 
   // ---- Scrolling ----
 
-  function paneNode(name) {
+  function paneNode(name: Pane) {
     return name === "editor" ? dom.input : dom.preview;
   }
 
   // Writes a pane's scrollTop and records what it became, so its scroll event is known as ours.
-  function setPaneScroll(name, top) {
+  function setPaneScroll(name: Pane, top: number) {
     const node = paneNode(name);
     const before = node.scrollTop;
     node.scrollTop = top;
@@ -481,7 +504,7 @@ export default function createDocsPage() {
 
   // Where a pane shows a source line at its top, within the reachable range. A pane whose
   // content fits, or a preview without blocks, stays where it is.
-  function offsetForLine(name, line) {
+  function offsetForLine(name: Pane, line: number) {
     const node = paneNode(name);
     const max = node.scrollHeight - node.clientHeight;
     if (max <= 0 || !tables[name].lines.length) {
@@ -490,7 +513,7 @@ export default function createDocsPage() {
     return Math.min(Math.max(offsetAtLine(tables[name], line), 0), max);
   }
 
-  function handlePaneScroll(name) {
+  function handlePaneScroll(name: Pane) {
     const node = paneNode(name);
     const top = node.scrollTop;
     paneScroll[name] = top;
@@ -500,7 +523,7 @@ export default function createDocsPage() {
       return;
     }
     // A pane that changed width scrolled because its content reflowed, not by the user.
-    if (tables[name] && !stale[name] && tables[name].width !== node.clientWidth) {
+    if (!stale[name] && tables[name].width !== node.clientWidth) {
       restoreToAnchor();
       return;
     }
@@ -519,7 +542,7 @@ export default function createDocsPage() {
 
   // The other pane shows the same source line at its top; a pane at either end takes the
   // other to the same end.
-  function syncOtherPane(source) {
+  function syncOtherPane(source: Pane) {
     const target = source === "editor" ? "preview" : "editor";
     ensureMeasured(target);
     const from = paneNode(source);
@@ -558,7 +581,7 @@ export default function createDocsPage() {
       return;
     }
     const reflowed = visiblePanes().some((name) => (
-      tables[name] && !stale[name] && tables[name].width !== paneNode(name).clientWidth
+      !stale[name] && tables[name].width !== paneNode(name).clientWidth
     ));
     if (reflowed) {
       restoreToAnchor();
@@ -573,7 +596,7 @@ export default function createDocsPage() {
     }
     const panes = visiblePanes();
     const sameLayout = panes.every((name) => (
-      tables[name] && !stale[name] && tables[name].width === paneNode(name).clientWidth
+      !stale[name] && tables[name].width === paneNode(name).clientWidth
     ));
     if (!sameLayout) {
       restoreToAnchor();
@@ -582,7 +605,7 @@ export default function createDocsPage() {
     panes.forEach((name) => setPaneScroll(name, paneScroll[name]));
   }
 
-  function sourceLineAt(text, offset) {
+  function sourceLineAt(text: string, offset: number) {
     let line = 0;
     let index = text.indexOf("\n");
     while (index !== -1 && index < offset) {
@@ -592,221 +615,18 @@ export default function createDocsPage() {
     return line;
   }
 
-  function sourceLineCount(text) {
+  function sourceLineCount(text: string) {
     return sourceLineAt(text, text.length) + 1;
   }
 
-  // ---- Drafts and saving ----
-
-  // The textarea is the live draft, including edits that have not yet
-  // dispatched an input event. Only opening a draft fills the control.
-  function openDocsDraft(dictionary) {
-    const instance = shell.activeDictionaryInstance();
-    if (docsDraftState && docsDraftState.instance === instance) return;
-    discardDocsDraft();
-    const detached = detachedDocs.get(instance);
-    const markdown = detached?.snapshot ?? dictionary?.docs?.markdown ?? "";
-    if (dom.input.value !== markdown) {
-      dom.input.value = markdown;
-      stale.editor = true;
-    }
-    if (!dictionary) return;
-    if (detached) {
-      detachedDocs.delete(instance);
-      docsDraftState = detached.draft;
-      if (docsDraftState.queue.failure) shell.reportDraftFailure(docsDraftState.queue, "draftSaveUnconfirmed");
-      return;
-    }
-
-    const draft = { instance, dictionaryId: dictionary.id, saved: dom.input.value };
-    draft.queue = shell.openDocsQueue(dictionary.id, {
-      current: () => (docsDraftState === draft && shell.activeDictionaryInstance() === instance)
-        || detachedDocs.get(instance)?.draft === draft,
-      automatic: () => shell.dictionarySettings().docsAutoSave,
-      read: () => dom.input.value,
-      saved: () => draft.saved,
-      apply(result) {
-        draft.saved = result.docs.markdown;
-        shell.moduleSaved(instance, result);
-        detachedDocs.delete(instance);
-      },
-      failureChanged(problem) {
-        if (detachedDocs.has(instance)) {
-          if (problem?.kind === "unconfirmed" && shell.isDictionaryLoaded(instance)) void discardUnconfirmedDocs(draft);
-          else detachedDocs.delete(instance);
-          return;
-        }
-        shell.display.auto = !problem && shell.dictionarySettings().docsAutoSave;
-        if (problem) shell.reportDraftFailure(draft.queue, "draftSaveUnconfirmed");
-      },
-    });
-    docsDraftState = draft;
-  }
-
-  async function saveLanguageDocs() {
-    const draft = docsDraftState;
-    if (!draft) {
-      showToast(t("createDictionaryFirstToast"));
-      return false;
-    }
-    const changed = draft.queue.dirty();
-    const saved = await draft.queue.save();
-    if (saved && docsDraftState === draft && !draft.queue.dirty()) {
-      showToast(t(changed ? "docsSaved" : "noChangesToSave"));
-    }
-    return saved;
-  }
-
-  function discardDocsDraft() {
-    docsDraftState?.queue.cancelTimer();
-    docsDraftState = null;
-  }
-
-  function discardLocalEdits(draft) {
-    if (docsDraftState !== draft) return false;
-    if (draft.queue.failure?.kind === "unconfirmed") return discardUnconfirmedDocs(draft);
-    const snapshot = draft.queue.discard();
-    if (snapshot !== undefined) detachedDocs.set(draft.instance, { draft, snapshot });
-    docsDraftState = null;
-    return true;
-  }
-
-  async function discardUnconfirmedDocs(draft) {
-    // Discarding drops only local edits. If the last write reached the
-    // server we must not show the old cached Markdown on return.
-    const detached = detachedDocs.get(draft.instance);
-    const local = detached ? null : dom.input.value;
-    let result;
-    try {
-      result = await shell.readSavedDocs(draft.dictionaryId);
-    } catch (error) {
-      showApiErrorToast(error, "docsLoadFailed");
-      return false;
-    }
-    if (detached) {
-      // Reopening, importing or deleting the dictionary retires this read.
-      if (detachedDocs.get(draft.instance) !== detached) return false;
-      detachedDocs.delete(draft.instance);
-    } else {
-      if (docsDraftState !== draft || draft.instance !== shell.activeDictionaryInstance()
-        || draft.queue.pending || !draft.queue.failure || dom.input.value !== local) return false;
-      discardDocsDraft();
-    }
-    return Boolean(shell.moduleSaved(draft.instance, result));
-  }
-
-  // ---- Markdown ----
-
-  // CommonMark with tables and strikethrough. Raw HTML shows as text; links and images take
-  // http or https addresses only, and links open in a new window. Built on first use.
-  let markdownRenderer = null;
-
-  function createMarkdownRenderer() {
-    const renderer = markdownit({ html: false, linkify: false, typographer: false });
-    renderer.validateLink = (url) => /^https?:\/\//i.test(url.trim());
-    renderer.renderer.rules.link_open = (tokens, index, options, env, self) => {
-      tokens[index].attrSet("target", "_blank");
-      tokens[index].attrSet("rel", "noreferrer");
-      return self.renderToken(tokens, index, options);
-    };
-    return renderer;
-  }
-
-  // Rendered blocks carry the line they start on as an offset from their top-level block's first
-  // line, so inserting a line changes only the HTML of the block it is in. The paragraph a tight
-  // list leaves out is carried by its list item, and blocks nested on the same line share the
-  // outer anchor.
-  const ANCHORED_TOKENS = new Set([
-    "paragraph_open", "heading_open", "list_item_open", "blockquote_open", "tr_open", "fence", "code_block", "hr",
-  ]);
-
-  function annotateLineOffsets(tokens, blockLine) {
-    let lastLine = -1;
-    tokens.forEach((token) => {
-      if (!token.map || token.hidden || !ANCHORED_TOKENS.has(token.type) || token.map[0] === lastLine) {
-        return;
-      }
-      lastLine = token.map[0];
-      token.attrSet("data-line-offset", String(lastLine - blockLine));
-    });
-  }
-
-  // The document as top-level blocks: from a level-0 opening token to its closing token, or a
-  // single level-0 token such as a code block or a rule.
-  function renderMarkdownBlocks(markdown) {
-    markdownRenderer ??= createMarkdownRenderer();
-    const env = {};
-    const tokens = markdownRenderer.parse(String(markdown || ""), env);
-    const blocks = [];
-    for (let start = 0; start < tokens.length;) {
-      let end = start;
-      if (tokens[start].nesting === 1) {
-        while (tokens[end].level !== 0 || tokens[end].nesting !== -1) {
-          end += 1;
-        }
-      }
-      const blockTokens = tokens.slice(start, end + 1);
-      const line = tokens[start].map[0];
-      annotateLineOffsets(blockTokens, line);
-      blocks.push({ line, html: markdownRenderer.renderer.render(blockTokens, markdownRenderer.options, env).trimEnd() });
-      start = end + 1;
-    }
-    return blocks;
-  }
-
-  function forgetDraft(dictionaryId) {
-    for (const instance of detachedDocs.keys()) {
-      if (instance.id === dictionaryId) detachedDocs.delete(instance);
-    }
-    if (docsDraftState?.dictionaryId === dictionaryId) {
-      discardDocsDraft();
-    }
-  }
-
   return {
-    id: "docs",
-    init,
-    render: (dictionary) => renderLanguageDocs(dictionary),
-    renderLocale: (dictionary) => {
-      // The empty preview's text follows the language.
-      previewMarkdown = null;
-      renderLanguageDocs(dictionary);
-    },
-    async confirmLeave() {
-      const draft = docsDraftState;
-      const queue = draft?.queue;
-      if (!queue?.dirty()) return true;
-      if (queue.autoSaveEnabled()) return queue.save();
-      const unconfirmed = queue.failure?.kind === "unconfirmed";
-      return shell.confirmUnsavedChanges(t(unconfirmed ? "draftSaveUnconfirmed" : "unsavedDocsConfirm"), {
-        save: () => docsDraftState === draft && queue.save(),
-        discard: () => discardLocalEdits(draft),
-      });
-    },
-    handleSaveShortcut(event) {
-      if (dom.panel.hidden) {
-        return false;
-      }
-      event.preventDefault();
-      saveLanguageDocs().catch((error) => console.error(error));
-      return true;
-    },
-    hasUnsavedChangesOnExit: () => detachedDocs.size > 0 || (docsDraftState?.queue.protectExit() ?? false),
-    exitAutosave: () => docsDraftState?.queue.exit() ?? null,
-    resumeAutosave: () => docsDraftState?.queue.resume(),
-    commands: {
-      edit: handleDocsInput,
-      scrollEditor: () => handlePaneScroll("editor"),
-      scrollPreview: () => handlePaneScroll("preview"),
-      imageLoaded: handlePreviewLoad,
-      save: saveLanguageDocs,
-      selectMode(mode) {
-        docsViewMode = mode;
-        applyDocsMode();
-      },
-      restorePaneScroll,
-      cancelScheduledSave: () => docsDraftState?.queue.cancelTimer(),
-      forgetDraft,
-    },
+    display, mount, show, replace, restorePaneScroll,
+    read: () => dom.input.value,
+    hidden: () => dom.panel.hidden,
+    edit: handleDocsInput,
+    scrollEditor: () => handlePaneScroll("editor"),
+    scrollPreview: () => handlePaneScroll("preview"),
+    imageLoaded: handlePreviewLoad,
+    selectMode(mode: Mode) { docsViewMode = mode; applyDocsMode(); },
   };
 }

@@ -34,7 +34,7 @@ import createAnalysisPage from "./app/pages/analysis-page.ts";
 import { FilterActions } from "./app/components/filter-actions.ts";
 import { createAnalysisQueries } from "./app/workspace/analysis-api.ts";
 import createCorpusPage from "./app/pages/corpus-page.js";
-import createDocsPage from "./app/pages/docs-page.js";
+import createDocsPage from "./app/pages/docs-page.ts";
 import createEditorPage from "./app/pages/editor-page.js";
 import createIpaPage from "./app/pages/ipa-page.ts";
 import createManagerPage from "./app/pages/manager-page.ts";
@@ -3439,9 +3439,7 @@ function handleAppShortcut(event) {
       hideAppTooltip,
     });
     docsPage.init({
-      display: views.docs,
-      afterUpdate: views.afterUpdate,
-      lifetime: lifetime.signal,
+      layout: views.docs,
       openDocsQueue: draftSaves.docs,
       reportDraftFailure,
       activeDictionaryInstance,
@@ -3453,7 +3451,6 @@ function handleAppShortcut(event) {
       dictionarySettings,
       moduleSaved: dictionaries.moduleSaved,
       confirmUnsavedChanges,
-      showView,
     });
     morphologyFunctionsPage.init({
       controls: controls(views.forms.functions),
