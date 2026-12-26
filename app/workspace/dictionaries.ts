@@ -7,7 +7,7 @@ import type {
 import { ensureEntityId, normalizeDictionarySettings, normalizeDocs } from "../../lib/dictionary-data-model.mts";
 import { normalizeMorphology } from "../../lib/morphology-model.mts";
 import { t } from "../core/i18n.js";
-import { readDictionaryWorkspace } from "./dictionary-api.ts";
+import { readDictionaryIndex, readDictionaryWorkspace } from "./dictionary-api.ts";
 import type { EntryReads } from "./entry-reads.ts";
 import { createEntryWrites, type DictionaryInstance } from "./entry-writes.ts";
 
@@ -57,12 +57,34 @@ function load(source: DictionaryWorkspace): Slot {
   return { snapshot, instance: { id: source.id } };
 }
 
-export function createDictionaries(reads: Reads, read = readDictionaryWorkspace) {
+export function createDictionaries(reads: Reads, read = readDictionaryWorkspace, readIndex = readDictionaryIndex) {
   let records = new Map<string, Slot>();
   const list = () => Array.from(records.values(), (row) => row.snapshot);
   const get = (id: string) => records.get(id)?.snapshot;
   const instance = (id: string) => records.get(id)?.instance;
   const loaded = (token: DictionaryInstance | undefined) => token !== undefined && instance(token.id) === token;
+
+  // A stale list cursor proves another client wrote. Take only the counts
+  // from the lightweight index, never a new workspace or the filtered total.
+  // Keep updatedAt so that a later full refresh still reloads changed modules.
+  const recounts = new WeakMap<DictionaryInstance, symbol>();
+  async function refreshCounts(token: DictionaryInstance | undefined) {
+    if (!token || !loaded(token)) return;
+    const before = get(token.id)?.summary;
+    const request = Symbol();
+    recounts.set(token, request);
+    try {
+      const index = await readIndex(AbortSignal.timeout(30_000));
+      const row = records.get(token.id);
+      if (row?.instance !== token || row.snapshot.summary !== before || recounts.get(token) !== request) return;
+      const summary = index.dictionaries.find(item => item.id === token.id)?.summary;
+      if (!summary || !Number.isSafeInteger(summary.entryCount) || !Number.isSafeInteger(summary.rootCount)) return;
+      row.snapshot = { ...row.snapshot, summary };
+      reads.renderCounts(row.snapshot);
+    } catch (error) {
+      if (loaded(token) && recounts.get(token) === request) console.error("Could not refresh dictionary counts", error);
+    }
+  }
 
   function invalidate(id: string, { preserveSelection = false } = {}) {
     for (const list of reads.lists) list.invalidateDictionary(id);
@@ -221,7 +243,7 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace)
   }
 
   return {
-    list, get, instance, loaded, refresh, adopt, retire, profileSaved,
+    list, get, instance, loaded, refresh, refreshCounts, adopt, retire, profileSaved,
     entries, beginIpaBatch, moduleSaved, corpusChanged, tagsChanged, tagPreferencesSaved,
   };
 }

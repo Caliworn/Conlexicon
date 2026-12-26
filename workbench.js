@@ -268,6 +268,12 @@ let entryListNavigatorLayout = { items: null, rows: [], total: 0 };
 let entryListOverview = { key: "", status: "idle", data: null, labeled: null, signature: "" };
 // A tick press waiting for its window to load: { index, queryKey }.
 let entryListPendingJump = null;
+let entryListJumpTarget = null;
+
+function cancelSegmentJump() {
+  entryListPendingJump = null;
+  entryListJumpTarget = null;
+}
 const masonryLayouts = new WeakMap();
 const VIRTUAL_LIST_RESIZE_EPSILON = 0.5;
 const VIRTUAL_LIST_RENDER_THROTTLE_MS = 50;
@@ -2482,7 +2488,8 @@ function setEntryListNavigatorActive(active) {
     setLoadsHeld: (held) => {
       entryListNavigatorHoldsLoads = held;
       if (held) {
-        entryListPendingJump = null;
+        cancelSegmentJump();
+        abandonEntryCardScroll();
       }
     },
     requestOverview: requestEntryListOverview,
@@ -2510,7 +2517,9 @@ function entryListOverviewApplies() {
 
 // The two modes build their query keys alike, so the mode is part of the key.
 function entryListOverviewKey() {
-  return `${rootMode ? "root" : "entries"}\u0000${currentListQuery()?.key}`;
+  // A 409 rebuild can have identical conditions and a different set of segments.
+  const query = currentListQuery();
+  return `${rootMode ? "root" : "entries"}\u0000${query?.id}\u0000${query?.key}`;
 }
 
 // The bubble's position. Normal mode counts results. Root mode positions by
@@ -2568,19 +2577,19 @@ function requestEntryListOverview() {
   if (entryListOverview.key === key && entryListOverview.status !== "error") {
     return;
   }
-  entryListOverview = { key, status: "loading", data: null, labeled: null, signature: "" };
+  const owner = entryListOverview = { key, status: "loading", data: null, labeled: null, signature: "" };
   const params = new URLSearchParams(entryListParams(currentListQuery()));
   params.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone);
   api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/${rootMode ? "root-group-overview" : "entry-overview"}?${params}`)
     .then((data) => {
-      if (entryListOverview.key !== key) {
+      if (entryListOverview !== owner) {
         return;
       }
       entryListOverview = { ...entryListOverview, status: "success", data };
       syncEntryListOverview();
     })
     .catch((error) => {
-      if (entryListOverview.key !== key) {
+      if (entryListOverview !== owner) {
         return;
       }
       // The thumb works without segments; the next hover asks again.
@@ -2661,6 +2670,8 @@ function syncEntryListOverview() {
 // A tick press scrolls to the estimate at once, then lands on the segment's
 // first entry, or first root, once its window has loaded.
 function jumpEntryListToSegment(bucket) {
+  abandonEntryCardScroll();
+  cancelSegmentJump();
   elements.entryList.scrollTop = listNavigator.scrollTopForIndex(entryListNavigatorRows(), bucket.start);
   // Bound to the query it was made in: the same index in another query is another entry.
   entryListPendingJump = { kind: rootMode ? "root" : "entry", index: bucket.target, queryKey: entryListOverviewKey() };
@@ -2687,7 +2698,11 @@ function alignEntryListJump() {
   // At the very top the row anchors measurement fixes; the stable scroll then
   // clears it of the top edge fade.
   elements.entryList.scrollTop = entryVirtualList.offsets[index];
-  scrollVirtualListItemIntoViewStable(entryVirtualList, entryVirtualList.items[index].key);
+  entryListJumpTarget = target;
+  scrollVirtualListItemIntoViewStable(entryVirtualList, entryVirtualList.items[index].key, {
+    alignStart: true,
+    isCurrent: () => target === entryListJumpTarget && target.queryKey === entryListOverviewKey() && state.activeView === "editor",
+  });
 }
 
 function renderVirtualList(container, virtualList, items, options) {
@@ -2865,7 +2880,7 @@ function stabilizeVirtualListItemScroll(virtualList, key, options = {}) {
       const containerRect = container.getBoundingClientRect();
       const inset = virtualListEdgeInset(virtualList);
       let delta = 0;
-      if (rowRect.top < containerRect.top + inset) {
+      if (options.alignStart || rowRect.top < containerRect.top + inset) {
         delta = rowRect.top - containerRect.top - inset;
       } else if (rowRect.bottom > containerRect.bottom - inset) {
         delta = rowRect.bottom - containerRect.bottom + inset;
@@ -3474,6 +3489,7 @@ function keepSelectedEntry() {
 // other is read anew when its mode is back.
 function restartListAfterStale(inRootMode) {
   queryPageCache.invalidateDictionary(state.activeDictionaryId);
+  void dictionaries.refreshCounts(activeDictionaryInstance());
   if (rootMode !== inRootMode) return;
   // The entry may have other roots now, so the group it was in only says where to look.
   const group = entryVirtualList.items[entryVirtualList.indexByKey.get(`root:${rootNavigationContextId}`)];
@@ -4060,6 +4076,7 @@ function prepareRootModeEntryNavigation(entryId, options = {}) {
 }
 
 function scheduleEntryCardScroll(entryId, options = {}) {
+  cancelSegmentJump();
   if (!entryId) {
     return;
   }
@@ -4082,6 +4099,7 @@ function abandonEntryCardScroll() {
 function setRootMode(value) {
   if (rootMode === value) return;
   rootMode = value;
+  cancelSegmentJump();
   abandonEntryCardScroll();
 }
 
@@ -5520,9 +5538,7 @@ function handleAppShortcut(event) {
     });
     // Scrolling by hand cancels a tick press still waiting for its window.
     ["wheel", "touchstart", "keydown"].forEach((type) => {
-      elements.entryList.addEventListener(type, () => {
-        entryListPendingJump = null;
-      }, { passive: true });
+      listen(elements.entryList, type, cancelSegmentJump, { passive: true });
     });
     syncEdgeFades();
     listen(document, "pointerover", (event) => {

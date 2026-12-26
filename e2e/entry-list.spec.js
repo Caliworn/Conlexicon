@@ -131,9 +131,13 @@ for (const rootMode of [false, true]) {
     const text = (index) => new URL(queries.route(index).request().url()).searchParams.get("q");
     await typeSearch(page, "a");
     await queries.reach(1);
+    // Keep transport latency outside the 250 ms search delay. A slow
+    // browser can otherwise start a different search between two keys.
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 1000);
     await typeSearch(page, "an");
     await expect(page.locator("#entryListUpdateFrame")).toHaveAttribute("aria-busy", "true");
-    await page.waitForTimeout(300);
+    await page.clock.runFor(300);
     // The first answer lets the second search go while the next key's delay still runs.
     await typeSearch(page, "zzzz");
     await queries.pass(0);
@@ -143,6 +147,7 @@ for (const rootMode of [false, true]) {
     await queries.pass(1);
     const { total } = (await (await answered).json()).pageInfo;
     expect(total).toBeGreaterThan(0);
+    await page.clock.resume();
     await queries.reach(3);
     expect(text(2)).toBe("zzzz");
     await queries.pass(2);
@@ -161,16 +166,22 @@ for (const rootMode of [false, true]) {
     const queries = await holdRequests(page, "GET", path);
     await typeSearch(page, "a");
     await queries.reach(1);
+    // Keep transport latency outside the 250 ms search delay. A slow
+    // browser can otherwise start a different search between two keys.
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 1000);
     const answered = page.waitForResponse((response) => path.test(new URL(response.url()).pathname));
     await typeSearch(page, "ab");
     await queries.pass(0);
-    await answered;
-    await frame(page);
+    await (await answered).finished();
+    await page.clock.runFor(32);
     await typeSearch(page, "a");
+    await page.clock.runFor(300);
     await expect(page.locator("#entryListUpdateFrame")).toHaveAttribute("aria-busy", "false");
     await expect(count(page)).toContainText(rootMode ? /^命中 [1-9]\d* 个词根组$/ : /^[1-9]\d* 条结果$/);
     await expect(count(page)).not.toHaveAttribute("data-stale");
-    await page.waitForTimeout(300);
+    await page.clock.runFor(300);
+    await page.clock.resume();
     expect(queries.count()).toBe(1);
   });
 }

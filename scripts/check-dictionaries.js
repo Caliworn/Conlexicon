@@ -19,7 +19,7 @@ function workspace(id) {
   return { ...row(id), docs: { markdown: "old" }, settings: { searchHighlight: true }, morphology: {}, tagRegistry: [] };
 }
 
-async function setup() {
+async function setup(readIndex) {
   const state = { active: A, detail: A, reads: [], counted: [], resets: new Set(), resumed: [], usage: null, read: workspace };
   const pages = new QueryPageCache();
   const details = new QueryPageCache();
@@ -47,7 +47,7 @@ async function setup() {
   }, async (id, signal) => {
     state.reads.push(id);
     return state.read(id, signal);
-  });
+  }, readIndex);
 
   async function activate(id, rows = [row(A), row(B)]) {
     await data.refresh({ activeDictionaryId: id, dictionaries: rows });
@@ -324,7 +324,43 @@ async function checkFailedReread() {
   assert.equal(state.resumed.length, 1);
 }
 
+async function checkExternalCounts() {
+  const reads = [];
+  const { data, token, state, activate, seed, checkReads } = await setup(() => new Promise(resolve => reads.push(resolve)));
+  const index = count => ({ dictionaries: [{ ...row(A), updatedAt: "remote", name: "foreign",
+    summary: { entryCount: count, rootCount: count - 1 } }] });
+  seed();
+  const first = data.refreshCounts(token);
+  const second = data.refreshCounts(token);
+  reads[1](index(42));
+  await second;
+  reads[0](index(7));
+  await first;
+  assert.equal(data.get(A).summary.entryCount, 42);
+  assert.equal(data.get(A).updatedAt, "open");
+  assert.equal(data.get(A).name, A);
+  assert.equal(state.counted.length, 1);
+  checkReads(A, "unchanged");
+
+  const old = data.refreshCounts(token);
+  data.retire(A);
+  await activate(A);
+  reads[2](index(99));
+  await old;
+  assert.notEqual(token, data.instance(A));
+  assert.equal(data.get(A).summary.entryCount, 2);
+  assert.equal(state.counted.length, 1);
+
+  const other = data.refreshCounts(data.instance(A));
+  await data.entries.beginDeletion(data.instance(A))({ updatedAt: "new", summary: index(5).dictionaries[0].summary });
+  reads[3](index(3));
+  await other;
+  assert.equal(data.get(A).summary.entryCount, 5);
+  assert.equal(state.counted.length, 1);
+}
+
 async function main() {
+  await checkExternalCounts();
   await checkIndex();
   await checkWriteScopes();
   await checkRetiredAndInactive();
