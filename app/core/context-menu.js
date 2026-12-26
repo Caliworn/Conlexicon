@@ -5,7 +5,9 @@ export const { showContextMenu, closeContextMenu } = (() => {
   // An action with `disabledReason` stays in the menu and says why it cannot run.
   // `returnFocus` takes the focus back when Esc closes the menu. The page scrolling closes it, and
   // so do the `scrollContainers` the caller names, such as the list the menu was opened from.
-  function showContextMenu(event, label, actions, { returnFocus = null, scrollContainers = [], onClose } = {}) {
+  /** @param {{returnFocus?: HTMLElement | null, scrollContainers?: Element[], onClose?: () => void}} [options] */
+  function showContextMenu(event, label, actions, options = {}) {
+    const { returnFocus = null, scrollContainers = [], onClose } = options;
     closeContextMenu();
     const menu = document.createElement("div");
     menu.className = "entry-context-menu";

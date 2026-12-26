@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EntryMorphology from "../EntryMorphology.vue";
 import SourceField from "../SourceField.vue";
 import EntryRows from "../EntryRows.vue";
 import EntryTags from "../EntryTags.vue";
@@ -9,7 +10,7 @@ import DefinitionList from "../DefinitionList.vue";
 import IpaKeyboard from "../IpaKeyboard.vue";
 import { useWorkbench } from "../application.ts";
 
-const { actions, tr, state, screen, views: { editor, network } } = useWorkbench();
+const { actions, tr, state, screen, views: { morphology: { current }, editor, network } } = useWorkbench();
 </script>
 
 <template>
@@ -198,7 +199,9 @@ const { actions, tr, state, screen, views: { editor, network } } = useWorkbench(
               <div class="section-heading">
                 <span data-i18n="morphologyDisplay">{{ tr('morphologyDisplay') }}</span>
               </div>
-              <div class="entry-morphology-controls" id="entryMorphologyControls"></div>
+              <div class="entry-morphology-controls" id="entryMorphologyControls">
+              <EntryMorphology v-if="current.form?.view.kind === 'full'" :key="current.form.view.key" :form="current.form" />
+            </div>
             </section>
 
             <section v-if="name === 'notes'" class="display-section entry-editor-section" data-entry-form-section="notes">

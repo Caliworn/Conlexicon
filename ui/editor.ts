@@ -1,27 +1,13 @@
+import type { MorphologyDisplay } from "./morphology.ts";
 import type { Highlight } from "./highlights.ts";
 import { describeEntry, sourceLinks, derivedLinks } from "./detail.ts";
-import { shallowReactive, type ObjectDirective } from "vue";
+import { shallowReactive } from "vue";
 import { definitionHasContent, normalizeDefinition, uid, type Definition, type DefinitionExample } from "../lib/dictionary-data-model.mts";
 import type { EntryDraft } from "../lib/entry-edit-model.mts";
 import type { EntryDetail, SavedDefinition } from "../lib/api-contract.mts";
 
-// The browser owns text, IME composition, selection and the undo stack. A
-// session reads the live input at submit (also covers native replacement and
-// programmatic insertion). Before the first patch, read the opening value.
-interface TextField {
-  initial: string;
-  input?: HTMLInputElement | HTMLTextAreaElement;
-}
-export function field(initial = ""): TextField { return { initial }; }
-export const vField: ObjectDirective<NonNullable<TextField["input"]>, TextField> = {
-  mounted(input, { value }) {
-    input.value = value.initial;
-    value.input = input;
-  },
-  beforeUnmount(input, { value }) {
-    if (value.input === input) delete value.input;
-  },
-};
+import { field, type TextField } from "./native.ts";
+export { field, vField } from "./native.ts";
 function text(field: TextField): string { return (field.input?.value ?? field.initial).trim(); }
 
 export function exampleDraft(example: DefinitionExample = { content: "" }) {
@@ -90,7 +76,7 @@ export function createEditor() {
     full: null as Pick<EntryDetail, "lemma" | "id"> | null,
     status: "", symbols: [] as string[],
     parts: [] as DetailTag[], tags: [] as DetailTag[],
-    visible: [] as VisibleDefinition[], showEmpty: false, morphology: "",
+    visible: [] as VisibleDefinition[], showEmpty: false, morphology: null as MorphologyDisplay,
     sources: [] as Related[], resolved: false, derived: [] as Related[],
     order: ["definitions", "etymology", "derived", "morphology", "notes"],
   });

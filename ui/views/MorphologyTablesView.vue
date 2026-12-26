@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import MorphologyGrid from "../MorphologyGrid.vue";
 import SourceField from "../SourceField.vue";
 import { useWorkbench } from "../application.ts";
 
-const { actions, tr, state, screen, views: { trial } } = useWorkbench();
+const { actions, tr, state, screen, views: { trial, tables: { result } } } = useWorkbench();
 </script>
 
 <template>
@@ -23,6 +24,7 @@ const { actions, tr, state, screen, views: { trial } } = useWorkbench();
       <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="morphologyTablesOpenDictionaryManagerButton" type="button" data-i18n="openDictionaryManager" @click="actions.onMorphologyTablesOpenDictionaryManagerButtonClick">{{ tr('openDictionaryManager') }}</button>
     </section>
 
+    <Teleport v-if="result" :to="result.host"><MorphologyGrid :grid="result.grid" /></Teleport>
     <Teleport v-if="trial" :key="trial.key" :to="trial.host">
       <SourceField mode="trial" :initial="trial.initial" @pick="trial.pick" />
     </Teleport>

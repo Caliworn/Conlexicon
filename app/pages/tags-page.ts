@@ -562,7 +562,7 @@ export default (() => {
         disabledReason: row.entryCount ? t("tagManagerDeleteInUse") : "",
         handler: () => deleteTagRow(tag),
       },
-    ], { returnFocus: trigger as unknown as null });
+    ], { returnFocus: trigger });
   }
 
   async function deleteTagRow(tag: string) {

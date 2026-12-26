@@ -165,7 +165,7 @@ export default (() => {
 
   function morphologyTableLabel(morphology, tableId) {
     const table = draftModel.findTable(morphology, tableId);
-    return table ? MorphologyView.tableTitleText(table) : tableId;
+    return table ? shell.tables.title(table) : tableId;
   }
 
   function morphologySummaryCounts(dictionary) {
@@ -206,7 +206,7 @@ export default (() => {
     }
     const morphology = draftModel.normalizedDraft(page.draft);
     const explained = morphologyModel.explainAutomaticTables(contexts, morphology);
-    const label = MorphologyView.contextLabeler(trial.mode === "entry" ? trial.entry.definitions : []);
+    const label = shell.tables.contextLabeler(trial.mode === "entry" ? trial.entry.definitions : []);
     // Contexts that read the same label (entry tags only) have the same tags and results.
     const options = [];
     explained.contexts.forEach((context) => {
@@ -325,6 +325,7 @@ export default (() => {
     const drawer = panel.querySelector(".morphology-drawer[open]");
     if (drawer) hideSideDrawer(drawer);
     morphologyFinishDrag();
+    shell.tables.result.value = null;
     dom.tools.innerHTML = morphologyHeaderToolsHtml(page);
     panel.innerHTML = `
       <div class="morphology-page-body" data-view="${page.view}">
@@ -553,10 +554,10 @@ export default (() => {
 
   function morphologyCardHtml(page, table) {
     const selected = table.id === page.selectedTableId;
-    return `<article class="morphology-table-card${selected ? " is-selected" : ""}" data-table-id="${escapeHtml(table.id)}" tabindex="0" draggable="true" data-mtp-drag="table" data-mtp-focus="card:${escapeHtml(table.id)}" aria-current="${selected}" aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Shift+F10" aria-label="${escapeHtml(MorphologyView.tableTitleText(table))}">
+    return `<article class="morphology-table-card${selected ? " is-selected" : ""}" data-table-id="${escapeHtml(table.id)}" tabindex="0" draggable="true" data-mtp-drag="table" data-mtp-focus="card:${escapeHtml(table.id)}" aria-current="${selected}" aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Shift+F10" aria-label="${escapeHtml(shell.tables.title(table))}">
       <div class="morphology-table-card-head">
         <strong>${MorphologyView.tableTitleHtml(table)}</strong>
-        <button class="morphology-cell-menu-button" type="button" tabindex="-1" data-mtp-action="card-menu" aria-haspopup="menu" aria-label="${escapeHtml(`${MorphologyView.tableTitleText(table)} ${aText("操作", "actions")}`)}">⋯</button>
+        <button class="morphology-cell-menu-button" type="button" tabindex="-1" data-mtp-action="card-menu" aria-haspopup="menu" aria-label="${escapeHtml(`${shell.tables.title(table)} ${aText("操作", "actions")}`)}">⋯</button>
       </div>
       <div class="morphology-table-card-info" data-mtp-region="card-info"></div>
     </article>`;
@@ -773,7 +774,7 @@ export default (() => {
 
   function morphologyTableSelectHtml(page) {
     if (!page.selectedTableId) return "";
-    const choices = MorphologyView.tableChoices(page.draft);
+    const choices = shell.tables.choices(page.draft);
     return `<label class="morphology-table-select"><span class="visually-hidden">${escapeHtml(aText("选择表格", "Choose table"))}</span><select data-mtp-field="table-select" data-mtp-focus="table-select">${choices.map(({ id, label }) => `<option value="${escapeHtml(id)}"${id === page.selectedTableId ? " selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select></label>`;
   }
 
@@ -875,7 +876,7 @@ export default (() => {
       <span class="muted-text">${escapeHtml(aText("槽位", "Slot"))}：${escapeHtml(slotName)}</span>
       ${table.inheritsFrom ? `<span class="muted-text">${escapeHtml(aText("继承自", "Inherits from"))} “${escapeHtml(morphologyTableLabel(page.draft, table.inheritsFrom))}”</span>` : ""}
       <button class="text-link-button" type="button" data-mtp-action="edit-structure">${escapeHtml(aText("在结构中编辑", "Edit in structure"))}</button>
-      ${table.inheritsFrom ? `<p class="field-help morphology-shape-note">${escapeHtml(aText(`行列由“${MorphologyView.tableTitleText(shape)}”决定。`, `Rows and columns come from “${MorphologyView.tableTitleText(shape)}”.`))} <button class="text-link-button" type="button" data-mtp-action="select-table" data-target-table-id="${escapeHtml(shape.id)}">${escapeHtml(aText("编辑行列", "Edit rows and columns"))}</button></p>` : ""}`;
+      ${table.inheritsFrom ? `<p class="field-help morphology-shape-note">${escapeHtml(aText(`行列由“${shell.tables.title(shape)}”决定。`, `Rows and columns come from “${shell.tables.title(shape)}”.`))} <button class="text-link-button" type="button" data-mtp-action="select-table" data-target-table-id="${escapeHtml(shape.id)}">${escapeHtml(aText("编辑行列", "Edit rows and columns"))}</button></p>` : ""}`;
     panel.querySelectorAll(".morphology-table-list .page-side-list-item").forEach((button) => {
       button.innerHTML = MorphologyView.tableTitleHtml(draftModel.findTable(page.draft, button.dataset.targetTableId));
     });
@@ -914,10 +915,12 @@ export default (() => {
     const host = dom.panel.querySelector('[data-mtp-region="form-trial"]');
     const lemma = page.formTrial.lemma.trim();
     if (!lemma) {
-      host.innerHTML = "";
+      shell.tables.result.value = null;
+      host.querySelector(".is-error")?.remove();
       return;
     }
     if (morphologyPausedTableIds(page, problems).has(table.id)) {
+      shell.tables.result.value = null;
       const problem = [...problems.cycles, ...problems.cellErrors].find(({ tableId }) => (
         draftModel.descendantTableIds(page.draft, tableId).includes(table.id)
       ));
@@ -927,9 +930,11 @@ export default (() => {
     }
     const morphology = draftModel.normalizedDraft(page.draft);
     const resolver = morphologyModel.createMorphologyResolver(morphology);
-    host.innerHTML = MorphologyView.readonlyTableHtml(resolver.tableShape(table.id), resolver.cellResolver(table.id, lemma), {
-      caption: `${MorphologyView.tableTitleText(table)} · ${lemma}`,
-    });
+    host.querySelector(".is-error")?.remove();
+    shell.tables.result.value = {
+      host, grid: shell.tables.readGrid(resolver.tableShape(table.id), resolver.cellResolver(table.id, lemma),
+        shell.tables.title(table) + " · " + lemma),
+    };
   }
 
   function morphologyPickBannerText(page, shape) {
@@ -1059,7 +1064,7 @@ export default (() => {
       || page.draft.slots[location.slotIndex + 1]?.tables[0] || page.draft.slots[location.slotIndex - 1]?.tables[0];
     page.selectedTableId = neighbour?.id || "";
     morphologyApply(result, {
-      undoMessage: aText(`已删除表格“${MorphologyView.tableTitleText(table)}”`, `Deleted table “${MorphologyView.tableTitleText(table)}”`),
+      undoMessage: aText(`已删除表格“${shell.tables.title(table)}”`, `Deleted table “${shell.tables.title(table)}”`),
       focus: neighbour ? (page.view === "structure" ? `card:${neighbour.id}` : "table-title") : "new-table",
     });
   }
@@ -1193,7 +1198,7 @@ export default (() => {
     const page = morphologyPageState();
     showContextMenu(MorphologyView.menuPosition(null, card), aText("移到槽位", "Move to slot"), slots.map((slot) => {
       const index = page.draft.slots.indexOf(slot);
-      const names = slot.tables.map((table) => MorphologyView.tableTitleText(table)).join(aText("、", ", "));
+      const names = slot.tables.map((table) => shell.tables.title(table)).join(aText("、", ", "));
       return {
         key: slot.id,
         label: `${slot.name || aText(`槽位 ${index + 1}`, `Slot ${index + 1}`)}（${names}）`,
@@ -1669,7 +1674,7 @@ export default (() => {
     const returnFocus = document.activeElement;
     const tableTitle = (tableId) => {
       const table = draftModel.findTable(page.saved, tableId) || draftModel.findTable(page.draft, tableId);
-      return table ? MorphologyView.tableTitleText(table) : tableId;
+      return table ? shell.tables.title(table) : tableId;
     };
     const targets = details.targets.map((target) => {
       const what = target.rowId
@@ -1730,7 +1735,7 @@ export default (() => {
     const counts = morphologySummaryCounts(dictionary);
     if (counts.status !== "ready") return;
     const page = morphologyPageState(dictionary);
-    const label = MorphologyView.tableTitleText(draftModel.findTable(page.saved, tableId));
+    const label = shell.tables.title(draftModel.findTable(page.saved, tableId));
     const variant = shell.morphologyFeatureVariant("table", tableId, shell.activeFilterValueTitleDescriptor("activeFilterMorphologyTable", label), counts.counts.get(tableId) || 0);
     const action = shell.featureResultActiveFilterAction(counts.response.source, [variant], "table", tableId);
     await shell.activateFilter(action);
@@ -1823,8 +1828,8 @@ export default (() => {
 
   function morphologyImpactTableLabel(page, tableId) {
     const table = draftModel.findTable(page.draft, tableId);
-    if (table) return MorphologyView.tableTitleText(table);
-    const label = MorphologyView.tableTitleText(draftModel.findTable(page.saved, tableId));
+    if (table) return shell.tables.title(table);
+    const label = shell.tables.title(draftModel.findTable(page.saved, tableId));
     return aText(`${label}（已删除）`, `${label} (deleted)`);
   }
 
@@ -1956,7 +1961,7 @@ export default (() => {
       morphologyApply(draftModel.updateTable(page.draft, page.selectedTableId, { [target.dataset.mtpProp]: target.value }), { rerender: false });
       if (page.view === "tables" && target.dataset.mtpProp === "title") {
         const select = dom.tools.querySelector('[data-mtp-field="table-select"]');
-        const choices = MorphologyView.tableChoices(page.draft);
+        const choices = shell.tables.choices(page.draft);
         choices.forEach(({ label }, index) => { select.options[index].textContent = label; });
       }
       return;

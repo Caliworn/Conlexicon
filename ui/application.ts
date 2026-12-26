@@ -1,3 +1,5 @@
+import { createEntryMorphology } from "./entry-morphology.ts";
+import { readGrid, choices, contextLabeler, title } from "./morphology.ts";
 import { createSources } from "./sources.ts";
 import type { EntrySummary } from "../lib/api-contract.mts";
 import { createCorpusEditor } from "./corpus.ts";
@@ -54,6 +56,10 @@ export function createApplication() {
   const docs = shallowReactive({ mode: "split", narrow: false, auto: false });
   const views = {
     sources: createSources(),
+    morphology: createEntryMorphology(),
+    tables: { readGrid, choices, contextLabeler, title,
+      result: shallowRef<{ host: Element; grid: ReturnType<typeof readGrid> } | null>(null),
+    },
     trial: shallowRef<{ host: Element; key: symbol; initial: string; pick(entry: EntrySummary): void } | null>(null),
     entries: createEntryList(), corpusRows: createViewport<CorpusRow>(), corpus: createCorpusEditor(),
     network: createNetwork(), quick: createQuickEntry(tr), editor: createEditor(), settings: createSettingsDraft(), ipa: createIpaDraft(), manager, tags, functions, docs, afterUpdate: nextTick,

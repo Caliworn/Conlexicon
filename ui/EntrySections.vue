@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import MorphologyTables from "./MorphologyTables.vue";
 import { useWorkbench } from "./application.ts";
 import { GlossView } from "../app/components/gloss-view.js";
 import DerivedEntries from "./DerivedEntries.vue";
 import EntryTags from "./EntryTags.vue";
 import PartialEdit from "./PartialEdit.vue";
 
-const { tr, actions, views: { editor } } = useWorkbench();
+const { tr, actions, screen, views: { editor } } = useWorkbench();
 const sections: Record<string, { id: string; label: string; visible: () => boolean }> = {
   definitions: {
     id: "displayDefinitionsSection", label: "definitions",
@@ -73,8 +74,16 @@ const sections: Record<string, { id: string; label: string; visible: () => boole
       <p v-if="editor.entry?.etymology.description">{{ editor.entry.etymology.description }}</p>
     </div>
     <DerivedEntries v-else-if="name === 'derived'" id="displayDerived" />
-    <!-- The table renderer escapes every form. Its editing surface is separate. -->
-    <div v-else-if="name === 'morphology'" id="displayMorphology" v-html="editor.morphology"></div>
+    <div v-else-if="name === 'morphology'" id="displayMorphology">
+      <MorphologyTables v-if="editor.morphology?.manual" :tables="editor.morphology.manual" />
+      <div v-else-if="editor.morphology" class="morphology-display-groups">
+        <div v-for="group in editor.morphology.groups" :key="group.id" class="morphology-display-group" :class="{ 'is-shared': group.shared }">
+          <h4 v-if="group.label" class="morphology-display-group-label">{{ group.label }}</h4>
+          <MorphologyTables :tables="group.tables" />
+        </div>
+      </div>
+      <p v-else-if="editor.showEmpty" class="muted-text">{{ screen.language === "zh" ? "没有生效的形态表" : "No morphology tables apply" }}</p>
+    </div>
     <p v-else-if="name === 'notes'" class="entry-note-body" id="displayEntryNotes">{{ editor.entry?.notes }}</p>
     <PartialEdit v-if="editor.partial?.section === name" :key="editor.partial.key" />
   </section>

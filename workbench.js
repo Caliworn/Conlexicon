@@ -29,7 +29,6 @@ import { createDictionaries } from "./app/workspace/dictionaries.ts";
 import { openQuickEntrySession } from "./app/workspace/quick-entry.ts";
 import { closeContextMenu, showContextMenu } from "./app/core/context-menu.js";
 import { GlossView } from "./app/components/gloss-view.js";
-import { MorphologyView } from "./app/components/morphology-view.js";
 import analysisPage from "./app/pages/analysis-page.js";
 import corpusPage from "./app/pages/corpus-page.js";
 import docsPage from "./app/pages/docs-page.js";
@@ -4892,7 +4891,6 @@ function handleAppShortcut(event) {
     initDialogs({ tooltip: elements.appTooltip, hideTooltip: hideAppTooltip });
     initEdgeFades();
     initAutoHeightTextareas();
-    MorphologyView.init({ activeDictionary });
     views.sources.init({
       activeDictionaryInstance, entrySummaryTooltipHtml,
       lastPointerPosition: () => lastPointerPosition,
@@ -4968,6 +4966,7 @@ function handleAppShortcut(event) {
       activeTagDisplayIdentity,
       adjacentLoadedEntryId,
       sources: views.sources,
+      morphology: views.morphology,
       applyTagFilter,
       arrangedTags,
       beginEntryDeletion: dictionaries.entries.beginDeletion,
@@ -5324,6 +5323,7 @@ function handleAppShortcut(event) {
     });
     appPages.get("morphology-tables").init({
       trial: views.trial,
+      tables: views.tables,
       activeDictionary,
       activeDictionaryInstance,
       readEntry,

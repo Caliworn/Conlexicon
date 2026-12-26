@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import EntryMorphology from "./EntryMorphology.vue";
 import SourceField from "./SourceField.vue";
 import { useWorkbench } from "./application.ts";
 import { field, vField } from "./editor.ts";
 import DefinitionList from "./DefinitionList.vue";
 import IpaKeyboard from "./IpaKeyboard.vue";
 
-const { actions, tr, views: { editor } } = useWorkbench();
+const { actions, tr, views: { morphology: { current }, editor } } = useWorkbench();
 const partial = editor.partial;
 if (!partial) throw new Error("Missing partial edit session");
 const { entry, section } = partial;
@@ -56,7 +57,9 @@ const notes = field(entry.notes);
           <textarea v-field="description" data-field="description" rows="4"></textarea>
         </label>
       </template>
-      <div v-else-if="section === 'morphology'" class="entry-morphology-controls partial-morphology-controls"></div>
+      <div v-else-if="section === 'morphology'" class="entry-morphology-controls partial-morphology-controls">
+              <EntryMorphology v-if="current.form?.view.kind === 'partial'" :key="current.form.view.key" :form="current.form" />
+            </div>
       <textarea v-else-if="section === 'notes'" v-field="notes" data-field="notes" rows="6"
         aria-labelledby="partialEditHeading-notes"></textarea>
     </div>

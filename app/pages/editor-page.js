@@ -1,12 +1,10 @@
 // The page owns controls, focus and scroll. The workspace owns each
 // manual edit and applies writes without selecting entries or navigating.
 import { aText, t } from "../core/i18n.js";
-import { escapeHtml } from "../core/dom.js";
 import { appConfirm, appEditSwitchPrompt, showToast } from "../core/dialogs.js";
 import { appOverlays } from "../core/overlays.ts";
 import { closeContextMenu } from "../core/context-menu.js";
 import { showApiErrorToast } from "../core/api.ts";
-import { MorphologyView } from "../components/morphology-view.js";
 
 export default (() => {
   let shell;
@@ -173,7 +171,7 @@ export default (() => {
 
   // A selected entry that is loading or failed to load shows its status alone.
   function renderDetailStatus(status) {
-    Object.assign(editor, { entry: null, status, tags: [], parts: [], visible: [], sources: [], derived: [], morphology: "" });
+    Object.assign(editor, { entry: null, status, tags: [], parts: [], visible: [], sources: [], derived: [], morphology: null });
   }
 
   function renderEntryDisplay(entry) {
@@ -185,9 +183,7 @@ export default (() => {
     if (!currentEdit || relations.status !== "idle") {
       renderEntryRelationSections(entry, relations);
     }
-    const html = MorphologyView.displayHtml(entry, shell.activeDictionary().morphology);
-    editor.morphology = html || (showEmptySections
-      ? `<p class="muted-text">${escapeHtml(aText("没有生效的形态表", "No morphology tables apply"))}</p>` : "");
+    editor.morphology = shell.morphology.display(entry, shell.activeDictionary().morphology);
   }
 
   function sourceSummaries(relationState) {
@@ -244,7 +240,8 @@ export default (() => {
     shell.sources.full.setReferences(formEntry, options?.sourceSummaries ?? sourceSummaries(relations));
     dom.etymologyDescriptionInput.value = formEntry.etymology?.description || "";
     openDefinitions(formEntry);
-    MorphologyView.createEditor(dom.entryMorphologyControls, formEntry, fullEntryFormMorphologyPreview);
+    shell.morphology.open("full", formEntry, fullEntryFormMorphologyPreview,
+      shell.activeDictionary().morphology, shell.activeDictionaryInstance());
     renderDerivedEntries(relations);
     renderIpaKeyboard(shell.activeDictionary());
     shell.refreshAfterEntryChange();
@@ -258,7 +255,7 @@ export default (() => {
   function fullEntryFields() {
     const lemma = dom.lemmaInput.value.trim();
     const tags = shell.parseTagListText(dom.tagsInput.value);
-    const morphologyState = MorphologyView.editorFor(dom.entryMorphologyControls).collect();
+    const morphologyState = shell.morphology.current.form.collect();
     return {
       lemma,
       pronunciation: dom.pronunciationInput.value.trim(),
@@ -292,7 +289,7 @@ export default (() => {
     edit.morphologyTimer = setTimeout(() => {
       if (edit !== currentEdit || edit.session.saving) return;
       edit.morphologyTimer = 0;
-      MorphologyView.editorFor(dom.entryMorphologyControls)?.refresh();
+      shell.morphology.current.form?.refresh();
     }, 200);
   }
 
@@ -356,7 +353,7 @@ export default (() => {
     if (section === "etymology") {
       shell.sources.partial.setReferences(entry, sourceSummaries(shell.relationState(entry.id)));
     } else if (section === "morphology") {
-      MorphologyView.createEditor(body.firstElementChild, entry, () => entry);
+      shell.morphology.open("partial", entry, () => entry, shell.activeDictionary().morphology, owner);
     }
     startEdit(form, { section, entry, read: () => partialEntryFields(section) });
     // Definitions open on the meaning; the tags field before it is secondary.
@@ -387,7 +384,7 @@ export default (() => {
     if (section === "notes") {
       return { notes: body.querySelector('[data-field="notes"]').value.trim() };
     }
-    return MorphologyView.editorFor(body.querySelector(".partial-morphology-controls")).collect();
+    return shell.morphology.current.form.collect();
   }
 
   function partialEditBody() {
@@ -537,7 +534,7 @@ export default (() => {
     if (edit.morphologyTimer) {
       clearTimeout(edit.morphologyTimer);
       edit.morphologyTimer = 0;
-      MorphologyView.editorFor(dom.entryMorphologyControls)?.refresh();
+      shell.morphology.current.form?.refresh();
     }
     shell.scrollPageTo(edit.scrollTop);
   }
@@ -627,6 +624,7 @@ export default (() => {
   function closeEditor() {
     if (currentEdit?.morphologyTimer) clearTimeout(currentEdit.morphologyTimer);
     currentEdit?.session.close();
+    shell.morphology.close();
     editor.definitions.splice(0);
     editor.full = null;
     if (partialEditHost) removePartialEdit();
@@ -678,6 +676,7 @@ export default (() => {
       }
     },
     renderLocale() {
+      shell.morphology.current.form?.refresh();
       shell.renderPartFilter();
       shell.renderEntries();
       renderDetail();
