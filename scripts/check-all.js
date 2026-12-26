@@ -26,6 +26,7 @@ const CHECK_GROUPS = [
       "check-app-modules.js",
       "check-gloss-model.js",
       "check-quality-model.js",
+      "check-quality-queries.js",
       "check-search-normalization.js",
       "check-source-candidate-ranking.js",
       "check-etymology-graph.js",

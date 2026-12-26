@@ -37,7 +37,8 @@ import ipaPage from "./app/pages/ipa-page.js";
 import managerPage from "./app/pages/manager-page.js";
 import morphologyFunctionsPage from "./app/pages/morphology-functions-page.js";
 import morphologyTemplatePage from "./app/pages/morphology-template-page.js";
-import qualityPage from "./app/pages/quality-page.js";
+import qualityPage from "./app/pages/quality-page.ts";
+import { createQualityQueries } from "./app/workspace/quality-api.ts";
 import settingsPage from "./app/pages/settings-page.js";
 import tagsPage from "./app/pages/tags-page.ts";
 import * as dictionaryDataModel from "./lib/dictionary-data-model.mts";
@@ -210,8 +211,6 @@ const dictionaries = createDictionaries({
     appPages.get(state.activeView).renderCounts?.(dictionary);
   },
 });
-const QUALITY_SEVERITY_SUBPAGES = Object.freeze(["high", "medium", "low"]);
-const QUALITY_MODULE_SUBPAGES = Object.freeze(["lemma", "tags", "ipa", "network", "other"]);
 let entryCardScrollRequestId = 0;
 let pendingEntryCardScroll = null;
 let listSidebarHeightFrame = 0;
@@ -4161,7 +4160,7 @@ const analysisQueryStates = new Map(Object.keys(ANALYSIS_QUERIES).map((name) => 
 function analysisQueryStateFor(name, dictionary) {
   const stored = analysisQueryStates.get(name);
   const key = ANALYSIS_QUERIES[name].key(dictionary);
-  if (stored.key !== key) {
+  if (stored.owner !== activeDictionaryInstance() || stored.key !== key) {
     return { key, status: "idle", response: null, error: null, requestId: stored.requestId };
   }
   return stored;
@@ -4173,16 +4172,18 @@ async function loadAnalysisQuery(name, dictionary, { force = false } = {}) {
   }
   const query = ANALYSIS_QUERIES[name];
   const key = query.key(dictionary);
+  const owner = activeDictionaryInstance();
+  if (!owner || owner.id !== dictionary.id) return;
   const current = analysisQueryStates.get(name);
-  if (!force && current.key === key && ["loading", "ready"].includes(current.status)) {
+  if (!force && current.owner === owner && current.key === key && ["loading", "ready"].includes(current.status)) {
     return;
   }
   const requestId = current.requestId + 1;
-  analysisQueryStates.set(name, { key, status: "loading", response: null, error: null, requestId });
+  analysisQueryStates.set(name, { owner, key, status: "loading", response: null, error: null, requestId });
   // A newer request or a changed key makes this response stale.
   const isCurrent = () => {
     const latest = analysisQueryStates.get(name);
-    return latest.requestId === requestId && latest.key === key;
+    return latest.requestId === requestId && latest.owner === owner && latest.key === key && dictionaries.loaded(owner);
   };
   try {
     const response = await api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/analysis/${query.endpoint}`, {
@@ -4192,12 +4193,12 @@ async function loadAnalysisQuery(name, dictionary, { force = false } = {}) {
     if (!isCurrent()) {
       return;
     }
-    analysisQueryStates.set(name, { key, status: "ready", response, error: null, requestId });
+    analysisQueryStates.set(name, { owner, key, status: "ready", response, error: null, requestId });
   } catch (error) {
     if (!isCurrent()) {
       return;
     }
-    analysisQueryStates.set(name, { key, status: "error", response: null, error, requestId });
+    analysisQueryStates.set(name, { owner, key, status: "error", response: null, error, requestId });
     console.error(error);
   }
   if (name === "morphology" && state.activeView === "morphology-tables" && activeDictionary()?.id === dictionary.id) {
@@ -5186,7 +5187,6 @@ function handleAppShortcut(event) {
     });
     appPages.get("settings").init({
       draft: views.settings,
-      afterUpdate: views.afterUpdate,
       bindModuleForm,
       prepareSave: prepareSettingsSave,
       activeDictionary,
@@ -5194,7 +5194,6 @@ function handleAppShortcut(event) {
       showView,
       renderToolNav,
       stableJson,
-      setupMasonryLayout,
       toolNavLabel,
       entrySectionLabel,
       cancelScheduledDocsSave: () => appPages.get("docs").commands.cancelScheduledSave(),
@@ -5269,16 +5268,22 @@ function handleAppShortcut(event) {
     });
     appPages.get("quality").init({
       activeDictionary,
-      activeDictionaryId: () => state.activeDictionaryId,
+      activeDictionaryInstance,
       activeView: () => state.activeView,
-      stableJson,
+      createQueries: createQualityQueries,
+      publish(report) {
+        if (report === views.quality.value) return;
+        views.quality.value = report;
+        views.afterUpdate(() => {
+          if (report !== views.quality.value) return;
+          syncEdgeFades();
+          liquidGlassOpticalEngine.syncMappedSurfaces();
+        });
+      },
       QUALITY_SOURCE,
-      QUALITY_SEVERITY_SUBPAGES,
-      QUALITY_MODULE_SUBPAGES,
       qualityIssueText,
       qualitySelectorEntryCount,
       activateFilter,
-      activeFilterTitleDescriptor,
       featureResultActiveFilterAction,
       navigateToEntryFromReport,
       corpusItemLabel,
@@ -5286,9 +5291,6 @@ function handleAppShortcut(event) {
       openTagManager: (tags) => appPages.get("tags").commands.open(tags),
       rememberProcessScroll,
       restoreProcessScroll,
-      setupMasonryLayout,
-      disconnectMasonryLayoutsWithin,
-      syncOpticalSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
     });
     appPages.get("corpus").init({
       openCorpusQueue: draftSaves.corpus,
@@ -5454,6 +5456,7 @@ function handleAppShortcut(event) {
     views.network.dispose();
     corpusPage.commands.dispose();
     morphologyTemplatePage.commands.dispose();
+    qualityPage.commands.dispose();
     stickyViewHeaderObserver.disconnect();
     window.clearTimeout(entrySearchDebounceTimer);
     cancelAnimationFrame(listSidebarHeightFrame);
@@ -5469,6 +5472,7 @@ function handleAppShortcut(event) {
     docs: docsPage.commands,
     corpus: corpusPage.commands,
     template: morphologyTemplatePage.commands.events,
+    quality: qualityPage.commands,
     editor: editorPage.commands,
     activeDictionaryInstance,
     dictionarySettings,

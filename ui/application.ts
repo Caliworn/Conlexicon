@@ -10,7 +10,8 @@ import { createEditor } from "./editor.ts";
 import { createSettingsDraft } from "./settings.ts";
 import { createIpaDraft } from "./ipa.ts";
 import type { TagTable } from "../app/pages/tags-page.ts";
-import { nextTick, reactive, inject, shallowReactive, type InjectionKey } from "vue";
+import type { QualityReport } from "../app/pages/quality-page.ts";
+import { shallowRef, nextTick, reactive, inject, shallowReactive, type InjectionKey } from "vue";
 import { createWorkbench } from "../workbench.js";
 import { t } from "../app/core/i18n.js";
 
@@ -57,6 +58,7 @@ export function createApplication() {
     sources: createSources(),
     morphology: createEntryMorphology(),
     tables: createTemplatePage(),
+    quality: shallowRef<QualityReport | null>(null),
     entries: createEntryList(), corpusRows: createViewport<CorpusRow>(), corpus: createCorpusEditor(),
     network: createNetwork(), quick: createQuickEntry(tr), editor: createEditor(), settings: createSettingsDraft(), ipa: createIpaDraft(), manager, tags, functions, docs, afterUpdate: nextTick,
   };

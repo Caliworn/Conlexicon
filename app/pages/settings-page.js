@@ -30,11 +30,6 @@ export default (() => {
     });
   }
 
-  // The sections flow into columns; their heights change with the values and the language.
-  function layoutSections() {
-    shell.setupMasonryLayout(dom.settingsForm, ".settings-section, .form-actions", 18);
-  }
-
   function validateSearchNormalizationForm(search) {
     const runtime = searchNormalizationModel.createConfiguredSearchNormalizer(search.normalization);
     const error = runtime.errors[0];
@@ -51,7 +46,6 @@ export default (() => {
 
   function fillSettingsForm(dictionary) {
     shell.draft.open(shell.dictionarySettings(dictionary));
-    shell.afterUpdate(layoutSections);
   }
 
   function settingsFormIsDirty(snapshot = shell.draft.snapshot()) {
@@ -81,9 +75,6 @@ export default (() => {
     id: "settings",
     init,
     render: (dictionary) => fillSettingsForm(dictionary),
-    renderLocale() {
-      shell.afterUpdate(layoutSections);
-    },
     formIsDirty: () => config.dirty(),
     confirmLeave: () => config.leave(),
     hasUnsavedChangesOnExit: () => config.protectExit(),

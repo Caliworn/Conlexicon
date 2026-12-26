@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vMasonry } from "../masonry.ts";
 import { useSortable } from "../sortable.ts";
 import { useWorkbench } from "../application.ts";
 
@@ -38,7 +39,7 @@ async function addRule() {
     </section>
 
     <section class="editor-panel tool-config-panel" id="settingsPanel" :hidden="!screen.online || !screen.hasDictionary">
-      <form id="settingsForm" autocomplete="off" novalidate>
+      <form v-masonry="'settings'" id="settingsForm" autocomplete="off" novalidate>
         <section class="settings-section" data-surface="content-shell">
           <div class="form-heading compact-heading">
             <div>
