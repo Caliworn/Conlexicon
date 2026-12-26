@@ -100,3 +100,35 @@ test("a late example reveal keeps the search typed while its detail was loading"
   await expect(row(page, 432)).toBeInViewport();
   await expect(row(page, 1245)).toHaveCount(0);
 });
+
+test("corpus jumps load the landing, then read ahead only in the scrolling direction", async ({ page, app }) => {
+  await setup(page, app);
+  const reads = [];
+  page.on("request", item => {
+    const url = new URL(item.url());
+    if (item.method() === "GET" && url.pathname.endsWith("/corpus/items") && url.searchParams.get("group") === "large") {
+      reads.push(Number(url.searchParams.get("offset")));
+    }
+  });
+  await openView(page, "corpus");
+  await expect(row(page, 0)).toBeInViewport();
+  await expect.poll(() => reads).toEqual([0, 100]);
+  await page.waitForLoadState("networkidle");
+  // The range includes overscan on both sides. Land far enough inside
+  // a page that neither of its neighbours is needed for display.
+  const jump = async index => {
+    await list(page).evaluate((node, slot) => {
+      node.scrollTop = slot / 1250 * node.scrollHeight - node.clientHeight / 2;
+    }, index);
+    await expect(row(page, index)).toBeInViewport();
+  };
+  await jump(650);
+  await page.waitForLoadState("networkidle");
+  expect(reads).toEqual([0, 100, 600]);
+  await jump(657);
+  await expect.poll(() => reads).toEqual([0, 100, 600, 700]);
+  await jump(648);
+  await expect.poll(() => reads).toEqual([0, 100, 600, 700, 500]);
+  await page.waitForLoadState("networkidle");
+  expect(reads).toHaveLength(5);
+});

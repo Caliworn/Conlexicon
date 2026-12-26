@@ -12,6 +12,7 @@ const MAX_BYTES = 12 * 1024 * 1024; // Same estimate and ceiling as detail reads
 type Status = "loading" | "success" | "error";
 export type CorpusSlot = { kind: "item"; sourceKey: string; index: number };
 export type CorpusListRow = CorpusSlot | { kind: "group"; name: string; count: number; collapsed: boolean };
+interface Interval { first: number; last: number }
 interface Page {
   status: Status;
   items: CorpusItemDetail[];
@@ -38,6 +39,7 @@ export function createCorpusQuery(
   const sources = new Map<string, CorpusSource>();
   const controller = new AbortController();
   const visible = new Set<Page>();
+  let previous = new Map<string, Interval>();
   let protectedItems = new Set<string>();
   let search = "";
   let stamp = 0;
@@ -80,12 +82,14 @@ export function createCorpusQuery(
     const source = sources.get(key);
     if (!source) return;
     sources.delete(key);
+    previous.delete(key);
     for (const index of source.pages.keys()) dropPage(source, index);
   }
   function dispose() {
     controller.abort();
     for (const key of sources.keys()) forget(key);
     protectedItems.clear();
+    previous.clear();
     groups = null;
   }
 
@@ -183,24 +187,39 @@ export function createCorpusQuery(
     if (controller.signal.aborted) return;
     visible.clear();
     protectedItems = new Set(keep.filter(Boolean));
-    const slots = new Map<Page, { key: string; index: number }>();
+    const projected = new Map<string, Interval>();
+    // Rows of each group (or search) are ordered by source index. Cover
+    // the whole viewport and overscan first, touching each page once.
     for (const row of rows) {
       if (row.kind !== "item") continue;
       const key = row.sourceKey;
       const index = Math.floor(row.index / CORPUS_PAGE_SIZE);
-      const page = ensure(key, index);
-      if (!visible.has(page)) slots.set(page, { key, index });
-      visible.add(page);
+      const span = projected.get(key);
+      if (!span || index !== Math.floor(span.last / CORPUS_PAGE_SIZE)) visible.add(ensure(key, index));
+      if (span) span.last = row.index;
+      else projected.set(key, { first: row.index, last: row.index });
     }
-    // Ask for visible slots first. An evicted neighbour is reloaded only
-    // when it returns to view, so prefetch and eviction cannot loop.
-    for (const { key, index } of slots.values()) {
+    // Prime the first page's neighbour. A jump gives us no direction:
+    // don't fetch both neighbours at every landing. Resume reading ahead
+    // as soon as the reader moves through contiguous rows. A redraw by
+    // itself never retries an evicted or failed speculative read.
+    let room = MAX_PAGES - visible.size;
+    for (const [key, { first, last }] of projected) {
       const source = sources.get(key);
-      if (!source?.total || visible.size >= MAX_PAGES) continue;
-      for (const next of [index - 1, index + 1]) {
-        if (next >= 0 && next * CORPUS_PAGE_SIZE < source.total && !source.requested.has(next)) ensure(key, next);
+      if (!source?.total || room <= 0) continue;
+      const prior = previous.get(key);
+      let next: number | undefined;
+      if (first === 0 || (prior && first > prior.first && first <= prior.last + 1)) {
+        next = Math.floor(last / CORPUS_PAGE_SIZE) + 1;
+      } else if (prior && first < prior.first && last >= prior.first - 1) {
+        next = Math.floor(first / CORPUS_PAGE_SIZE) - 1;
+      }
+      if (next !== undefined && next >= 0 && next * CORPUS_PAGE_SIZE < source.total && !source.requested.has(next)) {
+        ensure(key, next);
+        room--;
       }
     }
+    previous = projected;
     trim();
   }
 

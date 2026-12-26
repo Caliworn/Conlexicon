@@ -60,6 +60,34 @@ async function testWindows() {
   assert.equal(list.sources.size, 0);
 }
 
+async function testReadAhead() {
+  const { list, pending } = environment();
+  function show(start) {
+    list.range(Array.from({ length: 40 }, (_, i) => ({ kind: "item", sourceKey: group, index: start + i })), []);
+  }
+  async function answer(offset) {
+    assert.deepEqual(pending.map(request => Number(request.query.offset)), [offset]);
+    const done = list.sources.get(group).pages.get(offset / CORPUS_PAGE_SIZE).promise;
+    pending.shift().resolve(result([row(offset)]));
+    await done;
+  }
+  show(0);
+  await answer(0);
+  show(0);
+  await answer(100);
+  show(615);
+  await answer(600);
+  show(615);
+  assert.equal(pending.length, 0, "redrawing a distant landing must not preload both neighbours");
+  show(620);
+  await answer(700);
+  show(625);
+  assert.equal(pending.length, 0, "the page ahead is already available");
+  show(610);
+  await answer(500);
+  list.dispose();
+}
+
 async function testSearch() {
   const { list, pending, errors, changed } = environment();
   const old = list.searchFor("search:aa");
@@ -104,6 +132,6 @@ async function testSearch() {
   assert.equal(list.sources.size, 0);
 }
 
-Promise.all([testWindows(), testSearch()]).then(() => {
+Promise.all([testWindows(), testReadAhead(), testSearch()]).then(() => {
   console.log("Corpus query visibility, eviction, retry, snapshot and disposal checks passed.");
 });
