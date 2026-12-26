@@ -1,0 +1,35 @@
+# 构典 · Vue 3 实验版离线目录
+
+解压后保持目录结构。使用 Node.js 22.18 或更新版本，建议 Node 26。这个目录已包含 Vue 生产构建、字体、辅助页和本地 Node 服务。启动无需联网、安装包或构建工具。
+
+## 先试用
+
+在解压目录打开 Git Bash 或 Linux Bash，运行下面的命令。
+
+```bash
+node -v
+node scripts/demo.js --entries 60
+```
+
+用浏览器打开终端打印的 `http://localhost:...`。首次启动会在系统临时目录创建 SQLite 演示词典。端口由系统分配。也可以改为 `--entries 3000` 或 `--entries 10000` 体验大列表。
+
+**按 Ctrl+C 正常停止会删除本次演示目录。** 如需保留编辑，先在“管理词典”中导出 JSON。不要把个人数据放进演示目录。
+
+## 希望重启后继续编辑
+
+在同一个解压目录，使用下面的命令新建一个独立的实验目录并打印其位置。用浏览器打开终端打印的本机地址，在管理页新建词典或导入演示时导出的 JSON。
+
+```bash
+mkdir conlexicon-sandbox && (
+  cd conlexicon-sandbox && pwd &&
+    CONLEXICON_LAN_DEBUG="" CONLEXICON_DATA_DIR=. PORT=0 node ../server.js
+)
+```
+
+按 Ctrl+C 后数据保留。下次从解压目录执行以下命令打开已有的实验目录。
+
+```bash
+(cd conlexicon-sandbox && CONLEXICON_LAN_DEBUG="" CONLEXICON_DATA_DIR=. PORT=0 node ../server.js)
+```
+
+页面报告构建缺失或不完整时，请重新完整解压。源码检出可用 `npm ci` 和 `npm run package:local` 重新生成离线目录。第三方许可见同目录的 `THIRD_PARTY_NOTICES.md`、`lib/vendor/` 和 `assets/fonts/`。

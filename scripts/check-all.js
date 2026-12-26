@@ -76,6 +76,7 @@ const CHECK_GROUPS = [
       "check-generated-dictionaries.js",
       "check-default-repository.js",
       "check-demo.js",
+      "check-offline.js",
     ],
   },
 ];
