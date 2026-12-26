@@ -2,19 +2,14 @@
 import EntryMorphology from "./EntryMorphology.vue";
 import SourceField from "./SourceField.vue";
 import { useWorkbench } from "./application.ts";
-import { field, vField } from "./editor.ts";
+import { vField } from "./native.ts";
 import DefinitionList from "./DefinitionList.vue";
 import IpaKeyboard from "./IpaKeyboard.vue";
 
 const { actions, tr, views: { morphology: { current }, editor } } = useWorkbench();
 const partial = editor.partial;
 if (!partial) throw new Error("Missing partial edit session");
-const { entry, section } = partial;
-const lemma = field(entry.lemma);
-const pronunciation = field(entry.pronunciation);
-const tags = field(partial.tags);
-const description = field(entry.etymology.description);
-const notes = field(entry.notes);
+const { section, controls: { lemma, pronunciation, tags, description, notes } } = partial;
 </script>
 
 <template>

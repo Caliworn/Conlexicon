@@ -35,7 +35,7 @@ import { FilterActions } from "./app/components/filter-actions.ts";
 import { createAnalysisQueries } from "./app/workspace/analysis-api.ts";
 import createCorpusPage from "./app/pages/corpus-page.js";
 import createDocsPage from "./app/pages/docs-page.ts";
-import createEditorPage from "./app/pages/editor-page.js";
+import createEditorPage from "./app/pages/editor-page.ts";
 import createIpaPage from "./app/pages/ipa-page.ts";
 import createManagerPage from "./app/pages/manager-page.ts";
 import createMorphologyFunctionsPage from "./app/pages/morphology-functions-page.ts";
@@ -3293,11 +3293,27 @@ function handleAppShortcut(event) {
       qualityIssueText, qualityIssueModuleLabel, qualityIssueSeverityLabel,
       rootSearchExpandsGroups, estimatedHeight: () => entryVirtualList.estimatedItemHeight,
     });
+    views.editor.init({
+      activeDictionary,
+      entrySummaryHint,
+      activeTagDisplayIdentity,
+      sources: views.sources,
+      morphology: views.morphology,
+      arrangedTags,
+      entryPartText,
+      entrySearchQueryOptions: entryConditions.options,
+      highlightSearchText: views.entries.highlight,
+      parseTagListText,
+      serializeTagList,
+      tagIdentityText,
+      tagIsRedHighlighted,
+      tagRegistry,
+    });
     editorPage.init({
       editor: views.editor,
+      detailPanel: () => shell.detail.value,
       network: views.network,
       afterUpdate: views.afterUpdate,
-      entrySummaryHint,
       activeView: () => state.activeView,
       selectedEntryId: () => state.selectedEntryId,
       setSelectedEntryId: (entryId) => {
@@ -3308,17 +3324,12 @@ function handleAppShortcut(event) {
         entryDetailHasSettledContent = value;
       },
       syncGlassSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
-      openCorpusItem: (itemId) => corpusPage.commands.openItem(itemId),
       renderPartFilter,
       renderEntries,
       refreshEntryList,
       activeDictionary,
-      activeTagDisplayIdentity,
       adjacentLoadedEntryId,
-      sources: views.sources,
-      morphology: views.morphology,
       applyTagFilter,
-      arrangedTags,
       beginEntryDeletion: dictionaries.entries.beginDeletion,
       notifyEntryDeleted: (entryId) => appPages.get(state.activeView).onEntryDeleted?.(activeDictionary(), entryId),
       deleteEntry,
@@ -3333,30 +3344,18 @@ function handleAppShortcut(event) {
       }, opening, form),
       dictionarySettings,
       loadSelectedDetail: entryReads.loadSelected,
-      entryEffectiveTags,
-      entryPartText,
       relationState,
       requirementMessage,
-      entrySearchQueryOptions: entryConditions.options,
       finishStaleContentUpdate,
       generateIpaFromLemma,
       keepSelectedEntry,
-      highlightSearchText: views.entries.highlight,
       pageScrollTop,
-      parseTagListText,
-      prepareRootModeEntryNavigation,
       refreshAfterEntryChange,
-      scheduleEntryCardScroll,
+      scheduleEntryCardScroll: (id, prepare) => scheduleEntryCardScroll(id, prepare ? prepareRootModeEntryNavigation(id) : {}),
       scrollPageTo,
       selectedEntry,
-      serializeTagList,
       showView,
       staleContentUpdateRetainsContent,
-      switchToEntry,
-      tagIdentityText,
-      tagIsPart,
-      tagIsRedHighlighted,
-      tagRegistry,
     });
     // Scrolling by hand cancels a tick press still waiting for its window.
     ["wheel", "touchstart", "keydown"].forEach((type) => {

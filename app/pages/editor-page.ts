@@ -6,70 +6,152 @@ import { appOverlays } from "../core/overlays.ts";
 import { closeContextMenu } from "../core/context-menu.ts";
 import { showApiErrorToast } from "../core/api.ts";
 
-export default function createEditorPage() {
-  let shell;
-  let editor;
-  const dom = {};
-  // The full form is reused, even when reopening the same entry. Each opening
-  // owns its save and at most one continuation that can leave the editor.
-  let currentEdit = null;
-  let partialEditHost = null;
+import { applyTextEdit } from "../core/dom.ts";
+import type { Dictionary, PageDescriptor, View } from "../core/page-registry.ts";
+import type { EntryDetail, EntrySummary, EntryRelations, SourceBinding } from "../../lib/api-contract.mts";
+import type { DictionarySettings } from "../../lib/dictionary-data-model.mts";
+import type { EditFields, EntryDraft, EntryRequirement, NewEntryDraft } from "../../lib/entry-edit-model.mts";
+import type { DictionaryInstance, EntryWrites } from "../workspace/entry-writes.ts";
+import type { EntryReads } from "../workspace/entry-reads.ts";
+import type { openEntryEdit } from "../workspace/entry-edit.ts";
+import type { deleteEntry } from "../workspace/entry-api.ts";
 
-  function init(shellApi) {
+type Session = ReturnType<typeof openEntryEdit>;
+type Opening = Parameters<typeof openEntryEdit>[1];
+type EntryForm = Parameters<typeof openEntryEdit>[2];
+type Failure = Parameters<EntryForm["failed"]>[0];
+type Relation = ReturnType<EntryReads["relationState"]>;
+type DetailRead = ReturnType<EntryReads["loadSelected"]>;
+type Destination = Pick<EntryDetail, "id" | "lemma">;
+type PartialSection = Exclude<keyof EditFields, "full">;
+type NewOptions = { sourceSummaries?: EntrySummary[]; sourceBinding?: SourceBinding };
+type BasicInput = HTMLTextAreaElement | HTMLInputElement;
+
+// View contract. Full and partial use the same live read functions. Only the
+// requested part is passed to the versioned edit in the workspace.
+export interface EditorSurface {
+  display: boolean;
+  saving: boolean;
+  symbols: string[];
+  statusOnly(message: string): void;
+  describe(entry: EntryDetail, settings: DictionarySettings, dictionary: Dictionary): void;
+  showSources(entry: EntryDetail, result?: EntryRelations): void;
+  showDerived(derived: EntrySummary[]): void;
+  addSummaries(summaries: EntrySummary[]): void;
+  openFull(initial: EntryDraft, settings: DictionarySettings, summaries: EntrySummary[], instance: DictionaryInstance): void;
+  showPartial(section: PartialSection, entry: EntryDetail): symbol;
+  attachPartial(entry: EntryDetail, summaries: EntrySummary[], instance: DictionaryInstance): void;
+  ownsPartial(key: symbol): boolean;
+  close(): void;
+  refreshMorphology(): void;
+  focusLemma(): void;
+  focusEditButton(): void;
+  form(): HTMLFormElement;
+  fields: { [K in keyof EditFields]: { section: K; read(): EditFields[K] } };
+}
+
+interface Shell {
+  editor: EditorSurface;
+  detailPanel(): HTMLElement | undefined;
+  network: { render(): void };
+  activeView(): View;
+  selectedEntryId(): string;
+  setSelectedEntryId(id: string): void;
+  detailStatus(): "success" | "loading" | "error" | undefined;
+  setEntryDetailHasSettledContent(settled: boolean): void;
+  syncGlassSurfaces(): void;
+  renderPartFilter(): void;
+  renderEntries(): void;
+  refreshEntryList(): void;
+  activeDictionary(): Dictionary | null;
+  adjacentLoadedEntryId(id: string): string;
+  applyTagFilter(entry: EntryDetail, tag: string): void;
+  beginEntryDeletion: EntryWrites["beginDeletion"];
+  notifyEntryDeleted(id: string): void;
+  deleteEntry: typeof deleteEntry;
+  closeMobileDrawers(): void;
+  activeDictionaryInstance(): DictionaryInstance | undefined;
+  openEntryEdit(opening: Opening, form: EntryForm): Session;
+  dictionarySettings(): DictionarySettings;
+  loadSelectedDetail: EntryReads["loadSelected"];
+  relationState: EntryReads["relationState"];
+  requirementMessage(missing: EntryRequirement[]): string;
+  finishStaleContentUpdate(area: "detail"): void;
+  generateIpaFromLemma(lemma: string): string;
+  keepSelectedEntry(): void;
+  pageScrollTop(): number;
+  refreshAfterEntryChange(): void;
+  scheduleEntryCardScroll(id: string, prepareRoot?: boolean): void;
+  scrollPageTo(top: number): void;
+  selectedEntry: EntryReads["selectedEntry"];
+  showView(view: "manager"): Promise<unknown>;
+  staleContentUpdateRetainsContent(area: "detail"): boolean;
+  afterUpdate(callback?: () => void): Promise<void>;
+}
+interface Edit {
+  session: Session;
+  entry?: EntryDetail;
+  form: HTMLFormElement;
+  focus: HTMLElement | null;
+  returnEntryId: string;
+  scrollTop: number;
+  statusTimer: number;
+  morphologyTimer: number;
+  selection: [number, number, "forward" | "backward" | "none"] | null;
+}
+
+function isText(input: HTMLElement | null): input is BasicInput {
+  return input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement;
+}
+function isPartial(value: string | undefined): value is PartialSection {
+  return value === "basic" || value === "definitions" || value === "etymology" || value === "notes" || value === "morphology";
+}
+
+export default function createEditorPage() {
+  let shell: Shell;
+  let editor: EditorSurface;
+  let currentEdit: Edit | null = null;
+  let partialEditHost: HTMLElement | null = null;
+  let disposed = false;
+
+  function init(shellApi: Shell) {
     shell = shellApi;
     editor = shell.editor;
-    Object.assign(dom, {
-      entryForm: document.querySelector("#entryForm"),
-      entryDisplay: document.querySelector("#entryDisplay"),
-      detailPanel: document.querySelector("#entryDetailPanel"),
-      saveStatus: document.querySelector("#entrySaveStatus"),
-      editEntryButton: document.querySelector("#editEntryButton"),
-      lemmaInput: document.querySelector("#lemmaInput"),
-      pronunciationInput: document.querySelector("#pronunciationInput"),
-      tagsInput: document.querySelector("#tagsInput"),
-      notesInput: document.querySelector("#notesInput"),
-      etymologyDescriptionInput: document.querySelector("#etymologyDescriptionInput"),
-      entryMorphologyControls: document.querySelector("#entryMorphologyControls"),
-    });
   }
 
-  function rememberFocus(event) {
-    if (currentEdit?.form.contains(event.target)) currentEdit.focus = event.target;
+  function rememberFocus(event: FocusEvent) {
+    if (event.target instanceof HTMLElement && currentEdit?.form.contains(event.target)) currentEdit.focus = event.target;
   }
 
   // Also guard synthetic actions and a drop from before the form went inert.
-  function guardEdit(event) {
-    if (currentEdit?.session.saving && currentEdit.form.contains(event.target)) {
+  function guardEdit(event: Event) {
+    if (currentEdit?.session.saving && event.target instanceof Node && currentEdit.form.contains(event.target)) {
       event.preventDefault();
       event.stopImmediatePropagation();
     }
   }
 
-  function editSection(event) {
-    if (event.target.closest(".inline-partial-edit-form")) return;
-    const section = event.target.closest("[data-edit-section]");
+  function editSection(event: MouseEvent) {
+    if (!(event.target instanceof Element) || event.target.closest(".inline-partial-edit-form")) return;
+    const section = event.target.closest<HTMLElement>("[data-edit-section]");
     if (!section || editingFullEntry()) return;
     event.preventDefault();
-    if (section !== partialEditHost || !currentEdit?.session.saving) openPartialEdit(section.dataset.editSection);
+    const key = section.dataset.editSection;
+    if (isPartial(key) && (section !== partialEditHost || !currentEdit?.session.saving)) void openPartialEdit(key, section);
   }
 
-  function filterTag(tag) {
+  function filterTag(tag: string) {
     const entry = shell.selectedEntry();
     if (entry) return shell.applyTagFilter(entry, tag);
   }
 
-  function startEdit(form, opening, { returnEntryId = "" } = {}) {
-    const edit = {
-      form,
-      focus: null,
-      returnEntryId,
-    };
-    edit.session = shell.openEntryEdit(opening, {
+  function startEdit(form: HTMLFormElement, opening: Opening, returnEntryId = ""): Edit {
+    const session = shell.openEntryEdit(opening, {
       invalid: (missing) => {
         shell.closeMobileDrawers();
         showToast(shell.requirementMessage(missing));
         const { field } = missing[0];
-        form.querySelector(`[name="${field}"], [data-field="${field}"]`)?.focus();
+        form.querySelector<HTMLElement>(`[name="${field}"], [data-field="${field}"]`)?.focus();
       },
       lock: () => lockEntryForm(edit),
       unlock: () => unlockEntryForm(edit),
@@ -91,11 +173,17 @@ export default function createEditorPage() {
         return confirmed;
       },
     });
+    // The workspace calls hooks only from submit, leave or close.
+    const edit: Edit = {
+      session, form, entry: opening.entry, focus: null, returnEntryId,
+      scrollTop: 0, selection: null, statusTimer: 0, morphologyTimer: 0,
+    };
     currentEdit = edit;
+    return edit;
   }
 
   function editingFullEntry() {
-    return currentEdit?.form === dom.entryForm;
+    return currentEdit !== null && !partialEditHost;
   }
 
   function entryFormIsDirty() {
@@ -119,7 +207,7 @@ export default function createEditorPage() {
   }
 
   function editSwitchMessage() {
-    const { unconfirmed, retryRisk } = currentEdit.session;
+    const { unconfirmed, retryRisk } = currentEdit?.session ?? {};
     if (retryRisk) return t(retryRisk === "entry" ? "entryCreationUnconfirmed" : "entryExamplesUnconfirmed");
     if (unconfirmed) return t("entrySaveUnconfirmed");
     return t(editingFullEntry() ? "fullEditSwitchPrompt" : "partialEditSwitchPrompt");
@@ -132,73 +220,58 @@ export default function createEditorPage() {
     if (!dictionary) {
       shell.finishStaleContentUpdate("detail");
       shell.setEntryDetailHasSettledContent(false);
-      dom.entryDisplay.hidden = true;
-      dom.entryForm.hidden = true;
-      shell.sources.full.reset();
+      editor.display = false;
+      editor.statusOnly("");
       return;
     }
 
     const status = shell.detailStatus();
     // Quick entry can invalidate the detail under a partial edit. Until the edit
     // closes and reads it again, redraw the entry the edit started from.
-    const entry = shell.selectedEntry() || currentEdit?.session.initial;
+    const entry = shell.selectedEntry() || currentEdit?.entry;
     const retainingStaleDetail = status === "loading" && shell.staleContentUpdateRetainsContent("detail");
 
-    dom.entryForm.hidden = true;
-    // Re-entering the editor refills the form, which resets the controller.
-    shell.sources.full.reset();
     if (retainingStaleDetail) {
-      dom.entryDisplay.hidden = false;
+      editor.display = true;
       return;
     }
 
     // With nothing selected the panel stays empty; the list explains why.
-    dom.entryDisplay.hidden = !entry && !shell.selectedEntryId();
+    editor.display = Boolean(entry || shell.selectedEntryId());
 
     if (!entry) {
       shell.setEntryDetailHasSettledContent(false);
       if (shell.selectedEntryId()) {
-        renderDetailStatus(status === "error"
+        editor.statusOnly(status === "error"
           ? aText("无法加载词条详情", "Could not load entry details")
           : aText("加载中", "Loading"));
       }
       return;
     }
 
-    renderEntryDisplay(entry);
+    editor.describe(entry, shell.dictionarySettings(), dictionary);
     shell.setEntryDetailHasSettledContent(true);
-  }
-
-  // A selected entry that is loading or failed to load shows its status alone.
-  function renderDetailStatus(status) {
-    Object.assign(editor, { entry: null, status, tags: [], parts: [], visible: [], sources: [], derived: [], morphology: null });
-  }
-
-  function renderEntryDisplay(entry) {
-    const { showEmptyEntrySections: showEmptySections, entrySectionOrder } = shell.dictionarySettings();
-    Object.assign(editor, editor.describeEntry(entry, shell), { order: entrySectionOrder, showEmpty: showEmptySections });
     // A write under a partial edit drops the relations, even if the detail is
     // still valid. Keep the sections on screen until the edit closes.
     const relations = shell.relationState(entry.id);
     if (!currentEdit || relations.status !== "idle") {
       renderEntryRelationSections(entry, relations);
     }
-    editor.morphology = shell.morphology.display(entry, shell.activeDictionary().morphology);
   }
 
-  function sourceSummaries(relationState) {
+  function sourceSummaries(relationState: Relation) {
     return relationState.status === "success"
-      ? relationState.relation.sources.map((source) => source.matchedEntry).filter(Boolean) : [];
+      ? relationState.relation.sources.map((source) => source.matchedEntry).filter(entry => entry !== null) : [];
   }
 
-  function renderEntryRelationSections(entry, relationState) {
-    editor.resolved = relationState.status === "success";
-    editor.sources = editor.sourceLinks(entry, editor.resolved ? relationState.relation : undefined, shell);
+  function renderEntryRelationSections(entry: EntryDetail, relationState: Relation) {
+    editor.showSources(entry, relationState.status === "success" ? relationState.relation : undefined);
     renderDerivedEntries(relationState);
   }
 
-  async function beginSourceEntry(owner, sourcePosition) {
-    const source = owner.etymology?.sources?.[sourcePosition];
+  async function beginSourceEntry(owner: EntryDetail | null, sourcePosition: number) {
+    if (!owner || owner !== shell.selectedEntry()) return false;
+    const source = owner.etymology.sources[sourcePosition];
     const lemma = source?.text?.trim();
     if (!lemma || source.entryId) {
       return false;
@@ -212,107 +285,61 @@ export default function createEditorPage() {
     return beginNewEntry(() => ({ lemma }), { sourceBinding });
   }
 
-  function renderDerivedEntries(relationState) {
+  function renderDerivedEntries(relationState: Relation) {
     const derived = relationState.status === "success" ? relationState.relation.derivedEntries : [];
-    editor.derived = editor.derivedLinks(derived, shell);
+    editor.showDerived(derived);
     shell.afterUpdate(shell.syncGlassSurfaces);
   }
 
-  function openDefinitions(entry) {
-    editor.open(entry.definitions, (tags) => shell.serializeTagList(shell.arrangedTags(tags)));
-  }
-
-  // Only opening an edit fills its controls. An unrelated render or a
-  // refreshed detail must not replace the live values and undo history.
-  function startFullEdit(opening, options) {
-    startEdit(dom.entryForm, { ...opening, section: "full", read: fullEntryFields }, options);
+  function startFullEdit(
+    opening: { entry: EntryDetail } | { draft: NewEntryDraft; sourceBinding?: SourceBinding },
+    owner: DictionaryInstance, returnId = "", summaries?: EntrySummary[],
+  ) {
+    const edit = startEdit(editor.form(), { ...opening, ...editor.fields.full }, returnId);
     shell.finishStaleContentUpdate("detail");
-    dom.entryDisplay.hidden = true;
-    dom.entryForm.hidden = false;
-    const formEntry = currentEdit.session.initial;
-    editor.full = formEntry;
-    editor.order = shell.dictionarySettings().entrySectionOrder;
-    dom.lemmaInput.value = formEntry.lemma || "";
-    dom.pronunciationInput.value = formEntry.pronunciation || "";
-    dom.tagsInput.value = shell.serializeTagList(shell.arrangedTags(formEntry.tags));
-    dom.notesInput.value = formEntry.notes || "";
-    const relations = shell.relationState(formEntry.id);
-    shell.sources.full.setReferences(formEntry, options?.sourceSummaries ?? sourceSummaries(relations));
-    dom.etymologyDescriptionInput.value = formEntry.etymology?.description || "";
-    openDefinitions(formEntry);
-    shell.morphology.open("full", formEntry, fullEntryFormMorphologyPreview,
-      shell.activeDictionary().morphology, shell.activeDictionaryInstance());
+    const initial = edit.session.initial;
+    const relations = shell.relationState(initial.id);
+    editor.display = false;
+    editor.openFull(initial, shell.dictionarySettings(), summaries ?? sourceSummaries(relations), owner);
     renderDerivedEntries(relations);
-    renderIpaKeyboard(shell.activeDictionary());
     shell.refreshAfterEntryChange();
-    dom.lemmaInput.focus();
-  }
-
-  function collectDefinitions() {
-    return editor.collect(shell.parseTagListText);
-  }
-
-  function fullEntryFields() {
-    const lemma = dom.lemmaInput.value.trim();
-    const tags = shell.parseTagListText(dom.tagsInput.value);
-    const morphologyState = shell.morphology.current.form.collect();
-    return {
-      lemma,
-      pronunciation: dom.pronunciationInput.value.trim(),
-      tags,
-      definitions: collectDefinitions(),
-      etymology: {
-        sources: shell.sources.full.collect(),
-        description: dom.etymologyDescriptionInput.value.trim(),
-      },
-      ...morphologyState,
-      notes: dom.notesInput.value.trim(),
-    };
-  }
-
-  // What the morphology editor matches and generates from while the full edit is open.
-  function fullEntryFormMorphologyPreview() {
-    return {
-      lemma: dom.lemmaInput.value.trim(),
-      tags: shell.parseTagListText(dom.tagsInput.value),
-      definitions: collectDefinitions(),
-    };
+    void shell.afterUpdate(() => {
+      if (currentEdit === edit && !appOverlays.top()) editor.focusLemma();
+    });
   }
 
   // Lemma, tags and definitions change which tables apply and what they generate.
-  function scheduleFullEntryMorphologyRefresh(event) {
-    if (!editingFullEntry() || (event && dom.entryMorphologyControls.contains(event.target))) {
-      return;
-    }
+  function scheduleFullEntryMorphologyRefresh(event?: Event) {
+    if (!currentEdit || !editingFullEntry() || (event?.target instanceof Element
+      && event.target.closest(".entry-morphology-controls"))) return;
     const edit = currentEdit;
     clearTimeout(edit.morphologyTimer);
     edit.morphologyTimer = setTimeout(() => {
       if (edit !== currentEdit || edit.session.saving) return;
       edit.morphologyTimer = 0;
-      shell.morphology.current.form?.refresh();
+      editor.refreshMorphology();
     }, 200);
   }
 
-  function renderIpaKeyboard(dictionary = shell.activeDictionary()) {
-    editor.symbols = shell.dictionarySettings(dictionary).ipaKeyboard;
+  function insertSymbolIntoInput(symbol: string, input?: BasicInput) {
+    if (!input || input.selectionStart === null || input.selectionEnd === null) return;
+    const next = input.selectionStart + symbol.length;
+    applyTextEdit(input, {
+      start: input.selectionStart, end: input.selectionEnd, text: symbol, selectionStart: next, selectionEnd: next,
+    });
   }
 
-  function insertSymbolIntoInput(symbol, input = dom.pronunciationInput) {
-    const start = input.selectionStart ?? input.value.length;
-    const end = input.selectionEnd ?? start;
-    input.value = `${input.value.slice(0, start)}${symbol}${input.value.slice(end)}`;
-    const nextCursor = start + symbol.length;
-    input.focus();
-    input.setSelectionRange(nextCursor, nextCursor);
-  }
-
-  function applyAutoIpa(targetInput = dom.pronunciationInput, lemmaInput = dom.lemmaInput) {
-    const lemma = lemmaInput.value.trim();
+  function applyAutoIpa(target?: BasicInput, source?: BasicInput) {
+    if (!target || !source) return;
+    const lemma = source.value.trim();
     if (!lemma) {
       showToast(t("ipaNeedsLemma"));
       return;
     }
-    targetInput.value = shell.generateIpaFromLemma(lemma);
+    const text = shell.generateIpaFromLemma(lemma);
+    applyTextEdit(target, {
+      start: 0, end: target.value.length, text, selectionStart: text.length, selectionEnd: text.length,
+    });
     showToast(t("ipaGenerated"));
   }
 
@@ -322,73 +349,31 @@ export default function createEditorPage() {
     if (!dictionary || !id || !(await closePendingEditsForPageSwitch())) return null;
     // Discarding an unconfirmed update invalidates the selected detail.
     const result = await shell.loadSelectedDetail();
-    if (dictionary !== shell.activeDictionaryInstance() || id !== shell.selectedEntryId()) return null;
+    if (disposed || dictionary !== shell.activeDictionaryInstance() || id !== shell.selectedEntryId() || shell.activeView() !== "editor") return null;
     return result?.status === "success" && result.entry === shell.selectedEntry() ? result.entry : null;
   }
 
-  async function openPartialEdit(section) {
+  async function openPartialEdit(section: PartialSection, host: HTMLElement) {
     const entry = await entryToEdit();
-    if (!entry || currentEdit) return false;
-
-    const host = dom.entryDisplay.querySelector(`[data-edit-section="${section}"]`);
-    if (!host) {
+    const owner = shell.activeDictionaryInstance();
+    if (!entry || !owner || currentEdit || !host.isConnected || host.hidden) return;
+    const key = editor.showPartial(section, entry);
+    await shell.afterUpdate();
+    if (!editor.ownsPartial(key)) return;
+    const form = host.querySelector<HTMLFormElement>(".inline-partial-edit-form");
+    if (disposed || currentEdit || !form || owner !== shell.activeDictionaryInstance()
+      || shell.activeView() !== "editor" || entry !== shell.selectedEntry()) {
+      if (!currentEdit) editor.close();
       return;
     }
-
-    const owner = shell.activeDictionaryInstance();
-    const partial = { section, entry, key: Symbol(), tags: shell.serializeTagList(shell.arrangedTags(entry.tags)) };
-    if (section === "definitions") openDefinitions(entry);
-    if (section === "basic") renderIpaKeyboard();
-    editor.partial = partial;
-    await shell.afterUpdate();
-    if (editor.partial !== partial) return false;
-    const form = host.querySelector(".inline-partial-edit-form");
-    if (currentEdit || !form || owner !== shell.activeDictionaryInstance() || shell.activeView() !== "editor"
-      || entry !== shell.selectedEntry()) {
-      editor.partial = null;
-      return false;
-    }
     partialEditHost = host;
-    const body = partialEditBody();
-    if (section === "etymology") {
-      shell.sources.partial.setReferences(entry, sourceSummaries(shell.relationState(entry.id)));
-    } else if (section === "morphology") {
-      shell.morphology.open("partial", entry, () => entry, shell.activeDictionary().morphology, owner);
-    }
-    startEdit(form, { section, entry, read: () => partialEntryFields(section) });
+    editor.attachPartial(entry, sourceSummaries(shell.relationState(entry.id)), owner);
+    startEdit(form, { ...editor.fields[section], entry });
+    await shell.afterUpdate();
     // Definitions open on the meaning; the tags field before it is secondary.
-    (body.querySelector('[data-field="meaning"]') || body.querySelector("input, textarea"))?.focus();
-    return true;
-  }
-
-  function partialEntryFields(section) {
-    const body = partialEditBody();
-    if (section === "basic") {
-      return {
-        lemma: body.querySelector('[data-field="lemma"]').value.trim(),
-        pronunciation: body.querySelector('[data-field="pronunciation"]').value.trim(),
-        tags: shell.parseTagListText(body.querySelector('[data-field="tags"]').value),
-      };
-    }
-    if (section === "definitions") {
-      return { definitions: collectDefinitions() };
-    }
-    if (section === "etymology") {
-      return {
-        etymology: {
-          sources: shell.sources.partial.collect(),
-          description: body.querySelector('[data-field="description"]').value.trim(),
-        },
-      };
-    }
-    if (section === "notes") {
-      return { notes: body.querySelector('[data-field="notes"]').value.trim() };
-    }
-    return shell.morphology.current.form.collect();
-  }
-
-  function partialEditBody() {
-    return partialEditHost?.querySelector(".partial-edit-body") || null;
+    if (!editor.ownsPartial(key) || appOverlays.top()) return;
+    (form.querySelector<HTMLElement>('[data-field="meaning"]') ||
+      form.querySelector<HTMLElement>(".partial-edit-body :is(input,textarea)"))?.focus();
   }
 
   // Whether a full or partial edit is open. Renders that only change the list keep it in place
@@ -397,47 +382,42 @@ export default function createEditorPage() {
     return Boolean(currentEdit);
   }
 
-  function removePartialEdit() {
-    shell.sources.partial.reset();
-    editor.partial = null;
-    partialEditHost = null;
-  }
-
   // Closing the network passes its pending read. Leaving a partial edit
   // after quick entry may still need to reload the invalidated detail.
-  async function waitForDetailFocus(pending) {
+  async function waitForDetailFocus(pending?: DetailRead) {
     if (!pending) {
       const loading = shell.detailStatus() === "loading";
       pending = shell.loadSelectedDetail();
       if (!loading) renderDetail();
     }
     // The trigger or section may be hidden or inert until the read settles.
-    if (!appOverlays.top()) dom.detailPanel.focus({ preventScroll: true });
+    if (!appOverlays.top()) shell.detailPanel()?.focus({ preventScroll: true });
     const result = await pending;
     if (result?.status !== "success" || result.entry !== shell.selectedEntry()
       || shell.activeView() !== "editor" || currentEdit
-      || document.activeElement !== dom.detailPanel || appOverlays.top()) return null;
+      || disposed || document.activeElement !== shell.detailPanel() || appOverlays.top()) return null;
     return result.entry;
   }
 
   // Keep keyboard users at the section they just edited instead of the body.
-  async function focusClosedPartialEditHost(host) {
+  async function focusClosedPartialEditHost(host: HTMLElement | null) {
     if (!host) return;
     const entry = shell.selectedEntry() || await waitForDetailFocus();
-    if (!entry || !host.isConnected || host.hidden) return;
+    await shell.afterUpdate();
+    if (!entry || disposed || currentEdit || !host.isConnected || host.hidden || shell.activeView() !== "editor" || appOverlays.top()) return;
     host.tabIndex = -1;
     host.addEventListener("blur", () => host.removeAttribute("tabindex"), { once: true });
     host.focus({ preventScroll: true });
   }
 
-  async function beginNewEntry(readDraft = () => ({}), { sourceSummaries = [], sourceBinding } = {}) {
+  async function beginNewEntry(readDraft: () => NewEntryDraft = () => ({}), { sourceSummaries = [], sourceBinding }: NewOptions = {}) {
     const dictionary = shell.activeDictionaryInstance();
     if (!dictionary) {
       await shell.showView("manager");
       showToast(t("createDictionaryFirstToast"));
       return false;
     }
-    if (!(await closePendingEditsForPageSwitch()) || currentEdit || dictionary !== shell.activeDictionaryInstance()) {
+    if (!(await closePendingEditsForPageSwitch()) || currentEdit || disposed || dictionary !== shell.activeDictionaryInstance() || shell.activeView() !== "editor") {
       return false;
     }
 
@@ -445,11 +425,11 @@ export default function createEditorPage() {
     const draft = readDraft();
     const returnEntryId = shell.selectedEntryId();
     shell.setSelectedEntryId("");
-    startFullEdit({ draft, sourceBinding }, { returnEntryId, sourceSummaries });
+    startFullEdit({ draft, sourceBinding }, dictionary, returnEntryId, sourceSummaries);
     return true;
   }
 
-  async function beginDerivedEntry(sourceEntry) {
+  async function beginDerivedEntry(sourceEntry: EntrySummary) {
     if (!sourceEntry) {
       return;
     }
@@ -467,14 +447,15 @@ export default function createEditorPage() {
 
   async function beginEditEntry() {
     const entry = await entryToEdit();
-    if (!entry || currentEdit) return false;
-    startFullEdit({ entry });
+    const owner = shell.activeDictionaryInstance();
+    if (!entry || !owner || currentEdit) return false;
+    startFullEdit({ entry }, owner);
     return true;
   }
 
   // Dropping a new entry goes back to the entry shown before it was started; dropping an edit
   // keeps the entry.
-  function discardEntryEdit(edit, navigating) {
+  function discardEntryEdit(edit: Edit, navigating: boolean) {
     const host = partialEditHost;
     const refresh = editingFullEntry() || edit.session.unconfirmed;
     closeEditor();
@@ -494,52 +475,52 @@ export default function createEditorPage() {
 
   async function requestEditCancel() {
     const full = editingFullEntry();
-    if (await currentEdit.session.leave("escape") && full) dom.editEntryButton.focus({ preventScroll: true });
+    if (await currentEdit?.session.leave("escape") && full) await shell.afterUpdate(editor.focusEditButton);
   }
 
-  function saveEntry(event) {
+  function saveEntry(event: Event) {
     event.preventDefault();
     if (event.target === currentEdit?.form) currentEdit.session.submit().catch((error) => console.error(error));
   }
 
-  function lockEntryForm(edit) {
+  function lockEntryForm(edit: Edit) {
     const { form, focus } = edit;
     // A cell menu is mounted on the body, outside the inert subtree.
     closeContextMenu();
     edit.scrollTop = shell.pageScrollTop();
-    edit.selection = focus?.selectionStart != null
-      ? [focus.selectionStart, focus.selectionEnd, focus.selectionDirection]
+    edit.selection = isText(focus) && focus.selectionStart !== null && focus.selectionEnd !== null
+      ? [focus.selectionStart, focus.selectionEnd, focus.selectionDirection ?? "none"]
       : null;
     form.setAttribute("aria-busy", "true");
-    edit.statusTimer = setTimeout(() => { dom.saveStatus.hidden = false; }, 200);
+    edit.statusTimer = setTimeout(() => { if (edit === currentEdit) editor.saving = true; }, 200);
     form.inert = true;
   }
 
-  function unlockEntryForm(edit) {
+  function unlockEntryForm(edit: Edit) {
     clearTimeout(edit.statusTimer);
     closeContextMenu();
-    dom.saveStatus.hidden = true;
+    if (edit === currentEdit) editor.saving = false;
     edit.form.inert = false;
     edit.form.removeAttribute("aria-busy");
   }
 
-  function restoreEntryFocus(edit) {
+  function restoreEntryFocus(edit: Edit) {
     shell.closeMobileDrawers();
     const { focus, selection } = edit;
     // A modal opened during the write owns the next keystroke.
-    if (!appOverlays.top()?.trapFocus && edit.form.contains(focus)) {
+    if (focus && !appOverlays.top()?.trapFocus && edit.form.contains(focus)) {
       focus.focus({ preventScroll: true });
-      if (selection) focus.setSelectionRange(...selection);
+      if (selection && isText(focus)) focus.setSelectionRange(...selection);
     }
     if (edit.morphologyTimer) {
       clearTimeout(edit.morphologyTimer);
       edit.morphologyTimer = 0;
-      shell.morphology.current.form?.refresh();
+      editor.refreshMorphology();
     }
     shell.scrollPageTo(edit.scrollTop);
   }
 
-  function entrySaveFailed(edit, result) {
+  function entrySaveFailed(edit: Edit, result: Failure) {
     restoreEntryFocus(edit);
     if (result.kind === "rejected") {
       showApiErrorToast(result.error, "saveFailed");
@@ -551,7 +532,7 @@ export default function createEditorPage() {
     }
   }
 
-  function finishEntrySave(edit, savedEntry, navigating) {
+  function finishEntrySave(edit: Edit, savedEntry: EntryDetail | null, navigating: boolean) {
     const host = partialEditHost;
     const restoreFocus = !navigating && (document.activeElement === document.body || edit.form.contains(document.activeElement));
     closeEditor();
@@ -562,7 +543,7 @@ export default function createEditorPage() {
     if (restoreFocus) void focusClosedPartialEditHost(host);
     const { initial } = edit.session;
     if (savedEntry && !navigating && (!initial.id || initial.lemma !== savedEntry.lemma)) {
-      shell.scheduleEntryCardScroll(savedEntry.id, shell.prepareRootModeEntryNavigation(savedEntry.id));
+      shell.scheduleEntryCardScroll(savedEntry.id, true);
     }
     showToast(t(savedEntry ? "savedEntry" : "noChangesToSave"));
   }
@@ -571,14 +552,14 @@ export default function createEditorPage() {
     await deleteEntryById(shell.selectedEntry());
   }
 
-  async function deleteEntryById(entry) {
+  async function deleteEntryById(entry: Destination | null) {
     const dictionary = shell.activeDictionaryInstance();
     if (currentEdit?.session.saving || !dictionary || !entry?.id) {
       return false;
     }
 
     const confirmed = await appConfirm(`${t("deleteConfirmEntry")} “${entry.lemma}”?`, { danger: true });
-    if (!confirmed || currentEdit?.session.saving || shell.activeDictionaryInstance() !== dictionary) {
+    if (disposed || !confirmed || currentEdit?.session.saving || shell.activeDictionaryInstance() !== dictionary) {
       return false;
     }
 
@@ -590,7 +571,7 @@ export default function createEditorPage() {
       const deleted = await shell.deleteEntry(dictionary.id, entry.id);
       const detail = shell.activeDictionaryInstance() === dictionary && shell.selectedEntry();
       await record(deleted, detail && detail.id !== entry.id ? [detail] : []);
-      if (shell.activeDictionaryInstance() !== dictionary) return true;
+      if (disposed || shell.activeDictionaryInstance() !== dictionary) return true;
 
       // Reconcile the list even if another edit opened. Only the original
       // selection and editor can authorize closing or scrolling.
@@ -616,38 +597,32 @@ export default function createEditorPage() {
     }
   }
 
-  function entryEditFormAt(target) {
-    return currentEdit?.form.contains(target) ? currentEdit.form : null;
+  function entryEditFormAt(target: EventTarget | null) {
+    return target instanceof Node && currentEdit?.form.contains(target) ? currentEdit.form : null;
   }
 
   // Back to the detail, without a draft or a partial form; the caller re-renders and moves focus.
   function closeEditor() {
     if (currentEdit?.morphologyTimer) clearTimeout(currentEdit.morphologyTimer);
     currentEdit?.session.close();
-    shell.morphology.close();
-    editor.definitions.splice(0);
-    editor.full = null;
-    if (partialEditHost) removePartialEdit();
+    editor.close();
+    partialEditHost = null;
     currentEdit = null;
   }
 
   // Only the open editor receives summaries. It owns the input and can
   // fill in cards without resetting the rest of the draft.
-  function relationLoaded(entry) {
+  function relationLoaded(entry: EntryDetail) {
     const relations = shell.relationState(entry.id);
-    if (editingFullEntry()) {
-      renderDerivedEntries(relations);
-      shell.sources.full.addSummaries(sourceSummaries(relations));
-      return;
-    }
-    renderEntryRelationSections(entry, relations);
-    if (editor.partial?.section === "etymology") shell.sources.partial.addSummaries(sourceSummaries(relations));
+    if (editingFullEntry()) renderDerivedEntries(relations);
+    else renderEntryRelationSections(entry, relations);
+    editor.addSummaries(sourceSummaries(relations));
   }
 
   // Escape in a partial form asks to cancel it. In the full editor it does too, also when focus
   // fell back to the body after a click on empty form space; elsewhere, such as the search box,
   // Escape keeps its own meaning.
-  function handleEscape(event) {
+  function handleEscape(event: KeyboardEvent) {
     if (!currentEdit || event.isComposing) return false;
     const onBody = event.target === document.body && (editingFullEntry() || currentEdit.session.saving);
     if (!onBody && !entryEditFormAt(event.target)) return false;
@@ -657,7 +632,7 @@ export default function createEditorPage() {
   }
 
   // Ctrl/Cmd+S submits the open partial form first, then the full editor.
-  function handleSaveShortcut(event) {
+  function handleSaveShortcut(event: KeyboardEvent) {
     if (!currentEdit) return false;
     event.preventDefault();
     if (!currentEdit.session.saving && !event.repeat) currentEdit.form.requestSubmit();
@@ -667,7 +642,11 @@ export default function createEditorPage() {
   return {
     id: "editor",
     init,
-    render(dictionary, options) {
+    dispose() {
+      disposed = true;
+      if (editor) closeEditor();
+    },
+    render(_dictionary, options) {
       shell.renderPartFilter();
       shell.renderEntries();
       if (!options.preserveEditorSurface) {
@@ -676,7 +655,7 @@ export default function createEditorPage() {
       }
     },
     renderLocale() {
-      shell.morphology.current.form?.refresh();
+      editor.refreshMorphology();
       shell.renderPartFilter();
       shell.renderEntries();
       renderDetail();
@@ -698,7 +677,7 @@ export default function createEditorPage() {
       beginEditEntry,
       beginDerivedEntry,
       deleteEntry: deleteEntryById,
-      focusLemmaInput: () => dom.lemmaInput.focus(),
+      focusLemmaInput: () => editor.focusLemma(),
       editFormAt: entryEditFormAt,
       handleEscape,
       guardEdit, rememberFocus, editSection, filterTag,
@@ -707,5 +686,5 @@ export default function createEditorPage() {
       input: scheduleFullEntryMorphologyRefresh, autoIpa: applyAutoIpa,
       insertSymbol: insertSymbolIntoInput, createSource: beginSourceEntry,
     },
-  };
+  } satisfies PageDescriptor;
 }

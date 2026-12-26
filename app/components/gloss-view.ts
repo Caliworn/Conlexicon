@@ -1,7 +1,8 @@
 // Read-only column layout, localized diagnostics and native text edits.
 // The source text is projected as text nodes by the Vue GlossText component.
+import { applyTextEdit } from "../core/dom.ts";
 import { formatText } from "../core/i18n.ts";
-import type { GlaLayout, GlossIssue, ParsedGloss, TextEdit } from "../../lib/gloss-model.mts";
+import type { GlaLayout, GlossIssue, ParsedGloss } from "../../lib/gloss-model.mts";
 import * as glossModel from "../../lib/gloss-model.mts";
 
 type Row = { key: "gla" | "glb" | "glc"; tokens: string[] };
@@ -30,28 +31,8 @@ export const GlossView = (() => {
     { command: "textsc", key: "k", label: "glossFormatSmallCaps" },
   ]);
 
-  // The edit goes through execCommand so that it joins the box's undo history
-  // and fires input like typing does; assigning the value would do neither.
-  // An edit that replaces nothing with nothing only moves the caret.
-  function applyGlossEdit(textarea: HTMLTextAreaElement, edit: TextEdit) {
-    textarea.focus();
-    if (edit.text || edit.start !== edit.end) {
-      textarea.setSelectionRange(edit.start, edit.end);
-      const applied = edit.text
-        ? document.execCommand("insertText", false, edit.text)
-        : document.execCommand("delete");
-      if (!applied) {
-        // execCommand is deprecated; if a browser drops it, the edit still
-        // happens, only without undo.
-        textarea.setRangeText(edit.text, edit.start, edit.end);
-        textarea.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-    }
-    textarea.setSelectionRange(edit.selectionStart, edit.selectionEnd);
-  }
-
   function applyGlossInlineMark(textarea: HTMLTextAreaElement, command: string) {
-    applyGlossEdit(textarea, glossModel.toggleGlossInlineMark(
+    applyTextEdit(textarea, glossModel.toggleGlossInlineMark(
       textarea.value, textarea.selectionStart, textarea.selectionEnd, command,
     ));
   }
@@ -70,7 +51,7 @@ export const GlossView = (() => {
     const edit = glossModel.glossBraceEdit(textarea.value, textarea.selectionStart, input ?? "");
     if (edit) {
       event.preventDefault();
-      applyGlossEdit(textarea, edit);
+      applyTextEdit(textarea, edit);
     }
   }
 

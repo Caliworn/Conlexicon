@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vField } from "../native.ts";
 import EntryToolbar from "../EntryToolbar.vue";
 import EntryMorphology from "../EntryMorphology.vue";
 import SourceField from "../SourceField.vue";
@@ -53,7 +54,7 @@ const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, shell,
       <section class="entry-detail-panel" id="entryDetailPanel" :ref="shell.detail"
         @focusin="actions.editor.rememberFocus" @click.capture="actions.editor.guardEdit"
         @keydown.capture="actions.editor.guardEdit" @dragstart.capture="actions.editor.guardEdit" @drop.capture="actions.editor.guardEdit" tabindex="-1" :aria-label="tr('entryDetail')">
-        <article class="entry-display" data-surface="content-shell" id="entryDisplay" hidden @contextmenu="actions.editor.editSection">
+        <article class="entry-display" data-surface="content-shell" id="entryDisplay" :hidden="!editor.display" @contextmenu="actions.editor.editSection">
           <div class="entry-display-header" data-edit-section="basic" :class="{ 'partial-editing': editor.partial?.section === 'basic' }">
             <div>
               <div class="entry-title-row">
@@ -71,34 +72,34 @@ const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, shell,
                 </svg>
               </button>
               <button class="secondary-button" id="openLexicalNetworkButton" :ref="network.bindTrigger" @click="network.open" :hidden="!editor.entry" data-control-tone="neutral" type="button">{{ tr('lexicalNetwork') }}</button>
-              <button class="secondary-button" id="editEntryButton" @click="actions.editor.beginEditEntry" :hidden="!editor.entry" data-control-tone="neutral" type="button" aria-keyshortcuts="Control+E Meta+E">{{ tr('editEntry') }}</button>
+              <button class="secondary-button" id="editEntryButton" :ref="editor.editButton" @click="actions.editor.beginEditEntry" :hidden="!editor.entry" data-control-tone="neutral" type="button" aria-keyshortcuts="Control+E Meta+E">{{ tr('editEntry') }}</button>
             </div>
             <PartialEdit v-if="editor.partial?.section === 'basic'" :key="editor.partial.key" />
           </div>
           <EntrySections />
         </article>
 
-        <form class="editor-panel" data-surface="content-shell" id="entryForm" @submit="actions.editor.save" @input="actions.editor.input" autocomplete="off" novalidate hidden>
+        <form class="editor-panel" data-surface="content-shell" id="entryForm" :ref="editor.fullForm" @submit="actions.editor.save" @input="actions.editor.input" autocomplete="off" novalidate :hidden="!editor.full">
           <div class="entry-editor-header">
             <p class="eyebrow" id="entryMode">{{ tr(editor.full?.id ? 'edit' : 'new') }}</p>
             <h3 class="visually-hidden" id="entryFormTitle">{{ editor.full?.id ? editor.full.lemma : tr('entry') }}</h3>
             <label class="entry-editor-lemma">
               <span>{{ tr('lemma') }}</span>
-              <textarea class="ipa-single-line" id="lemmaInput" name="lemma" rows="1" aria-required="true" maxlength="80"></textarea>
+              <textarea class="ipa-single-line" id="lemmaInput" v-field="editor.controls.lemma" :key="editor.controls.key" name="lemma" rows="1" aria-required="true" maxlength="80"></textarea>
             </label>
 
             <label>
               <span>{{ tr('pronunciation') }}</span>
               <div class="inline-field-action">
-                <textarea class="ipa-single-line" id="pronunciationInput" name="pronunciation" rows="1" maxlength="120"></textarea>
-                <button class="secondary-button" id="autoIpaButton" @click="actions.editor.autoIpa()" data-control-tone="neutral" type="button">{{ tr('autoIpa') }}</button>
+                <textarea class="ipa-single-line" id="pronunciationInput" v-field="editor.controls.pronunciation" :key="editor.controls.key" name="pronunciation" rows="1" maxlength="120"></textarea>
+                <button class="secondary-button" id="autoIpaButton" @click="actions.editor.autoIpa(editor.controls.pronunciation.input, editor.controls.lemma.input)" data-control-tone="neutral" type="button">{{ tr('autoIpa') }}</button>
               </div>
             </label>
-            <IpaKeyboard id="ipaKeyboard" @insert="actions.editor.insertSymbol($event)" />
+            <IpaKeyboard id="ipaKeyboard" @insert="actions.editor.insertSymbol($event, editor.controls.pronunciation.input)" />
 
             <label>
               <span>{{ tr('tagsLabel') }}</span>
-              <input id="tagsInput" name="tags" maxlength="180">
+              <input id="tagsInput" v-field="editor.controls.tags" :key="editor.controls.key" name="tags" maxlength="180">
               <small class="field-help">{{ tr('tagsHelp') }}</small>
             </label>
           </div>
@@ -119,7 +120,7 @@ const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, shell,
               <SourceField mode="full" />
               <label>
                 <span>{{ tr('etymologyDescription') }}</span>
-                <textarea id="etymologyDescriptionInput" rows="3"></textarea>
+                <textarea id="etymologyDescriptionInput" v-field="editor.controls.description" :key="editor.controls.key" rows="3"></textarea>
               </label>
             </section>
 
@@ -143,7 +144,7 @@ const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, shell,
               <div class="section-heading">
                 <span id="entryNotesHeading">{{ tr('entryNotes') }}</span>
               </div>
-              <textarea id="notesInput" name="notes" rows="4" aria-labelledby="entryNotesHeading"></textarea>
+              <textarea id="notesInput" v-field="editor.controls.notes" :key="editor.controls.key" name="notes" rows="4" aria-labelledby="entryNotesHeading"></textarea>
             </section>
           </template>
           <div class="form-actions entry-editor-actions">
@@ -155,7 +156,7 @@ const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, shell,
         <div class="content-update-overlay entry-detail-update-overlay" id="entryDetailUpdateOverlay" role="status" aria-live="polite" hidden>
           <span class="content-update-indicator">{{ tr('contentUpdating') }}</span>
         </div>
-        <div class="content-update-overlay entry-detail-update-overlay entry-save-status" id="entrySaveStatus" role="status" aria-live="polite" hidden>
+        <div class="content-update-overlay entry-detail-update-overlay entry-save-status" id="entrySaveStatus" role="status" aria-live="polite" :hidden="!editor.saving">
           <span class="content-update-indicator">{{ tr('savingEntry') }}</span>
         </div>
       </section>
