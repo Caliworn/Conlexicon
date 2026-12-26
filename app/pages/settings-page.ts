@@ -1,22 +1,41 @@
 // The "Other settings" page: the dictionary's display, search, editing and navigation
 // preferences, saved together (docs/APP_SHELL_SPEC.md 5.3).
 import { t } from "../core/i18n.ts";
-import { submitFormFromSaveShortcut } from "../core/dom.ts";
+import type { ConfigForm } from "../core/config-form.ts";
+import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
+import type { ConfigBindings, FormSession } from "../workspace/config-bindings.ts";
 import { showToast } from "../core/dialogs.ts";
 import { searchNormalizationValidationMessage } from "../core/api.ts";
 import * as entrySearchModel from "../../lib/entry-search-model.mts";
 import * as searchNormalizationModel from "../../lib/search-normalization-model.mts";
 
-export default function createSettingsPage() {
-  let shell;
-  let config;
-  const dom = {};
+import type { SettingsFields } from "../core/setting-fields.ts";
+import type { prepareSettingsSave } from "../workspace/config-api.ts";
 
-  function init(shellApi) {
+interface Shell {
+  activeDictionary(): Dictionary | null;
+  bindModuleForm: ConfigBindings["bindModuleForm"];
+  controls: ConfigForm;
+  dictionarySettings(dictionary: Dictionary | null): Dictionary["settings"];
+  stableJson(value: unknown): string;
+  draft: {
+    snapshot(): SettingsFields;
+    saved(settings: Dictionary["settings"]): SettingsFields;
+    open(settings: Dictionary["settings"]): void;
+  };
+  prepareSave: typeof prepareSettingsSave;
+  cancelScheduledDocsSave(): void;
+  cancelScheduledCorpusSave(): void;
+  renderToolNav(): void;
+}
+
+export default function createSettingsPage() {
+  let shell: Shell;
+  let config: FormSession;
+
+  function init(shellApi: Shell) {
     shell = shellApi;
-    dom.settingsForm = document.querySelector("#settingsForm");
-    dom.searchNormalizationRuleList = document.querySelector("#searchNormalizationRuleList");
-    config = shell.bindModuleForm(dom.settingsForm, {
+    config = shell.bindModuleForm(shell.controls, {
       module: "settings",
       promptKey: "unsavedSettingsConfirm",
       dirty: settingsFormIsDirty,
@@ -30,21 +49,19 @@ export default function createSettingsPage() {
     });
   }
 
-  function validateSearchNormalizationForm(search) {
+  function validateSearchNormalizationForm(search: SettingsFields["search"]) {
     const runtime = searchNormalizationModel.createConfiguredSearchNormalizer(search.normalization);
     const error = runtime.errors[0];
     if (!error) {
       return true;
     }
     showToast(searchNormalizationValidationMessage(error));
-    const card = dom.searchNormalizationRuleList.children[error.index];
-    card?.querySelector(error.code.includes("canonical")
-      ? "[data-search-rule-canonical]"
-      : "[data-search-rule-variants]")?.focus();
+    shell.controls.focus(error.code.includes("canonical")
+      ? "[data-search-rule-canonical]" : "[data-search-rule-variants]", error.index);
     return false;
   }
 
-  function fillSettingsForm(dictionary) {
+  function fillSettingsForm(dictionary: Dictionary | null) {
     shell.draft.open(shell.dictionarySettings(dictionary));
   }
 
@@ -53,7 +70,7 @@ export default function createSettingsPage() {
     return shell.stableJson(snapshot) !== shell.stableJson(saved);
   }
 
-  function prepareSettings(signal, unconfirmed) {
+  function prepareSettings(signal: AbortSignal, unconfirmed: boolean) {
     const dictionary = shell.activeDictionary();
     if (!dictionary) {
       showToast(t("createDictionaryFirstToast"));
@@ -64,7 +81,7 @@ export default function createSettingsPage() {
     if (!unconfirmed && !settingsFormIsDirty(snapshot)) return "unchanged";
     if (!entrySearchModel.searchSettingsHaveEnabledField(snapshot.search)) {
       showToast(t("searchFieldRequired"));
-      dom.settingsForm.querySelector("[data-search-enabled]")?.focus();
+      shell.controls.focus("[data-search-enabled]");
       return "invalid";
     }
     if (!validateSearchNormalizationForm(snapshot.search)) return "invalid";
@@ -74,10 +91,11 @@ export default function createSettingsPage() {
   return {
     id: "settings",
     init,
+    commands: { submit: () => config.submitForm() },
     render: (dictionary) => fillSettingsForm(dictionary),
     formIsDirty: () => config.dirty(),
     confirmLeave: () => config.leave(),
     hasUnsavedChangesOnExit: () => config.protectExit(),
-    handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.settingsForm, event),
-  };
+    handleSaveShortcut: event => shell.controls.shortcut(event),
+  } satisfies PageDescriptor;
 }

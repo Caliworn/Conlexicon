@@ -372,6 +372,18 @@ export interface ApiEndpoints {
   "GET /api/dictionaries/:id": {
     response: DictionaryWorkspace;
   };
+  "POST /api/dictionaries/:id/activate": {
+    response: ApiEndpoints["GET /api/state"]["response"];
+  };
+  "DELETE /api/dictionaries/:id": {
+    response: ApiEndpoints["GET /api/state"]["response"];
+  };
+  "POST /api/import": {
+    // A JSON object or a legacy collection. Validation belongs to the conversion service.
+    body: Record<string, unknown>;
+    query: { overwrite?: "true"; regenerateId?: "true" };
+    response: ApiEndpoints["GET /api/state"]["response"];
+  };
   "POST /api/dictionaries": {
     body: DictionaryFormBody;
     // The manager can adopt the new workspace before refreshing the list.
@@ -489,6 +501,9 @@ export interface ApiEndpoints {
   "POST /api/dictionaries/:id/entries/create-source": {
     body: { entry: NewEntry; sourceBinding: SourceBinding };
     response: CreateSourceResponse;
+  };
+  "GET /api/dictionaries/:id/tag-registry": {
+    response: { id: string; generation: number; tags: TagUsageRow[] };
   };
   "POST /api/dictionaries/:id/tag-registry/changes": {
     body: TagRegistryChange;

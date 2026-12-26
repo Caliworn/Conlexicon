@@ -9,12 +9,12 @@ import { createPageRegistry } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
 import { configFormControls } from "./app/core/config-form.ts";
 import { appEditSwitchPrompt, appInfoDialog, showToast } from "./app/core/dialogs.ts";
-import { api, apiErrorToastMessage, showApiErrorToast } from "./app/core/api.ts";
+import { api, request, apiErrorToastMessage, showApiErrorToast } from "./app/core/api.ts";
 import {
   prepareDictionarySave, prepareFunctionsSave, prepareIpaBatch, prepareIpaSave, prepareSettingsSave,
 } from "./app/workspace/config-api.ts";
 import { createDraftSaves } from "./app/workspace/draft-saves.ts";
-import { createConfigSave } from "./app/workspace/config-save.ts";
+import { createConfigBindings } from "./app/workspace/config-bindings.ts";
 import { deleteCorpusItem, moveCorpusItem, renameCorpusGroup, unlinkCorpusDefinition } from "./app/workspace/corpus-api.ts";
 import { readDictionaryIndex, readDictionaryWorkspace } from "./app/workspace/dictionary-api.ts";
 import { deleteEntry, readEntry } from "./app/workspace/entry-api.ts";
@@ -36,13 +36,13 @@ import { createAnalysisQueries } from "./app/workspace/analysis-api.ts";
 import createCorpusPage from "./app/pages/corpus-page.js";
 import createDocsPage from "./app/pages/docs-page.js";
 import createEditorPage from "./app/pages/editor-page.js";
-import createIpaPage from "./app/pages/ipa-page.js";
-import createManagerPage from "./app/pages/manager-page.js";
-import createMorphologyFunctionsPage from "./app/pages/morphology-functions-page.js";
+import createIpaPage from "./app/pages/ipa-page.ts";
+import createManagerPage from "./app/pages/manager-page.ts";
+import createMorphologyFunctionsPage from "./app/pages/morphology-functions-page.ts";
 import createMorphologyTemplatePage from "./app/pages/morphology-template-page.js";
 import createQualityPage from "./app/pages/quality-page.ts";
 import { createQualityQueries } from "./app/workspace/quality-api.ts";
-import createSettingsPage from "./app/pages/settings-page.js";
+import createSettingsPage from "./app/pages/settings-page.ts";
 import createTagsPage from "./app/pages/tags-page.ts";
 import * as dictionaryDataModel from "./lib/dictionary-data-model.mts";
 import { createEngine as createLiquidGlassEngine } from "./lib/liquid-glass-engine.mts";
@@ -51,7 +51,6 @@ import { createQueryWindowHeights } from "./lib/query-window-heights.mts";
 import * as rootGroupLayout from "./lib/root-group-layout.mts";
 import * as glossModel from "./lib/gloss-model.mts";
 import * as ipaModel from "./lib/ipa-model.mts";
-import * as morphologyModel from "./lib/morphology-model.mts";
 import * as searchNormalizationModel from "./lib/search-normalization-model.mts";
 import * as tagModel from "./lib/tag-model.mts";
 
@@ -96,7 +95,6 @@ const DEFAULT_ENTRY_LIST_TAG_DISPLAY_LIMIT = 3;
 const NO_PART_FILTER_VALUE = "__conlexicon_no_part__";
 
 const {
-  ensureEntityId,
   normalizeDictionarySettings,
 } = dictionaryDataModel;
 // Root mode's results and the tag usage share this one.
@@ -379,17 +377,6 @@ async function applyServerState(source, signal) {
   ensureValidAppState();
 }
 
-function entrySectionLabel(section) {
-  const labels = {
-    definitions: t("definitions"),
-    etymology: t("etymology"),
-    derived: t("derivedEntries"),
-    morphology: t("morphologyDisplay"),
-    notes: t("entryNotes"),
-  };
-  return labels[section] || section;
-}
-
 function parseTagListText(value) {
   return tagModel.parseTagListText(value);
 }
@@ -397,10 +384,6 @@ function parseTagListText(value) {
 function serializeTagList(value, dictionaryOrSettings = activeDictionary()) {
   const settings = dictionaryOrSettings?.settings || dictionaryOrSettings || {};
   return tagModel.serializeTagList(value, settings.tagListSeparatorStyle);
-}
-
-function normalizeMorphology(morphology = {}) {
-  return morphologyModel.normalizeMorphology(morphology, { ensureEntityId });
 }
 
 function normalizeIpaSettings(ipa = {}) {
@@ -2249,7 +2232,7 @@ function startTagUsageCheck(dictionary) {
   queryPageCache.load({
     key: cacheKey,
     dictionaryId: dictionary.id,
-    load: () => api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/tag-registry`),
+    load: () => request("GET /api/dictionaries/:id/tag-registry", { params: { id: dictionary.id } }),
     transform: compactTagUsageResult,
   })
     .then((result) => {
@@ -2897,54 +2880,24 @@ async function confirmUnsavedChanges(message, actions = {}) {
   return true;
 }
 
-// The pages own validation and the fields to submit. A module uses the
-// active instance, the manager supplies its selected profile instead.
-function bindConfigForm(form, {
-  target = activeDictionaryInstance, dirty, prepare, apply, recover, promptKey,
-  savedKey = "dictionarySaved", confirmRetry, reviewCreation,
-}) {
-  const unknownKey = () => target() === "" ? "dictionaryCreationUnconfirmed" : "draftSaveUnconfirmed";
-  const config = createConfigSave({
-    ...configFormControls(form, {
-      pageScrollTop, scrollPageTo, closeMobileDrawers,
-      configStatus: key => { screen.configStatus = key; },
-    }),
-    target, dirty, prepare, apply, recover, confirmRetry,
-    prompt: (actions, unconfirmed) => confirmUnsavedChanges(t(unconfirmed ? unknownKey() : promptKey), actions),
-    unchanged: () => showToast(t("noChangesToSave")),
-    saved: (created) => showToast(t(created ? "dictionaryCreated" : savedKey)),
-    failed: (error, unconfirmed) => {
-      if (!unconfirmed) return showApiErrorToast(error, "dictionarySaveFailed");
-      showToast(apiErrorToastMessage(error, unknownKey(), " "));
-      if (target() === "") reviewCreation();
-    },
-    refreshFailed: (error) => showToast(apiErrorToastMessage(error, "configRefreshFailed", " ")),
-  });
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    if (!form.closest("[inert]")) config.submit().catch((error) => console.error(error));
-  });
-  // Discarding on the way to another page leaves the old values in the hidden controls
-  // until that page is rendered again. They are no longer a draft.
-  const protectExit = () => Boolean(form.closest(".view.active")) && config.dirty();
-  return Object.assign(config, { protectExit });
-}
+const { bindModuleForm, bindConfigForm } = createConfigBindings({
+  instance: activeDictionaryInstance,
+  moduleSaved: dictionaries.moduleSaved,
+  confirm: (key, actions) => confirmUnsavedChanges(t(key), actions),
+  notify: key => showToast(t(key)),
+  failed(error, key, detailed) {
+    if (detailed) showToast(apiErrorToastMessage(error, key, " "));
+    else showApiErrorToast(error, key);
+  },
+});
 
-function bindModuleForm(form, { module, dirty, fill, ...options }) {
-  function apply(saved) {
-    fill(dictionaries.moduleSaved(activeDictionaryInstance(), saved));
-  }
-
-  return bindConfigForm(form, {
-    ...options,
-    dirty: () => Boolean(activeDictionary()) && !form.closest("[inert]") && dirty(),
-    apply,
-    async recover(signal) {
-      const current = activeDictionaryInstance();
-      const saved = await readDictionaryWorkspace(current.id, signal);
-      if (activeDictionaryInstance() !== current) throw new Error("Dictionary changed during recovery");
-      apply({ id: current.id, updatedAt: saved.updatedAt, [module]: saved[module] });
-    },
+// The Vue root mounts each native form once. Keyboard submissions retain
+// the browser's own validation and arrive at that form's submit handler.
+function controls(ref) {
+  if (!ref.value) throw new Error("Missing configuration form");
+  return configFormControls(ref.value, {
+    signal: lifetime.signal, pageScrollTop, scrollPageTo, closeMobileDrawers,
+    configStatus: key => { screen.configStatus = key; },
   });
 }
 
@@ -3073,7 +3026,7 @@ async function activateDictionary(dictionaryId) {
 
   let activated = false;
   try {
-    await api(`/api/dictionaries/${encodeURIComponent(dictionaryId)}/activate`, { method: "POST" });
+    await request("POST /api/dictionaries/:id/activate", { params: { id: dictionaryId } });
     activated = true;
     resetRootExpansionState();
     state.selectedEntryId = "";
@@ -3503,46 +3456,44 @@ function handleAppShortcut(event) {
       showView,
     });
     morphologyFunctionsPage.init({
+      controls: controls(views.forms.functions),
       draft: views.functions,
       bindModuleForm,
       prepareSave: prepareFunctionsSave,
       activeDictionary,
-      showView,
-      normalizeMorphology,
     });
     ipaPage.init({
+      controls: controls(views.forms.ipa),
       draft: views.ipa,
       bindModuleForm,
       prepareSave: prepareIpaSave,
       prepareIpaBatch,
       activeDictionary,
       dictionarySettings,
-      showView,
       activeDictionaryInstance,
       beginIpaBatch: dictionaries.beginIpaBatch,
       stableJson,
     });
     settingsPage.init({
+      controls: controls(views.forms.settings),
       draft: views.settings,
       bindModuleForm,
       prepareSave: prepareSettingsSave,
       activeDictionary,
       dictionarySettings,
-      showView,
       renderToolNav,
       stableJson,
-      entrySectionLabel,
       cancelScheduledDocsSave: () => docsPage.commands.cancelScheduledSave(),
       cancelScheduledCorpusSave: () => corpusPage.commands.cancelScheduledSave(),
     });
     managerPage.init({
+      controls: controls(views.forms.manager),
       manager: views.manager,
       bindConfigForm,
       renderAvailability,
       prepareSave: prepareDictionarySave,
       readDictionaryIndex,
       dictionaries: dictionaries.list,
-      activeDictionaryId: () => state.activeDictionaryId,
       selectedDictionaryConfigId: () => state.selectedDictionaryConfigId,
       selectDictionaryConfig: (dictionaryId) => {
         state.selectedDictionaryConfigId = dictionaryId;
@@ -3790,6 +3741,8 @@ function handleAppShortcut(event) {
     showView, toggleRoot, applyTagFilter, showEntryContextMenu,
     registerSurface: button => liquidGlassOpticalEngine.registerMappedSurface(button),
     unregisterSurface: button => liquidGlassOpticalEngine.unregisterMappedSurface(button),
+    functions: morphologyFunctionsPage.commands,
+    settings: settingsPage.commands,
     ipa: ipaPage.commands,
     docs: docsPage.commands,
     corpus: corpusPage.commands,

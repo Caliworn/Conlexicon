@@ -1,21 +1,45 @@
 // The "IPA" page: the rules that turn a lemma into its pronunciation, a sandbox that runs the
 // rules being edited, and the batch generation of pronunciations (docs/APP_SHELL_SPEC.md 5.3).
 import { t } from "../core/i18n.ts";
-import { submitFormFromSaveShortcut } from "../core/dom.ts";
+import type { ConfigForm } from "../core/config-form.ts";
+import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
+import type { ConfigBindings, FormSession } from "../workspace/config-bindings.ts";
 import { appConfirm, appInfoDialog, showToast } from "../core/dialogs.ts";
 import { showApiErrorToast } from "../core/api.ts";
 
-export default function createIpaPage() {
-  let shell;
-  let config;
-  let batch = null;
-  const dom = {};
+import type { prepareIpaBatch, prepareIpaSave } from "../workspace/config-api.ts";
+import type { Dictionaries } from "../workspace/dictionaries.ts";
+import type { DictionaryInstance } from "../workspace/entry-writes.ts";
+import type { IpaSettings } from "../../lib/ipa-model.mts";
+import type { IpaBatch } from "../../lib/api-contract.mts";
 
-  function init(shellApi) {
+type Snapshot = Omit<IpaSettings, "defaultStress"> & { defaultStress: string; ipaKeyboard: string[] };
+interface Shell {
+  activeDictionary(): Dictionary | null;
+  bindModuleForm: ConfigBindings["bindModuleForm"];
+  controls: ConfigForm;
+  dictionarySettings(dictionary: Dictionary | null): Dictionary["settings"];
+  stableJson(value: unknown): string;
+  draft: {
+    fields: { stress: string };
+    open(settings: Dictionary["settings"]): void;
+    snapshot(): Snapshot;
+    parseStress(text: string): number | null;
+  };
+  prepareSave: typeof prepareIpaSave;
+  prepareIpaBatch: typeof prepareIpaBatch;
+  activeDictionaryInstance(): DictionaryInstance | undefined;
+  beginIpaBatch: Dictionaries["beginIpaBatch"];
+}
+
+export default function createIpaPage() {
+  let shell: Shell;
+  let config: FormSession;
+  let batch: symbol | null = null;
+
+  function init(shellApi: Shell) {
     shell = shellApi;
-    dom.ipaForm = document.querySelector("#ipaForm");
-    dom.ipaDefaultStressInput = document.querySelector("#ipaDefaultStressInput");
-    config = shell.bindModuleForm(dom.ipaForm, {
+    config = shell.bindModuleForm(shell.controls, {
       module: "settings",
       promptKey: "unsavedIpaConfirm",
       savedKey: "ipaSaved",
@@ -25,7 +49,7 @@ export default function createIpaPage() {
     });
   }
 
-  function renderIpa(dictionary) {
+  function renderIpa(dictionary: Dictionary | null) {
     shell.draft.open(shell.dictionarySettings(dictionary));
   }
 
@@ -44,7 +68,7 @@ export default function createIpaPage() {
     return shell.stableJson(snapshot) !== shell.stableJson(savedIpaSnapshot());
   }
 
-  function prepareIpaSettings(signal, unconfirmed) {
+  function prepareIpaSettings(signal: AbortSignal, unconfirmed: boolean) {
     const dictionary = shell.activeDictionary();
     if (!dictionary) {
       showToast(t("createDictionaryFirstToast"));
@@ -53,9 +77,9 @@ export default function createIpaPage() {
 
     const snapshot = shell.draft.snapshot();
     const defaultStress = shell.draft.parseStress(snapshot.defaultStress);
-    if (!Number.isInteger(defaultStress)) {
+    if (defaultStress === null || !Number.isInteger(defaultStress)) {
       showToast(t("ipaDefaultStressInvalid"));
-      dom.ipaDefaultStressInput.focus();
+      shell.controls.focus("#ipaDefaultStressInput");
       return "invalid";
     }
 
@@ -63,7 +87,7 @@ export default function createIpaPage() {
     return shell.prepareSave(dictionary.id, { ...snapshot, defaultStress }, signal);
   }
 
-  async function batchGenerateIpa(mode) {
+  async function batchGenerateIpa(mode: IpaBatch["mode"]) {
     if (batch || config.saving || config.deciding) return;
     if (!shell.activeDictionary()) {
       showToast(t("createDictionaryFirstToast"));
@@ -71,11 +95,11 @@ export default function createIpaPage() {
     }
     if (!Number.isInteger(shell.draft.parseStress(shell.draft.fields.stress.trim()))) {
       showToast(t("ipaDefaultStressInvalid"));
-      dom.ipaDefaultStressInput.focus();
+      shell.controls.focus("#ipaDefaultStressInput");
       return;
     }
 
-    const attempt = {};
+    const attempt = Symbol();
     batch = attempt;
     try {
       if (config.dirty()) {
@@ -89,7 +113,8 @@ export default function createIpaPage() {
 
       const dictionary = shell.activeDictionary();
       const instance = shell.activeDictionaryInstance();
-      const body = { operation: "generateIpa", mode };
+      if (!dictionary || !instance || batch !== attempt) return;
+      const body: IpaBatch = { operation: "generateIpa", mode };
       const overwrite = mode === "all";
       const { targetCount } = await shell.prepareIpaBatch(dictionary.id, { ...body, dryRun: true }).send();
       // The preview counted entries under the saved settings. It cannot
@@ -102,7 +127,7 @@ export default function createIpaPage() {
       const confirmed = await appConfirm(overwrite ? t("batchIpaAllConfirm") : t("batchIpaMissingConfirm"), {
         danger: overwrite,
       });
-      if (!confirmed || shell.activeDictionaryInstance() !== instance) return;
+      if (!confirmed || batch !== attempt || shell.activeDictionaryInstance() !== instance || config.dirty()) return;
       await config.runBatch(() => applyIpaBatch(instance, body));
     } catch (error) {
       showApiErrorToast(error, "saveFailed");
@@ -113,7 +138,7 @@ export default function createIpaPage() {
 
   // Resolve the shared result here so a waiting navigation observes
   // the same refusal and stays on this page.
-  async function applyIpaBatch(dictionary, body) {
+  async function applyIpaBatch(dictionary: DictionaryInstance, body: IpaBatch) {
     try {
       const record = shell.beginIpaBatch(dictionary);
       const saved = await shell.prepareIpaBatch(dictionary.id, body).send();
@@ -132,8 +157,9 @@ export default function createIpaPage() {
     init,
     render: renderIpa,
     commands: {
+      submit: () => config.submitForm(),
       batchGenerateIpa,
-      help: topic => appInfoDialog(t(topic + "HelpTitle"), { text: t(topic + "HelpBody") }),
+      help: (topic: string) => appInfoDialog(t(topic + "HelpTitle"), { text: t(topic + "HelpBody") }),
     },
     onOtherPageShown() {
       batch = null;
@@ -141,6 +167,6 @@ export default function createIpaPage() {
     formIsDirty: () => config.dirty(),
     confirmLeave: () => config.leave(),
     hasUnsavedChangesOnExit: () => config.protectExit(),
-    handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.ipaForm, event),
-  };
+    handleSaveShortcut: event => shell.controls.shortcut(event),
+  } satisfies PageDescriptor;
 }

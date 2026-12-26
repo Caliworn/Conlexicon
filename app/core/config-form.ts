@@ -1,8 +1,10 @@
 // A form lock does not disable the navigation, the IPA sandbox or a
 // confirmation above the page. Keep the actual controls for native undo.
+import { submitFormFromSaveShortcut } from "./dom.ts";
 import { appOverlays } from "./overlays.ts";
 
 interface PagePosition {
+  signal: AbortSignal;
   pageScrollTop(): number;
   scrollPageTo(top: number): void;
   closeMobileDrawers(): void;
@@ -16,11 +18,13 @@ export function configFormControls(form: HTMLFormElement, page: PagePosition) {
   let selection: [number, number, "forward" | "backward" | "none"] | null;
   let top: number;
   let timer: ReturnType<typeof setTimeout>;
+  page.signal.addEventListener("abort", () => { clearTimeout(timer); focus = null; }, { once: true });
   form.addEventListener("focusin", (event) => {
     if (event.target instanceof HTMLElement) focus = event.target;
-  });
+  }, { signal: page.signal });
 
   function lock(activity: keyof typeof messages) {
+    if (page.signal.aborted) return;
     top = page.pageScrollTop();
     selection = (focus instanceof HTMLInputElement || focus instanceof HTMLTextAreaElement)
       && focus.selectionStart !== null && focus.selectionEnd !== null
@@ -34,6 +38,7 @@ export function configFormControls(form: HTMLFormElement, page: PagePosition) {
 
   function unlock(failed: boolean) {
     clearTimeout(timer);
+    if (page.signal.aborted) return;
     page.configStatus("");
     form.inert = false;
     form.removeAttribute("aria-busy");
@@ -51,5 +56,13 @@ export function configFormControls(form: HTMLFormElement, page: PagePosition) {
     if (failed) page.scrollPageTo(top);
   }
 
-  return { lock, unlock };
+  return {
+    lock, unlock,
+    active: () => !page.signal.aborted && Boolean(form.closest(".view.active")),
+    blocked: () => page.signal.aborted || Boolean(form.closest("[inert]")),
+    shortcut: (event: KeyboardEvent) => submitFormFromSaveShortcut(form, event),
+    focus(selector: string, index = 0) { form.querySelectorAll<HTMLElement>(selector)[index]?.focus(); },
+  };
 }
+
+export type ConfigForm = ReturnType<typeof configFormControls>;

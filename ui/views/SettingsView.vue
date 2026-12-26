@@ -7,7 +7,7 @@ import { nextTick, ref } from "vue";
 import { ENTRY_SEARCH_FIELD_KEYS } from "../../lib/entry-search-model.mts";
 import { labels } from "../../app/core/page-registry.ts";
 
-const { actions, tr, state, screen, views: { settings } } = useWorkbench();
+const { actions, tr, state, screen, views: { forms, settings } } = useWorkbench();
 const vSortable = useSortable(".tool-order-card");
 const { fields, rules, tools, sections } = settings;
 const glossKeys = ["preamble", "gla", "glb", "glc", "ft"] as const;
@@ -39,7 +39,7 @@ async function addRule() {
     </section>
 
     <section class="editor-panel tool-config-panel" id="settingsPanel" :inert="screen.configLocked" :aria-busy="screen.configLocked || undefined" :hidden="!screen.online || !screen.hasDictionary">
-      <form v-masonry="'settings'" id="settingsForm" autocomplete="off" novalidate>
+      <form v-masonry="'settings'" id="settingsForm" :ref="forms.settings" @submit.prevent="actions.settings.submit" autocomplete="off" novalidate>
         <section class="settings-section" data-surface="content-shell">
           <div class="form-heading compact-heading">
             <div>

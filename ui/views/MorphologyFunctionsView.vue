@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useWorkbench } from "../application.ts";
 
-const { actions, tr, state, screen, views: { functions } } = useWorkbench();
+const { actions, tr, state, screen, views: { forms, functions } } = useWorkbench();
 </script>
 
 <template>
@@ -19,7 +19,7 @@ const { actions, tr, state, screen, views: { functions } } = useWorkbench();
     </section>
 
     <section class="editor-panel tool-config-panel" id="morphologyFunctionsPanel" :inert="screen.configLocked" :aria-busy="screen.configLocked || undefined" :hidden="!screen.online || !screen.hasDictionary">
-      <form id="morphologyFunctionsForm" autocomplete="off">
+      <form id="morphologyFunctionsForm" :ref="forms.functions" @submit.prevent="actions.functions.submit" autocomplete="off">
         <section class="settings-section morphology-function-section" data-surface="content-shell">
           <div class="form-heading compact-heading">
             <div>

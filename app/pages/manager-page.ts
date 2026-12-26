@@ -3,22 +3,64 @@
 // dictionaries. Switching and what creating, deleting or importing changes in the rest of the
 // workspace stay in the shell (docs/APP_SHELL_SPEC.md 5.3).
 import { formatText, t } from "../core/i18n.ts";
-import { submitFormFromSaveShortcut } from "../core/dom.ts";
+import type { ConfigForm } from "../core/config-form.ts";
+import type { PageDescriptor } from "../core/page-registry.ts";
+import type { ApiResponse, DictionaryFields, DictionaryIndexRow } from "../../lib/api-contract.mts";
+import type { prepareDictionarySave } from "../workspace/config-api.ts";
+import type { readDictionaryIndex } from "../workspace/dictionary-api.ts";
+import type { Dictionaries } from "../workspace/dictionaries.ts";
+import type { ConfigBindings, FormSession } from "../workspace/config-bindings.ts";
+import { isPlainRecord } from "../../lib/plain-record.mts";
 import { appConfirm, refreshConfirmMessage, showToast } from "../core/dialogs.ts";
-import { api, showApiErrorToast } from "../core/api.ts";
+import { request, showApiErrorToast } from "../core/api.ts";
+
+type Profile = ApiResponse<"PUT /api/dictionaries/:id/meta">;
+type Created = ApiResponse<"POST /api/dictionaries">;
+type Review = { status: string; dictionaries?: DictionaryIndexRow[] };
+type Change = "import" | "delete";
+type Deletion = { confirmed: Promise<boolean>; leaving: boolean };
+interface ManagerShell {
+  controls: ConfigForm;
+  manager: {
+    cards: { id: string; name: string; stats: string; description: string }[];
+    draft: DictionaryFields & { id: string };
+    title: string;
+    message: string;
+  };
+  bindConfigForm: ConfigBindings["bindConfigForm"];
+  renderAvailability(): void;
+  prepareSave: typeof prepareDictionarySave;
+  readDictionaryIndex: typeof readDictionaryIndex;
+  dictionaries: Dictionaries["list"];
+  selectedDictionaryConfigId(): string;
+  selectDictionaryConfig(id: string): void;
+  dictionaryStatsText(dictionary: DictionaryIndexRow): string;
+  dictionaryEntryCount(dictionary: DictionaryIndexRow | null): number | null;
+  stableJson(value: unknown): string;
+  refreshState(signal?: AbortSignal): Promise<void>;
+  profileSaved: Dictionaries["profileSaved"];
+  activateDictionary(id: string): Promise<void>;
+  adoptCreatedDictionary(saved: Created): void;
+  forgetDeletedDictionary(id: string): void;
+  resetAfterImport(id: string, overwrite: boolean): void;
+}
+
+// The creation response is checked by the request builder before application.
+function hasModules(saved: Profile): saved is Created {
+  return "settings" in saved && "docs" in saved && "morphology" in saved && "tagRegistry" in saved;
+}
 
 export default function createManagerPage() {
-  let shell;
-  const dom = {};
-  let config;
-  let profile = "";
-  let listReview = null;
+  let shell: ManagerShell;
+  let config: FormSession;
+  let profile: { id: string } | "" = "";
+  let listReview: Review | null = null;
   let changingDictionary = false;
-  let pendingRefresh = "";
+  let pendingRefresh: Change | "" = "";
   // From a confirmed import or deletion until the workspace has reloaded.
   let awaitingReload = false;
   // The deletion request, until the server confirms or refuses it.
-  let deletion = null;
+  let deletion: Deletion | null = null;
 
   function changingWorkspace() {
     return changingDictionary || Boolean(pendingRefresh);
@@ -26,7 +68,7 @@ export default function createManagerPage() {
 
   // A shortcut can open quick entry after a change starts but before its
   // response replaces the dictionary. Include the workspace refresh, too.
-  async function withDictionaryChange(change) {
+  async function withDictionaryChange<T>(change: () => Promise<T>) {
     if (changingDictionary || config.saving || config.deciding) return;
     changingDictionary = true;
     shell.renderAvailability();
@@ -40,7 +82,7 @@ export default function createManagerPage() {
 
   // An import can replace a dictionary without changing its ID. Until a
   // fresh read succeeds, even a correctly addressed write may undo it.
-  async function refreshAfterChange(action) {
+  async function refreshAfterChange(action: Change) {
     awaitingReload = true;
     try {
       await shell.refreshState();
@@ -55,14 +97,9 @@ export default function createManagerPage() {
     }
   }
 
-  function init(shellApi) {
+  function init(shellApi: ManagerShell) {
     shell = shellApi;
-    Object.assign(dom, {
-      form: document.querySelector("#dictionaryForm"),
-      nameInput: document.querySelector("#dictionaryNameInput"),
-      importInput: document.querySelector("#importInput"),
-    });
-    config = shell.bindConfigForm(dom.form, {
+    config = shell.bindConfigForm(shell.controls, {
       target: () => profile,
       dirty: dictionaryFormIsDirty,
       prepare: prepareDictionarySave,
@@ -81,7 +118,7 @@ export default function createManagerPage() {
   // Show the latest list for comparison without changing the open form or
   // inferring a new ID from a name. Save or discard refreshes the workspace.
   async function reviewCreation() {
-    const review = { status: "loading" };
+    const review: Review = { status: "loading" };
     listReview = review;
     renderDictionaryManager();
     try {
@@ -101,10 +138,10 @@ export default function createManagerPage() {
       id: dictionary.id, name: dictionary.name, description: dictionary.description,
       stats: shell.dictionaryStatsText(dictionary),
     }));
-    shell.manager.message = dictionaries?.length ? "" : t(dictionaries ? "noDictionary" : listReview.status);
+    shell.manager.message = dictionaries?.length ? "" : t(listReview && !dictionaries ? listReview.status : "noDictionary");
   }
 
-  async function configure(id) {
+  async function configure(id: string) {
     if (changingDictionary) return;
     if (id === shell.selectedDictionaryConfigId()) {
       if (config.dirty()) return;
@@ -114,7 +151,7 @@ export default function createManagerPage() {
     renderDictionaryManager();
   }
 
-  async function activate(id) {
+  async function activate(id: string) {
     if (changingDictionary || !(await config.leave())) return;
     await withDictionaryChange(() => shell.activateDictionary(id));
   }
@@ -124,12 +161,11 @@ export default function createManagerPage() {
     if (!listReview) renderDictionaryManager();
   }
 
-  function fillDictionaryForm(dictionary) {
+  function fillDictionaryForm(dictionary: Profile | null) {
     listReview = null;
-    const isExisting = Boolean(dictionary);
     // A background document receipt may replace the dictionary snapshot
     // without replacing the open profile.
-    profile = isExisting ? { id: dictionary.id } : "";
+    profile = dictionary ? { id: dictionary.id } : "";
 
     shell.manager.title = dictionary?.name || "";
     Object.assign(shell.manager.draft, {
@@ -163,14 +199,14 @@ export default function createManagerPage() {
     shell.selectDictionaryConfig("");
     fillDictionaryForm(null);
     renderDictionaryManager();
-    dom.nameInput.focus();
+    shell.controls.focus("#dictionaryNameInput");
   }
 
-  function prepareDictionarySave(signal, unconfirmed) {
+  function prepareDictionarySave(signal: AbortSignal, unconfirmed: boolean) {
     const snapshot = dictionaryFormSnapshot();
     if (!snapshot.name) {
       showToast(t("name"));
-      dom.nameInput.focus();
+      shell.controls.focus("#dictionaryNameInput");
       return "invalid";
     }
     if (!unconfirmed && snapshot.id && !dictionaryFormIsDirty(snapshot)) return "unchanged";
@@ -178,10 +214,11 @@ export default function createManagerPage() {
     return shell.prepareSave(id, fields, signal);
   }
 
-  async function applyDictionarySave(saved, signal) {
+  async function applyDictionarySave(saved: Profile, signal: AbortSignal) {
     if (shell.manager.draft.id) {
       shell.profileSaved(saved);
     } else {
+      if (!hasModules(saved)) throw new Error("Missing modules after dictionary creation");
       shell.adoptCreatedDictionary(saved);
     }
     // A confirmed ID belongs to this form even if reloading the list fails.
@@ -204,10 +241,10 @@ export default function createManagerPage() {
     }
 
     try {
-      const request = api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}`, { method: "DELETE" });
-      deletion = { confirmed: request.then(() => true, () => false), leaving: false };
+      const pending = request("DELETE /api/dictionaries/:id", { params: { id: dictionary.id } });
+      deletion = { confirmed: pending.then(() => true, () => false), leaving: false };
       try {
-        await request;
+        await pending;
       } finally {
         deletion = null;
       }
@@ -229,7 +266,7 @@ export default function createManagerPage() {
     return changingWorkspace() || config.leave();
   }
 
-  function exportDictionary(dictionaryId) {
+  function exportDictionary(dictionaryId: string) {
     if (!dictionaryId) {
       showToast(t("createDictionaryFirstToast"));
       return;
@@ -241,45 +278,37 @@ export default function createManagerPage() {
     link.click();
   }
 
-  function isDictionaryImportPayload(payload) {
-    if (Array.isArray(payload?.dictionaries)) {
-      return payload.dictionaries.length > 0;
+  function dictionaryFromImportPayload(payload: Record<string, unknown>) {
+    if (Array.isArray(payload.dictionaries)) {
+      const rows: unknown[] = payload.dictionaries;
+      const selected = rows.find(item => isPlainRecord(item) && item.id === payload.activeDictionaryId) ?? rows[0];
+      return isPlainRecord(selected) ? selected : null;
     }
-    return Boolean(
-      payload
-      && typeof payload === "object"
-      && !Array.isArray(payload)
-      && (payload.id || payload.name || Array.isArray(payload.entries) || payload.settings || payload.docs || payload.corpus || payload.morphology)
-    );
+    return payload.id || payload.name || Array.isArray(payload.entries) || payload.settings
+      || payload.docs || payload.corpus || payload.morphology ? payload : null;
   }
 
-  function dictionaryFromImportPayload(payload) {
-    if (Array.isArray(payload?.dictionaries)) {
-      return payload.dictionaries.find((item) => item?.id === payload.activeDictionaryId) || payload.dictionaries[0] || null;
-    }
-    return payload && typeof payload === "object" && !Array.isArray(payload) ? payload : null;
-  }
-
-  function isValidDictionaryId(id) {
+  function isValidDictionaryId(id: string) {
     return /^dict-[a-z0-9-]+$/i.test(String(id || "").trim());
   }
 
-  async function importData(event) {
-    const file = event.target.files[0];
+  async function importData(event: Event) {
+    const input = event.currentTarget;
+    if (!(input instanceof HTMLInputElement)) return;
+    const file = input.files?.[0];
     if (!file) {
       return;
     }
     if (changingDictionary || !(await config.leave())) {
-      dom.importInput.value = "";
+      input.value = "";
       return;
     }
     return withDictionaryChange(async () => {
       try {
-        const imported = JSON.parse(await file.text());
-        if (!isDictionaryImportPayload(imported)) {
-          throw new Error("Invalid file");
-        }
+        const imported: unknown = JSON.parse(await file.text());
+        if (!isPlainRecord(imported)) throw new Error("Invalid file");
         const dictionary = dictionaryFromImportPayload(imported);
+        if (!dictionary) throw new Error("Invalid file");
         const dictionaryId = String(dictionary.id || "").trim();
         let regenerateId = false;
         if (dictionaryId && !isValidDictionaryId(dictionaryId)) {
@@ -310,24 +339,16 @@ export default function createManagerPage() {
             return;
           }
         }
-        const query = new URLSearchParams();
-        if (overwrite) {
-          query.set("overwrite", "true");
-        }
-        if (regenerateId) {
-          query.set("regenerateId", "true");
-        }
-        const importUrl = `/api/import${query.toString() ? `?${query}` : ""}`;
-        await api(importUrl, {
-          method: "POST",
-          body: JSON.stringify(imported),
+        await request("POST /api/import", {
+          params: {}, body: imported,
+          query: overwrite ? { overwrite: "true" } : regenerateId ? { regenerateId: "true" } : {},
         });
         shell.resetAfterImport(dictionaryId, overwrite);
         await refreshAfterChange("import");
       } catch (error) {
         showApiErrorToast(error, "importFailed");
       } finally {
-        dom.importInput.value = "";
+        input.value = "";
       }
     });
   }
@@ -336,11 +357,15 @@ export default function createManagerPage() {
     id: "manager",
     init,
     commands: {
+      submit: () => config.submitForm(),
       configure, activate, exportDictionary, prepareNewDictionary, importData,
       remove: () => withDictionaryChange(deleteSelectedDictionary),
       changingWorkspace,
       isChangingDictionary: () => changingWorkspace() || config.saving,
-      ensureWorkspace: () => !pendingRefresh || withDictionaryChange(() => refreshAfterChange(pendingRefresh)),
+      ensureWorkspace() {
+        const action = pendingRefresh;
+        return !action || withDictionaryChange(() => refreshAfterChange(action));
+      },
     },
     render() {
       fillDictionaryForm(selectedDictionaryConfig());
@@ -353,6 +378,6 @@ export default function createManagerPage() {
     confirmLeave,
     // The locked form still shows the values from before the import or deletion.
     hasUnsavedChangesOnExit: () => !awaitingReload && config.protectExit(),
-    handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.form, event),
-  };
+    handleSaveShortcut: event => shell.controls.shortcut(event),
+  } satisfies PageDescriptor;
 }

@@ -129,3 +129,51 @@ test("a confirmed profile is not retried when its refresh fails", async () => {
   assert.equal(form.dirty(), false);
   assert.deepEqual(view.events.slice(-3), ["apply", "refreshFailed", ["unlock", true]]);
 });
+
+test("configuration bindings keep a pending leave and an equivalent new dictionary separate", async () => {
+  const { createConfigBindings } = require("../app/workspace/config-bindings.ts");
+  const receipt = Promise.withResolvers();
+  let active = true;
+  let locked = false;
+  let owner = { id: "dict" };
+  let accepted = null;
+  let sends = 0;
+  let lastMessage;
+  const { bindModuleForm } = createConfigBindings({
+    instance: () => owner,
+    notify: key => { lastMessage = key; },
+    moduleSaved: (instance, saved) => { assert.equal(owner, instance); return saved; },
+    confirm: () => assert.fail("a pending save needs no further decision"),
+    failed: () => assert.fail("a replacement is not a refusal"),
+  });
+  const session = bindModuleForm({
+    lock() { locked = true; }, unlock() { locked = false; },
+    active: () => active, blocked: () => locked,
+  }, {
+    module: "settings", promptKey: "settings",
+    dirty: () => !accepted,
+    fill: value => { accepted = value; },
+    prepare() { return { send() { sends++; return receipt.promise; } }; },
+  });
+  session.submitForm();
+  session.submitForm();
+  const leaving = session.leave();
+  assert.ok(locked);
+  assert.ok(session.protectExit());
+  assert.equal(await session.leave(), false);
+  assert.equal(sends, 1);
+  owner = { ...owner };
+  receipt.resolve({ id: "dict", updatedAt: "same", settings: {} });
+  assert.equal(await leaving, false);
+  assert.equal(accepted, null);
+  assert.equal(lastMessage, undefined);
+  assert.equal(locked, false);
+  assert.equal(session.protectExit(), true);
+  active = false;
+  assert.equal(session.protectExit(), false);
+  active = true;
+  assert.equal(await session.submit(), true);
+  assert.equal(sends, 2);
+  assert.equal(accepted, await receipt.promise);
+  assert.equal(lastMessage, "dictionarySaved");
+});

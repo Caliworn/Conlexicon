@@ -13,6 +13,21 @@ export async function checkDictionaryRequests(id: string, itemId: string, defini
   index.dictionaries[0].settings;
   // @ts-expect-error The workspace does not load every entry.
   dictionary.entries;
+  const imported = await request("POST /api/import", { params: {}, query: { overwrite: "true" }, body: { id } });
+  imported.dictionaries[0].summary.rootCount;
+  // @ts-expect-error Overwriting is an explicit URL flag, not a boolean.
+  await request("POST /api/import", { params: {}, query: { overwrite: true }, body: { id } });
+  // @ts-expect-error Import sends a JSON object, not the serialized text.
+  await request("POST /api/import", { params: {}, query: {}, body: "{}" });
+  await request("POST /api/dictionaries/:id/activate", { params: { id } });
+  // @ts-expect-error Activation needs an explicit target.
+  await request("POST /api/dictionaries/:id/activate", { params: {} });
+  // @ts-expect-error Dictionary deletion accepts no payload.
+  await request("DELETE /api/dictionaries/:id", { params: { id }, body: {} });
+  const tags = await request("GET /api/dictionaries/:id/tag-registry", { params: { id } });
+  tags.tags[0].entryCount;
+  // @ts-expect-error A read does not include a change receipt's registry and timestamp.
+  tags.tagRegistry;
   const removed = await deleteEntry(id, "old");
   removed.summary.rootCount;
   // @ts-expect-error A deletion has no detail to cache.

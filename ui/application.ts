@@ -58,6 +58,10 @@ export function createApplication() {
   const docs = shallowReactive({ mode: "split", narrow: false, auto: false });
   const views = {
     measurements: createMeasurements(),
+    forms: {
+      functions: shallowRef<HTMLFormElement>(), settings: shallowRef<HTMLFormElement>(),
+      ipa: shallowRef<HTMLFormElement>(), manager: shallowRef<HTMLFormElement>(),
+    },
     shell: createShell(() => state.activeView === "editor" && screen.online && screen.hasDictionary),
     appearance, toolbar: createToolbar(tr), tooltips: createTooltips(), sources: createSources(),
     morphology: createEntryMorphology(),

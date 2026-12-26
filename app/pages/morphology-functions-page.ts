@@ -1,21 +1,30 @@
 // The "Morphology functions" page: the objects the leftV and rightV functions of morphology
 // rules recognize, saved with the dictionary's morphology (docs/APP_SHELL_SPEC.md 5.3).
 import { t } from "../core/i18n.ts";
-import { submitFormFromSaveShortcut } from "../core/dom.ts";
+import type { ConfigForm } from "../core/config-form.ts";
+import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
+import type { ConfigBindings, FormSession } from "../workspace/config-bindings.ts";
 import { appConfirm, showToast } from "../core/dialogs.ts";
 import * as morphologyModel from "../../lib/morphology-model.mts";
 
-export default function createMorphologyFunctionsPage() {
-  let shell;
-  let config;
-  const dom = {};
+import { ensureEntityId } from "../../lib/dictionary-data-model.mts";
+import type { prepareFunctionsSave } from "../workspace/config-api.ts";
 
-  function init(shellApi) {
+interface Shell {
+  activeDictionary(): Dictionary | null;
+  bindModuleForm: ConfigBindings["bindModuleForm"];
+  controls: ConfigForm;
+  draft: { leftV: string; rightV: string };
+  prepareSave: typeof prepareFunctionsSave;
+}
+
+export default function createMorphologyFunctionsPage() {
+  let shell: Shell;
+  let config: FormSession;
+
+  function init(shellApi: Shell) {
     shell = shellApi;
-    Object.assign(dom, {
-      form: document.querySelector("#morphologyFunctionsForm"),
-    });
-    config = shell.bindModuleForm(dom.form, {
+    config = shell.bindModuleForm(shell.controls, {
       module: "morphology",
       promptKey: "unsavedMorphologyConfirm",
       dirty: morphologyFunctionsFormIsDirty,
@@ -40,13 +49,13 @@ export default function createMorphologyFunctionsPage() {
     return JSON.stringify(functions) !== JSON.stringify(savedFunctions());
   }
 
-  function fillMorphologyFunctionsForm(dictionary) {
+  function fillMorphologyFunctionsForm(dictionary: Dictionary | null) {
     const functions = savedFunctions(dictionary);
     shell.draft.leftV = functions.leftV.join("，");
     shell.draft.rightV = functions.rightV.join("，");
   }
 
-  function prepareFunctions(signal, unconfirmed) {
+  function prepareFunctions(signal: AbortSignal, unconfirmed: boolean) {
     const dictionary = shell.activeDictionary();
     if (!dictionary) {
       showToast(t("createDictionaryFirstToast"));
@@ -54,7 +63,7 @@ export default function createMorphologyFunctionsPage() {
     }
     const functions = collectMorphologyFunctions();
     if (!unconfirmed && !morphologyFunctionsFormIsDirty(functions)) return "unchanged";
-    const morphology = shell.normalizeMorphology({ ...dictionary.morphology, functions });
+    const morphology = morphologyModel.normalizeMorphology({ ...dictionary.morphology, functions }, { ensureEntityId });
     const functionErrors = morphologyModel.validateMorphologyFunctionUsage(morphology);
     if (functionErrors.length) {
       void appConfirm(functionErrors.join("\n"), {
@@ -70,10 +79,11 @@ export default function createMorphologyFunctionsPage() {
     // applyLocale() covers this page's text; refilling the form would drop unsaved input.
     id: "morphology-functions",
     init,
+    commands: { submit: () => config.submitForm() },
     render: (dictionary) => fillMorphologyFunctionsForm(dictionary),
     formIsDirty: () => config.dirty(),
     confirmLeave: () => config.leave(),
     hasUnsavedChangesOnExit: () => config.protectExit(),
-    handleSaveShortcut: (event) => submitFormFromSaveShortcut(dom.form, event),
-  };
+    handleSaveShortcut: event => shell.controls.shortcut(event),
+  } satisfies PageDescriptor;
 }

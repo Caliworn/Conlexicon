@@ -1,21 +1,7 @@
 import { reactive } from "vue";
-import { normalizeDictionarySettings, DEFAULT_ENTRY_SECTION_ORDER, DEFAULT_TOOL_NAV_ORDER } from "../lib/dictionary-data-model.mts";
+import { settingsFields } from "../app/core/setting-fields.ts";
+import { DEFAULT_ENTRY_SECTION_ORDER, DEFAULT_TOOL_NAV_ORDER } from "../lib/dictionary-data-model.mts";
 import { isPlainRecord } from "../lib/plain-record.mts";
-
-// Only the settings form's own fields participate in dirty checks and PUT.
-// A later write from Tags or IPA is merged into the current dictionary by the caller.
-export function settingsFields(source: unknown) {
-  const {
-    glossStyles, corpusAutoSave, docsAutoSave, showEmptyEntrySections, entrySectionOrder, search,
-    searchHighlight, partialEditPageSwitchAction, fullEditPageSwitchAction, newEntryButtonAction,
-    allowEmptyPronunciation, allowEmptyTags, allowEmptyDefinitions, toolNavOrder,
-  } = normalizeDictionarySettings(source);
-  return {
-    glossStyles, corpusAutoSave, docsAutoSave, showEmptyEntrySections, entrySectionOrder, search,
-    searchHighlight, partialEditPageSwitchAction, fullEditPageSwitchAction, newEntryButtonAction,
-    allowEmptyPronunciation, allowEmptyTags, allowEmptyDefinitions, toolNavOrder,
-  };
-}
 
 export function createSettingsDraft() {
   let sequence = 0;
