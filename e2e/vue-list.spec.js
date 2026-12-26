@@ -136,3 +136,85 @@ for (const root of [false, true]) {
     });
   });
 }
+
+for (const root of [false, true]) {
+  const name = root ? "root" : "entry";
+  test("the " + name + " navigator holds intermediate windows, reads on a pause and loads the release", async ({ page, app }) => {
+    await letters(page, app);
+    if (root) await toggle(page, true);
+    const nav = page.locator(".list-navigator");
+    await nav.hover();
+    await expect(nav.locator(".list-navigator-label").first()).toBeVisible();
+    await settle(page);
+    const box = await nav.boundingBox();
+    const move = ratio => page.mouse.move(box.x + box.width / 2, box.y + ratio * box.height);
+    const requests = [];
+    const path = root ? "/root-groups" : "/entries";
+    page.on("request", item => {
+      const url = new URL(item.url());
+      if (url.pathname.endsWith(path)) requests.push(Number(url.searchParams.get("windowOffset")));
+    });
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 1000);
+    await move(0.01);
+    await page.mouse.down();
+    await move(0.47);
+    await page.clock.runFor(24);
+    await move(0.54);
+    await page.clock.runFor(24);
+    await expect(nav).toHaveClass(/\bdragging\b/);
+    await expect(page.locator(".list-navigator-bubble strong")).toHaveText("d");
+    expect(await list(page).evaluate(el => el.scrollTop / el.scrollHeight)).toBeGreaterThan(0.4);
+    expect(requests).toEqual([]);
+    // The navigator releases its hold at 50ms after the last pointer move.
+    await page.clock.runFor(32);
+    await expect.poll(() => requests).toContain(600);
+    await expect(nav).toHaveClass(/\bdragging\b/);
+    await page.clock.resume();
+    await settle(page);
+    await expect(list(page).locator('[data-entry-id^="r-d"]').first()).toBeVisible();
+    const initial = requests.slice();
+    const last = root ? 1100 : 1000;
+    expect(initial).not.toContain(last);
+    // A very quick release must also apply the pending movement.
+    await page.clock.pauseAt(Date.now() + 5000);
+    await move(0.999);
+    await page.mouse.up();
+    await page.clock.resume();
+    await expect(nav).not.toHaveClass(/\bdragging\b/);
+    await expect(list(page).locator('[data-entry-id="r-e299"]')).toBeInViewport();
+    await settle(page);
+    expect(requests.filter(offset => offset === last)).toHaveLength(1);
+    await expect(page.locator("#displayLemma")).toHaveText("b000");
+    expect(await list(page).locator("[data-entry-id]").count()).toBeLessThan(80);
+  });
+}
+
+test.describe("an incomplete entry overview", () => {
+  test.use({ allowedConsoleErrors: [/^Entry list overview request failed Error: Incomplete overview\b/] });
+  test("keeps its thumb and retries on a new hover after malformed segment totals", async ({ page, app }) => {
+    await letters(page, app);
+    const nav = page.locator(".list-navigator");
+    const reads = await holdRequests(page, "GET", /\/entry-overview$/);
+    await nav.hover();
+    await reads.reach(1);
+    const result = await reads.route(0).fetch();
+    const json = await result.json();
+    json.total++;
+    const rejected = page.waitForEvent("console", { predicate: event => event.text().includes("Incomplete overview") });
+    await reads.route(0).fulfill({ response: result, json });
+    await rejected;
+    await expect(nav.locator(".list-navigator-thumb")).toBeVisible();
+    await expect(nav.locator(".list-navigator-label")).toHaveCount(0);
+    await list(page).evaluate(el => { el.scrollTop = 500; });
+    await settle(page);
+    expect(reads.count()).toBe(1);
+    await page.mouse.move(0, 0);
+    await nav.hover();
+    await reads.reach(2);
+    await reads.pass(1);
+    await jump(page, "d");
+    await exact(page, "d000");
+    expect(reads.count()).toBe(2);
+  });
+});

@@ -1,6 +1,8 @@
 // Existing editing, query, persistence and layout controllers. Vue owns the view tree
 // and supplies application state and the lifetime for these effects.
 import { VirtualList } from "./app/components/virtual-list.ts";
+import { ListSegments } from "./app/components/list-segments.ts";
+import { createListOverview } from "./app/workspace/list-overview.ts";
 import { createListCache } from "./app/workspace/list-cache.ts";
 import { saveTagChange, saveTagPreference } from "./app/workspace/tag-api.ts";
 import { createTagUsage } from "./app/workspace/tag-usage.ts";
@@ -11,7 +13,7 @@ import { createPageRegistry } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
 import { configFormControls } from "./app/core/config-form.ts";
 import { appEditSwitchPrompt, appInfoDialog, showToast } from "./app/core/dialogs.ts";
-import { api, request, apiErrorToastMessage, showApiErrorToast } from "./app/core/api.ts";
+import { request, apiErrorToastMessage, showApiErrorToast } from "./app/core/api.ts";
 import {
   prepareDictionarySave, prepareFunctionsSave, prepareIpaBatch, prepareIpaSave, prepareSettingsSave, previewAssignment,
 } from "./app/workspace/config-api.ts";
@@ -26,7 +28,7 @@ import {
 import { readDictionaryIndex, readDictionaryWorkspace } from "./app/workspace/dictionary-api.ts";
 import { deleteEntry, readEntry } from "./app/workspace/entry-api.ts";
 import { createEntryFilters, qualitySelectorEntryCount } from "./app/workspace/entry-filters.ts";
-import { ENTRY_WINDOW_SIZE, QUALITY_SOURCE, entryListParams } from "./app/workspace/entry-query-api.ts";
+import { ENTRY_WINDOW_SIZE, QUALITY_SOURCE } from "./app/workspace/entry-query-api.ts";
 import { createEntryQuery } from "./app/workspace/entry-query.ts";
 import { loadedItems } from "./app/workspace/query-windows.ts";
 import { ROOT_GROUP_WINDOW_SIZE } from "./app/workspace/root-group-query-api.ts";
@@ -245,14 +247,13 @@ const entryVirtualList = VirtualList.create(entryCardEstimatedHeight(), views.en
 const entryWindowHeights = createQueryWindowHeights();
 const rootWindowHeights = createQueryWindowHeights();
 let shownWindowHeights = null;
-// The entry list's navigator replaces its native scrollbar. Root mode has the
-// thumb alone for now, positioned by estimated row heights.
+// Both modes use one navigator; results without an overview still get a thumb.
 let entryListNavigator = null;
 let entryListNavigatorHoldsLoads = false;
 let entryListNavigatorLayout = { items: null, rows: [], total: 0 };
-// Segments for the navigator's ticks and bubble, per entry query (key).
-let entryListOverview = { key: "", status: "idle", data: null, labeled: null, signature: "" };
-// A tick press waiting for its window to load: { index, queryKey }.
+const listOverview = createListOverview(syncEntryListOverview);
+const projectSegments = ListSegments.create();
+// A tick press waiting for its window to load.
 let entryListPendingJump = null;
 let entryListJumpTarget = null;
 
@@ -769,24 +770,10 @@ function setEntryListNavigatorActive(active) {
     },
     formatPosition: entryListPositionText,
   });
-  entryListNavigator.setActive(active);
-  if (active) {
+  entryListNavigator.setActive(active && state.activeView === "editor");
+  if (active && state.activeView === "editor") {
     syncEntryListOverview();
   }
-}
-
-// Plain entry queries and root mode have segments; feature and quality results
-// show the thumb alone (plan D21).
-function entryListOverviewApplies() {
-  const filter = entryFilters.current();
-  return currentListQuery()?.status === "success" && !(filter && "resultSource" in filter);
-}
-
-// The two modes build their query keys alike, so the mode is part of the key.
-function entryListOverviewKey() {
-  // A 409 rebuild can have identical conditions and a different set of segments.
-  const query = currentListQuery();
-  return `${rootMode ? "root" : "entries"}\u0000${query?.id}\u0000${query?.key}`;
 }
 
 // The bubble's position. Normal mode counts results. Root mode positions by
@@ -835,113 +822,32 @@ function rootViewportGroupIndex() {
   return rootRowGroupIndex(items[index].value, height > 0 ? (position - offsets[index]) / height : 0);
 }
 
+// Only a hover can start an overview read. A new search or a 409 rebuild
+// has a new query object, even if its conditions match the previous one.
 function requestEntryListOverview() {
-  const dictionary = activeDictionary();
-  if (!dictionary || !entryListOverviewApplies()) {
-    return;
-  }
-  const key = entryListOverviewKey();
-  if (entryListOverview.key === key && entryListOverview.status !== "error") {
-    return;
-  }
-  const owner = entryListOverview = { key, status: "loading", data: null, labeled: null, signature: "" };
-  const params = new URLSearchParams(entryListParams(currentListQuery()));
-  params.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone);
-  api(`/api/dictionaries/${encodeURIComponent(dictionary.id)}/${rootMode ? "root-group-overview" : "entry-overview"}?${params}`)
-    .then((data) => {
-      if (entryListOverview !== owner) {
-        return;
-      }
-      entryListOverview = { ...entryListOverview, status: "success", data };
-      syncEntryListOverview();
-    })
-    .catch((error) => {
-      if (entryListOverview !== owner) {
-        return;
-      }
-      // The thumb works without segments; the next hover asks again.
-      entryListOverview = { ...entryListOverview, status: "error" };
-      console.error("Entry list overview request failed", error);
-    });
+  const query = currentListQuery();
+  if (state.activeView === "editor" && query?.status === "success") listOverview.hover(query, rootMode);
 }
 
-const OVERVIEW_MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-// `full` is the bubble's label, `short` the tick's.
-function entryListOverviewLabels(key, grain) {
-  if (!grain) {
-    return { full: key || "—", short: key || "—" };
-  }
-  if (key === "none") {
-    return { full: aText("无日期", "No date"), short: "—" };
-  }
-  const [year, month, day] = key.split("-").map(Number);
-  const monthName = OVERVIEW_MONTHS_EN[month - 1];
-  if (grain === "year") {
-    return { full: aText(`${year} 年`, `${year}`), short: `${year}` };
-  }
-  if (grain === "month") {
-    return {
-      full: aText(`${year} 年 ${month} 月`, `${monthName} ${year}`),
-      short: month === 1 ? `${year}` : aText(`${month}月`, monthName),
-    };
-  }
-  return {
-    full: aText(`${year} 年 ${month} 月 ${day} 日`, `${monthName} ${day}, ${year}`),
-    short: day === 1 ? aText(`${month}月`, monthName) : `${day}`,
-  };
-}
-
-/* The navigator's segments: `start` and `count` in its layout's units, `items`
-   the size its tick tip states, `target` the result or group a tick press
-   lands on. In normal mode all of these count results. Root mode places a
-   segment by weight, which follows the expansion state, so the segments are
-   laid out again whenever that changes; the overview itself is not asked again. */
 function syncEntryListOverview() {
-  const { data } = entryListOverview;
-  const current = entryListOverview.status === "success"
-    && entryListOverview.key === entryListOverviewKey()
-    && entryListOverviewApplies();
-  if (current) {
-    const cardHeight = entryVirtualList.estimatedItemHeight;
-    const toggled = rootMode ? rootToggledGroupRecords() : [];
-    const signature = rootMode
-      ? [
-        currentLanguage,
-        cardHeight,
-        rootExpansionMode,
-        rootSearchExpandsGroups(),
-        ...toggled.map((record) => `${record.groupIndex}:${record.derivedCount}:${record.matchedDerivedCount}`),
-      ].join("|")
-      : currentLanguage;
-    if (entryListOverview.signature !== signature) {
-      const starts = rootMode
-        ? rootGroupLayout.segmentStarts(cardHeight, data.buckets, rootExpansionState(), toggled)
-        : null;
-      entryListOverview.labeled = {
-        size: data.total,
-        buckets: data.buckets.map(({ key, start, count }, index) => ({
-          start: starts ? starts[index] : start,
-          count: starts ? starts[index + 1] - starts[index] : count,
-          items: count,
-          target: start,
-          ...entryListOverviewLabels(key, data.grain),
-        })),
-      };
-      entryListOverview.signature = signature;
-    }
-  }
-  entryListNavigator.setOverview(current ? entryListOverview.labeled : null);
+  if (state.activeView !== "editor") return;
+  const query = currentListQuery();
+  const result = query?.status === "success" ? listOverview.get(query, rootMode) : null;
+  entryListNavigator?.setOverview(projectSegments(
+    result, entryVirtualList.estimatedItemHeight, rootExpansionState(), result?.root ? rootToggledGroupRecords() : [],
+  ));
 }
 
 // A tick press scrolls to the estimate at once, then lands on the segment's
 // first entry, or first root, once its window has loaded.
 function jumpEntryListToSegment(bucket) {
+  const query = currentListQuery();
+  if (state.activeView !== "editor" || query?.status !== "success" || !listOverview.get(query, rootMode)) return;
   abandonEntryCardScroll();
   cancelSegmentJump();
   elements.entryList.scrollTop = listNavigator.scrollTopForIndex(entryListNavigatorRows(), bucket.start);
   // Bound to the query it was made in: the same index in another query is another entry.
-  entryListPendingJump = { kind: rootMode ? "root" : "entry", index: bucket.target, queryKey: entryListOverviewKey() };
+  entryListPendingJump = { kind: rootMode ? "root" : "entry", index: bucket.target, query };
   entryVirtualList.renderWindow();
   alignEntryListJump();
 }
@@ -950,7 +856,7 @@ function alignEntryListJump() {
   if (entryListPendingJump === null) {
     return;
   }
-  if (entryListPendingJump.queryKey !== entryListOverviewKey()) {
+  if (entryListPendingJump.query !== currentListQuery()) {
     entryListPendingJump = null;
     return;
   }
@@ -968,7 +874,7 @@ function alignEntryListJump() {
   entryListJumpTarget = target;
   entryVirtualList.scrollStable(entryVirtualList.items[index].key, {
     alignStart: true,
-    isCurrent: () => target === entryListJumpTarget && target.queryKey === entryListOverviewKey() && state.activeView === "editor",
+    isCurrent: () => target === entryListJumpTarget && target.query === currentListQuery() && state.activeView === "editor",
   });
 }
 
@@ -1008,6 +914,7 @@ function renderEntries() {
 function renderEntryListContent() {
   const dictionary = activeDictionary();
   if (!dictionary) {
+    listOverview.reset();
     reading.list.finish();
     reading.list.settled = false;
     entryVirtualList.empty(elements.entryList, emptyState(t("noDictionary")));
@@ -1021,6 +928,7 @@ function renderEntryListContent() {
       : aText("无法加载词条列表", "Could not load entries"));
     return;
   }
+  listOverview.retain(query, rootMode);
   if (rootMode) {
     renderRootGroupRows(query);
   } else {
@@ -1039,6 +947,7 @@ function renderEntryListWithoutResults(failure) {
     return;
   }
   if (failed) {
+    listOverview.reset();
     reading.list.finish();
   }
   reading.list.settled = false;
@@ -1685,6 +1594,7 @@ function abandonEntryCardScroll() {
 function setRootMode(value) {
   if (rootMode === value) return;
   rootMode = value;
+  listOverview.reset();
   cancelSegmentJump();
   abandonEntryCardScroll();
 }
@@ -2148,6 +2058,10 @@ async function leaveActiveView() {
 }
 
 function announcePageShown(view) {
+  if (view !== "editor") {
+    cancelSegmentJump();
+    entryListNavigator?.setActive(false);
+  }
   appPages.all().forEach((page) => {
     if (page.id !== view) {
       page.onOtherPageShown?.();
@@ -2754,6 +2668,8 @@ function handleAppShortcut(event) {
     lifetime.abort();
     appearance.dispose();
     tagUsage.reset();
+    listOverview.reset();
+    entryListNavigator?.dispose();
     queryPageCache.clear();
     reading.dispose();
     entryVirtualList.dispose();

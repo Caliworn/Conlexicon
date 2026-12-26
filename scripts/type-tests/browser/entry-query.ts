@@ -14,6 +14,16 @@ export async function checkEntryQuery(
   query.show(new Set([0]), { load: true });
   const located = await readEntryLocation("d", { filter: variant, search: conditions.search(), sort: conditions.sort() }, "e");
   if (located.location.found) located.location.windowIndex.toFixed();
+  const overview = await request("GET /api/dictionaries/:id/entry-overview", { params, query: { tz: "UTC", sort: "lemmaAsc" } });
+  const roots = await request("GET /api/dictionaries/:id/root-group-overview", { params, query: { tz: "UTC" } });
+  roots.buckets[0].matchedGroupDerivedCount.toFixed();
+  overview.buckets[0].count.toFixed();
+  // @ts-expect-error Root overview metrics are not available in the ordinary list.
+  overview.buckets[0].derivedCount;
+  // @ts-expect-error The root overview takes search fields and order but no entry filter.
+  await request("GET /api/dictionaries/:id/root-group-overview", { params, query: { filter: "n" } });
+  // @ts-expect-error An overview covers the full result set, not just a window.
+  await request("GET /api/dictionaries/:id/entry-overview", { params, query: { limit: "50" } });
   // @ts-expect-error Conditions that were not asked for yet have no results.
   query.current().windows;
   // @ts-expect-error Only the query changes its state.

@@ -323,6 +323,18 @@ export interface RootWindowMetric {
   matchedGroupCount: number;
   matchedGroupDerivedCount: number;
 }
+export interface OverviewSegment {
+  key: string;
+  start: number;
+  count: number;
+}
+export interface EntryOverview<B extends OverviewSegment = OverviewSegment> {
+  total: number;
+  sort: EntryQuerySort;
+  grain: "" | "year" | "month" | "day";
+  buckets: B[];
+}
+export type RootGroupOverview = EntryOverview<OverviewSegment & Omit<RootWindowMetric, "groupCount">>;
 export type RootGroupWindow = WindowResponse<RootGroup> & { pageInfo: { windowMetrics: RootWindowMetric[] } };
 // The group the entry was found in: an entry can derive from several roots.
 export type RootGroupLocation =
@@ -486,6 +498,14 @@ export interface ApiEndpoints {
   "POST /api/dictionaries/:id/autosave": {
     body: AutosaveBody;
     response: AutosaveResponse;
+  };
+  "GET /api/dictionaries/:id/entry-overview": {
+    query: EntryListParams & { tz?: string };
+    response: EntryOverview;
+  };
+  "GET /api/dictionaries/:id/root-group-overview": {
+    query: RootGroupParams & { tz?: string };
+    response: RootGroupOverview;
   };
   "GET /api/dictionaries/:id/entries": {
     query: EntryListParams & WindowParams;

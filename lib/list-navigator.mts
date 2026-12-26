@@ -27,9 +27,9 @@ export interface OverviewBucket {
   short: string;
 }
 
-export interface NavigatorOverview {
+export interface NavigatorOverview<B extends OverviewBucket = OverviewBucket> {
   size: number;
-  buckets: readonly OverviewBucket[];
+  buckets: readonly B[];
 }
 
 export interface ThumbGeometry {
@@ -50,15 +50,15 @@ export interface Tick<B extends OverviewBucket = OverviewBucket> {
   bottom: number;
 }
 
-export interface ListNavigatorOptions {
+export interface ListNavigatorOptions<B extends OverviewBucket = OverviewBucket> {
   frame: HTMLElement;
   list: HTMLElement;
   getLayout: () => NavigatorLayout;
   renderWindow: () => void;
   setLoadsHeld: (held: boolean) => void;
   requestOverview: () => void;
-  jumpToSegment: (bucket: OverviewBucket) => void;
-  formatCount: (buckets: OverviewBucket[]) => string;
+  jumpToSegment: (bucket: B) => void;
+  formatCount: (buckets: B[]) => string;
   formatPosition: (index: number) => string;
   minThumb?: number;
   loadDelay?: number;
@@ -66,10 +66,11 @@ export interface ListNavigatorOptions {
   tickGap?: number;
 }
 
-export interface ListNavigator {
+export interface ListNavigator<B extends OverviewBucket = OverviewBucket> {
   setActive(next: boolean): void;
-  setOverview(next: NavigatorOverview | null): void;
+  setOverview(next: NavigatorOverview<B> | null): void;
   update(): void;
+  dispose(): void;
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -215,7 +216,7 @@ function layoutTicks<B extends OverviewBucket>({ buckets, trackHeight, thumbHeig
    `count`), with their bubble (`full`) and tick (`short`) labels. Ticks
    show once `size` reaches the threshold; what a layout unit and a size stand
    for is the caller's business, so it also words the position and the counts. */
-function createListNavigator({
+function createListNavigator<B extends OverviewBucket = OverviewBucket>({
   frame,
   list,
   getLayout,
@@ -229,7 +230,9 @@ function createListNavigator({
   loadDelay = 50,
   tickThreshold = 100,
   tickGap = 20,
-}: ListNavigatorOptions): ListNavigator {
+}: ListNavigatorOptions<B>): ListNavigator<B> {
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
   const doc = frame.ownerDocument;
   const nav = doc.createElement("div");
   nav.className = "list-navigator";
@@ -258,7 +261,7 @@ function createListNavigator({
   frame.append(nav, bubble, tip);
 
   // A drawn tick: its label element and tooltip text.
-  type DrawnTick = Tick & { label: HTMLSpanElement; tip: string };
+  type DrawnTick = Tick<B> & { label: HTMLSpanElement; tip: string };
 
   let active = false;
   let frameRequest = 0;
@@ -266,7 +269,7 @@ function createListNavigator({
   let dragFrame = 0;
   let loadTimer = 0;
   let bubbleTimer = 0;
-  let overview: NavigatorOverview | null = null;
+  let overview: NavigatorOverview<B> | null = null;
   let ticks: DrawnTick[] = [];
   let tickSignature: unknown[] = [];
   let hovering = false;
@@ -287,7 +290,7 @@ function createListNavigator({
   }
 
   // Only called while there is an overview.
-  function bucketAt(overview: NavigatorOverview, index: number): OverviewBucket {
+  function bucketAt(overview: NavigatorOverview<B>, index: number): B {
     const { buckets } = overview;
     let low = 0;
     let high = buckets.length - 1;
@@ -398,7 +401,7 @@ function createListNavigator({
   }
 
   function scheduleUpdate() {
-    if (!frameRequest) {
+    if (!signal.aborted && !frameRequest) {
       frameRequest = requestAnimationFrame(update);
     }
   }
@@ -479,7 +482,7 @@ function createListNavigator({
     hovering = true;
     requestOverview();
     scheduleUpdate();
-  });
+  }, { signal });
 
   nav.addEventListener("pointerdown", (event) => {
     // Pointer events target nodes.
@@ -494,7 +497,7 @@ function createListNavigator({
     nav.classList.add("dragging");
     nav.setPointerCapture(event.pointerId);
     dragTo(event);
-  });
+  }, { signal });
   nav.addEventListener("pointermove", (event) => {
     if (drag) {
       dragTo(event);
@@ -512,30 +515,30 @@ function createListNavigator({
     // Hover preview: where a press here would land, with the thumb centred on the pointer.
     const thumbTop = clamp(event.clientY - nav.getBoundingClientRect().top - geometry.thumbHeight / 2, 0, geometry.travel);
     showBubble((geometry.travel > 0 ? thumbTop / geometry.travel : 0) * geometry.maxIndex, thumbTop + geometry.thumbHeight / 2);
-  });
+  }, { signal });
   nav.addEventListener("pointerleave", () => {
     hovering = false;
     hoverTick(null);
     if (!drag) hideBubble();
-  });
-  nav.addEventListener("pointerup", endDrag);
-  nav.addEventListener("pointercancel", endDrag);
-  nav.addEventListener("lostpointercapture", endDrag);
+  }, { signal });
+  nav.addEventListener("pointerup", endDrag, { signal });
+  nav.addEventListener("pointercancel", endDrag, { signal });
+  nav.addEventListener("lostpointercapture", endDrag, { signal });
 
   rail.addEventListener("click", (event) => {
     renderTicks(currentGeometry());
     const tick = tickAt(event);
     if (tick) jumpToSegment(tick.first);
-  });
+  }, { signal });
 
   // Wheel events over the navigator do not reach the list beside it.
   nav.addEventListener("wheel", (event) => {
     event.preventDefault();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? list.clientHeight : 1;
     list.scrollBy({ top: event.deltaY * unit });
-  }, { passive: false });
+  }, { signal, passive: false });
 
-  list.addEventListener("scroll", scheduleUpdate, { passive: true });
+  list.addEventListener("scroll", scheduleUpdate, { signal, passive: true });
 
   // A bubble or tip left from the previous query or mode must not linger.
   function hideFloating() {
@@ -560,6 +563,23 @@ function createListNavigator({
       scheduleUpdate();
     },
     update: scheduleUpdate,
+    dispose() {
+      lifetime.abort();
+      cancelAnimationFrame(frameRequest);
+      cancelAnimationFrame(dragFrame);
+      clearTimeout(loadTimer);
+      clearTimeout(bubbleTimer);
+      if (drag) setLoadsHeld(false);
+      drag = null;
+      overview = null;
+      ticks = [];
+      tickSignature = [];
+      nav.remove();
+      tip.remove();
+      bubble.remove();
+      frame.classList.remove("has-list-navigator");
+      frame.style.removeProperty("--list-navigator-rail-width");
+    },
   };
 }
 
