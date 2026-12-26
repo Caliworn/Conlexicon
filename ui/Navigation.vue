@@ -2,36 +2,38 @@
 import { labels } from "./application.ts";
 import { useWorkbench } from "./application.ts";
 
-const { actions, tr, state, screen } = useWorkbench();
+const { actions, tr, state, screen, views: { appearance } } = useWorkbench();
+const { current, busy, pickerBusy, opened, label } = appearance;
 </script>
 
 <template>
   <header class="mobile-app-bar" id="mobileAppBar">
-    <button class="mobile-app-bar-button" id="mobileNavButton" data-control-tone="neutral" data-control-disclosure type="button" aria-controls="appNav" aria-expanded="false" data-app-tooltip="always" data-i18n-aria-label="openToolNavigation" aria-label="打开工具导航" @click="actions.onMobileNavButtonClick">
+    <button class="mobile-app-bar-button" id="mobileNavButton" data-control-tone="neutral" data-control-disclosure type="button" aria-controls="appNav" aria-expanded="false" data-app-tooltip="always" :aria-label="tr('openToolNavigation')" @click="actions.onMobileNavButtonClick">
       <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
         <path d="M4 7h16M4 12h16M4 17h16"></path>
       </svg>
     </button>
     <span class="mobile-app-bar-title" id="mobileCurrentViewLabel">词条编辑</span>
     <div class="mobile-app-bar-actions">
-      <button class="mobile-app-bar-button" id="mobileEntryListButton" data-control-tone="neutral" data-control-disclosure type="button" aria-controls="entryBrowser" aria-expanded="false" data-app-tooltip="always" data-i18n-aria-label="openEntryList" aria-label="打开词条列表" @click="actions.onMobileEntryListButtonClick">
+      <button class="mobile-app-bar-button" id="mobileEntryListButton" data-control-tone="neutral" data-control-disclosure type="button" aria-controls="entryBrowser" aria-expanded="false" data-app-tooltip="always" :aria-label="tr('openEntryList')" @click="actions.onMobileEntryListButtonClick">
         <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M8 6h12M8 12h12M8 18h12"></path>
           <path d="M4 6h.01M4 12h.01M4 18h.01"></path>
         </svg>
       </button>
-      <button class="mobile-app-bar-button mobile-new-entry-button" data-control-tone="accent" data-control-emphasis="outline" id="mobileNewEntryButton" type="button" data-app-tooltip="always" data-i18n-aria-label="quickNewEntryTooltip" aria-label="快速录入" @click="actions.onMobileNewEntryButtonClick">
+      <button class="mobile-app-bar-button mobile-new-entry-button" data-control-tone="accent" data-control-emphasis="outline" id="mobileNewEntryButton" type="button" data-app-tooltip="always" :aria-label="screen.newEntryLabel" :aria-description="screen.shiftHint"
+        :data-app-tooltip-label="screen.newEntryLabel + ' · ' + screen.shiftHint" data-app-tooltip-wrap="true" @click="actions.onMobileNewEntryButtonClick">
         <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 5v14M5 12h14"></path>
         </svg>
       </button>
     </div>
   </header>
-  <aside class="dictionary-panel app-nav" id="appNav" data-i18n-aria-label="toolNavigation" aria-label="工具导航">
+  <aside class="dictionary-panel app-nav" id="appNav" :aria-label="tr('toolNavigation')">
     <div class="brand-row">
       <div class="brand-copy">
-        <p class="eyebrow" id="brandEyebrow">Conlexicon</p>
-        <h1 data-i18n="appTitle">{{ screen.language === "en" ? "CONLEXICON" : tr("appTitle") }}</h1>
+        <p class="eyebrow" id="brandEyebrow" :hidden="screen.language === 'en'">Conlexicon</p>
+        <h1>{{ screen.language === "en" ? "CONLEXICON" : tr("appTitle") }}</h1>
       </div>
       <div class="brand-actions">
         <button class="icon-button nav-collapse-button" id="navCollapseButton" data-control-tone="neutral" data-control-disclosure type="button" aria-controls="appNav" aria-expanded="true" aria-label="收起工具导航" @click="actions.onNavCollapseButtonClick">
@@ -65,11 +67,13 @@ const { actions, tr, state, screen } = useWorkbench();
     </nav>
 
     <div class="panel-actions utility-actions">
-      <button class="secondary-button utility-button skin-toggle-button" id="skinToggleButton" data-control-tone="neutral" data-control-disclosure type="button" aria-haspopup="menu" aria-controls="skinPickerMenu" aria-expanded="false" aria-label="外观" @click="actions.onSkinToggleButtonClick">
+      <button class="secondary-button utility-button skin-toggle-button" id="skinToggleButton" data-control-tone="neutral" data-control-disclosure type="button" aria-haspopup="menu" aria-controls="skinPickerMenu" :ref="appearance.trigger"
+        :aria-expanded="Boolean(opened)" :disabled="pickerBusy" :aria-label="label" @click="appearance.toggle">
         <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2Z"></path><circle cx="13.5" cy="6.5" r="1.1" fill="currentColor" stroke="none"></circle><circle cx="17.5" cy="10.5" r="1.1" fill="currentColor" stroke="none"></circle><circle cx="8.5" cy="7.5" r="1.1" fill="currentColor" stroke="none"></circle><circle cx="6.5" cy="12.5" r="1.1" fill="currentColor" stroke="none"></circle></svg>
-        <span class="utility-label" id="skinToggleLabel">外观</span>
+        <span class="utility-label" id="skinToggleLabel">{{ tr('appearance') }}</span>
       </button>
-      <button class="secondary-button utility-button theme-toggle-button" id="themeToggleButton" data-control-tone="neutral" type="button" data-theme-state="light" aria-pressed="false" aria-label="暗黑模式" @click="actions.onThemeToggleButtonClick">
+      <button class="secondary-button utility-button theme-toggle-button" id="themeToggleButton" data-control-tone="neutral" type="button" :data-theme-state="current.uiTheme" :aria-pressed="current.uiTheme === 'dark'" :aria-label="tr('darkMode')"
+        :aria-busy="busy.has('uiTheme')" @click="appearance.theme">
         <svg class="nav-icon theme-toggle-icon" viewBox="0 0 24 24" aria-hidden="true">
           <g class="theme-toggle-glyph theme-toggle-sun">
             <circle cx="12" cy="12" r="4"></circle>
@@ -79,9 +83,10 @@ const { actions, tr, state, screen } = useWorkbench();
             <path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"></path>
           </g>
         </svg>
-        <span class="utility-label" id="themeToggleLabel">暗黑模式</span>
+        <span class="utility-label" id="themeToggleLabel">{{ tr('darkMode') }}</span>
       </button>
-      <button class="secondary-button utility-button language-toggle" id="languageToggleButton" data-control-tone="neutral" type="button" aria-label="English" @click="actions.onLanguageToggleButtonClick">EN</button>
+      <button class="secondary-button utility-button language-toggle" id="languageToggleButton" data-control-tone="neutral" type="button" :disabled="busy.has('uiLanguage')"
+        :aria-label="screen.language === 'zh' ? 'English' : '中文'" @click="appearance.language">{{ screen.language === 'zh' ? 'EN' : '中' }}</button>
     </div>
   </aside>
 

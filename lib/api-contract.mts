@@ -353,17 +353,21 @@ type QualityQuery = ResultQuery<{ itemKind: "entry"; selector: { group: string; 
 type FeatureWindow = WindowResponse<{ entry: ListedEntry }> & { summary: FeatureSummary };
 type QualityWindow = WindowResponse<{ entry: ListedEntry; issues: QualityIssue[] }> & { summary: QualitySummary };
 
+export interface Preferences {
+  uiLanguage: "zh" | "en";
+  uiTheme: "light" | "dark";
+  uiSkin: UiSkin;
+  uiDensity: UiDensity;
+}
+
 // Request and success types only. Routing and decoding stay on the server.
 export interface ApiEndpoints {
   "GET /api/state": {
-    response: {
-      activeDictionaryId: string;
-      dictionaries: DictionaryIndexRow[];
-      uiLanguage: "zh" | "en";
-      uiTheme: "light" | "dark";
-      uiSkin: UiSkin;
-      uiDensity: UiDensity;
-    };
+    response: Preferences & { activeDictionaryId: string; dictionaries: DictionaryIndexRow[] };
+  };
+  "PUT /api/preferences": {
+    body: Partial<Preferences>;
+    response: Preferences;
   };
   "GET /api/dictionaries/:id": {
     response: DictionaryWorkspace;

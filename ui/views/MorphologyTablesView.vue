@@ -11,13 +11,13 @@ const events = actions.template;
 </script>
 
 <template>
-  <section class="view" id="morphologyTablesView" :class="{ active: state.activeView === 'morphology-tables' }" data-steady-scrollbar data-i18n-aria-label="morphologyTables" aria-label="形态表格">
+  <section class="view" id="morphologyTablesView" :class="{ active: state.activeView === 'morphology-tables' }" data-steady-scrollbar :aria-label="tr('morphologyTables')">
     <section class="top-bar" id="morphologyTablesHeader" data-sticky-header>
       <div>
-        <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name></p>
+        <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name :hidden="!screen.hasDictionary">{{ screen.dictionaryName }}</p>
         <div class="heading-line morphology-page-title">
-          <h2 data-i18n="morphologyTables">{{ tr('morphologyTables') }}</h2>
-          <button class="info-button" id="morphologyTablesInfoButton" data-control-tone="neutral" type="button" data-app-tooltip="always" data-i18n-aria-label="morphologyTablesInfo" aria-label="查看形态表格说明" @click="actions.onMorphologyTablesInfoButtonClick">i</button>
+          <h2>{{ tr('morphologyTables') }}</h2>
+          <button class="info-button" id="morphologyTablesInfoButton" data-control-tone="neutral" type="button" data-app-tooltip="always" :aria-label="tr('morphologyTablesInfo')" @click="actions.onMorphologyTablesInfoButtonClick">i</button>
         </div>
       </div>
       <div class="view-header-tools" id="morphologyTablesHeaderTools" :hidden="!screen.online || !screen.hasDictionary"
@@ -27,8 +27,8 @@ const events = actions.template;
     </section>
 
     <section class="notice-panel" id="morphologyTablesNoDictionaryNotice" :hidden="!screen.online || screen.hasDictionary">
-      <h3 data-i18n="noDictionary">{{ tr('noDictionary') }}</h3>
-      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="morphologyTablesOpenDictionaryManagerButton" type="button" data-i18n="openDictionaryManager" @click="actions.onMorphologyTablesOpenDictionaryManagerButtonClick">{{ tr('openDictionaryManager') }}</button>
+      <h3>{{ tr('noDictionary') }}</h3>
+      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="morphologyTablesOpenDictionaryManagerButton" type="button" @click="actions.onMorphologyTablesOpenDictionaryManagerButtonClick">{{ tr('openDictionaryManager') }}</button>
     </section>
 
     <section class="morphology-template-page" id="morphologyTablesPanel" :hidden="!screen.online || !screen.hasDictionary" :inert="saving"

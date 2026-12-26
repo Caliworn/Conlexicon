@@ -17,18 +17,18 @@ function retire(node: Element) {
     <div class="network-panel" id="lexicalNetworkPanel" :ref="network.bindPanel" role="dialog" aria-modal="true" aria-labelledby="networkTitle" tabindex="-1">
       <div class="network-header">
         <div>
-          <p class="eyebrow" data-i18n="lexicalNetwork">{{ tr('lexicalNetwork') }}</p>
+          <p class="eyebrow">{{ tr('lexicalNetwork') }}</p>
           <h2 id="networkTitle">{{ scene?.title }}</h2>
         </div>
-        <button class="secondary-button" id="closeLexicalNetworkButton" @click="network.close" data-control-tone="neutral" type="button" data-i18n="closeNetwork">{{ tr('closeNetwork') }}</button>
+        <button class="secondary-button" id="closeLexicalNetworkButton" @click="network.close" data-control-tone="neutral" type="button">{{ tr('closeNetwork') }}</button>
       </div>
-      <div class="network-summary-bar" role="group" data-i18n-aria-label="networkRelationSummary" aria-label="网络关系统计">
+      <div class="network-summary-bar" role="group" :aria-label="tr('networkRelationSummary')">
         <div class="network-summary-item source">
-          <span data-i18n="source">{{ tr('source') }}</span>
+          <span>{{ tr('source') }}</span>
           <strong id="networkSourceCount">{{ scene?.sources ?? 0 }}</strong>
         </div>
         <div class="network-summary-item derived">
-          <span data-i18n="derivedEntries">{{ tr('derivedEntries') }}</span>
+          <span>{{ tr('derivedEntries') }}</span>
           <strong id="networkDerivedCount">{{ scene?.derived ?? 0 }}</strong>
         </div>
       </div>

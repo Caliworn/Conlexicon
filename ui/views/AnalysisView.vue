@@ -19,11 +19,11 @@ watch(report, () => {
 </script>
 
 <template>
-  <section class="view" id="analysisView" :class="{ active: state.activeView === 'analysis' }" data-steady-scrollbar data-i18n-aria-label="analysis" aria-label="数据分析">
+  <section class="view" id="analysisView" :class="{ active: state.activeView === 'analysis' }" data-steady-scrollbar :aria-label="tr('analysis')">
     <section class="top-bar">
       <div>
-        <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name></p>
-        <h2 data-i18n="analysis">{{ tr('analysis') }}</h2>
+        <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name :hidden="!screen.hasDictionary">{{ screen.dictionaryName }}</p>
+        <h2>{{ tr('analysis') }}</h2>
       </div>
       <div class="view-header-tools" id="analysisHeaderTools" :hidden="!screen.online || !screen.hasDictionary">
         <div v-if="report" class="top-actions analysis-page-actions">
@@ -41,8 +41,8 @@ watch(report, () => {
     </section>
 
     <section class="notice-panel" id="analysisNoDictionaryNotice" :hidden="!screen.online || screen.hasDictionary">
-      <h3 data-i18n="noDictionary">{{ tr('noDictionary') }}</h3>
-      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="analysisOpenDictionaryManagerButton" type="button" data-i18n="openDictionaryManager" @click="actions.onAnalysisOpenDictionaryManagerButtonClick">{{ tr('openDictionaryManager') }}</button>
+      <h3>{{ tr('noDictionary') }}</h3>
+      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="analysisOpenDictionaryManagerButton" type="button" @click="actions.onAnalysisOpenDictionaryManagerButtonClick">{{ tr('openDictionaryManager') }}</button>
     </section>
 
     <section class="analysis-panel" id="analysisPanel" :hidden="!screen.online || !screen.hasDictionary">

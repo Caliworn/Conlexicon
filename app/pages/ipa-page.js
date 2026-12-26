@@ -37,19 +37,16 @@ export default (() => {
   // The sandbox shows what the rules being edited produce. In one column it would come after every
   // rule, so it becomes a row of the page header, which then sticks; the panel itself moves.
   function placeIpaSandbox() {
-    const { ipaHeader: header, ipaSandboxPanel: sandbox, ipaSandboxInput: input } = dom;
+    const { ipaHeader: header, ipaSandboxPanel: sandbox } = dom;
     const focused = sandbox.contains(document.activeElement) ? document.activeElement : null;
     header.toggleAttribute("data-sticky-header", stackedIpaMediaQuery.matches);
+    shell.draft.fields.stacked = stackedIpaMediaQuery.matches;
     if (stackedIpaMediaQuery.matches) {
       sandbox.removeAttribute("data-surface");
-      input.dataset.i18nPlaceholder = "ipaSandbox";
-      input.placeholder = t("ipaSandbox");
       dom.ipaSandboxRow.append(sandbox);
       shell.stickyViewHeaderObserver.observe(header);
     } else {
       sandbox.dataset.surface = "content-shell";
-      delete input.dataset.i18nPlaceholder;
-      input.placeholder = "";
       dom.ipaPanel.append(sandbox);
       shell.stickyViewHeaderObserver.unobserve(header);
       header.style.removeProperty("--sticky-header-offset");

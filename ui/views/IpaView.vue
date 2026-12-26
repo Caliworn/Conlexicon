@@ -17,43 +17,43 @@ async function add() {
 </script>
 
 <template>
-  <section class="view" id="ipaView" :class="{ active: state.activeView === 'ipa' }" data-i18n-aria-label="ipaConfig" aria-label="IPA">
+  <section class="view" id="ipaView" :class="{ active: state.activeView === 'ipa' }" :aria-label="tr('ipaConfig')">
     <section class="top-bar" id="ipaHeader">
       <div>
-        <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name></p>
-        <h2 data-i18n="ipaConfig">{{ tr('ipaConfig') }}</h2>
+        <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name :hidden="!screen.hasDictionary">{{ screen.dictionaryName }}</p>
+        <h2>{{ tr('ipaConfig') }}</h2>
       </div>
       <div class="top-actions">
-        <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="batchIpaMissingButton" @click="actions.ipa.batchGenerateIpa('missing')" type="button" data-i18n="batchIpaMissing">{{ tr('batchIpaMissing') }}</button>
-        <button class="danger-button" data-control-tone="danger" data-control-emphasis="solid" id="batchIpaAllButton" @click="actions.ipa.batchGenerateIpa('all')" type="button" data-i18n="batchIpaAll">{{ tr('batchIpaAll') }}</button>
+        <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="batchIpaMissingButton" :disabled="!screen.online || !screen.hasDictionary || screen.changing" @click="actions.ipa.batchGenerateIpa('missing')" type="button">{{ tr('batchIpaMissing') }}</button>
+        <button class="danger-button" data-control-tone="danger" data-control-emphasis="solid" id="batchIpaAllButton" :disabled="!screen.online || !screen.hasDictionary || screen.changing" @click="actions.ipa.batchGenerateIpa('all')" type="button">{{ tr('batchIpaAll') }}</button>
       </div>
       <div class="view-header-tools"><div class="view-header-row" id="ipaSandboxRow" data-sticky-keep :hidden="!screen.online || !screen.hasDictionary"></div></div>
     </section>
 
     <section class="notice-panel" id="ipaNoDictionaryNotice" :hidden="!screen.online || screen.hasDictionary">
-      <h3 data-i18n="noDictionary">{{ tr('noDictionary') }}</h3>
-      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="ipaOpenDictionaryManagerButton" @click="actions.showView('manager')" type="button" data-i18n="openDictionaryManager">{{ tr('openDictionaryManager') }}</button>
+      <h3>{{ tr('noDictionary') }}</h3>
+      <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" id="ipaOpenDictionaryManagerButton" @click="actions.showView('manager')" type="button">{{ tr('openDictionaryManager') }}</button>
     </section>
 
-    <section class="editor-panel ipa-layout tool-config-panel" id="ipaPanel" :hidden="!screen.online || !screen.hasDictionary">
+    <section class="editor-panel ipa-layout tool-config-panel" id="ipaPanel" :inert="screen.configLocked" :aria-busy="screen.configLocked || undefined" :hidden="!screen.online || !screen.hasDictionary">
       <div class="ipa-config-column">
         <form id="ipaForm" autocomplete="off" novalidate>
         <section class="settings-section" data-surface="content-shell">
           <div class="form-heading compact-heading">
             <div>
               <div class="heading-line">
-                <h3 data-i18n="mappingRules">{{ tr('mappingRules') }}</h3>
-                <button class="info-button" id="ipaMappingHelpButton" @click="actions.ipa.help('ipaMapping')" data-control-tone="neutral" type="button" data-app-tooltip="always" data-i18n-aria-label="ipaMappingHelpInfo" aria-label="查看映射规则说明">i</button>
+                <h3>{{ tr('mappingRules') }}</h3>
+                <button class="info-button" id="ipaMappingHelpButton" @click="actions.ipa.help('ipaMapping')" data-control-tone="neutral" type="button" data-app-tooltip="always" :aria-label="tr('ipaMappingHelpInfo')">i</button>
               </div>
             </div>
-            <button class="secondary-button" data-control-tone="accent" data-control-emphasis="outline" id="addIpaMappingButton" @click="add" type="button" data-i18n="addMapping">{{ tr('addMapping') }}</button>
+            <button class="secondary-button" data-control-tone="accent" data-control-emphasis="outline" id="addIpaMappingButton" @click="add" type="button">{{ tr('addMapping') }}</button>
           </div>
           <div class="ipa-rule-header" aria-hidden="true">
             <span></span>
-            <span data-i18n="ruleFrom">{{ tr('ruleFrom') }}</span>
-            <span data-i18n="ruleTo">{{ tr('ruleTo') }}</span>
-            <span data-i18n="ruleBefore">{{ tr('ruleBefore') }}</span>
-            <span data-i18n="ruleAfter">{{ tr('ruleAfter') }}</span>
+            <span>{{ tr('ruleFrom') }}</span>
+            <span>{{ tr('ruleTo') }}</span>
+            <span>{{ tr('ruleBefore') }}</span>
+            <span>{{ tr('ruleAfter') }}</span>
             <span></span>
           </div>
           <div class="ipa-rule-list" id="ipaMappingList" v-sortable="ipa.reorder" ref="list">
@@ -75,30 +75,30 @@ async function add() {
           <div class="form-heading compact-heading">
             <div>
               <div class="heading-line">
-                <h3 data-i18n="syllableRules">{{ tr('syllableRules') }}</h3>
-                <button class="info-button" id="ipaSyllableHelpButton" @click="actions.ipa.help('ipaSyllable')" data-control-tone="neutral" type="button" data-app-tooltip="always" data-i18n-aria-label="ipaSyllableHelpInfo" aria-label="音节划分逻辑">i</button>
+                <h3>{{ tr('syllableRules') }}</h3>
+                <button class="info-button" id="ipaSyllableHelpButton" @click="actions.ipa.help('ipaSyllable')" data-control-tone="neutral" type="button" data-app-tooltip="always" :aria-label="tr('ipaSyllableHelpInfo')">i</button>
               </div>
             </div>
           </div>
           <div class="form-grid">
             <label>
-              <span data-i18n="vowels">{{ tr('vowels') }}</span>
+              <span>{{ tr('vowels') }}</span>
               <textarea class="ipa-single-line" id="ipaVowelsInput" v-model="fields.vowels" @blur="ipa.normalize('vowels', $event)" rows="1" maxlength="220"></textarea>
             </label>
             <label>
-              <span data-i18n="syllableSeparator">{{ tr('syllableSeparator') }}</span>
+              <span>{{ tr('syllableSeparator') }}</span>
               <textarea class="ipa-single-line" id="ipaSyllableSeparatorInput" v-model="fields.separator" rows="1" maxlength="4"></textarea>
             </label>
             <label>
-              <span data-i18n="onsetClusters">{{ tr('onsetClusters') }}</span>
+              <span>{{ tr('onsetClusters') }}</span>
               <textarea class="ipa-single-line" id="ipaOnsetClustersInput" v-model="fields.onsetClusters" @blur="ipa.normalize('onsetClusters', $event)" rows="1" maxlength="220"></textarea>
             </label>
             <label>
-              <span data-i18n="codaClusters">{{ tr('codaClusters') }}</span>
+              <span>{{ tr('codaClusters') }}</span>
               <textarea class="ipa-single-line" id="ipaCodaClustersInput" v-model="fields.codaClusters" @blur="ipa.normalize('codaClusters', $event)" rows="1" maxlength="220"></textarea>
             </label>
             <label>
-              <span data-i18n="complexPhonemes">{{ tr('complexPhonemes') }}</span>
+              <span>{{ tr('complexPhonemes') }}</span>
               <textarea class="ipa-single-line" id="ipaComplexPhonemesInput" v-model="fields.complexPhonemes" @blur="ipa.normalize('complexPhonemes', $event)" rows="1" maxlength="220"></textarea>
             </label>
           </div>
@@ -108,60 +108,60 @@ async function add() {
           <section class="settings-section" data-surface="content-shell">
             <div class="form-heading compact-heading">
               <div>
-                <h3 data-i18n="stressRules">{{ tr('stressRules') }}</h3>
+                <h3>{{ tr('stressRules') }}</h3>
               </div>
             </div>
             <label>
-              <span data-i18n="defaultStressPosition">{{ tr('defaultStressPosition') }}</span>
+              <span>{{ tr('defaultStressPosition') }}</span>
               <input id="ipaDefaultStressInput" v-model="fields.stress" type="text" inputmode="numeric" aria-describedby="ipaDefaultStressHelp">
             </label>
-            <p class="field-help" id="ipaDefaultStressHelp" data-i18n="defaultStressHelp">{{ tr('defaultStressHelp') }}</p>
+            <p class="field-help" id="ipaDefaultStressHelp">{{ tr('defaultStressHelp') }}</p>
             <label class="toggle-row">
-              <span data-i18n="unstressMonosyllables">{{ tr('unstressMonosyllables') }}</span>
+              <span>{{ tr('unstressMonosyllables') }}</span>
               <input id="ipaUnstressMonosyllablesInput" v-model="fields.unstress" type="checkbox">
             </label>
           </section>
           <section class="settings-section" data-surface="content-shell">
             <div class="form-heading compact-heading">
               <div>
-                <h3 data-i18n="ipaKeyboardSettings">{{ tr('ipaKeyboardSettings') }}</h3>
+                <h3>{{ tr('ipaKeyboardSettings') }}</h3>
               </div>
             </div>
-            <textarea id="ipaKeyboardInput" v-model="fields.keyboard" rows="3" data-i18n-aria-label="ipaKeyboardSymbols" aria-label="键盘符号" aria-describedby="ipaKeyboardHelp"></textarea>
-            <p class="field-help" id="ipaKeyboardHelp" data-i18n="ipaKeyboardHelp">{{ tr('ipaKeyboardHelp') }}</p>
+            <textarea id="ipaKeyboardInput" v-model="fields.keyboard" rows="3" :aria-label="tr('ipaKeyboardSymbols')" aria-describedby="ipaKeyboardHelp"></textarea>
+            <p class="field-help" id="ipaKeyboardHelp">{{ tr('ipaKeyboardHelp') }}</p>
           </section>
         </div>
 
         <div class="form-actions">
-          <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" type="submit" data-i18n="saveConfig">{{ tr('saveConfig') }}</button>
+          <button class="primary-button" data-control-tone="accent" data-control-emphasis="solid" type="submit">{{ tr('saveConfig') }}</button>
         </div>
         </form>
       </div>
-      <aside class="settings-section ipa-sandbox-panel" id="ipaSandboxPanel" data-surface="content-shell" data-i18n-aria-label="ipaSandbox" aria-label="IPA 沙盒">
+      <aside class="settings-section ipa-sandbox-panel" id="ipaSandboxPanel" data-surface="content-shell" :aria-label="tr('ipaSandbox')">
         <div class="form-heading compact-heading">
           <div>
-            <h3 data-i18n="ipaSandbox">{{ tr('ipaSandbox') }}</h3>
+            <h3>{{ tr('ipaSandbox') }}</h3>
           </div>
         </div>
         <label>
-          <span data-i18n="ipaSandboxInput">{{ tr('ipaSandboxInput') }}</span>
-          <textarea class="ipa-single-line" id="ipaSandboxInput" v-model="fields.example" rows="1" maxlength="160"></textarea>
+          <span>{{ tr('ipaSandboxInput') }}</span>
+          <textarea class="ipa-single-line" id="ipaSandboxInput" :placeholder="fields.stacked ? tr('ipaSandbox') : ''" v-model="fields.example" rows="1" maxlength="160"></textarea>
         </label>
         <div class="ipa-sandbox-steps" id="ipaSandboxSteps">
           <div class="ipa-sandbox-output">
-            <span data-i18n="ipaSandboxMapped">{{ tr('ipaSandboxMapped') }}</span>
+            <span>{{ tr('ipaSandboxMapped') }}</span>
             <output id="ipaSandboxMapped">{{ preview.mapped || "—" }}</output>
           </div>
           <div class="ipa-sandbox-output">
-            <span data-i18n="ipaSandboxSyllables">{{ tr('ipaSandboxSyllables') }}</span>
+            <span>{{ tr('ipaSandboxSyllables') }}</span>
             <output id="ipaSandboxSyllables">{{ preview.syllables || "—" }}</output>
           </div>
         </div>
         <div class="ipa-sandbox-output ipa-sandbox-final">
-          <span data-i18n="ipaSandboxFinal">{{ tr('ipaSandboxFinal') }}</span>
+          <span>{{ tr('ipaSandboxFinal') }}</span>
           <output id="ipaSandboxFinal">{{ preview.final || "—" }}</output>
         </div>
-        <button class="secondary-button ipa-sandbox-toggle" id="ipaSandboxToggle" @click="fields.expanded = !fields.expanded" data-control-tone="neutral" data-control-disclosure type="button" :aria-expanded="fields.expanded" aria-controls="ipaSandboxSteps" data-app-tooltip="always" data-i18n-aria-label="ipaSandboxStepsToggle" aria-label="映射和音节划分">
+        <button class="secondary-button ipa-sandbox-toggle" id="ipaSandboxToggle" @click="fields.expanded = !fields.expanded" data-control-tone="neutral" data-control-disclosure type="button" :aria-expanded="fields.expanded" aria-controls="ipaSandboxSteps" data-app-tooltip="always" :aria-label="tr('ipaSandboxStepsToggle')">
           <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
         </button>
       </aside>

@@ -1,7 +1,7 @@
 // Existing editing, query, persistence and layout controllers. Vue owns the view tree
 // and supplies application state and the lifetime for these effects.
 import { QueryPageCache } from "./lib/query-page-cache.mts";
-import { aText, currentLanguage, formatText, setCurrentLanguage, t } from "./app/core/i18n.js";
+import { aText, currentLanguage, formatText, t } from "./app/core/i18n.js";
 import { escapeHtml, initAutoHeightTextareas, initEdgeFades, isSaveShortcutEvent, scheduleEdgeFade, syncEdgeFades } from "./app/core/dom.js";
 import { handleSelectionKeydown } from "./app/core/selection.ts";
 import { appPages } from "./app/core/page-registry.ts";
@@ -77,17 +77,12 @@ PAGES.forEach((page) => appPages.register(page));
 export function createWorkbench(state, screen, views) {
 
 let backendAvailable = true;
-let backendMessage = "";
 let entrySearchConfigOpen = false;
 let entryFilterMenuOpen = false;
-let skinPickerOpen = false;
 const ENTRY_SEARCH_DEBOUNCE_MS = 250;
 let entrySearchDebounceTimer = 0;
-let currentTheme = "light";
-let themeChangePending = false;
-let currentSkin = "classic";
-let currentDensity = "auto";
-const UI_PREFERENCES_STORAGE_KEY = "conlexicon:ui-preferences";
+const { appearance } = views;
+const preferences = appearance.current;
 const shellState = {
   navCollapsed: false,
   wideNavCollapsed: false,
@@ -101,16 +96,6 @@ const wideNavMediaQuery = window.matchMedia("(min-width: 1280px)");
 const compactDensityMediaQuery = window.matchMedia("(min-width: 800px) and (max-height: 920px)");
 const glassReducedTransparencyMediaQuery = window.matchMedia("(prefers-reduced-transparency: reduce)");
 const glassForcedColorsMediaQuery = window.matchMedia("(forced-colors: active)");
-const SKIN_OPTIONS = [
-  { id: "classic", labelKey: "classicSkin" },
-  { id: "layered-glass", labelKey: "layeredGlassSkin" },
-  { id: "liquid-glass", labelKey: "liquidGlassSkin" },
-];
-const DENSITY_OPTIONS = [
-  { id: "auto", labelKey: "densityAuto" },
-  { id: "compact", labelKey: "densityCompact" },
-  { id: "comfortable", labelKey: "densityComfortable" },
-];
 const IPA_STRESS_MARKER = ipaModel.IPA_STRESS_MARKER;
 const DEFAULT_ENTRY_LIST_TAG_DISPLAY_LIMIT = 3;
 const NO_PART_FILTER_VALUE = "__conlexicon_no_part__";
@@ -119,10 +104,6 @@ const ENTRY_SEARCH_FIELD_KEYS = entrySearchModel.ENTRY_SEARCH_FIELD_KEYS;
 const {
   ensureEntityId,
   normalizeDictionarySettings,
-  normalizeUiDensity,
-  normalizeUiLanguage,
-  normalizeUiSkin,
-  normalizeUiTheme,
 } = dictionaryDataModel;
 // Root mode's results and the tag usage share this one.
 const queryPageCache = new QueryPageCache({
@@ -224,10 +205,10 @@ let listSidebarLayoutRefreshUntil = 0;
 const ENTRY_CARD_ESTIMATED_HEIGHT = { comfortable: 145, compact: 100 };
 // The viewer's density preference resolved to the body attribute's value.
 function resolvedUiDensity() {
-  if (currentDensity === "auto") {
+  if (preferences.uiDensity === "auto") {
     return compactDensityMediaQuery.matches ? "compact" : "comfortable";
   }
-  return currentDensity;
+  return preferences.uiDensity;
 }
 function entryCardEstimatedHeight() {
   return ENTRY_CARD_ESTIMATED_HEIGHT[resolvedUiDensity()];
@@ -357,56 +338,6 @@ function staleContentUpdateRetainsContent(surface) {
   return Boolean(update?.pending && update.hasStaleContent);
 }
 
-function readCachedUiPreferences() {
-  try {
-    const raw = localStorage.getItem(UI_PREFERENCES_STORAGE_KEY);
-    if (!raw) {
-      return {};
-    }
-    const preferences = JSON.parse(raw);
-    return {
-      ...(preferences.uiTheme === "dark" || preferences.uiTheme === "light"
-        ? { uiTheme: preferences.uiTheme }
-        : {}),
-      ...(SKIN_OPTIONS.some((option) => option.id === preferences.uiSkin)
-        ? { uiSkin: preferences.uiSkin }
-        : {}),
-      ...(DENSITY_OPTIONS.some((option) => option.id === preferences.uiDensity)
-        ? { uiDensity: preferences.uiDensity }
-        : {}),
-    };
-  } catch (error) {
-    return {};
-  }
-}
-
-function cacheUiPreferences(preferences = {}) {
-  const cached = readCachedUiPreferences();
-  const next = {
-    uiTheme: normalizeUiTheme(preferences.uiTheme ?? cached.uiTheme ?? currentTheme),
-    uiSkin: normalizeUiSkin(preferences.uiSkin ?? cached.uiSkin ?? currentSkin),
-    uiDensity: normalizeUiDensity(
-      preferences.uiDensity ?? cached.uiDensity ?? currentDensity,
-    ),
-  };
-  try {
-    localStorage.setItem(UI_PREFERENCES_STORAGE_KEY, JSON.stringify(next));
-  } catch (error) {
-    // Ignore storage failures; server-side preferences remain authoritative.
-  }
-}
-
-function hydrateInitialUiPreferences() {
-  const cached = readCachedUiPreferences();
-  currentTheme = normalizeUiTheme(cached.uiTheme ?? currentTheme);
-  currentSkin = normalizeUiSkin(cached.uiSkin ?? currentSkin);
-  currentDensity = normalizeUiDensity(cached.uiDensity ?? currentDensity);
-  state.uiTheme = currentTheme;
-  state.uiSkin = currentSkin;
-  state.uiDensity = currentDensity;
-  applyAppearance();
-}
-
 function finishAppBoot() {
   requestAnimationFrame(() => {
     updateListSidebarHeight();
@@ -420,14 +351,10 @@ function finishAppBoot() {
 
 async function loadState() {
   try {
+    const ticket = appearance.startRead();
     const serverState = await readDictionaryIndex();
     backendAvailable = true;
-    backendMessage = "";
-    setCurrentLanguage(serverState.uiLanguage);
-    currentTheme = serverState.uiTheme;
-    currentSkin = serverState.uiSkin;
-    currentDensity = serverState.uiDensity;
-    cacheUiPreferences({ uiTheme: currentTheme, uiSkin: currentSkin, uiDensity: currentDensity });
+    appearance.accept(ticket, serverState);
     await applyServerState({
       ...serverState,
       selectedEntryId: state.selectedEntryId,
@@ -435,7 +362,6 @@ async function loadState() {
     });
   } catch (error) {
     backendAvailable = false;
-    backendMessage = location.protocol === "file:" ? t("backendFileMessage") : t("backendApiMessage");
     console.error(error);
   }
 
@@ -450,11 +376,6 @@ async function applyServerState(source, signal) {
     activeDictionaryId: source.activeDictionaryId || "",
     selectedEntryId: source.selectedEntryId || "",
     selectedDictionaryConfigId: source.selectedDictionaryConfigId || source.activeDictionaryId || "",
-    activeView: state.activeView,
-    uiLanguage: source.uiLanguage,
-    uiTheme: source.uiTheme,
-    uiSkin: source.uiSkin,
-    uiDensity: source.uiDensity,
   });
   ensureValidAppState();
 }
@@ -661,39 +582,6 @@ function renderAppearanceChange() {
   liquidGlassOpticalEngine.syncMappedSurfaces();
 }
 
-function changeThemeAppearance(theme, animate = false) {
-  const root = document.documentElement;
-  const update = () => {
-    currentTheme = theme;
-    state.uiTheme = theme;
-    cacheUiPreferences({ uiTheme: theme });
-    renderAppearanceChange();
-  };
-  const canAnimate = animate && !document.hidden
-    && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    && typeof document.startViewTransition === "function"
-    && CSS.supports("mask-image", "linear-gradient(black, transparent)");
-
-  const scope = canAnimate ? "theme-switching" : "theme-switching-instant";
-  let transition = null;
-  root.classList.add(scope);
-  try {
-    if (canAnimate) {
-      transition = document.startViewTransition(update);
-      return {
-        applied: transition.updateCallbackDone,
-        finished: transition.finished.finally(() => root.classList.remove(scope)),
-      };
-    }
-    update();
-    // Commit the new styles before restoring component transitions in this task.
-    void document.body.offsetHeight;
-    return null;
-  } finally {
-    if (!transition) root.classList.remove(scope);
-  }
-}
-
 function renderActiveView(options = {}) {
   appPages.get(state.activeView).render(activeDictionary(), options);
 }
@@ -755,239 +643,14 @@ function ensureValidAppState() {
   }
 }
 
-function applyLocale(root = document) {
-  screen.language = currentLanguage;
+function applyLocale() {
   document.documentElement.lang = currentLanguage === "zh" ? "zh-CN" : "en";
-  root.querySelectorAll("[data-i18n]").forEach((node) => {
-    node.textContent = t(node.dataset.i18n);
-  });
-  root.querySelectorAll("[data-i18n-placeholder]").forEach((node) => {
-    node.placeholder = t(node.dataset.i18nPlaceholder);
-  });
-  root.querySelectorAll("[data-i18n-aria-label]").forEach((node) => {
-    node.setAttribute("aria-label", t(node.dataset.i18nAriaLabel));
-  });
   document.body.classList.toggle("english-locale", currentLanguage === "en");
-  elements.brandEyebrow.hidden = currentLanguage === "en";
-  elements.languageToggleButton.textContent = currentLanguage === "zh" ? "EN" : "中";
-  const themeToggleLabel = t("darkMode");
-  elements.themeToggleLabel.textContent = themeToggleLabel;
-  elements.themeToggleButton.removeAttribute("title");
-  elements.themeToggleButton.setAttribute("aria-label", themeToggleLabel);
-  renderSkinPicker();
-  renderAppearanceButton();
-  const nextLanguageLabel = currentLanguage === "zh" ? "English" : "中文";
-  elements.languageToggleButton.removeAttribute("title");
-  elements.languageToggleButton.setAttribute("aria-label", nextLanguageLabel);
-  elements.rootModeToggleButton.querySelector("span").textContent = t("rootMode");
-  elements.rootModeToggleButton.setAttribute("aria-pressed", String(rootMode));
   entryToolbarMenus?.sync();
   entrySortControl?.sync();
 }
 
-// The appearance button keeps a fixed label; the current skin and density are
-// in its accessible name, which is also its tooltip when the label is hidden.
-function renderAppearanceButton() {
-  const density = DENSITY_OPTIONS.find((option) => option.id === currentDensity);
-  elements.skinToggleLabel.textContent = t("appearance");
-  elements.skinToggleButton.removeAttribute("title");
-  elements.skinToggleButton.setAttribute("aria-label", formatText("appearanceCurrent", {
-    skin: skinOptionLabel(currentSkin),
-    density: t(density.labelKey),
-  }));
-}
-
-function skinOptionLabel(skinId) {
-  const option = SKIN_OPTIONS.find((item) => item.id === skinId) || SKIN_OPTIONS[0];
-  return t(option.labelKey);
-}
-
-const SKIN_PICKER_CHECK_ICON = '<svg class="skin-picker-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"></path></svg>';
-
-// The appearance menu: skins, then the density. Arrow keys move
-// through both groups; only the selected skin is in the Tab order.
-function renderSkinPicker() {
-  if (!elements.skinPickerMenu.firstElementChild) {
-    elements.skinPickerMenu.innerHTML = `
-      <div class="skin-picker-group" role="group" aria-labelledby="skinGroupLabel">
-        <div class="skin-picker-group-label" id="skinGroupLabel"></div>
-      ${SKIN_OPTIONS.map((option) => `
-        <button class="skin-picker-option" type="button" role="menuitemradio" data-skin-option="${option.id}" aria-checked="false" tabindex="-1">
-          <span class="skin-picker-preview skin-picker-preview-${option.id}" aria-hidden="true"></span>
-          <span class="skin-picker-option-label"></span>
-          ${SKIN_PICKER_CHECK_ICON}
-        </button>
-      `).join("")}
-      </div>
-      <div class="skin-picker-separator" role="separator"></div>
-      <div class="skin-picker-group" role="group" aria-labelledby="densityGroupLabel">
-        <div class="skin-picker-group-label" id="densityGroupLabel"></div>
-        ${DENSITY_OPTIONS.map((option) => `
-          <button class="skin-picker-option density-option" type="button" role="menuitemradio" data-density-option="${option.id}" aria-checked="false" tabindex="-1">
-            <span class="skin-picker-option-label"></span>
-            ${SKIN_PICKER_CHECK_ICON}
-          </button>
-        `).join("")}
-      </div>
-    `;
-  }
-  elements.skinPickerMenu.querySelectorAll("[data-skin-option]").forEach((button) => {
-    const option = SKIN_OPTIONS.find((item) => item.id === button.dataset.skinOption);
-    const selected = option.id === currentSkin;
-    button.querySelector(".skin-picker-option-label").textContent = t(option.labelKey);
-    button.setAttribute("aria-checked", String(selected));
-    button.tabIndex = selected ? 0 : -1;
-  });
-  elements.skinPickerMenu.querySelector("#skinGroupLabel").textContent = t("skinGroup");
-  elements.skinPickerMenu.querySelector("#densityGroupLabel").textContent = t("densityGroup");
-  elements.skinPickerMenu.querySelectorAll("[data-density-option]").forEach((button) => {
-    const option = DENSITY_OPTIONS.find((item) => item.id === button.dataset.densityOption);
-    button.querySelector(".skin-picker-option-label").textContent = t(option.labelKey);
-    button.setAttribute("aria-checked", String(option.id === currentDensity));
-    button.tabIndex = -1;
-  });
-}
-
-function positionSkinPickerMenu() {
-  if (!skinPickerOpen || !elements.skinPickerMenu || !elements.skinToggleButton) {
-    return;
-  }
-  const margin = 12;
-  const gap = 8;
-  const triggerRect = elements.skinToggleButton.getBoundingClientRect();
-  const menuRect = elements.skinPickerMenu.getBoundingClientRect();
-  const railMode = desktopNavMediaQuery.matches && elements.appNav.dataset.navState === "rail";
-  let left = railMode ? triggerRect.right + gap : triggerRect.left;
-  let top = railMode ? triggerRect.bottom - menuRect.height : triggerRect.top - menuRect.height - gap;
-
-  if (!railMode && top < margin && triggerRect.bottom + gap + menuRect.height <= window.innerHeight - margin) {
-    top = triggerRect.bottom + gap;
-  }
-  left = Math.max(margin, Math.min(left, window.innerWidth - menuRect.width - margin));
-  top = Math.max(margin, Math.min(top, window.innerHeight - menuRect.height - margin));
-  elements.skinPickerMenu.style.left = `${Math.round(left)}px`;
-  elements.skinPickerMenu.style.top = `${Math.round(top)}px`;
-}
-
-function setSkinPickerOpen(open, focusMenu = false) {
-  skinPickerOpen = Boolean(open);
-  elements.skinToggleButton.setAttribute("aria-expanded", String(skinPickerOpen));
-  elements.skinPickerMenu.hidden = !skinPickerOpen;
-  if (!skinPickerOpen) {
-    return;
-  }
-  hideAppTooltip();
-  renderSkinPicker();
-  elements.skinPickerMenu.style.visibility = "hidden";
-  positionSkinPickerMenu();
-  elements.skinPickerMenu.style.removeProperty("visibility");
-  if (focusMenu) {
-    elements.skinPickerMenu.querySelector('[aria-checked="true"]')?.focus();
-  }
-}
-
-async function selectUiSkin(nextSkin) {
-  const normalizedSkin = normalizeUiSkin(nextSkin);
-  if (normalizedSkin === currentSkin) {
-    setSkinPickerOpen(false);
-    elements.skinToggleButton.focus();
-    return;
-  }
-  const previousSkin = currentSkin;
-  currentSkin = normalizedSkin;
-  state.uiSkin = normalizedSkin;
-  cacheUiPreferences({ uiSkin: normalizedSkin });
-  renderAppearanceChange();
-  if (!backendAvailable) {
-    setSkinPickerOpen(false);
-    elements.skinToggleButton.focus();
-    return;
-  }
-  elements.skinToggleButton.disabled = true;
-  elements.skinPickerMenu.querySelectorAll("button").forEach((button) => {
-    button.disabled = true;
-  });
-  try {
-    const saved = await api("/api/preferences", {
-      method: "PUT",
-      body: JSON.stringify({ uiSkin: normalizedSkin }),
-    });
-    currentSkin = normalizeUiSkin(saved.uiSkin);
-    state.uiSkin = currentSkin;
-    cacheUiPreferences({ uiSkin: currentSkin });
-    renderAppearanceChange();
-    setSkinPickerOpen(false);
-    elements.skinToggleButton.focus();
-  } catch (error) {
-    currentSkin = previousSkin;
-    state.uiSkin = previousSkin;
-    cacheUiPreferences({ uiSkin: previousSkin });
-    renderAppearanceChange();
-    showApiErrorToast(error, "skinSaveFailed");
-  } finally {
-    elements.skinToggleButton.disabled = false;
-    elements.skinPickerMenu.querySelectorAll("button").forEach((button) => {
-      button.disabled = false;
-    });
-    if (skinPickerOpen) {
-      elements.skinPickerMenu.querySelector('[aria-checked="true"]')?.focus();
-    }
-  }
-}
-
-function setSkinPickerBusy(busy) {
-  elements.skinToggleButton.disabled = busy;
-  elements.skinPickerMenu.querySelectorAll("button").forEach((button) => {
-    button.disabled = busy;
-  });
-}
-
-async function selectUiDensity(nextDensity) {
-  const density = normalizeUiDensity(nextDensity);
-  if (density === currentDensity) {
-    setSkinPickerOpen(false);
-    elements.skinToggleButton.focus();
-    return;
-  }
-  const previousDensity = currentDensity;
-  const setDensity = (value) => {
-    currentDensity = value;
-    state.uiDensity = value;
-    cacheUiPreferences({ uiDensity: value });
-    syncUiDensity();
-    renderSkinPicker();
-    renderAppearanceButton();
-  };
-  setDensity(density);
-  if (!backendAvailable) {
-    setSkinPickerOpen(false);
-    elements.skinToggleButton.focus();
-    return;
-  }
-  setSkinPickerBusy(true);
-  try {
-    const saved = await api("/api/preferences", {
-      method: "PUT",
-      body: JSON.stringify({ uiDensity: density }),
-    });
-    setDensity(normalizeUiDensity(saved.uiDensity));
-    setSkinPickerOpen(false);
-    elements.skinToggleButton.focus();
-  } catch (error) {
-    setDensity(previousDensity);
-    showApiErrorToast(error, "densitySaveFailed");
-  } finally {
-    setSkinPickerBusy(false);
-    if (skinPickerOpen) {
-      elements.skinPickerMenu.querySelector(`[data-density-option="${currentDensity}"]`)?.focus();
-    }
-  }
-}
-
 function refreshEditableSurfaceLocale() {
-  document.querySelectorAll(".ipa-key").forEach((button) => {
-    button.setAttribute("aria-label", formatText("insertSymbol", { symbol: button.textContent || "" }));
-  });
   appPages.get("corpus").commands.refreshEditorLocale();
 }
 
@@ -995,12 +658,10 @@ let entryToolbarMenus;
 let entrySortControl;
 
 function applyAppearance() {
-  const darkThemeActive = currentTheme === "dark";
+  const darkThemeActive = preferences.uiTheme === "dark";
   document.body.classList.toggle("dark-theme", darkThemeActive);
-  elements.themeToggleButton.dataset.themeState = darkThemeActive ? "dark" : "light";
-  elements.themeToggleButton.setAttribute("aria-pressed", String(darkThemeActive));
-  if (currentSkin !== "classic") {
-    document.body.dataset.uiSkin = currentSkin;
+  if (preferences.uiSkin !== "classic") {
+    document.body.dataset.uiSkin = preferences.uiSkin;
   } else {
     delete document.body.dataset.uiSkin;
   }
@@ -1019,7 +680,7 @@ function applyAppearance() {
   });
   entryToolbarMenus.sync();
   entrySortControl.sync();
-  liquidGlassOpticalEngine.setEnabled(currentSkin === "liquid-glass");
+  liquidGlassOpticalEngine.setEnabled(preferences.uiSkin === "liquid-glass");
 }
 
 function mobileShellMode() {
@@ -1418,71 +1079,22 @@ function syncEntryVirtualListAfterBrowserLayoutChange(options = {}) {
 }
 
 function renderAvailability() {
-  const hasDictionary = Boolean(activeDictionary());
   screen.online = backendAvailable;
-  screen.hasDictionary = hasDictionary;
-  elements.backendNotice.hidden = backendAvailable;
-  elements.managerBackendNotice.hidden = backendAvailable;
-
-  // A dictionary change can still be loading when a configuration
-  // page opens. Its old values must not be editable for the new ID.
-  const changing = appPages.get("manager").commands.changingWorkspace();
-  for (const panel of [elements.settingsPanel, elements.ipaPanel, elements.morphologyFunctionsPanel]) {
-    panel.inert = changing && hasDictionary && backendAvailable;
-    if (panel.inert) panel.setAttribute("aria-busy", "true");
-    else panel.removeAttribute("aria-busy");
-  }
-  elements.batchIpaAllButton.disabled = !backendAvailable || !hasDictionary || changing;
-  elements.batchIpaMissingButton.disabled = !backendAvailable || !hasDictionary || changing;
-
-  elements.managerGrid.inert = changing;
-  elements.addDictionaryButton.disabled = !backendAvailable || changing;
-  elements.importInput.disabled = !backendAvailable || changing;
-
-  if (!backendAvailable) {
-    const message = `${backendMessage} ${t("backendHint")}`;
-    elements.backendNoticeText.textContent = message;
-    elements.managerBackendNoticeText.textContent = message;
-  }
+  screen.hasDictionary = Boolean(activeDictionary());
+  // Never allow the previous dictionary's form to be edited during a switch.
+  screen.changing = appPages.get("manager").commands.changingWorkspace();
 }
 
 function renderToolNav() {
   screen.order = dictionarySettings().toolNavOrder;
 }
 
-// The setting swaps what a click and Shift+click on "+" do, so the name always
-// describes the plain click and the hint describes the Shift+click.
-function renderNewEntryButtons() {
-  const [labelKey, shiftLabelKey] = dictionarySettings().newEntryButtonAction === "full"
-    ? ["fullNewEntryTooltip", "quickNewEntryTooltip"]
-    : ["quickNewEntryTooltip", "fullNewEntryTooltip"];
-  const hint = formatText("newEntryShiftClickHint", { action: t(shiftLabelKey) });
-  [elements.entryListNewEntryButton, elements.mobileNewEntryButton].forEach((button) => {
-    button.dataset.i18nAriaLabel = labelKey;
-    button.setAttribute("aria-label", t(labelKey));
-    button.setAttribute("aria-description", hint);
-    button.dataset.appTooltipLabel = `${t(labelKey)} · ${hint}`;
-    button.dataset.appTooltipWrap = "true";
-  });
-}
-
 function renderHeader() {
   const dictionary = activeDictionary();
-  elements.entryListNewEntryButton.disabled = !dictionary;
-  renderNewEntryButtons();
-  document.querySelectorAll("[data-active-dictionary-name]").forEach((eyebrow) => {
-    eyebrow.textContent = dictionary?.name || "";
-    eyebrow.hidden = !dictionary;
-  });
-
-  // The editor top bar is hidden without a backend or a dictionary (renderAvailability).
-  if (!backendAvailable || !dictionary) {
-    return;
-  }
-
-  elements.dictionaryTitle.textContent = dictionary.name;
-  const details = dictionary.language ? ` · ${dictionary.language}` : "";
-  elements.dictionaryMeta.textContent = `${dictionaryStatsText(dictionary)}${details}`;
+  screen.fullEntry = dictionarySettings().newEntryButtonAction === "full";
+  screen.dictionaryName = dictionary?.name || "";
+  const language = dictionary?.language ? " · " + dictionary.language : "";
+  screen.dictionaryMeta = dictionary ? dictionaryStatsText(dictionary) + language : "";
 }
 
 function entrySearchFieldLabel(field) {
@@ -3802,7 +3414,10 @@ function bindConfigForm(form, {
 }) {
   const unknownKey = () => target() === "" ? "dictionaryCreationUnconfirmed" : "draftSaveUnconfirmed";
   const config = createConfigSave({
-    ...configFormControls(form, { pageScrollTop, scrollPageTo, closeMobileDrawers }),
+    ...configFormControls(form, {
+      pageScrollTop, scrollPageTo, closeMobileDrawers,
+      configStatus: key => { screen.configStatus = key; },
+    }),
     target, dirty, prepare, apply, recover, confirmRetry,
     prompt: (actions, unconfirmed) => confirmUnsavedChanges(t(unconfirmed ? unknownKey() : promptKey), actions),
     unchanged: () => showToast(t("noChangesToSave")),
@@ -4003,14 +3618,10 @@ async function activateDictionary(dictionaryId) {
 }
 
 async function refreshState(signal, selectedId = state.selectedDictionaryConfigId) {
+  const ticket = appearance.startRead();
   const serverState = await readDictionaryIndex(signal);
   backendAvailable = true;
-  backendMessage = "";
-  setCurrentLanguage(serverState.uiLanguage);
-  currentTheme = serverState.uiTheme;
-  currentSkin = serverState.uiSkin;
-  currentDensity = serverState.uiDensity;
-  cacheUiPreferences({ uiTheme: currentTheme, uiSkin: currentSkin, uiDensity: currentDensity });
+  appearance.accept(ticket, serverState);
   await applyServerState({
     ...serverState,
     selectedEntryId: state.selectedEntryId,
@@ -4237,19 +3848,6 @@ function handleAppShortcut(event) {
       navCollapseButton: document.querySelector("#navCollapseButton"),
       entryBrowserSlot: document.querySelector("#entryBrowserSlot"),
       entryBrowser: document.querySelector("#entryBrowser"),
-      batchIpaAllButton: document.querySelector("#batchIpaAllButton"),
-      batchIpaMissingButton: document.querySelector("#batchIpaMissingButton"),
-      addDictionaryButton: document.querySelector("#addDictionaryButton"),
-      themeToggleButton: document.querySelector("#themeToggleButton"),
-      themeToggleLabel: document.querySelector("#themeToggleLabel"),
-      skinToggleButton: document.querySelector("#skinToggleButton"),
-      skinToggleLabel: document.querySelector("#skinToggleLabel"),
-      skinPickerMenu: document.querySelector("#skinPickerMenu"),
-      languageToggleButton: document.querySelector("#languageToggleButton"),
-      brandEyebrow: document.querySelector("#brandEyebrow"),
-      brandTitle: document.querySelector('[data-i18n="appTitle"]'),
-      dictionaryMeta: document.querySelector("#dictionaryMeta"),
-      dictionaryTitle: document.querySelector("#dictionaryTitle"),
       entryListUpdateFrame: document.querySelector("#entryListUpdateFrame"),
       entryListUpdateOverlay: document.querySelector("#entryListUpdateOverlay"),
       entryList: document.querySelector("#entryList"),
@@ -4270,20 +3868,10 @@ function handleAppShortcut(event) {
       entrySearchDefaultButton: document.querySelector("#entrySearchDefaultButton"),
       partFilter: document.querySelector("#partFilter"),
       partFilterChips: document.querySelector("#partFilterChips"),
-      entryListNewEntryButton: document.querySelector("#entryListNewEntryButton"),
-      importInput: document.querySelector("#importInput"),
       entryDetailPanel: document.querySelector("#entryDetailPanel"),
       entryDetailUpdateOverlay: document.querySelector("#entryDetailUpdateOverlay"),
       entryDisplay: document.querySelector("#entryDisplay"),
-      backendNotice: document.querySelector("#backendNotice"),
-      backendNoticeText: document.querySelector("#backendNoticeText"),
-      managerBackendNotice: document.querySelector("#managerBackendNotice"),
-      managerBackendNoticeText: document.querySelector("#managerBackendNoticeText"),
-      settingsPanel: document.querySelector("#settingsPanel"),
-      morphologyFunctionsPanel: document.querySelector("#morphologyFunctionsPanel"),
-      ipaPanel: document.querySelector("#ipaPanel"),
       contentGrid: document.querySelector(".content-grid"),
-      managerGrid: document.querySelector("#managerGrid"),
     };
     initEdgeFades();
     initAutoHeightTextareas();
@@ -4298,11 +3886,6 @@ function handleAppShortcut(event) {
     document.querySelectorAll(".top-bar[data-sticky-header]").forEach((header) => stickyViewHeaderObserver.observe(header));
     listen(document, "keydown", handleSelectionKeydown);
     listen(document, "pointerdown", (event) => {
-      if (skinPickerOpen
-        && !elements.skinPickerMenu.contains(event.target)
-        && !elements.skinToggleButton.contains(event.target)) {
-        setSkinPickerOpen(false);
-      }
       if (entrySearchConfigOpen
         && !elements.entrySearchConfigButton.contains(event.target)
         && !elements.entrySearchConfigMenu.contains(event.target)) {
@@ -4316,12 +3899,6 @@ function handleAppShortcut(event) {
     }, true);
     listen(document, "keydown", (event) => {
       if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || appOverlays.top()) return;
-      if (skinPickerOpen && event.key === "Escape") {
-        event.preventDefault();
-        setSkinPickerOpen(false);
-        elements.skinToggleButton.focus();
-        return;
-      }
       if (entrySearchConfigOpen && event.key === "Escape") {
         event.preventDefault();
         setEntrySearchConfigOpen(false);
@@ -4416,34 +3993,18 @@ function handleAppShortcut(event) {
     listen(document, "keydown", () => {
       delete document.body.dataset.inputModality;
     }, { capture: true });
-    listen(window, "resize", () => setSkinPickerOpen(false));
-    listen(document, "scroll", (event) => {
-      if (skinPickerOpen && !elements.skinPickerMenu.contains(event.target)) {
-        setSkinPickerOpen(false);
-      }
-    }, { capture: true, passive: true });
     listen(document, "visibilitychange", () => {
-      if (document.hidden) {
-        hideAppTooltip();
-        setSkinPickerOpen(false);
-      }
+      if (document.hidden) hideAppTooltip();
     });
     [
       glassReducedTransparencyMediaQuery,
       glassForcedColorsMediaQuery,
-    ].forEach((mediaQuery) => mediaQuery.addEventListener("change", () => {
-      liquidGlassOpticalEngine.setEnabled(currentSkin === "liquid-glass");
+    ].forEach((mediaQuery) => listen(mediaQuery, "change", () => {
+      liquidGlassOpticalEngine.setEnabled(preferences.uiSkin === "liquid-glass");
     }));
     // Runs after element handlers, so they can compare against the previous position.
     listen(document, "pointermove", (event) => {
       lastPointerPosition = `${event.clientX},${event.clientY}`;
-    });
-    listen(document, "focusin", (event) => {
-      if (skinPickerOpen
-        && !elements.skinPickerMenu.contains(event.target)
-        && !elements.skinToggleButton.contains(event.target)) {
-        setSkinPickerOpen(false);
-      }
     });
     listen(document, "beforeinput", GlossView.handleBraceInput);
     listen(window, "scroll", () => {
@@ -4791,13 +4352,17 @@ function handleAppShortcut(event) {
       scheduleListSidebarLayoutRefresh(120);
       views.network.scheduleLayout();
     });
-    hydrateInitialUiPreferences();
+    appearance.init({
+      online: () => backendAvailable, appearance: renderAppearanceChange,
+      density: syncUiDensity, locale: renderLocaleChange, hideTooltip: hideAppTooltip,
+    });
     applyLocale();
     applyAppearance();
   }
 
   function dispose() {
     lifetime.abort();
+    appearance.dispose();
     virtualLists.forEach(disposeList);
     views.quick.dispose();
     views.network.dispose();
@@ -5013,97 +4578,6 @@ function handleAppShortcut(event) {
     onWorkspaceScroll: scheduleListSidebarHeightUpdate,
     onMorphologyTablesInfoButtonClick: () => {
       appInfoDialog(t("morphologyTablesInfoTitle"), { topic: "morphology" });
-    },
-    onThemeToggleButtonClick: async () => {
-      if (themeChangePending) return;
-      themeChangePending = true;
-      const previousTheme = currentTheme;
-      const nextTheme = currentTheme === "dark" ? "light" : "dark";
-      try {
-        const appearance = changeThemeAppearance(nextTheme, true);
-        const save = Promise.resolve(appearance?.applied).then(async () => {
-          if (!backendAvailable) return nextTheme;
-          const saved = await api("/api/preferences", {
-            method: "PUT",
-            body: JSON.stringify({ uiTheme: nextTheme }),
-          });
-          return normalizeUiTheme(saved.uiTheme);
-        });
-        // Reconcile the saved preference after the shared transition releases its paint scope.
-        const [saveResult] = await Promise.allSettled([save, appearance?.finished]);
-        if (saveResult.status === "rejected") {
-          changeThemeAppearance(previousTheme);
-          showApiErrorToast(saveResult.reason, "themeSaveFailed");
-        } else if (saveResult.value !== currentTheme) {
-          changeThemeAppearance(saveResult.value);
-        }
-      } finally {
-        themeChangePending = false;
-      }
-    },
-    onSkinToggleButtonClick: () => {
-      if (elements.skinToggleButton.disabled) {
-        return;
-      }
-      setSkinPickerOpen(!skinPickerOpen, !skinPickerOpen);
-    },
-    onSkinPickerMenuClick: (event) => {
-      const option = event.target.closest("[data-skin-option]");
-      if (option && !option.disabled) {
-        selectUiSkin(option.dataset.skinOption);
-        return;
-      }
-      const densityOption = event.target.closest("[data-density-option]");
-      if (densityOption && !densityOption.disabled) {
-        selectUiDensity(densityOption.dataset.densityOption);
-      }
-    },
-    onSkinPickerMenuKeydown: (event) => {
-      const options = Array.from(elements.skinPickerMenu.querySelectorAll(":is([data-skin-option], [data-density-option]):not(:disabled)"));
-      const currentIndex = options.indexOf(document.activeElement);
-      let nextIndex = -1;
-      if (event.key === "ArrowDown") {
-        nextIndex = (currentIndex + 1) % options.length;
-      } else if (event.key === "ArrowUp") {
-        nextIndex = (currentIndex - 1 + options.length) % options.length;
-      } else if (event.key === "Home") {
-        nextIndex = 0;
-      } else if (event.key === "End") {
-        nextIndex = options.length - 1;
-      }
-      if (nextIndex >= 0) {
-        event.preventDefault();
-        options.forEach((option, index) => {
-          option.tabIndex = index === nextIndex ? 0 : -1;
-        });
-        options[nextIndex].focus();
-      }
-    },
-    onLanguageToggleButtonClick: async () => {
-      const previousLanguage = currentLanguage;
-      const nextLanguage = currentLanguage === "zh" ? "en" : "zh";
-      setCurrentLanguage(nextLanguage);
-      state.uiLanguage = nextLanguage;
-      renderLocaleChange();
-      if (!backendAvailable) {
-        return;
-      }
-      elements.languageToggleButton.disabled = true;
-      try {
-        const saved = await api("/api/preferences", {
-          method: "PUT",
-          body: JSON.stringify({ uiLanguage: nextLanguage }),
-        });
-        setCurrentLanguage(normalizeUiLanguage(saved.uiLanguage));
-        state.uiLanguage = currentLanguage;
-      } catch (error) {
-        setCurrentLanguage(previousLanguage);
-        state.uiLanguage = previousLanguage;
-        renderLocaleChange();
-        showApiErrorToast(error, "languageSaveFailed");
-      } finally {
-        elements.languageToggleButton.disabled = false;
-      }
     },
     onAppShellTransitionend: (event) => {
       if (event.propertyName === "grid-template-columns") {

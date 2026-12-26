@@ -34,7 +34,7 @@ function jump(event: MouseEvent) {
     autocomplete="off" @submit.prevent="corpus.save" @input="corpus.edited">
     <div class="form-heading compact-heading">
       <div>
-        <p class="eyebrow" data-i18n="corpusItem">{{ tr("corpusItem") }}</p>
+        <p class="eyebrow">{{ tr("corpusItem") }}</p>
         <p class="corpus-item-meta" data-corpus-meta>{{ view.group }}</p>
       </div>
       <div class="corpus-item-actions" data-corpus-saved-actions :hidden="!view.id">

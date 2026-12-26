@@ -16,7 +16,7 @@ export function createIpaDraft() {
   const fields = reactive({
     vowels: "", separator: "", onsetClusters: "", codaClusters: "", complexPhonemes: "",
     stress: "", unstress: false, keyboard: "", mappings: [] as ReturnType<typeof mapping>[],
-    example: "", expanded: false,
+    example: "", expanded: false, stacked: false,
   });
   function open({ ipa, ipaKeyboard }: { ipa: IpaSettings; ipaKeyboard: string[] }) {
     const { syllable } = ipa;

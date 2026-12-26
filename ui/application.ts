@@ -1,3 +1,4 @@
+import { createAppearance } from "./appearance.ts";
 import { createTooltips } from "./tooltips.ts";
 import { createEntryMorphology } from "./entry-morphology.ts";
 import { createTemplatePage } from "./templates.ts";
@@ -15,7 +16,7 @@ import type { AnalysisReport } from "../app/pages/analysis-page.ts";
 import type { QualityReport } from "../app/pages/quality-page.ts";
 import { shallowRef, nextTick, reactive, inject, shallowReactive, type InjectionKey } from "vue";
 import { createWorkbench } from "../workbench.js";
-import { t } from "../app/core/i18n.js";
+import { formatText, t } from "../app/core/i18n.js";
 
 export const labels = {
   "editor": "entryEditor",
@@ -33,12 +34,24 @@ export const labels = {
 export type View = keyof typeof labels;
 
 export function createApplication() {
+  const appearance = createAppearance();
   const state = shallowReactive({
     activeDictionaryId: "", selectedEntryId: "", selectedDictionaryConfigId: "",
-    activeView: "editor" as View, uiLanguage: "zh", uiTheme: "light", uiSkin: "classic", uiDensity: "auto",
+    activeView: "editor" as View,
   });
   const screen = shallowReactive({
-    online: true, hasDictionary: false, language: "zh",
+    online: true, hasDictionary: false, changing: false,
+    get language() { return appearance.current.uiLanguage; },
+    get configLocked(): boolean { return this.changing && this.online && this.hasDictionary; },
+    get backendMessage(): string {
+      return tr(location.protocol === "file:" ? "backendFileMessage" : "backendApiMessage") + " " + tr("backendHint");
+    },
+    configStatus: "", dictionaryName: "", dictionaryMeta: "", fullEntry: false,
+    get newEntryLabel(): string { return tr(this.fullEntry ? "fullNewEntryTooltip" : "quickNewEntryTooltip"); },
+    get shiftHint(): string {
+      const action = tr(this.fullEntry ? "quickNewEntryTooltip" : "fullNewEntryTooltip");
+      return formatText("newEntryShiftClickHint", { action });
+    },
     order: Object.keys(labels) as View[],
   });
   function tr(key: string): string {
@@ -57,7 +70,7 @@ export function createApplication() {
   const functions = reactive({ leftV: "", rightV: "" });
   const docs = shallowReactive({ mode: "split", narrow: false, auto: false });
   const views = {
-    tooltips: createTooltips(), sources: createSources(),
+    appearance, tooltips: createTooltips(), sources: createSources(),
     morphology: createEntryMorphology(),
     tables: createTemplatePage(),
     analysis: shallowRef<AnalysisReport | null>(null),

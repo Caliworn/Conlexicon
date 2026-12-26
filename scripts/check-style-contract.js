@@ -1186,21 +1186,17 @@ const languageToggleMarkup = index.match(/<button[^>]*id="languageToggleButton"[
 assert(
   themeToggleMarkup.includes('class="secondary-button utility-button theme-toggle-button"')
     && themeToggleMarkup.includes('type="button"')
-    && themeToggleMarkup.includes('data-theme-state="light"')
-    && themeToggleMarkup.includes('aria-pressed="false"')
-    && themeToggleMarkup.includes('aria-label="暗黑模式"')
+    && themeToggleMarkup.includes(':data-theme-state="current.uiTheme"')
+    && themeToggleMarkup.includes(`:aria-pressed="current.uiTheme === 'dark'"`)
+    && themeToggleMarkup.includes(`:aria-label="tr('darkMode')"`)
     && themeToggleMarkup.includes('class="nav-icon theme-toggle-icon"')
     && themeToggleMarkup.includes('class="theme-toggle-glyph theme-toggle-sun"')
     && themeToggleMarkup.includes('class="theme-toggle-glyph theme-toggle-moon"'),
   "Theme toggle must provide both current-state glyphs and an accessible light-theme default",
 );
 assert(
-  app.includes('const themeToggleLabel = t("darkMode");')
-    && app.includes("elements.themeToggleLabel.textContent = themeToggleLabel;")
-    && app.includes('elements.themeToggleButton.setAttribute("aria-label", themeToggleLabel);')
-    && app.includes('elements.themeToggleButton.dataset.themeState = darkThemeActive ? "dark" : "light";')
-    && app.includes('elements.themeToggleButton.setAttribute("aria-pressed", String(darkThemeActive));')
-    && languageToggleMarkup.includes('aria-label="English"')
+  themeToggleMarkup.includes(`id="themeToggleLabel">{{ tr('darkMode') }}`)
+    && languageToggleMarkup.includes(`:aria-label="screen.language === 'zh' ? 'English' : '中文'"`)
     && !languageToggleMarkup.includes("aria-pressed"),
   "Theme toggle must keep a stable setting label and pressed state without changing language-button semantics",
 );
