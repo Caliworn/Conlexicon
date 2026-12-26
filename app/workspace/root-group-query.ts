@@ -23,7 +23,7 @@ interface Environment {
   // A new query is on its way and the rows on screen belong to the last one.
   started(): void;
   // These groups have a known place now. Windows far from view may go next.
-  stored(window: Readonly<QueryWindow<RootGroup>>, queryKey: string): void;
+  stored(window: Readonly<QueryWindow<RootGroup>>, queryKey: string, queryId: number): void;
   arrived(first: boolean): void;
   // The entries of an open group came, or could not be read.
   entriesArrived(): void;
@@ -152,7 +152,7 @@ export function createRootGroupQuery(
     query.cursor = result.cursor;
     query.searchSummary = result.searchSummary;
     if (result.metrics.length) query.metrics = result.metrics;
-    env.stored(window, query.key);
+    env.stored(window, query.key, query.id);
   }
 
   // The entries of a group go with its window.

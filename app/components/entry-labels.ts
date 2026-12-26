@@ -4,7 +4,6 @@ import type { DictionaryWorkspace, EntryDetail, EntrySummary, SavedDefinition, T
 import type { DictionarySettings } from "../../lib/dictionary-data-model.mts";
 import { normalizeDictionarySettings } from "../../lib/dictionary-data-model.mts";
 import * as tags from "../../lib/tag-model.mts";
-import { stableJson } from "../core/values.ts";
 
 type Entry = EntrySummary | EntryDetail;
 type Tagged = tags.TaggedEntry & { effectiveTags?: string[] };
@@ -30,7 +29,10 @@ function entryDefinitionItems(entry: Entry) {
 function create(activeDictionary: () => Dictionary) {
   let defaults: DictionarySettings | undefined;
   const empty: TagRegistryRow[] = [];
-  const signatures = new WeakMap<TagRegistryRow[], string>();
+  // Registry arrays are immutable snapshots. Keep a compact identity for
+  // measurement keys without repeating every tag in thousands of strings.
+  const signatures = new WeakMap<TagRegistryRow[], number>();
+  let lastSignature = 0;
 
   function dictionarySettings(dictionary = activeDictionary()) {
     if (dictionary?.settings) return dictionary.settings;
@@ -48,7 +50,7 @@ function create(activeDictionary: () => Dictionary) {
     const registry = tagRegistry(dictionary);
     let value = signatures.get(registry);
     if (!value) {
-      value = stableJson(registry);
+      value = ++lastSignature;
       signatures.set(registry, value);
     }
     return value;

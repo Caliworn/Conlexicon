@@ -53,7 +53,7 @@ function setup() {
     dictionary,
     keep: (rootId) => rootId === state.kept,
     started: () => events.push("started"),
-    stored: (window, key) => stored.push([window.index, window.items.length, key]),
+    stored: (window, key, id) => stored.push([window.index, window.items.length, key, id]),
     arrived: (first) => events.push(first ? "first" : "window"),
     entriesArrived: () => events.push("entries"),
     failed: () => events.push("failed"),
@@ -181,6 +181,7 @@ async function checkWindows() {
   assert.equal(query.current().metrics.length, 11, "a later window does not take the metrics away");
   assert.deepEqual(stored.map(([index, count]) => [index, count]), [[0, 100], [4, 100], [3, 100], [5, 100]]);
   assert.ok(stored.every(([, , key]) => key === query.current().key));
+  assert.ok(stored.every(([, , , id]) => id === query.current().id));
 
   // The farthest windows go with their entries, but not the kept group's.
   show([4], { open: [root(400), root(3)] });

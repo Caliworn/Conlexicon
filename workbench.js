@@ -58,7 +58,7 @@ import { QualityLabels } from "./app/components/quality-labels.ts";
 import { stableJson } from "./app/core/values.ts";
 import { createEngine as createLiquidGlassEngine } from "./lib/liquid-glass-engine.mts";
 import * as listNavigator from "./lib/list-navigator.mts";
-import { createQueryWindowHeights } from "./lib/query-window-heights.mts";
+import { EntryRowLayout } from "./app/components/entry-row-layout.ts";
 import * as rootGroupLayout from "./lib/root-group-layout.mts";
 import * as glossModel from "./lib/gloss-model.mts";
 import * as ipaModel from "./lib/ipa-model.mts";
@@ -223,8 +223,7 @@ function applyUiDensity() {
   }
   entryVirtualList.estimatedItemHeight = estimate;
   entryVirtualList.sizes.clear();
-  entryWindowHeights.reset();
-  rootWindowHeights.reset();
+  rowLayout.reset();
   return true;
 }
 function syncUiDensity() {
@@ -239,18 +238,14 @@ const entryVirtualList = VirtualList.create(entryCardEstimatedHeight(), views.en
   ...listEffects,
   updated: () => entryListNavigator?.update(),
   empty() {
-    entryListNavigatorLayout = { items: null, rows: [], total: 0 };
+    entryListNavigatorLayout = EntryRowLayout.layoutRows([]);
     setEntryListNavigatorActive(false);
   },
 });
-// Heights of the query windows of each list mode, and the mode whose rows the list last drew.
-const entryWindowHeights = createQueryWindowHeights();
-const rootWindowHeights = createQueryWindowHeights();
-let shownWindowHeights = null;
 // Both modes use one navigator; results without an overview still get a thumb.
 let entryListNavigator = null;
 let entryListNavigatorHoldsLoads = false;
-let entryListNavigatorLayout = { items: null, rows: [], total: 0 };
+let entryListNavigatorLayout = EntryRowLayout.layoutRows([]);
 const listOverview = createListOverview(syncEntryListOverview);
 const projectSegments = ListSegments.create();
 // A tick press waiting for its window to load.
@@ -310,12 +305,17 @@ function activeDictionary() {
   return dictionaries.get(state.activeDictionaryId) ?? null;
 }
 
+const entryLabels = EntryLabels.create(activeDictionary);
+const rowLayout = EntryRowLayout.create({
+  list: entryVirtualList, labels: entryLabels, conditions: entryConditions, filters: entryFilters,
+  pageSize: ENTRY_WINDOW_SIZE, expansion: rootExpansionState, expanded: rootGroupIsExpanded, toggles: rootToggledGroupsByWindow,
+});
 const {
   activeTagDisplayIdentity, arrangedTags, definitionOwnParts, definitionSummaryPartsText, dictionarySettings,
-  entryDefinitionItems, entryDefinitionSummaryItems, entryEffectiveTags, entryListChips, entryOwnPartText,
+  entryDefinitionSummaryItems, entryListChips, entryOwnPartText,
   entryPartText, entrySummaryHint, serializeTagList, tagHint, tagIdentityText, tagIsPart, tagIsRedHighlighted,
-  tagRegistry, tagRegistrySignature,
-} = EntryLabels.create(activeDictionary);
+  tagRegistry,
+} = entryLabels;
 const { qualityIssueText, qualityIssueModuleLabel, qualityIssueSeverityLabel } = QualityLabels;
 
 function normalize(value) {
@@ -732,17 +732,7 @@ function renderEntryListStatus() {
 function entryListNavigatorRows() {
   const { items } = entryVirtualList;
   if (entryListNavigatorLayout.items !== items) {
-    let end = 0;
-    const rows = items.map(({ value }) => {
-      const weighted = Number.isFinite(value.weight);
-      const start = !weighted && Number.isInteger(value.resultIndex) ? value.resultIndex : end;
-      const count = weighted
-        ? value.weight
-        : value.kind === "window-placeholder" ? value.resultCount : value.kind === "entry" ? 1 : 0;
-      end = start + count;
-      return { start, count };
-    });
-    entryListNavigatorLayout = { items, rows, total: end };
+    entryListNavigatorLayout = EntryRowLayout.layoutRows(items);
   }
   return { rows: entryListNavigatorLayout.rows, offsets: entryVirtualList.offsets, total: entryListNavigatorLayout.total };
 }
@@ -795,18 +785,10 @@ function entryListPositionText(index) {
       high = middle - 1;
     }
   }
-  const groupIndex = rootRowGroupIndex(entryVirtualList.items[low].value, (index - rows[low].start) / rows[low].count);
+  const groupIndex = EntryRowLayout.rootIndex(entryVirtualList.items[low].value, (index - rows[low].start) / rows[low].count);
   const position = (groupIndex + 1).toLocaleString();
-  const groups = (rootRowGroupIndex(entryVirtualList.items.at(-1).value, 1) + 1).toLocaleString();
+  const groups = (EntryRowLayout.rootIndex(entryVirtualList.items.at(-1).value, 1) + 1).toLocaleString();
   return aText(`${position} / ${groups} 组`, `${position} / ${groups} groups`);
-}
-
-// The group a root-mode row belongs to. A window placeholder stands for many
-// groups; `fraction` (0–1) is how far into it the position falls.
-function rootRowGroupIndex(value, fraction) {
-  return value.kind === "window-placeholder"
-    ? value.groupStart + Math.min(value.groupCount - 1, Math.floor(fraction * value.groupCount))
-    : value.groupIndex;
 }
 
 // The group at the middle of the list's viewport. Locating an entry that
@@ -819,7 +801,7 @@ function rootViewportGroupIndex() {
   const position = container.scrollTop + container.clientHeight / 2;
   const index = VirtualList.indexAt(offsets, position);
   const height = offsets[index + 1] - offsets[index];
-  return rootRowGroupIndex(items[index].value, height > 0 ? (position - offsets[index]) / height : 0);
+  return EntryRowLayout.rootIndex(items[index].value, height > 0 ? (position - offsets[index]) / height : 0);
 }
 
 // Only a hover can start an overview read. A new search or a 409 rebuild
@@ -929,10 +911,23 @@ function renderEntryListContent() {
     return;
   }
   listOverview.retain(query, rootMode);
-  if (rootMode) {
-    renderRootGroupRows(query);
+  if (query.total) {
+    const { rows, options } = rowLayout.build(query);
+    entryVirtualList.render(elements.entryList, rows, {
+      ...options,
+      renderItem: views.entries.project,
+      onRangeChange(range) {
+        if (state.activeView !== "editor" || currentListQuery() !== query) return;
+        const windows = new Set(range.items.map(row => row.windowPageIndex));
+        const load = !entryListNavigatorHoldsLoads;
+        if ("metrics" in query) rootGroupQuery.show(windows, { load, open: EntryRowLayout.openGroups(range.items) });
+        else entryQuery.show(windows, { load });
+      },
+    });
+    setEntryListNavigatorActive(true);
+    alignEntryListJump();
   } else {
-    renderEntryRows(query);
+    entryVirtualList.empty(elements.entryList, entryListEmptyState());
   }
   reading.list.finish();
   reading.list.settled = true;
@@ -963,262 +958,6 @@ function entryListEmptyState() {
     : emptyState(t("noMatch"), t("noMatchBody"));
 }
 
-function renderEntryRows({ id, total, windows }) {
-  if (!total) {
-    entryVirtualList.empty(elements.entryList, entryListEmptyState());
-    return;
-  }
-
-  // Result indexes let the list navigator position by result instead of pixels.
-  const cardHeight = entryVirtualList.estimatedItemHeight;
-  const windowResultCount = (window) => Math.max(0, Math.min(ENTRY_WINDOW_SIZE, total - window.offset));
-  const windowEstimate = (window) => windowResultCount(window) * cardHeight;
-  syncQueryWindowHeights(entryWindowHeights, id, windows, windowEstimate);
-  const rows = windows.flatMap((window) => window.status === "success"
-    ? window.items.map((entry, position) => ({
-      kind: "entry",
-      entry,
-      qualityIssues: entry.qualityIssues || [],
-      windowPageIndex: window.index,
-      windowEstimateScale: entryWindowHeights.scale(window.index),
-      resultIndex: window.offset + position,
-    }))
-    : [{
-      kind: "window-placeholder",
-      windowPageIndex: window.index,
-      status: window.status,
-      estimatedHeight: Math.max(entryWindowHeights.measured(window.index) || windowEstimate(window), cardHeight),
-      resultIndex: window.offset,
-      resultCount: windowResultCount(window),
-    }]);
-  const settingsSizeSignature = entryCardSettingsSizeSignature();
-  const sizeCacheKey = (row) => row.kind === "window-placeholder"
-    ? `window-placeholder:entries:${row.windowPageIndex}:${Math.round(row.estimatedHeight)}`
-    : entryCardSizeCacheKey(row.entry, {
-      qualityIssues: row.qualityIssues,
-      role: "entry",
-      settingsSizeSignature,
-    });
-  settleQueryWindowScales(entryWindowHeights, rows, {
-    naturalHeight: () => cardHeight,
-    sizeCacheKey,
-  });
-  entryVirtualList.render(elements.entryList, rows, {
-    resetToken: entryVirtualResetToken(),
-    getKey: (row) => row.kind === "window-placeholder"
-      ? `window-placeholder:entries:${row.windowPageIndex}`
-      : `entry:${row.entry.id}`,
-    getEstimatedHeight: (row) => row.kind === "window-placeholder"
-      ? row.estimatedHeight
-      : cardHeight * row.windowEstimateScale,
-    getSizeCacheKey: sizeCacheKey,
-    renderItem: views.entries.project,
-    // A navigator drag loads windows only once the pointer pauses.
-    onRangeChange: (range) => entryQuery.show(windowsInRange(range), { load: !entryListNavigatorHoldsLoads }),
-  });
-  setEntryListNavigatorActive(true);
-  alignEntryListJump();
-}
-
-function windowsInRange(range) {
-  return new Set(range.items.map((row) => row.windowPageIndex));
-}
-
-function renderRootGroupRows({ id, total, windows, metrics, entries }) {
-  if (!total) {
-    entryVirtualList.empty(elements.entryList, entryListEmptyState());
-    return;
-  }
-
-  const cardHeight = entryVirtualList.estimatedItemHeight;
-  // What a window that is not loaded comes to, from its totals and the groups in
-  // it the user toggled; the rows that replace it add up to the same.
-  const toggledByWindow = rootToggledGroupsByWindow();
-  const windowEstimate = ({ index }) => rootGroupLayout.windowHeight(
-    cardHeight, metrics[index], rootExpansionState(), toggledByWindow.get(index),
-  );
-  syncQueryWindowHeights(rootWindowHeights, id, windows, windowEstimate);
-  const rows = windows.flatMap((window) => {
-    if (window.status === "success") {
-      return window.items.flatMap((group, position) => rootGroupRows(group, entries.get(group.root.id), {
-        groupIndex: window.offset + position,
-        windowPageIndex: window.index,
-        windowEstimateScale: rootWindowHeights.scale(window.index),
-      }));
-    }
-    const weight = windowEstimate(window);
-    return [{
-      kind: "window-placeholder",
-      windowPageIndex: window.index,
-      groupStart: window.offset,
-      groupCount: metrics[window.index].groupCount,
-      status: window.status,
-      estimatedHeight: Math.max(rootWindowHeights.measured(window.index) || weight, cardHeight),
-      weight,
-    }];
-  });
-  const settingsSizeSignature = entryCardSettingsSizeSignature();
-  const sizeCacheKey = (row) => row.kind === "window-placeholder"
-    ? `window-placeholder:root-groups:${row.windowPageIndex}:${Math.round(row.estimatedHeight)}`
-    : row.kind === "derived-placeholder"
-      ? `derived-status:${currentLanguage}:${row.rootId}:${row.status}:${Math.round(row.estimatedHeight)}`
-    : row.kind === "root"
-    ? entryCardSizeCacheKey(row.group.root, {
-      role: "root",
-      expanded: row.expanded,
-      derivedCount: row.group.derivedCount,
-      settingsSizeSignature,
-    })
-    : entryCardSizeCacheKey(row.entry, {
-      role: row.last ? "derived-last" : "derived",
-      rootId: row.rootId,
-      settingsSizeSignature,
-    });
-  settleQueryWindowScales(rootWindowHeights, rows, {
-    naturalHeight: (row) => row.weight,
-    // A placeholder for derived entries is as tall as it is told to be.
-    sizeCacheKey: (row) => (row.kind === "derived-placeholder" ? "" : sizeCacheKey(row)),
-  });
-  setEntryListNavigatorActive(true);
-  entryVirtualList.render(elements.entryList, rows, {
-    resetToken: entryVirtualResetToken(),
-    getKey: (row) => row.kind === "window-placeholder"
-      ? `window-placeholder:root-groups:${row.windowPageIndex}`
-      : row.kind === "derived-placeholder"
-        ? `derived-status:${row.rootId}:${row.status}`
-      : row.kind === "root"
-        ? `root:${row.group.root.id}`
-        : `derived:${row.rootId}:${row.entry.id}`,
-    getEstimatedHeight: (row) => row.kind === "window-placeholder" || row.kind === "derived-placeholder"
-      ? row.estimatedHeight
-      : row.weight * row.windowEstimateScale,
-    getSizeCacheKey: sizeCacheKey,
-    renderItem: views.entries.project,
-    // A navigator drag loads windows and entries only once the pointer pauses.
-    onRangeChange: (range) => rootGroupQuery.show(windowsInRange(range), {
-      load: !entryListNavigatorHoldsLoads,
-      open: openRootGroupsInRange(range),
-    }),
-  });
-  alignEntryListJump();
-}
-
-// The card of a group and, when it is open, its derived entries. `weight` is a
-// row's estimate before its window's scale; the navigator positions by it
-// (entryListNavigatorRows). `place` has the group's index in the whole result,
-// which the navigator's bubble and tick presses go by.
-function rootGroupRows(group, derived, place) {
-  const rootId = group.root.id;
-  const expanded = rootGroupIsExpanded(group);
-  const card = {
-    kind: "root",
-    group,
-    expanded,
-    ...place,
-    weight: rootGroupLayout.rootCardHeight(entryVirtualList.estimatedItemHeight, expanded),
-  };
-  if (!expanded) return [card];
-  if (derived?.status === "success") {
-    const lastIndex = derived.items.length - 1;
-    return [card, ...derived.items.map((entry, index) => ({
-      kind: "derived",
-      entry,
-      rootId,
-      ...place,
-      first: index === 0,
-      last: index === lastIndex,
-      weight: rootGroupLayout.derivedRowHeight(index === lastIndex),
-    }))];
-  }
-  const weight = rootGroupLayout.derivedPanelHeight(group.derivedCount);
-  return [card, {
-    kind: "derived-placeholder",
-    rootId,
-    ...place,
-    status: derived?.status || "idle",
-    estimatedHeight: weight * place.windowEstimateScale,
-    weight,
-  }];
-}
-
-function openRootGroupsInRange(range) {
-  return range.items
-    .filter((row) => (row.kind === "root" && row.expanded) || row.kind === "derived-placeholder")
-    .map((row) => row.rootId ?? row.group.root.id);
-}
-
-// The list starts at the top again when this changes.
-function entryVirtualResetToken() {
-  return JSON.stringify([
-    state.activeDictionaryId, rootMode, entryConditions.normalizedText(), entryConditions.sort(), activeFilterIdentity(),
-  ]);
-}
-
-function activeFilterIdentity() {
-  const filter = entryFilters.current();
-  return filter && [filter.titleDescriptor, filter.filter, entryFilters.index()];
-}
-
-function virtualListSignaturePart(value) {
-  return String(value ?? "").replace(/\s+/g, " ").trim();
-}
-
-function entryCardSettingsSizeSignature() {
-  const settings = dictionarySettings();
-  return [
-    currentLanguage,
-    settings.entryListTagDisplayLimit,
-    settings.entryListTagsIncludeParts ? "chip-parts" : "no-chip-parts",
-    settings.entryListRawTagDisplay ? "raw-tags" : "display-tags",
-    settings.entryListRawPartDisplay ? "raw-parts" : "display-parts",
-    settings.entryListTagFiltering ? "tag-filtering" : "no-tag-filtering",
-    entryConditions.fieldsKey(),
-    tagRegistrySignature(),
-  ].map(virtualListSignaturePart).join(";");
-}
-
-function entryCardContentSizeSignature(entry) {
-  return [
-    entry.id,
-    entry.updatedAt,
-    entry.lemma,
-    entry.pronunciation,
-    entryOwnPartText(entry),
-    entryEffectiveTags(entry).join(","),
-    entryDefinitionItems(entry).map((definition) => [
-      definition.id,
-      definition.meaning,
-      (definition.examples || []).map((example) => example.content).join("~"),
-      definition.note,
-      definitionOwnParts(definition).join(","),
-    ].map(virtualListSignaturePart).join("~")).join("^"),
-  ].map(virtualListSignaturePart).join(";");
-}
-
-function entryCardSizeCacheKey(entry, options = {}) {
-  const issueSignature = (options.qualityIssues || [])
-    .map((issue) => [
-      issue.code,
-      issue.severity,
-      qualityIssueText(issue).title,
-    ].map(virtualListSignaturePart).join("~"))
-    .join("^");
-  return [
-    "entry-card",
-    state.activeDictionaryId,
-    rootMode ? "root-mode" : "entry-mode",
-    entryConditions.normalizedText(),
-    JSON.stringify(activeFilterIdentity()),
-    options.role || "entry",
-    options.rootId || "",
-    options.expanded ? "expanded" : "collapsed",
-    options.derivedCount ?? "",
-    options.settingsSizeSignature || entryCardSettingsSizeSignature(),
-    entryCardContentSizeSignature(entry),
-    issueSignature,
-  ].map(virtualListSignaturePart).join("|");
-}
-
 function rootSearchExpandsGroups() {
   return Boolean(entryConditions.normalizedText());
 }
@@ -1245,23 +984,23 @@ function expandRootGroup(rootId) {
 // segments count its derived entries only from then on.
 function recordLoadedRootGroups() {
   const query = rootGroupQuery.current();
-  query?.windows.forEach((window) => recordToggledRootGroups(window, query.key));
+  query?.windows.forEach((window) => recordToggledRootGroups(window, query.key, query.id));
 }
 
 // A group index holds only for the query it was read in: after the search or the
 // sort changes, a toggled group counts again once its window has loaded.
-function recordToggledRootGroups(window, queryKey) {
+function recordToggledRootGroups(window, queryKey, queryId) {
   window.items.forEach(({ root, derivedCount, matchedDerivedCount }, position) => {
     if (rootToggledGroups.has(root.id)) {
-      rootToggledGroups.set(root.id, { queryKey, groupIndex: window.offset + position, derivedCount, matchedDerivedCount });
+      rootToggledGroups.set(root.id, { queryKey, queryId, groupIndex: window.offset + position, derivedCount, matchedDerivedCount });
     }
   });
 }
 
 // The toggled groups whose place in the current query is known.
 function rootToggledGroupRecords() {
-  const key = rootGroupQuery.current()?.key;
-  return [...rootToggledGroups.values()].filter((record) => record && record.queryKey === key);
+  const query = rootGroupQuery.current();
+  return [...rootToggledGroups.values()].filter(record => record && record.queryId === query?.id && record.queryKey === query?.key);
 }
 
 function rootToggledGroupsByWindow() {
@@ -1277,53 +1016,7 @@ function resetRootExpansionState() {
   rootExpansionMode = "manual";
   rootToggledGroups.clear();
   rootGroupQuery.dropEntries();
-  rootWindowHeights.reset();
-}
-
-// Takes over the heights of the windows on screen before this draw's rows replace them. The
-// two modes share one list, so its rows count only for the mode that drew them.
-function syncQueryWindowHeights(heights, requestId, pages, estimate) {
-  const shown = shownWindowHeights === heights;
-  heights.sync(requestId, pages, {
-    shownHeight: (index) => (shown ? shownQueryWindowHeight(index) : 0),
-    estimate,
-  });
-  shownWindowHeights = heights;
-}
-
-// Scales the rows of a window that replaced its placeholder in this draw. Rows measured
-// before the window was evicted come back at that height.
-function settleQueryWindowScales(heights, rows, { naturalHeight, sizeCacheKey }) {
-  heights.unsettled().forEach((windowIndex) => {
-    const pageRows = rows.filter((row) => row.windowPageIndex === windowIndex);
-    let cached = 0;
-    let uncached = 0;
-    pageRows.forEach((row) => {
-      const rawKey = sizeCacheKey(row);
-      const height = rawKey
-        ? entryVirtualList.heightFor(entryVirtualList.sizeKey(String(rawKey)))
-        : 0;
-      if (height) {
-        cached += height;
-      } else {
-        uncached += naturalHeight(row);
-      }
-    });
-    const scale = heights.settle(windowIndex, { cached, uncached });
-    pageRows.forEach((row) => {
-      row.windowEstimateScale = scale;
-      if (row.kind === "derived-placeholder") {
-        row.estimatedHeight = row.weight * scale;
-      }
-    });
-  });
-}
-
-function shownQueryWindowHeight(windowIndex) {
-  const { items, sizes } = entryVirtualList;
-  return items.reduce((total, item) => (
-    item.value.windowPageIndex === windowIndex ? total + (sizes.get(item.key) || item.estimatedHeight) : total
-  ), 0);
+  rowLayout.resetRoots();
 }
 
 // With nothing selected, the editor shows the first entry of the plain list. A filter opened
@@ -2248,7 +1941,7 @@ function handleAppShortcut(event) {
       entryConditions, dictionarySettings, activeDictionary, entryOwnPartText,
       entryDefinitionSummaryItems, definitionSummaryPartsText, entryListChips,
       qualityIssueText, qualityIssueModuleLabel, qualityIssueSeverityLabel,
-      rootSearchExpandsGroups, estimatedHeight: () => entryVirtualList.estimatedItemHeight,
+      rootSearchExpandsGroups,
     });
     views.editor.init({
       activeDictionary,
@@ -2728,7 +2421,7 @@ function handleAppShortcut(event) {
       }
       rootExpansionMode = "all";
       rootToggledGroups.clear();
-      rootWindowHeights.reset();
+      rowLayout.resetRoots();
       renderPartFilter();
       renderEntries();
     },

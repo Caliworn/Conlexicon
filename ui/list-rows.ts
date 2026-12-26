@@ -1,7 +1,8 @@
 import type { ChipHint, TagHint } from "./tooltips.ts";
 import type { EntryConditions } from "../app/workspace/entry-conditions.ts";
 import type { ListEntry } from "../app/workspace/entry-query-api.ts";
-import type { QualityIssue, RootGroup } from "../lib/api-contract.mts";
+import type { EntryRow as Row } from "../app/components/entry-row-layout.ts";
+import type { QualityIssue } from "../lib/api-contract.mts";
 import type { DictionarySettings } from "../lib/dictionary-data-model.mts";
 import { entrySearchValueRecords, textMatches, type SearchDictionary } from "../lib/entry-search-model.mts";
 import { aText, t } from "../app/core/i18n.ts";
@@ -12,7 +13,6 @@ interface EntryListContext {
   entryConditions: EntryConditions;
   activeDictionary(): SearchDictionary;
   dictionarySettings(): DictionarySettings;
-  estimatedHeight(): number;
   rootSearchExpandsGroups(): boolean;
   entryOwnPartText(entry: ListEntry, dictionary: undefined, options: { raw: boolean }): string;
   entryDefinitionSummaryItems(entry: ListEntry): { number: number; meaning: string; parts: string[] }[];
@@ -25,12 +25,6 @@ interface EntryListContext {
   qualityIssueModuleLabel(name: string): string;
   qualityIssueSeverityLabel(name: string): string;
 }
-
-type Row =
-  | { kind: "entry"; entry: ListEntry; qualityIssues?: QualityIssue[] }
-  | { kind: "window-placeholder" | "derived-placeholder"; estimatedHeight: number; status: string }
-  | { kind: "derived"; entry: ListEntry; rootId: string; first: boolean; last: boolean }
-  | { kind: "root"; group: RootGroup; expanded: boolean };
 
 const snippetLabels: Record<string, string> = {
   definitions: "meaning", examples: "example", notes: "entryNotes",
@@ -105,7 +99,7 @@ function project(context: EntryListContext, row: Row) {
       };
     case "window-placeholder":
       return {
-        kind: row.kind, height: Math.max(row.estimatedHeight || 0, context.estimatedHeight()),
+        kind: row.kind, height: row.estimatedHeight,
         status: row.status === "loading" ? aText("加载中", "Loading") : "",
       };
     case "root": {
@@ -121,7 +115,7 @@ function project(context: EntryListContext, row: Row) {
       };
     }
     case "derived": return { ...row, card: card(context, row.entry, true) };
-    case "entry": return { kind: row.kind, card: card(context, row.entry, false, row.qualityIssues) };
+    case "entry": return { kind: row.kind, card: card(context, row.entry, false, row.entry.qualityIssues) };
   }
 }
 
