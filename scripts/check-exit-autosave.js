@@ -60,7 +60,7 @@ function fixture(t, { creating = false, ...browser } = {}) {
   const item = draft({ ...text });
   item.id = creating ? "" : initial.id;
   item.anchorItemId = "anchor";
-  item.renaming = () => false;
+  item.structurePending = () => false;
   item.itemId = () => item.id;
   item.apply = (result) => {
     item.id = result.item.id;
@@ -348,4 +348,45 @@ test("a beacon is used only without keepalive, cannot confirm, and never creates
   assert.equal(calls[0].keepalive, false);
   calls[0].confirm();
   assert.equal(await item.queue.pending, true);
+});
+
+test("uncertain group changes suspend exit/resume and keep unsent content until checked", async (t) => {
+  const { calls, item, flush } = fixture(t);
+  const { queue } = item;
+  queue.requireReview(new Error("Group read unavailable"));
+  item.live = { ...text, content: "unsent edit" };
+  queue.edited();
+  flush();
+  queue.resume();
+  assert.equal(queue.protectExit(), true);
+  assert.equal(queue.autoSaveEnabled(), false);
+  assert.equal(calls.length, 0);
+  item.live.group = item.baseline.group = "new group";
+  queue.reviewed();
+  assert.equal(queue.failure, null);
+  assert.equal(queue.protectExit(), true);
+  const saved = queue.save();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].body.item, item.live);
+  calls[0].confirm();
+  assert.equal(await saved, true);
+  assert.equal(queue.protectExit(), false);
+  queue.requireReview(new Error("No content changes"));
+  assert.equal(queue.protectExit(), true);
+  queue.reviewed();
+  assert.equal(await queue.save(), true);
+  assert.equal(calls.length, 1);
+});
+
+test("checking structure cannot settle an earlier lost text receipt", async (t) => {
+  const { calls, item } = fixture(t);
+  item.live = { ...text, content: "intermediate value" };
+  const lost = item.queue.save();
+  calls[0].reply({}, 500);
+  assert.equal(await lost, false);
+  item.live = { ...text };
+  item.queue.requireReview(new Error("Separate structural error"));
+  item.queue.reviewed();
+  assert.equal(item.queue.failure?.kind, "unconfirmed");
+  assert.equal(item.queue.protectExit(), true);
 });

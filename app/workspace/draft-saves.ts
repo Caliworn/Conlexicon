@@ -27,7 +27,7 @@ interface Draft<T, Receipt> {
 interface CorpusDraft extends Draft<CorpusText, CorpusSaveResponse> {
   itemId(): string;
   anchorItemId: string;
-  renaming(): boolean;
+  structurePending(): boolean;
 }
 
 interface Writer<T, Receipt> {
@@ -69,6 +69,7 @@ function createQueue<T, Receipt>(draft: Draft<T, Receipt>, writer: Writer<T, Rec
   function clearFailure() {
     if (!failure) return;
     failure = null;
+    reviewing = false;
     draft.failureChanged(null);
   }
 
@@ -132,6 +133,21 @@ function createQueue<T, Receipt>(draft: Draft<T, Receipt>, writer: Writer<T, Rec
     return draft.automatic() && (pending !== null || !failure || (failure.kind === "rejected" && failure.edited === true));
   }
 
+  // An unverified structural write (notably a group rename) can make a
+  // subsequent PUT stale. Do not send it automatically on hide or resume.
+  let reviewing = false;
+  function requireReview(error: unknown) {
+    if (pending) throw new Error("Cannot replace a pending save with a structural error");
+    cancelTimer();
+    reviewing = reviewing || failure?.kind !== "unconfirmed";
+    fail({ kind: "unconfirmed", error });
+  }
+
+  function reviewed() {
+    if (reviewing && !pending) clearFailure();
+    reviewing = false;
+  }
+
   function canStartAutoSave() {
     return draft.current() && autoSaveEnabled() && !writer.blocked() && !pending;
   }
@@ -141,6 +157,7 @@ function createQueue<T, Receipt>(draft: Draft<T, Receipt>, writer: Writer<T, Rec
   function discard() {
     cancelTimer();
     followPending = false;
+    reviewing = false;
     failure = null;
     return pending?.snapshot;
   }
@@ -191,7 +208,7 @@ function createQueue<T, Receipt>(draft: Draft<T, Receipt>, writer: Writer<T, Rec
   }
 
   return {
-    dirty, protectExit, exit, resume, autoSaveEnabled, schedule, edited, cancelTimer, save, discard,
+    dirty, protectExit, exit, resume, requireReview, reviewed, autoSaveEnabled, schedule, edited, cancelTimer, save, discard,
     get pending() { return pending?.done; },
     get failure() { return failure; },
   };
@@ -218,7 +235,7 @@ export function createDraftSaves(capabilities: ExitCapabilities) {
   function corpus(id: string, draft: CorpusDraft) {
     return createQueue(draft, {
       same: sameCorpusText,
-      blocked: draft.renaming,
+      blocked: draft.structurePending,
       send: (value) => {
         const itemId = draft.itemId();
         const request = prepareCorpusSave(id, itemId, value, draft.anchorItemId);

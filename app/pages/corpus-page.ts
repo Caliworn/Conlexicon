@@ -3,7 +3,7 @@
 import { VirtualList } from "../components/virtual-list.ts";
 import { aText, formatText, t } from "../core/i18n.ts";
 import { appConfirm, appInfoDialog, appTextPrompt, showToast } from "../core/dialogs.ts";
-import { showApiErrorToast } from "../core/api.ts";
+import { showApiErrorToast, writeRefused } from "../core/api.ts";
 import { showContextMenu } from "../core/context-menu.ts";
 import * as glossModel from "../../lib/gloss-model.mts";
 
@@ -37,6 +37,7 @@ interface Draft {
   links: CorpusLink[];
   linksStatus: "loading" | "success" | "error";
   linkRead?: symbol;
+  verifyGroup?: { from: string; merged: boolean; reading?: Promise<boolean> };
   queue: ReturnType<Open>;
   key: symbol;
 }
@@ -70,6 +71,7 @@ interface CorpusEditor {
     groups: string[];
     preview: string;
     autoSave: boolean;
+    deleting: boolean;
     linkStatus: string;
     listEmpty: boolean;
     failed: boolean;
@@ -108,6 +110,7 @@ interface Shell {
   confirmUnsavedChanges(message: string, choices: { save(): Promise<boolean>; discard(): void | false }): Promise<boolean>;
   showView(view: "corpus"): Promise<unknown>;
   corpusChanged: Dictionaries["corpusChanged"];
+  invalidateLinkedEntries: Dictionaries["invalidateLinkedEntries"];
   rows: List["surface"];
   listEffects: Parameters<typeof VirtualList.create>[2];
   editor: CorpusEditor;
@@ -134,6 +137,9 @@ export default function createCorpusPage() {
   let listVersion = 0;
   let opening: symbol | null = null;
   let revealing: symbol | null = null;
+  let checkingDeletion: symbol | null = null;
+  const deletions = new WeakMap<DictionaryInstance, Set<string>>();
+  const unlinking = new WeakMap<DictionaryInstance, Set<string>>();
   let disposed = false;
   let leaving = false;
   // While a group rename is in flight, neither the auto-save timer nor the
@@ -401,7 +407,8 @@ export default function createCorpusPage() {
       queue: shell.openCorpusQueue(dictionary.id, {
         current: () => corpusDraftState === draftState && shell.activeDictionaryInstance() === instance,
         automatic: () => shell.dictionarySettings().corpusAutoSave,
-        renaming: () => corpusGroupRenameInFlight,
+        structurePending: () => corpusGroupRenameInFlight || Boolean(draftState.verifyGroup)
+          || Boolean(deletions.get(instance)?.has(draftState.itemId)),
         itemId: () => draftState.itemId,
         anchorItemId,
         read() {
@@ -479,11 +486,13 @@ export default function createCorpusPage() {
   async function loadCorpusItemLinks(dictionary: Dictionary, draftState: Draft) {
     const read = Symbol();
     draftState.linkRead = read;
+    let changed = false;
     try {
       const { links } = await shell.readCorpusLinks(dictionary.id, draftState.itemId);
       if (corpusDraftState !== draftState || draftState.linkRead !== read) {
         return;
       }
+      changed = draftState.item.linkCount !== links.length;
       draftState.links = links;
       draftState.item = { ...draftState.item, linkCount: links.length };
       draftState.linksStatus = "success";
@@ -493,6 +502,10 @@ export default function createCorpusPage() {
       }
       draftState.linksStatus = "error";
       console.error(error);
+    }
+    if (changed && corpusListState?.instance === draftState.instance) {
+      corpusListState.updateItem(draftState.itemId, row => ({ ...row, linkCount: draftState.links.length }));
+      renderCorpusList();
     }
     renderCorpusLinks();
   }
@@ -538,10 +551,11 @@ export default function createCorpusPage() {
       if (!draft.itemId) discardCorpusDraft();
       return true;
     }
+    if (deletions.get(draft.instance)?.has(draft.itemId)) return false;
     if (queue.autoSaveEnabled()) return queue.save();
     const message = queue.failure?.kind === "unconfirmed" ? t(corpusUnconfirmedKey(draft)) : t("unsavedCorpusConfirm");
     return shell.confirmUnsavedChanges(message, {
-      save: () => queue.save(),
+      save: () => draft.verifyGroup ? saveCorpus() : queue.save(),
       discard: () => corpusDraftState === draft && discardCorpusDraft(),
     });
   }
@@ -549,7 +563,8 @@ export default function createCorpusPage() {
   async function selectCorpusItem(itemId: string, reveal?: symbol) {
     if (!reveal) revealing = null;
     const dictionary = shell.activeDictionary();
-    if (!dictionary || corpusDraftState?.itemId === itemId) {
+    const owner = shell.activeDictionaryInstance();
+    if (!dictionary || !owner || deletions.get(owner)?.has(itemId) || corpusDraftState?.itemId === itemId) {
       return;
     }
     if (!(await resolveCorpusDraft())) {
@@ -727,8 +742,9 @@ export default function createCorpusPage() {
       try {
         result = await shell.moveCorpusItem(dictionary.id, itemId, body);
       } catch (error) {
+        if (corpusListState !== listState || !shell.isDictionaryLoaded(listState.instance)) return;
         listState.moveEpoch += 1;
-        showApiErrorToast(error, "saveFailed");
+        showApiErrorToast(error, writeRefused(error) ? "saveFailed" : "corpusMoveUnconfirmed");
         reloadCorpusGroupSource(listState, sourceKey);
         return;
       }
@@ -737,7 +753,7 @@ export default function createCorpusPage() {
         return;
       }
       listState.syncedUpdatedAt = result.updatedAt;
-      if (result.location.index !== expectedIndex) {
+      if (result.location.index !== expectedIndex || sourceKey !== "group:" + result.location.group) {
         reloadCorpusGroupSource(listState, sourceKey);
       }
     }).catch((error) => console.error(error));
@@ -1007,6 +1023,35 @@ export default function createCorpusPage() {
     return { message: formatText("corpusGroupRenameNew", { count }), confirmText: t("corpusGroupRenameConfirm") };
   }
 
+  // Confirm the item's actual group before the next PUT. Keep both its
+  // unsent text and any explicit group choice made during the request.
+  async function verifyRenamedGroup(draft: Draft) {
+    const review = draft.verifyGroup;
+    if (!review) return true;
+    if (review.reading) return review.reading;
+    review.reading = checkRenamedGroup(draft, review).finally(() => { review.reading = undefined; });
+    return review.reading;
+  }
+
+  async function checkRenamedGroup(draft: Draft, review: NonNullable<Draft["verifyGroup"]>) {
+    const current = () => corpusDraftState === draft && shell.activeDictionaryInstance() === draft.instance;
+    try {
+      const { item } = await shell.readCorpusItem(draft.dictionaryId, draft.itemId);
+      if (!current()) return false;
+      if (item.group !== review.from) applyCorpusGroupRenamed(draft.instance, review.from, item.group, review.merged);
+      draft.verifyGroup = undefined;
+      draft.queue.reviewed();
+      renderCorpusEditor();
+      return true;
+    } catch (error) {
+      if (current()) {
+        draft.queue.requireReview(error);
+        showApiErrorToast(error, "corpusRenameReadFailed");
+      }
+      return false;
+    }
+  }
+
   // The old name must not come back through any save after the rename: pending
   // auto-save changes are saved first, and while the request is in flight the
   // auto-save timer and the page-hide flush leave the corpus item alone. The
@@ -1036,6 +1081,18 @@ export default function createCorpusPage() {
           if (error instanceof Error && "details" in error && isPlainRecord(error.details)
             && typeof error.details.count === "number") counts.set(to, error.details.count);
           return false;
+        }
+        if (shell.activeDictionaryInstance() !== instance) return false;
+        if (!writeRefused(error)) {
+          console.error(error);
+          const draft = corpusDraftState;
+          if (draft?.instance === instance && draft.itemId && draft.saved.group === from) {
+            draft.verifyGroup = { from, merged: Boolean(counts.get(to)) };
+            if (!(await verifyRenamedGroup(draft))) return true;
+          }
+          await resetCorpusListData(shell.activeDictionary());
+          if (shell.activeDictionaryInstance() === instance) showToast(t("corpusRenameUnconfirmed"));
+          return true;
         }
         showApiErrorToast(error, "saveFailed");
         if (hasCode(error, "corpus_group_not_found")) {
@@ -1132,6 +1189,7 @@ export default function createCorpusPage() {
       id: draft.itemId, group: shell.corpusGroupLabel(draft.saved.group),
       groups: (corpusListState?.groups || []).map(group => group.name).filter(Boolean),
       autoSave: shell.dictionarySettings().corpusAutoSave && !draft.queue.failure,
+      deleting: Boolean(deletions.get(draft.instance)?.has(draft.itemId)),
       preview: draft.draft.content,
     });
     renderCorpusLinks();
@@ -1177,28 +1235,43 @@ export default function createCorpusPage() {
     }))) {
       return;
     }
+    const owner = draftState.instance;
+    if (owner !== shell.activeDictionaryInstance() || draftState !== corpusDraftState) return;
+    const pending = unlinking.get(owner) ?? new Set<string>();
+    const id = draftState.itemId;
+    if (pending.has(id) || deletions.get(owner)?.has(id)) return;
+    pending.add(id);
+    unlinking.set(owner, pending);
     let result;
     try {
-      result = await shell.unlinkCorpusDefinition(dictionary.id, draftState.itemId, definitionId);
+      result = await shell.unlinkCorpusDefinition(dictionary.id, id, definitionId);
+      if (result.entryId !== link.entryId) throw new Error("Missing or mismatched corpus unlink receipt");
     } catch (error) {
-      showApiErrorToast(error, "saveFailed");
-      if (hasCode(error, "corpus_link_not_found") && corpusDraftState === draftState) {
-        await loadCorpusItemLinks(dictionary, draftState);
+      if (!shell.isDictionaryLoaded(owner)) return;
+      const refused = writeRefused(error);
+      if (!refused) shell.invalidateLinkedEntries(owner);
+      if (shell.activeDictionaryInstance() !== owner) return;
+      if (!refused || hasCode(error, "corpus_link_not_found")) {
+        const open = corpusDraftState;
+        if (open?.instance === owner && open.itemId === id) await loadCorpusItemLinks(dictionary, open);
+        else if (corpusListState?.instance === owner) void resetCorpusListData(shell.activeDictionary());
       }
+      if (shell.activeDictionaryInstance() === owner) showApiErrorToast(error, refused ? "saveFailed" : "corpusUnlinkUnconfirmed");
       return;
+    } finally {
+      pending.delete(id);
     }
-    if (!shell.corpusChanged(draftState.instance, result)) return;
-    if (draftState.instance !== shell.activeDictionaryInstance()) return;
+    if (!shell.corpusChanged(owner, result) || owner !== shell.activeDictionaryInstance()) return;
+    draftState.linkRead = undefined;
     draftState.links = result.links;
     draftState.item = { ...draftState.item, linkCount: result.links.length };
-    if (corpusListState?.instance === draftState.instance) {
+    if (corpusListState?.instance === owner) {
       corpusListState.syncedUpdatedAt = result.updatedAt;
-      corpusListState.updateItem(draftState.itemId, (item) => ({ ...item, linkCount: result.links.length }));
+      corpusListState.updateItem(id, (item) => ({ ...item, linkCount: result.links.length }));
       renderCorpusList();
     }
-    if (corpusDraftState === draftState) {
-      renderCorpusLinks();
-    }
+    if (corpusDraftState === draftState) renderCorpusLinks();
+    else if (corpusDraftState?.itemId === id) void loadCorpusItemLinks(dictionary, corpusDraftState);
   }
 
   function syncCorpusEditorToDraft() {
@@ -1281,6 +1354,8 @@ export default function createCorpusPage() {
     }
     const { queue } = draft;
     if (queue.pending) return queue.pending;
+    if (deletions.get(draft.instance)?.has(draft.itemId)) return false;
+    if (draft.verifyGroup && !(await verifyRenamedGroup(draft))) return false;
     if (!draft.itemId && queue.failure?.kind === "unconfirmed") {
       const returnFocus = document.activeElement;
       const confirmed = await appConfirm(t(corpusUnconfirmedKey(draft)), { confirmText: t("createEntryAgain") });
@@ -1335,38 +1410,96 @@ export default function createCorpusPage() {
   async function deleteCorpusItem(item?: Item) {
     const dictionary = shell.activeDictionary();
     const instance = shell.activeDictionaryInstance();
-    if (!dictionary || !instance || !item?.id) {
+    if (!dictionary || !instance || !item?.id) return;
+    const { id } = item;
+    const pending = deletions.get(instance) ?? new Set<string>();
+    if (pending.has(id) || unlinking.get(instance)?.has(id)) return;
+    deletions.set(instance, pending);
+    const draft = corpusDraftState;
+    const operation = Symbol();
+    checkingDeletion = operation;
+    const visible = () => shell.activeView() === "corpus" && shell.activeDictionaryInstance() === instance && !disposed;
+    const current = () => visible() && checkingDeletion === operation && corpusDraftState === draft;
+    if (draft?.itemId === id && draft.queue.pending && !(await draft.queue.pending)) return;
+    if (!current()) return;
+    let links;
+    try {
+      // Only this visit and draft may present a confirmation for the row.
+      links = (await shell.readCorpusLinks(dictionary.id, id)).links;
+    } catch (error) {
+      if (current()) showApiErrorToast(error, "corpusLoadFailed");
       return;
     }
+    if (!current()) return;
     const name = shell.corpusItemLabel(corpusShownItem(item));
+    const message = links.length
+      ? formatText("deleteLinkedCorpusItemConfirm", { name, links: corpusLinkSummary(links) })
+      : formatText("deleteCorpusItemConfirm", { name });
+    if (!(await appConfirm(message, { danger: true })) || !current()) return;
+
+    pending.add(id);
+    if (draft?.itemId === id) {
+      draft.queue.cancelTimer();
+      shell.editor.view.deleting = true;
+    }
     try {
-      // Reading the links first means the confirmation can list them and the
-      // delete never meets the server's 409 for a linked item; that rejection
-      // only guards a link added in between.
-      const { links } = await shell.readCorpusLinks(dictionary.id, item.id);
-      if (shell.activeView() !== "corpus" || shell.activeDictionaryInstance() !== instance) return;
-      const message = links.length
-        ? formatText("deleteLinkedCorpusItemConfirm", { name, links: corpusLinkSummary(links) })
-        : formatText("deleteCorpusItemConfirm", { name });
-      if (!(await appConfirm(message, { danger: true })) || shell.activeDictionaryInstance() !== instance) {
-        return;
+      if (draft?.itemId === id && draft.queue.pending && !(await draft.queue.pending)) return;
+      let saved: Dictionary | null;
+      let confirmed = true;
+      try {
+        const result = await shell.deleteCorpusItem(dictionary.id, id, links.length > 0);
+        saved = shell.corpusChanged(instance, result);
+      } catch (error) {
+        if (!shell.isDictionaryLoaded(instance)) return;
+        if (writeRefused(error)) {
+          if (visible()) showApiErrorToast(error, "saveFailed");
+          return;
+        }
+        console.error(error);
+        confirmed = false;
+        shell.invalidateLinkedEntries(instance);
+        if (shell.activeDictionaryInstance() !== instance) return;
+        let missing = false;
+        try {
+          await shell.readCorpusItem(instance.id, id);
+        } catch (checkError) {
+          missing = hasCode(checkError, "corpus_item_not_found");
+          if (!missing) {
+            if (draft?.itemId === id && corpusDraftState === draft) draft.queue.requireReview(checkError);
+            console.error("Could not verify corpus deletion", checkError);
+          }
+        }
+        if (shell.activeDictionaryInstance() !== instance) return;
+        if (!missing) {
+          if (visible()) showToast(t("corpusDeleteUnconfirmed"));
+          return;
+        }
+        saved = shell.activeDictionary();
       }
-      const result = await shell.deleteCorpusItem(dictionary.id, item.id, links.length > 0);
-      const saved = shell.corpusChanged(instance, result);
       if (!saved) return;
       const view = corpusViewStates.get(instance);
-      if (view?.selectedItemId === item.id) view.selectedItemId = "";
-      if (corpusDraftState?.instance === instance && corpusDraftState.itemId === item.id) {
+      if (view?.selectedItemId === id) view.selectedItemId = "";
+      if (corpusDraftState?.instance === instance && corpusDraftState.itemId === id) {
         corpusDraftState.queue.cancelTimer();
         corpusDraftState = null;
       }
-      if (shell.activeDictionaryInstance() !== instance || shell.activeView() !== "corpus") return;
+      if (!visible()) {
+        if (corpusListState?.instance === instance) {
+          corpusListState.dispose();
+          corpusListState = null;
+        }
+        return;
+      }
       await resetCorpusListData(saved);
-      if (shell.activeDictionaryInstance() !== instance || shell.activeView() !== "corpus") return;
+      if (!visible()) return;
       renderCorpusEditor();
-      showToast(t("corpusItemDeleted"));
-    } catch (error) {
-      showApiErrorToast(error, "saveFailed");
+      showToast(t(confirmed ? "corpusItemDeleted" : "corpusDeleteAbsent"));
+    } finally {
+      pending.delete(id);
+      if (corpusDraftState?.instance === instance && corpusDraftState.itemId === id) {
+        shell.editor.view.deleting = false;
+        corpusDraftState.queue.schedule();
+      }
     }
   }
 
@@ -1420,7 +1553,7 @@ export default function createCorpusPage() {
     renderLocale: (dictionary) => renderCorpusLocale(dictionary),
     onEntryDeleted,
     onOtherPageShown() {
-      opening = revealing = null;
+      opening = revealing = checkingDeletion = null;
       clearTimeout(corpusSearchTimer);
       finishCorpusDrag();
     },

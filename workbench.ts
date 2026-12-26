@@ -2225,6 +2225,7 @@ function handleAppShortcut(event: KeyboardEvent) {
       confirmUnsavedChanges,
       showView,
       corpusChanged: dictionaries.corpusChanged,
+      invalidateLinkedEntries: dictionaries.invalidateLinkedEntries,
       listEffects,
       rows: views.corpusRows,
       editor: views.corpus,

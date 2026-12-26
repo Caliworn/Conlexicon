@@ -186,6 +186,15 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace,
     return dictionary;
   }
 
+  // A lost unlink or deletion receipt may hide changes to entry examples.
+  // Drop affected projections without guessing a new timestamp or importing
+  // an entire workspace over live drafts.
+  function invalidateLinkedEntries(token: DictionaryInstance) {
+    if (!loaded(token)) return;
+    invalidate(token.id);
+    changed(token.id, true);
+  }
+
   function corpusChanged(token: DictionaryInstance, saved: CorpusChange) {
     const dictionary = update(token, saved);
     const affectsEntries = "entryId" in saved
@@ -275,7 +284,7 @@ export function createDictionaries(reads: Reads, read = readDictionaryWorkspace,
 
   return {
     list, get, workspace, instance, loaded, refresh, refreshCounts, adopt, retire, profileSaved,
-    entries, beginIpaBatch, moduleSaved, corpusChanged, reconcileTags, tagsChanged, tagPreferencesSaved,
+    entries, beginIpaBatch, moduleSaved, corpusChanged, invalidateLinkedEntries, reconcileTags, tagsChanged, tagPreferencesSaved,
   };
 }
 

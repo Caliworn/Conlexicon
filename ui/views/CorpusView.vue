@@ -39,14 +39,14 @@ const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, corpus
               </button>
             </div>
             <button v-if="corpus.view.failed" type="button" class="secondary-button" data-control-tone="neutral" @click="actions.corpus.retry">
-            {{ tr("corpusRetry") }}
-          </button>
-          <div class="corpus-item-list" id="corpusItemList" :ref="corpus.itemList" v-edge-fade data-edge-fade
-              @dragstart="actions.corpus.dragStart" @dragover="actions.corpus.dragOver"
-              @dragleave="actions.corpus.dragLeave" @drop="actions.corpus.drop">
-            <CorpusRows />
-            <div v-if="corpus.view.marker !== null" class="list-drop-marker" aria-hidden="true" :style="{ top: corpus.view.marker + 'px' }"></div>
-          </div>
+              {{ tr("corpusRetry") }}
+            </button>
+            <div class="corpus-item-list" id="corpusItemList" :ref="corpus.itemList" v-edge-fade data-edge-fade
+                @dragstart="actions.corpus.dragStart" @dragover="actions.corpus.dragOver"
+                @dragleave="actions.corpus.dragLeave" @drop="actions.corpus.drop">
+              <CorpusRows />
+              <div v-if="corpus.view.marker !== null" class="list-drop-marker" aria-hidden="true" :style="{ top: corpus.view.marker + 'px' }"></div>
+            </div>
           </aside>
         </div>
         <section class="corpus-editor-panel" data-surface="content-shell" id="corpusEditor" :ref="corpus.editor"><CorpusEditor /></section>

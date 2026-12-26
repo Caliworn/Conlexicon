@@ -27,7 +27,7 @@ function jump(event: MouseEvent) {
 </script>
 <template>
   <form v-if="view.fields" :key="view.fields.key" class="corpus-form" :data-corpus-item-id="view.id"
-    autocomplete="off" @submit.prevent="corpus.save" @input="corpus.edited">
+    :aria-busy="view.deleting || undefined" :inert="view.deleting" autocomplete="off" @submit.prevent="corpus.save" @input="corpus.edited">
     <div class="form-heading compact-heading">
       <div>
         <p class="eyebrow">{{ tr("corpusItem") }}</p>

@@ -112,3 +112,30 @@ test.describe("recovering a failed group overview", () => {
     expect(count).toBe(2);
   });
 });
+
+test.describe("recovering a mismatched corpus window", () => {
+  test.use({ allowedConsoleErrors: [/^Error: Missing or mismatched corpus window\b/] });
+  test("a successful HTTP status with a wrong offset requires explicit retry", async ({ page, app }) => {
+    const item = await create(page, app);
+    let count = 0;
+    await page.route(searches, async route => {
+      if (++count !== 1) return route.continue();
+      const response = await route.fetch();
+      const result = await response.json();
+      result.pageInfo.windowOffset++;
+      await route.fulfill({ json: result });
+    });
+    await search(page).fill(query);
+    const retry = page.getByRole("button", { name: "重试读取语料" });
+    await expect(retry).toBeInViewport();
+    await expect(loadedCorpusCards(page)).toHaveCount(0);
+    await page.setViewportSize({ width: 1100, height: 620 });
+    await expect(retry).toBeInViewport();
+    expect(count).toBe(1);
+    await retry.click();
+    await expect(loadedCorpusCards(page)).toHaveCount(1);
+    await expect(loadedCorpusCards(page).first()).toHaveAttribute("data-corpus-item-id", item.id);
+    await expect(retry).toHaveCount(0);
+    expect(count).toBe(2);
+  });
+});

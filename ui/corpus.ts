@@ -31,7 +31,7 @@ export function createCorpusEditor() {
   const view = shallowReactive({
     marker: null as number | null, failed: false,
     fields: null as ReturnType<typeof openFields> | null,
-    id: "", empty: "", group: "", groups: [] as string[], autoSave: false,
+    id: "", empty: "", group: "", groups: [] as string[], autoSave: false, deleting: false,
     preview: "", linkStatus: "", links: [] as Link[], listEmpty: false,
   });
   // An ID is assigned *during* editing on first POST. A language change or
