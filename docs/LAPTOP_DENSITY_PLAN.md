@@ -30,7 +30,7 @@
 ### 3.1 界面密度与触发
 
 - 全局偏好 `data/index.json` 的 `uiDensity`：`auto`／`compact`／`comfortable`，接口见 [API 契约](API_CONTRACT.md)。在导航底部的“外观”菜单里选择，菜单分“皮肤”和“界面密度”两组。
-- `app.js` 的 `resolvedUiDensity()` 把偏好解析成 `compact` 或 `comfortable`，写到 `body[data-density]`。自动档在宽度不小于 800px、高度不超过 920px 时取紧凑（`compactDensityMediaQuery`）；手动选紧凑时，800px 以下的移动布局也套用页头、卡片和详情的紧凑规则。
+- `workbench.ts` 中的 `resolvedUiDensity()` 把偏好解析成 `compact` 或 `comfortable`，由 `applyUiDensity()` 写入 `body[data-density]`。自动档在宽度不小于 800px、高度不超过 920px 时取紧凑（`compactDensityMediaQuery`）；手动选紧凑时，800px 以下的移动布局也套用页头、卡片和详情的紧凑规则。
 - 紧凑规则只按 `body[data-density]` 生效。样式里不写按窗口高度的紧凑规则，样式契约检查禁止重新出现。
 
 ### 3.2 密度 token
@@ -44,7 +44,7 @@
 - 导航项高度自适应：`.tool-list` 的行为 `minmax(var(--nav-item-min-height), var(--nav-item-max-height))`，按钮拉伸到行高，列表收缩到导航面板的剩余空间，行在 36px 与最大值之间等分，再不够才滚动。最大值沿用改动前的实际高度：经典与层叠玻璃 54px，液态玻璃 50px，图标栏 50px（`--nav-rail-item-max-height`）。按钮上下内边距固定 4px。
 - 项间距 `clamp(2px, calc(2.5vh - 13px), 皮肤值)`：约 600px 高时 2px，920px 时到经典的 10px；液态玻璃最多 4px。
 - `@media (pointer: coarse)` 在所有尺寸下把最小行高提到 44px，手机抽屉里的 11 项在 812px 高时也能放下。
-- 底部按钮在紧凑档合成一行图标按钮，由 `app.js` 的 `navLabelHidden()` 为标签被隐藏的按钮打开 tooltip。图标栏和底部按钮另有 `--nav-rail-section-gap`、`--nav-utility-min-height`。
+- 底部按钮在紧凑档合成一行图标按钮，`ui/tooltips.ts` 根据 `ui/Navigation.vue` 中的 `.utility-label` 是否可见决定是否显示提示。图标栏和底部按钮另有 `--nav-rail-section-gap`、`--nav-utility-min-height`。
 - 800 和 1280 两个宽度阈值、800–1279px 强制图标栏的规则不变。
 
 ### 3.4 页头

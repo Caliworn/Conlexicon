@@ -92,9 +92,10 @@
 
 ### 检查
 
-- 改动的每个 `.js` 文件执行 `node --check`；改动涉及应用入口时检查 `app.js` 或 `server.js`。`node --check` 不认识 TypeScript 语法，`.ts`／`.mts` 文件由 `npm run check:types` 检查。
+- 改动的每个 `.js`、`.mjs` 文件（含服务入口 `server.js`）执行 `node --check`。改动 `.ts`、`.mts` 或 `.vue` 文件时执行 `npm run check:types`，覆盖严格类型、组件模板与依赖边界。前端入口是 `ui/main.ts` 和 `ui/App.vue`，壳层装配在 `workbench.ts`。
+- 首次检出或锁文件变更后运行 `npm ci`。手动启动、离线打包检查和直接运行 Playwright 前，先用 `npm run build` 生成当前源码的 `dist/conlexicon/`。开发时可用 `npm run dev` 持续构建。构建产物不提交。
 - 跨模块、SQLite/API、查询缓存、导入转换或测试基础设施的改动，运行 `node scripts/check-all.js`。依赖 SQLite 的检查在 SQLite 不可用时必须失败，不打印 `skipped` 后成功退出。
-- 改动前端交互、导航与未保存检查、自动保存、浮层按键或列表渲染时，运行 `npm run check:e2e`（先 `npm install`，需要本机 Microsoft Edge）。它在每个测试里自己启动和回收服务（系统分配端口、临时数据目录），不需要按“本地服务”探测端口；改了界面文案或结构使测试定位不到元素时，同步更新 `e2e/`。
+- 改动前端交互、导航与未保存检查、自动保存、浮层按键或列表渲染时，运行 `npm run check:e2e`。命令自带类型检查和生产构建，默认使用本机 Microsoft Edge。每例自建和回收临时服务（系统分配端口、临时数据目录），无需探测开发端口。改了界面文案或结构使测试定位不到元素时，同步更新 `e2e/`。
 - 所有文本改动完成后执行 `git diff --check`。
 - 测试断言当前行为、公开契约或明确记录的架构不变量。不为证明已删除的路由、表、字段或旧实现“仍然不存在”而写墓碑断言；确需断言某项不存在时，在断言信息或契约里写明它防止的当前风险（如 summary DTO 不携带 items）。
 - 测试夹具可以用 `n`、`v`、`adj` 等示例词性，但只有契约涉及词性时才断言具体值、顺序或数量。旧 JSON 字段转换在 conversion service / legacy migration 的专门契约中验证。

@@ -1,8 +1,6 @@
 # Conlexicon / 构典
 
-> **Vue 3 experiment · 独立实验分支**
-> This checkout builds all eleven pages with Vue, TypeScript and Vite. Try the [temporary demo](#run-the-vue-experiment--运行-vue-实验版) or read the [comparison](docs/VUE3_EXPERIMENT.md).
-> 本分支以 Vue、严格 TypeScript 和 Vite 构建全部 11 页，保留原 Node 服务和 SQLite 数据格式。请从[临时演示](#run-the-vue-experiment--运行-vue-实验版)开始，主线仍保留原版。
+[Run locally / 本地运行](#run-locally--本地运行) · [Offline package / 离线目录](docs/VUE3_OFFLINE.md)
 
 Conlexicon is a local-first web dictionary and editor for constructed languages. It manages multiple dictionaries, supports rich lexical entries, and stores each dictionary in its own SQLite file.
 
@@ -90,40 +88,46 @@ Press `?` outside a text field to see every shortcut in the app. `Ctrl` and `Cmd
 - 聚焦排序卡片或拖动把手后按 `Alt` + 方向键：移动一位。
 - 在语料内容框和写新例句的框里：`Ctrl` + `B` 粗体，`Ctrl` + `I` 斜体，`Ctrl` + `K` 小型大写；光标或选区已在同类标记内时按下去掉标记。输入 `{` 时，后面是空白或没有内容就自动补上 `}`。
 
-## Run the Vue experiment / 运行 Vue 实验版
+## Run locally / 本地运行
 
-**Windows Git Bash and Linux Bash** use the same commands from a fresh checkout. Use Node.js 26 with npm for development. The packaged runtime works on Node.js 22.18 and newer with built-in SQLite and TypeScript support.
+Use Node.js 26 and npm for development. Run the following in the project root using Git Bash on Windows or Bash on Linux. Install dependencies again when the lockfile changes. Rebuild after updating the frontend.
 
-**Windows Git Bash 和 Linux Bash** 都在新检出的实验分支根目录执行以下命令。开发和检查推荐 Node.js 26 和 npm。离线目录需要 Node.js 22.18 及以上版本，并启用内置的 SQLite 和 TypeScript 支持。
+开发推荐使用 Node.js 26 和 npm。在项目根目录执行以下命令，Windows 使用 Git Bash，Linux 使用 Bash。首次检出或锁文件变更后安装依赖，更新前端源码后重新构建。
 
 ```bash
-node -v
 npm ci
 npm run build
-npm run demo -- --entries 60
 ```
 
-Open the localhost URL printed by the last command. The demo chooses an available port on loopback, creates a temporary SQLite dictionary and ignores inherited port, data and LAN settings. Try `--entries 3000` or `--entries 10000` for larger lists. **Export edits before stopping**. Ctrl+C removes this demo dictionary.
+| Purpose / 用途 | Command / 命令 | Data / 数据 |
+| --- | --- | --- |
+| Everyday use / 日常使用 | `npm start` | Keeps dictionaries in `data/` by default / 默认保存在 `data/` |
+| Temporary demo / 临时演示 | `npm run demo -- --entries 60` | Creates sample data and removes it on normal exit / 自动生成词典，正常退出后删除 |
+| Watch frontend changes / 监听前端改动 | `npm run dev` | Rebuilds the client only / 仅持续构建前端 |
 
-打开终端打印的 localhost 地址。演示命令只监听本机，自动分配端口并生成独立的 SQLite 词典，不沿用外部的数据目录、端口或局域网设置。大词典可改用 `--entries 3000` 或 `--entries 10000`。**按 Ctrl+C 正常退出会删除本次演示词典，想保留的修改请先导出 JSON。**
+Open the address printed by the server, normally [http://localhost:4173](http://localhost:4173). For later sessions, start the server with `npm start` or `node server.js`. A missing or incomplete client build returns HTTP 503. Check the build output in `dist/conlexicon/` and rebuild. When developing, keep the watcher in a separate terminal and refresh after it finishes.
 
-To compare two live versions from the root of a full Git clone, run `npm run demo -- --pair --entries 60`. Git and tar extract the original application at `5d49d83` into a temporary directory. Both local URLs start with identical dictionaries. Edits and exports stay independent. Ctrl+C stops both servers and removes both temporary dictionaries and the extracted files.
+打开服务器打印的地址，默认是 [http://localhost:4173](http://localhost:4173)。以后直接用 `npm start` 或 `node server.js` 启动。若提示 HTTP 503 且前端构建缺失或不完整，请检查 `dist/conlexicon/` 并重新构建。开发时可在另一终端运行监听命令，等构建完成后刷新页面。
 
-要同时试用两版，在完整克隆根目录执行 `npm run demo -- --pair --entries 60`。命令用 Git 和 tar 将 `5d49d83` 的原版程序导出到临时目录。终端列出两个本机地址，初始词典相同，编辑和导出相互独立。不切换分支。按 Ctrl+C 一并停止并清理。
+### Temporary dictionaries / 临时词典
+
+The demo uses a temporary SQLite directory and a free loopback port. It ignores inherited data, port and LAN settings. Try `--entries 3000` or `--entries 10000` for larger lists. **Export edits before pressing Ctrl+C.**
+
+演示使用独立的临时 SQLite 目录和自动分配的本机端口，不沿用外部的数据目录、端口或局域网设置。大词典可使用 `--entries 3000` 或 `--entries 10000`。**按 Ctrl+C 正常退出会删除演示词典，想保留的修改请先导出 JSON。**
+
+In a full Git clone, `npm run demo -- --pair --entries 60` also runs the pre-Vue version from `pre-vue3` (`5d49d83`). Git and tar extract it into a temporary directory. The two servers use independent copies of the same sample dictionary.
+
+在完整 Git 克隆中执行 `npm run demo -- --pair --entries 60` 可同时启动 Vue 版与旧版。命令用 Git 和 tar 从本地历史提取 `pre-vue3` 对应的 `5d49d83`，不切换分支。两个服务使用相同初始数据、独立端口和临时目录。
+
+### Offline use / 离线运行
+
+Run `npm run package:local` to create a self-contained directory under `.tmp/`. Copy the whole directory and follow the [offline instructions](docs/VUE3_OFFLINE.md). Use Node.js 22.18 or newer with built-in SQLite and TypeScript support. The package includes the compiled frontend, server, fonts and third-party notices. It contains no dictionaries and requires no npm installation at runtime.
+
+执行 `npm run package:local`，完整复制 `.tmp/` 下新生成的目录，按[离线说明](docs/VUE3_OFFLINE.md)运行。需要支持内置 SQLite 和 TypeScript 的 Node.js 22.18 或更新版本。离线目录包含编译好的前端、服务端、字体和第三方声明，不含词典，运行时无需安装 npm 依赖。
 
 **Before overwriting a dictionary**, export a backup and let all windows finish saving. Pause editing until the import completes. An earlier save request reaching the server late can change data imported under the same ID.
 
 **覆盖导入前请先导出备份**，等所有窗口保存完毕，导入期间暂停编辑。旧保存请求如果稍后才到达服务器，仍可能改写相同 ID 的导入数据。
-
-### Development and offline use / 开发与离线运行
-
-- Run `npm run dev` in a second terminal to rebuild on changes. Wait for the build to finish and refresh the page on the same Node server. There is no separate Vite port. An incomplete build returns HTTP 503 with recovery instructions. Rebuild after switching revisions.
-- Run `npm run package:local` for a new offline directory under `.tmp/`. Copy the whole directory and run `node scripts/demo.js --entries 60` in it. The package includes local assets, compiled Vue, the server and notices. No npm download or Vite process is needed to run it.
-- For a persistent **separate** test directory see [offline instructions](docs/VUE3_OFFLINE.md). The existing `node server.js` entry uses `data/` and port 4173 if run without any options. Use the demo for comparisons.
-
-- 开发时在另一终端执行 `npm run dev` 监听构建。等构建完成后刷新同一个 Node 地址。切换版本后重新构建。入口发现构建缺失或不完整时返回 HTTP 503 和修复命令。
-- `npm run package:local` 在 `.tmp/` 下生成新的离线目录。整体复制后在其中运行 `node scripts/demo.js --entries 60`。目录内含编译后的 Vue、服务器、本地资源及第三方声明，试用无需联网安装或运行 Vite。
-- 需要重启后保留测试内容，按[离线说明](docs/VUE3_OFFLINE.md)新建独立实验目录。原入口 `node server.js` 裸启动仍会使用 `data/` 和 4173 端口，请用演示命令做对比。
 
 The server listens on 127.0.0.1 by default. Keep LAN debugging off. The existing opt-in LAN setting gives devices on the network read and write access to the chosen directory. Node’s compile cache under the system temporary directory contains compiled code only. Set `NODE_DISABLE_COMPILE_CACHE=1` to disable it.
 
@@ -131,24 +135,24 @@ The server listens on 127.0.0.1 by default. Keep LAN debugging off. The existing
 
 ### Checks / 检查
 
-Run these after `npm ci`. The Edge suite includes a fresh type check and production build. Set `CONLEXICON_BROWSER_BIN` to an absolute executable path if Edge is installed outside the default locations. No browser is downloaded automatically.
+After `npm ci`, choose the check you need. Browser tests run the type checks and build first. They use the installed Microsoft Edge or the absolute executable path in `CONLEXICON_BROWSER_BIN`. No browser is downloaded automatically.
 
-先运行 `npm ci`。浏览器套件默认使用已安装的 Microsoft Edge，自动重做类型检查和生产构建。非标准安装位置可通过 `CONLEXICON_BROWSER_BIN` 指定可执行文件绝对路径。不会自动下载浏览器。
+安装依赖后按需选择检查。浏览器测试自带类型检查和生产构建，默认使用已安装的 Microsoft Edge。非标准安装位置可通过 `CONLEXICON_BROWSER_BIN` 指定可执行文件绝对路径。不会自动下载浏览器。
 
-```bash
-npm run check:types
-npm run build
-node scripts/check-all.js
-npm run check:e2e -- --workers=2
-```
+| Check / 检查 | Command / 命令 |
+| --- | --- |
+| Types and templates / 类型与模板 | `npm run check:types` |
+| Node checks after building / 构建后的 Node 检查 | `node scripts/check-all.js` |
+| One browser suite / 单个浏览器测试文件 | `npm run check:e2e -- e2e/editor.spec.js` |
+| All browser suites / 全部浏览器用例 | `npm run check:e2e -- --workers=2` |
 
 In a complete Git clone, `node scripts/check-demo.js --pair` additionally checks identical starting data, independent updates, port conflicts and cleanup for the live comparison.
 
 完整 Git 克隆还可执行 `node scripts/check-demo.js --pair`，核对两版初始数据相同、后续修改隔离、端口冲突和退出清理。
 
-The checks cover strict TypeScript and Vue templates, module boundaries, shared HTTP types and invalid examples, business sessions, SQL, access rules, local packaging and browser interactions. Each browser case starts a real Node process with a fresh temporary database. See [the comparison report](docs/VUE3_EXPERIMENT.md) for a reproducible two-checkout comparison. For the standalone tools below, use the port printed by the demo in place of 4173.
+Each browser case uses a real Node process and a fresh temporary database. The [archived comparison](docs/archive/VUE3_EXPERIMENT.md) describes the original Vue migration. When using the demo, replace 4173 in the tool addresses below with the printed port.
 
-以上命令分别覆盖严格 TypeScript 和 Vue 模板、模块边界、共享 HTTP 类型及反例、业务会话、SQLite、访问控制、离线目录和浏览器交互。浏览器测试每例创建独立的临时数据库和 Node 进程。两个版本的对照方法见[比较报告](docs/VUE3_EXPERIMENT.md)。使用下面的辅助页时，把 4173 换成演示命令打印的端口。
+浏览器测试每例创建独立的临时数据库和 Node 进程。Vue 迁移时的对照方法和原始测量见[历史报告](docs/archive/VUE3_EXPERIMENT.md)。使用演示服务访问以下辅助页时，把 4173 换成终端打印的端口。
 
 ### Liquid Glass Lab / 液态玻璃实验页
 
@@ -177,7 +181,7 @@ data/dictionaries/*.sqlite   one file per dictionary: content and settings
 
 The `data/` directory is ignored by Git so personal dictionaries are never committed.
 
-Since 2026-10-30, Auto IPA vowel phonemes must be separated by spaces or commas. Legacy JSON is converted on import; for an existing dictionary, retype the vowels on the IPA page (for example `a e i o u`), otherwise the joined vowels count as one item and nothing is syllabified.
+Separate Auto IPA vowels with spaces, commas or ideographic commas (for example `a e i o u`). Joined vowels count as a single phoneme. Legacy JSON is converted on import.
 
 To upgrade a dictionary from the previous morphology schema, export it as JSON using the previous version and back up the SQLite data. Start the current version with a new data directory and import the JSON. The current version detects the old morphology schema before writing to it.
 
@@ -185,7 +189,7 @@ Run only one server process per data directory at a time. Index reads and update
 
 `data/index.json` 保存词典索引、当前词典及全局界面语言、主题、皮肤和界面密度；每个词典的内容与设置保存在 `data/dictionaries/*.sqlite`。`data/` 已被 Git 忽略，个人词库不会被提交。
 
-2026-10-30 起，自动 IPA 的元音音位必须用空格、逗号或顿号分隔。旧 JSON 导入时会自动转换；已有词典要在 IPA 页重新输入一次元音（例如 `a e i o u`），否则连在一起的元音会算成一项，音节不再切分。
+自动 IPA 的元音音位用空格、逗号或顿号分隔（例如 `a e i o u`）。连写的元音按一个音位处理。旧 JSON 导入时会自动转换。
 
 升级到新的形态存储结构前，用旧版将每本词典导出为 JSON 并备份 SQLite 数据。用当前版本启动一个新的数据目录，再导入 JSON。当前版本会在写入前识别旧形态结构。
 

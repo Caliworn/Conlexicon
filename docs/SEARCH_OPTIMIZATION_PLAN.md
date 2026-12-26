@@ -57,7 +57,7 @@
 
 ## 5. 命中显示（待出方案）
 
-依据为代码阅读：`app.js` 的 `renderEntrySearchSnippets()`、`createEntryCard()`、`createDerivedEntryRow()`。
+`ui/list-rows.ts` 的 `card()` 和 `snippets()` 生成普通词条和衍生词行的摘要与片段，由 `ui/EntryCard.vue` 和 `ui/SearchSnippets.vue` 显示。
 
 1. 命中片段只排除“第一条有内容的释义”上的命中，而词条卡片和词根模式的衍生词行都显示全部释义，所以第二条及以后释义的命中会在摘要里高亮一次、又在下方片段里重复一次。
 2. 词根模式的衍生词行不显示标签，标签命中在行内看不出原因；读音只在搜索且读音字段启用时才显示。

@@ -1,22 +1,18 @@
 # Conlexicon 实施交接
 
-> 本文保留主线交接原貌。接手 `experiment/vue3-full-rewrite` 请读[实验报告](docs/VUE3_EXPERIMENT.md)，从[临时演示](README.md#run-the-vue-experiment--运行-vue-实验版)开始。
-
-本文只记录接手所需的当前状态、待决定与待确认的事项和下一步。长期规则见 `AGENTS.md`；已完成功能的规范在 `docs/` 专题文档中；2026-09-30 精简前的完整交接内容（含阶段 B 实施流水）原样保存在 [交接历史归档](docs/archive/HANDOFF_HISTORY.md)，仅供追溯，不是现行规范。
+长期协作规则见 [AGENTS.md](AGENTS.md)。现行契约和专题计划见[文档索引](docs/README.md)，历史决定可查 [CHANGELOG.md](CHANGELOG.md) 和 Git 历史。
 
 ## 1. 接手入口
 
-1. 先执行 `git status --short`，确认分支、工作树和最新提交。有未提交改动时先判断归属。
-2. 阅读 `AGENTS.md`、[文档索引](docs/README.md)、[API 契约](docs/API_CONTRACT.md)、本文和 `CHANGELOG.md` 最近的日期段。接手前端重构从[路线图](#6-路线图)进入。
-3. 运行期后端只有 SQLite。涉及启动或存储时先跑目标功能的定向检查；跨模块或准备提交时运行 `node scripts/check-all.js`。测试只断言当前契约和明确的架构不变量。
+1. 先执行 `git status --short`，核对分支、最近提交和已有改动的归属。
+2. 按[路线图](#6-路线图)找到任务，再看对应规范、计划文首的状态和最近的变更记录。
+3. 首次检出或锁文件变更后运行 `npm ci`，前端改动后运行 `npm run build`。[本地运行](README.md#run-locally--本地运行)列出启动和验证命令。试用可执行 `npm run demo -- --entries 60`。手动测试用 `CONLEXICON_DATA_DIR` 指向独立临时目录，不使用个人词典。
 
 ## 2. 仓库速览
 
-- 仓库：`Caliworn/Conlexicon`；本地路径：`C:\Users\scheh\Documents\Conlexicon`。
-- 前端入口为 `index.html`、`app.js`，样式为 `styles.css` 和三套 `theme-*.css`。首次绘制前执行 `lib/layered-acrylic.ts`、`boot.ts`。浏览器按 ES modules 加载壳层、`app/core/`、`app/workspace/`、`app/components/`、`app/pages/` 与 `lib/` 中的共享和浏览器模块。现行职责、页面注册、浮层栈和检查见[应用外壳规范](docs/APP_SHELL_SPEC.md)第 5 节。
-- 后端：无外部依赖的 Node HTTP 服务（`server.js` + `lib/api-routes.js` + `lib/sqlite-dictionary-repository.js`）。已转换的服务端文件是 `.mts` 模块，HTTP 请求和响应的共用类型在 `lib/api-contract.mts`，`npm run check:types` 按服务端环境检查（[后端规范](docs/SQLITE_BACKEND_SPEC.md)第 4 节）。
-- 存储：`data/index.json` 加每词典一个 `data/dictionaries/*.sqlite`；旧 JSON 只用于显式导入、导出和目录迁移。
-- 各模块按[文档索引](docs/README.md)查现行规范。计划中的目标结构和当前实现分开阅读。
+- **入口与视图**　Vite 从 `index.html` 构建。`ui/main.ts` 在 `#conlexicon` 挂载 `ui/App.vue`，11 个页面在 `ui/views/`。`styles.css` 和三套 `theme-*.css` 保持独立加载。
+- **业务与装配**　`workbench.ts` 连接 `app/pages/` 的页面会话、`app/workspace/` 的读取与写回、`app/core/` 和 `app/components/` 的共享能力。Vue 组件通过 `ui/application.ts` 接入。导航、离开检查与模块边界见[应用外壳规范](docs/APP_SHELL_SPEC.md)。
+- **服务与存储**　`server.js` 启动本地 HTTP 服务，`lib/static-server.js` 按清单提供前端，`lib/api-routes.js` 处理业务路由，共用类型在 `lib/api-contract.mts`。SQLite 是唯一运行期主存储，`data/index.json` 保存索引和界面偏好，每本词典对应 `data/dictionaries/` 内的一个 SQLite 文件。见 [API 契约](docs/API_CONTRACT.md)和[存储规范](docs/SQLITE_BACKEND_SPEC.md)。
 
 ## 3. 待决定与待确认
 

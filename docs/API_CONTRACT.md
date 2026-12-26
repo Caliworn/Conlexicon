@@ -45,9 +45,9 @@
 | 写 API 的媒体类型缺失或不是 JSON | 415 | JSON `unsupported_media_type`。 |
 | 静态资源不在公开清单 | 404 | 纯文本。 |
 | 静态请求使用 GET／HEAD 以外的方法 | 405 | 纯文本。 |
-| Vue 实验入口的清单、页面或分块缺失或相互不符 | 503 | 纯文本，提示安装和构建。 |
+| Vue 入口的清单、页面或分块缺失或相互不符 | 503 | 纯文本，提示安装和构建。 |
 
-本实验分支只改静态交付。业务路由和存储契约沿用基线，`lib/api-contract.mts` 的增补只描述已有的读写。静态请求按区分大小写的 URL pathname 精确匹配，路径保留原编码。没有其他路径到入口页的回退。
+静态请求按区分大小写的 URL pathname 精确匹配，路径保留原编码。没有其他路径到入口页的回退。
 
 - `/` 与 `/index.html` 都取自 `dist/conlexicon/index.html`。源码根目录的同名文件只作构建模板。入口请求会检查构建清单、主脚本名、预加载引用和所有清单脚本是否为非空普通文件。切换版本后须重新构建，这些检查不比较源文件时间或计算文件内容的校验和。
 - `lib/static-server.js` 只从 `dist/conlexicon/client.json` 接受不重复的 `client/<名称>-<8 位哈希>.js` 路径和唯一的 main 入口。只有在清单内的分块能访问，使用 `private, max-age=31536000, immutable`，其他成功静态响应使用 `no-cache`。清单自身、源码目录、依赖、源映射以及任意其他产物路径均不公开。
@@ -474,7 +474,7 @@ GET /api/dictionaries/:id/entries/:entryId/location?filter=&q=&fields=&fuzzyFiel
 
 #### 列表概览
 
-`GET /api/dictionaries/:id/entry-overview` 把当前查询的完整结果按排序切成段，返回每段的键、起始结果下标和条数，供列表导航条（`lib/list-navigator.js`）显示刻度和气泡。分段逻辑在 `lib/entry-overview-model.js`：
+`GET /api/dictionaries/:id/entry-overview` 把当前查询的完整结果按排序切成段，返回每段的键、起始结果下标和条数，供列表导航条（`lib/list-navigator.mts`）显示刻度和气泡。分段逻辑在 `lib/entry-overview-model.js`：
 
 - 按当前排序取出全部结果的分段键，按“相邻且键相同”切段，所以各段首尾相接、合计等于 `total`。同一个键可能出现在两处（如无法解析的日期夹在有效日期之间），这时分成两段，起点仍然正确。
 - 词形排序（`grain` 为空串）：键是 `sort_key` 的第一个码位，与码位排序一致；以后改为自定义字母表排序时，只替换 `firstSortUnit()`。
@@ -485,7 +485,7 @@ GET /api/dictionaries/:id/entries/:entryId/location?filter=&q=&fields=&fuzzyFiel
 `GET /api/dictionaries/:id/root-group-overview` 是词根模式的对应接口，复用同一套分段逻辑：
 
 - 把查询会话中的全部词根组按顺序切段，键取词根自身的分段键（词形排序取词根 `sort_key` 的第一个码位，时间排序取词根的 `created_at` 或 `updated_at`）。`start` 和 `count` 以组为单位，`total` 是组总数，等于 `/root-groups` 的 `pageInfo.total`。
-- 每段另带四个合计，含义与 `pageInfo.windowMetrics` 的同名字段相同，只是按段而不是按窗统计；各段之和等于各窗之和。前端用它们按当前展开状态把每段的起点换算成导航条的位置（`lib/root-group-layout.js` 的 `segmentStarts()`），展开状态变化时不重新请求。
+- 每段另带四个合计，含义与 `pageInfo.windowMetrics` 的同名字段相同，只是按段而不是按窗统计；各段之和等于各窗之和。前端用它们按当前展开状态把每段的起点换算成导航条的位置（`lib/root-group-layout.mts` 的 `segmentStarts()`），展开状态变化时不重新请求。
 - 词根组及组内衍生词的顺序与 `/entries` 相同（`compareEntryRecordsInSqlOrder()` 是 `sqlOrderClause()` 的内存版本，两者须保持一致），所以两种模式切出的段一致。
 - 请求时机与缓存同上：指针第一次移进导航条时请求，按查询 key 缓存。
 
@@ -787,7 +787,7 @@ GET /api/dictionaries/:id/root-groups?q=&fields=&fuzzyFields=&sort=&cursor=&wind
 }
 ```
 
-`windowMetrics` 通常只在 offset 为 0 的父级响应中提供，按本次 `limit` 划分全部父级窗口；词根定位响应即使位于后续窗口也会携带它，以便前端直接重建完整父级占位。它只包含每窗的合计，不携带词条内容：`groupCount` 是词根组数，`derivedCount` 是各组可见衍生词的总数，`derivedGroupCount` 是有衍生词的组数，`matchedGroupCount` 是有衍生词命中搜索的组数，`matchedGroupDerivedCount` 是这些命中组的衍生词总数；未搜索时后两个等于 `derivedGroupCount` 和 `derivedCount`。前端用它按当前展开状态估算尚未加载窗口的高度（`lib/root-group-layout.js` 的 `windowHeight()`）：全部展开时所有有衍生词的组都展开，取 `derivedGroupCount` 与 `derivedCount`；手动模式下搜索只自动展开有衍生词命中的组，取后两个；手动模式未搜索时不计衍生词。普通后续窗口响应可以省略该数组。
+`windowMetrics` 通常只在 offset 为 0 的父级响应中提供，按本次 `limit` 划分全部父级窗口；词根定位响应即使位于后续窗口也会携带它，以便前端直接重建完整父级占位。它只包含每窗的合计，不携带词条内容：`groupCount` 是词根组数，`derivedCount` 是各组可见衍生词的总数，`derivedGroupCount` 是有衍生词的组数，`matchedGroupCount` 是有衍生词命中搜索的组数，`matchedGroupDerivedCount` 是这些命中组的衍生词总数；未搜索时后两个等于 `derivedGroupCount` 和 `derivedCount`。前端用它按当前展开状态估算尚未加载窗口的高度（`lib/root-group-layout.mts` 的 `windowHeight()`）：全部展开时所有有衍生词的组都展开，取 `derivedGroupCount` 与 `derivedCount`；手动模式下搜索只自动展开有衍生词命中的组，取后两个；手动模式未搜索时不计衍生词。普通后续窗口响应可以省略该数组。
 
 父级词根组 `limit` 必须为 1–100；超限返回 `invalid_root_group_query_limit`。普通查询与定位端点使用相同上限。
 

@@ -1,6 +1,10 @@
-# 构典 · Vue 3 实验版离线目录
+# 构典 · 离线运行
 
-解压后保持目录结构。使用 Node.js 22.18 或更新版本，建议 Node 26。这个目录已包含 Vue 生产构建、字体、辅助页和本地 Node 服务。启动无需联网、安装包或构建工具。
+完整复制或解压离线目录，保持目录结构。使用 Node.js 22.18 或更新版本，建议 Node.js 26。目录已包含 Vue 生产构建、字体、辅助页和本地 Node 服务。启动无需联网安装依赖，也不需要构建工具。
+
+## 日常使用
+
+在目录内运行 `node server.js`，按终端打印的地址访问。默认端口为 4173，词典保存在该目录的 `data/`。如需指定已有数据目录，可设置 `CONLEXICON_DATA_DIR`。同一个数据目录只启动一个服务。
 
 ## 先试用
 
@@ -11,7 +15,7 @@ node -v
 node scripts/demo.js --entries 60
 ```
 
-用浏览器打开终端打印的 `http://localhost:...`。首次启动会在系统临时目录创建 SQLite 演示词典。端口由系统分配。也可以改为 `--entries 3000` 或 `--entries 10000` 体验大列表。
+用浏览器打开终端打印的 `http://localhost:...`。每次演示都会在系统临时目录创建新的 SQLite 词典。端口由系统分配。也可以改为 `--entries 3000` 或 `--entries 10000` 体验大列表。
 
 **按 Ctrl+C 正常停止会删除本次演示目录。** 如需保留编辑，先在“管理词典”中导出 JSON。不要把个人数据放进演示目录。
 
@@ -19,7 +23,7 @@ node scripts/demo.js --entries 60
 
 ## 同时打开原版对照
 
-单独运行离线版不依赖 Git。若另有本实验的完整 Git 克隆，可在**克隆根目录**执行下列命令，假定离线目录和克隆目录并排放置。
+单独运行离线版不依赖 Git。若另有构典的完整 Git 克隆，可在**克隆根目录**执行下列命令，假定离线目录和克隆目录并排放置。
 
 ```bash
 node ../offline/scripts/demo.js --pair --entries 60
@@ -29,7 +33,7 @@ node ../offline/scripts/demo.js --pair --entries 60
 
 ## 希望重启后继续编辑
 
-在同一个解压目录，使用下面的命令新建一个独立的实验目录并打印其位置。用浏览器打开终端打印的本机地址，在管理页新建词典或导入演示时导出的 JSON。
+在同一个解压目录，使用下面的命令新建一个独立的测试目录并打印其位置。用浏览器打开终端打印的本机地址，在管理页新建词典或导入演示时导出的 JSON。
 
 ```bash
 mkdir conlexicon-sandbox && (
@@ -38,7 +42,7 @@ mkdir conlexicon-sandbox && (
 )
 ```
 
-按 Ctrl+C 后数据保留。下次从解压目录执行以下命令打开已有的实验目录。
+按 Ctrl+C 后数据保留。下次从解压目录执行以下命令打开已有的测试目录。
 
 ```bash
 (cd conlexicon-sandbox && CONLEXICON_LAN_DEBUG="" CONLEXICON_DATA_DIR=. PORT=0 node ../server.js)

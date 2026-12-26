@@ -1,6 +1,6 @@
 # Third-party notices
 
-## Vue experiment
+## Vue 3
 
 The browser bundle includes the [Vue 3.5.48 runtime](https://github.com/vuejs/core/tree/v3.5.48),
 including runtime-dom, runtime-core, reactivity and shared. The build uses

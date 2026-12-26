@@ -1,5 +1,7 @@
 # 构典 Vue 3 全前端实验
 
+> 历史报告。以下结论和测量针对合并前的实验版（`11d7b80`）和原主线（`pre-vue3`，`5d49d83`）。当前的启动方式见[项目说明](../../README.md#run-locally--本地运行)，实现契约见[外壳规范](../APP_SHELL_SPEC.md)。
+
 **值得进入合并前评估。** 11 个正式页面和公共交互已由 Vue 3 单独运行。保留现有 Node 服务、HTTP 行为和 SQLite 数据格式。建议先用独立的临时词典评估单窗口编辑。**两版均有覆盖导入风险**。如果旧保存比同 ID 导入更晚到达服务器，刚导入的条目可能再次被改写。覆盖前先导出备份，等所有窗口都保存完，覆盖期间暂停编辑。
 
 | 判断依据 | 结果与解释 |
@@ -14,7 +16,7 @@
 
 ## 覆盖与边界
 
-[README 的首次运行](../README.md#run-the-vue-experiment--运行-vue-实验版)适用于 Windows Git Bash 和 Linux Bash。[离线目录说明](VUE3_OFFLINE.md)随包提供。演示命令为每次运行分配独立目录、端口和临时 SQLite 词典。停止前先导出需要保留的内容。
+[README 的首次运行](../../README.md#run-locally--本地运行)适用于 Windows Git Bash 和 Linux Bash。[离线目录说明](../VUE3_OFFLINE.md)随包提供。演示命令为每次运行分配独立目录、端口和临时 SQLite 词典。停止前先导出需要保留的内容。
 
 | 原入口或控制器 | Vue 视图和保留的工作 | 可复核的浏览器用例 |
 | --- | --- | --- |
@@ -31,12 +33,12 @@
 | settings-page | SettingsView。词性、标签、搜索、规范化、Gloss、自动保存、离开、键盘及导航顺序 | forms、config-saves、unsaved-changes、vue-mobile-drafts |
 | index.html、app.js、core | App、Navigation、Dialogs、QuickEntry、NetworkOverlay、EntryToolbar。语言、外观、抽屉、工具提示、键盘与读写反馈 | smoke、overlays、vue-shell、vue-toolbar、vue-overlays、vue-production、vue-lifetime |
 
-表中用例取自 `e2e/*.spec.js`，省略后缀。更详细的状态归属和失效规则见[外壳规范](APP_SHELL_SPEC.md#5-前端代码结构)。
+表中用例取自 `e2e/*.spec.js`，省略后缀。更详细的状态归属和失效规则见[外壳规范](../APP_SHELL_SPEC.md#5-前端代码结构)。
 
 - `ui/main.ts` 只挂载一个根组件。`App.vue` 创建并提供本次工作区，挂载后连接控件并启动，卸载前释放。11 个页面外框保留，视图可见性由当前页决定。动态行、图形、表单和弹出层各有自己的生命周期。词典索引、查询缓存以及保存会话都不放进 Vue 的深度代理。没有第二份 Pinia 状态，也没有新增历史记录和路由协议。
 - 页面用 `ui/application.ts` 提供的动作、浅响应式快照和小型表单状态。工作区依旧能从 Node 直接驱动。动态数组用实体 ID 或编辑期间的稳定键。输入节点保留原生组字、选区和撤销历史。词典文本由 Vue 文本节点或受控属性呈现。唯一的 HTML 片段写入位于 Markdown 预览，沿用本地 markdown-it、关闭原始 HTML，并限制链接协议与导航。
 - 专用命令式代码保留虚拟窗口测量与滚动、分段导航、原生选择和焦点、拖动命中、图形布局、玻璃材质及 Worker，按宿主登记和释放。三个独立辅助页仍可各自访问。首屏继续先运行 `lib/layered-acrylic.ts` 与 `boot.ts`，再载入本地 Markdown 和编译后的模块。
-- 业务后端继续使用原有 CommonJS 入口、HTTP 路由、事务、索引、SQLite 仓库、请求限制和 JSON 交换格式。`lib/api-contract.mts` 只补充已有端点的静态类型，未改服务端行为。服务端运行代码只改 `lib/static-server.js` 的静态交付。入口和哈希脚本由受限构建目录及清单给出，脚本可用私有长期缓存，其他资源按原规则重新验证。缺文件、空脚本或清单与入口不符时返回 503 并提示构建。没有开放目录或前端路由兜底。见[静态服务契约](API_CONTRACT.md)。
+- 业务后端继续使用原有 CommonJS 入口、HTTP 路由、事务、索引、SQLite 仓库、请求限制和 JSON 交换格式。`lib/api-contract.mts` 只补充已有端点的静态类型，未改服务端行为。服务端运行代码只改 `lib/static-server.js` 的静态交付。入口和哈希脚本由受限构建目录及清单给出，脚本可用私有长期缓存，其他资源按原规则重新验证。缺文件、空脚本或清单与入口不符时返回 503 并提示构建。没有开放目录或前端路由兜底。见[静态服务契约](../API_CONTRACT.md)。
 
 ## 三条维护路径
 
@@ -63,7 +65,7 @@
 | 配置、清单与锁文件 | 11 / 231 | 13 / 1,570 |
 
 - 应用、引擎与样式合计 41,171 → 40,395 行，1,605,463 → 1,614,059 字节。新增 65 个 SFC。按语法统计，手写 `addEventListener` 调用点 276 → 86，HTML 赋值 87 → 1，`replaceChildren` 22 → 3。模板和编译生成的绑定不计入这些调用点。原有 19 个资源和第三方文件仍为 11,779,631 字节。删除两个过期的 Git 增量缓存。
-- 源码开发新增 Vue 3.5.48、Vite 8.4.6、`@vitejs/plugin-vue` 6.1.2 和 `vue-tsc` 3.4.5，保留 TypeScript 6.0.3。锁文件原有 6 个包的条目未变。现在共 82 个开发包，含 29 个可选包。62 个为 MIT、12 个为 MPL-2.0、5 个为 Apache-2.0，另有 BSD 两种与 ISC 各 1 个。都记录了来源和完整性值。实际进入运行目录的许可见[第三方声明](../THIRD_PARTY_NOTICES.md)。升级时需要联测编译器、类型检查、构建和分块交付。
+- 源码开发新增 Vue 3.5.48、Vite 8.4.6、`@vitejs/plugin-vue` 6.1.2 和 `vue-tsc` 3.4.5，保留 TypeScript 6.0.3。锁文件原有 6 个包的条目未变。现在共 82 个开发包，含 29 个可选包。62 个为 MIT、12 个为 MPL-2.0、5 个为 Apache-2.0，另有 BSD 两种与 ISC 各 1 个。都记录了来源和完整性值。实际进入运行目录的许可见[第三方声明](../../THIRD_PARTY_NOTICES.md)。升级时需要联测编译器、类型检查、构建和分块交付。
 - 同一 Linux 环境的开发依赖从 45,938,906 增至 107,298,914 字节，实验构建另有 7 个文件、912,579 字节。构建后的离线目录保留原本的 Node.js 22.18 最低要求，运行无需 npm、外网、Vite 进程或服务端 Vue 依赖。已在 Node 22.18.0 和 26.15.1 验证离线启动、真实写入、重启和导出。
 
 ## 回归结果
