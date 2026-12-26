@@ -15,7 +15,7 @@ function select(event: Event) {
 </script>
 
 <template>
-  <section :inert="screen.editorsLocked" :aria-busy="screen.editorsLocked || undefined" class="view" id="qualityView" :class="{ active: state.activeView === 'quality' }" data-steady-scrollbar :aria-label="tr('qualityCheck')">
+  <section :inert="screen.changing" :aria-busy="screen.changing || undefined" class="view" id="qualityView" :class="{ active: state.activeView === 'quality' }" data-steady-scrollbar :aria-label="tr('qualityCheck')">
     <section class="top-bar" v-sticky data-sticky-header>
       <div>
         <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name :hidden="!screen.hasDictionary">{{ screen.dictionaryName }}</p>

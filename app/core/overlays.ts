@@ -32,6 +32,7 @@ export interface Layer {
 
 export const appOverlays = (() => {
   const layers: Layer[] = [];
+  let generation = 0;
 
   function focusableElementsWithin(container: HTMLElement): HTMLElement[] {
     return [...container.querySelectorAll<HTMLElement>("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])")]
@@ -82,10 +83,13 @@ export const appOverlays = (() => {
           if (index >= 0) layers.splice(index, 1);
         },
       };
+      generation++;
       layers.push(layer);
       return layer;
     },
     top,
+    // Closing a layer does not restore an earlier command's right to take focus.
+    get generation() { return generation; },
     // Called by a global shortcut handler once the event is its shortcut. True means the
     // handler must not act.
     blocksShortcut(kind: ShortcutKind, event: KeyboardEvent): boolean {

@@ -45,6 +45,112 @@ async function verifyReplacement(page, changes) {
   expect(changes.count()).toBe(1);
 }
 
+async function filterEntries(page) {
+  await openView(page, "tags");
+  await page.locator('#tagManagerZones [data-tag="loan"] [data-tag-control="count"]').click();
+  await expect(page.locator("#activeFilterLabel")).toBeVisible();
+  await page.locator("#searchInput").fill("veryrareword");
+  await expect(page.locator("#entryListStatusCount")).toContainText(/^0 /);
+}
+
+test("deleting an inactive dictionary keeps the current entry and its list", async ({ page, app }) => {
+  const other = await api(app, "POST", "/api/dictionaries", { name: "Other dictionary" });
+  await api(app, "POST", "/api/dictionaries/" + app.dictionaryId + "/activate", {});
+  await reloadApp(page);
+  const target = page.locator("#entryList .entry-card").nth(2);
+  const id = await target.getAttribute("data-entry-id");
+  await target.click();
+  const active = page.locator("#entryList .entry-card.active");
+  await expect(active).toHaveAttribute("data-entry-id", id);
+  await openView(page, "manager");
+  const card = page.locator(".dictionary-manager-card").filter({ hasText: other.name });
+  await card.getByRole("button", { name: "配置" }).click();
+  await page.locator("#deleteDictionaryButton").click();
+  await page.locator("#confirmAcceptButton").click();
+  await expect(notice(page)).toContainText("词典已删除");
+  await openView(page, "editor");
+  await expect(active).toHaveAttribute("data-entry-id", id);
+  expect((await index(app)).activeDictionaryId).toBe(app.dictionaryId);
+});
+
+for (const mode of ["create", "import", "overwrite"]) {
+  test(mode + " opens a clean entry list instead of the previous dictionary's empty query", async ({ page, app }) => {
+    await filterEntries(page);
+    await openView(page, "manager");
+    if (mode === "create") {
+      await page.locator("#addDictionaryButton").click();
+      await name(page).fill("Empty dictionary");
+      await page.locator("#dictionaryForm button[type=submit]").click();
+      await expect(notice(page)).toContainText("词典已创建");
+    } else {
+      const file = await api(app, "GET", "/api/export?dictionaryId=" + app.dictionaryId);
+      if (mode === "import") delete file.id;
+      file.name = "Replaced dictionary";
+      await page.locator("#importInput").setInputFiles({
+        name: "test.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)),
+      });
+      if (mode === "overwrite") await page.getByRole("button", { name: "导入并覆盖" }).click();
+      await expect(current(page)).toContainText(file.name);
+    }
+    await openView(page, "editor");
+    await expect(page.locator("#searchInput")).toHaveValue("");
+    await expect(page.locator("#entryListStatus")).toBeHidden();
+    if (mode === "create") await expect(page.locator("#entryList")).toContainText("还没有词条");
+    else await expect(page.locator("#entryList .entry-card.active")).toBeVisible();
+  });
+}
+
+test("an overwrite permits navigation but protects the outgoing workspace until the replacement is read", async ({ page, app }) => {
+  const { changes, receipt } = await overwrite(page, app);
+  const reads = await holdRequests(page, "GET", /\/api\/dictionaries\/[^/]+$/);
+  const updates = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
+  await openView(page, "editor");
+  const button = page.locator("#editEntryButton");
+  await expect(button).toBeVisible();
+  await button.evaluate(node => node.focus());
+  await expect(button).not.toBeFocused();
+  await page.keyboard.press("Control+e");
+  await page.keyboard.press("Control+Shift+Enter");
+  await expect(page.locator("#entryForm")).toBeHidden();
+  await openView(page, "docs");
+  const docs = page.locator("#docsMarkdownInput");
+  await docs.evaluate(node => node.focus());
+  await expect(docs).not.toBeFocused();
+  await changes.route(0).fulfill({ json: receipt });
+  await reads.reach(1);
+  await openView(page, "editor");
+  await page.keyboard.press("Control+e");
+  await expect(page.locator("#entryForm")).toBeHidden();
+  await reads.pass(0);
+  await expect(page.locator("#displayEntryNotes")).toHaveText("verified from the replacement");
+  await button.click();
+  await expect(page.locator("#notesInput")).toHaveValue("verified from the replacement");
+  expect(await exitPrompt(page)).toBe(false);
+  expect(updates.count()).toBe(0);
+});
+
+test.describe("an overwrite refused before writing", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 400 POST \/api\/import$|^Error: test refusal\n\s+at readResponse\b/] });
+  test("a refused overwrite unlocks the original dictionary and retains its query", async ({ page, app }) => {
+    await filterEntries(page);
+    const file = await api(app, "GET", "/api/export?dictionaryId=" + app.dictionaryId);
+    await openView(page, "manager");
+    const imports = await holdRequests(page, "POST", /\/api\/import$/);
+    await page.locator("#importInput").setInputFiles({
+      name: "test.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)),
+    });
+    await page.getByRole("button", { name: "导入并覆盖" }).click();
+    await imports.reach(1);
+    await openView(page, "editor");
+    await imports.refuse(0);
+    await expect(page.locator("#entryDisplay")).toHaveJSProperty("inert", false);
+    await expect(page.locator("#searchInput")).toHaveValue("veryrareword");
+    await expect(page.locator("#activeFilterLabel")).toBeVisible();
+    await page.keyboard.press("Control+Shift+Enter");
+    await expect(page.locator("#lemmaInput")).toBeFocused();
+  });
+});
+
 test.describe("an import without a valid receipt", () => {
   test.use({ allowedConsoleErrors: [/^HTTP 500 POST \/api\/import$|^Error: Test failure\b|^Error: Missing or mismatched dictionary (index|change)\b/] });
 

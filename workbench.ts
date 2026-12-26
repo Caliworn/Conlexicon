@@ -308,6 +308,7 @@ export function createWorkbench(
     // Only publish the change after all reads have succeeded. Reconciliation
     // can still compare the outgoing selection with the incoming index.
     reconcile?.(source);
+    if (state.activeDictionaryId && state.activeDictionaryId !== source.activeDictionaryId) resetEntryContext();
     state.activeDictionaryId = source.activeDictionaryId;
     state.selectedDictionaryConfigId ||= source.activeDictionaryId;
     ensureValidAppState();
@@ -503,7 +504,6 @@ export function createWorkbench(
     screen.hasDictionary = Boolean(activeDictionary());
     // Never allow the previous dictionary's form to be edited during a switch.
     screen.changing = managerPage.commands.changingWorkspace();
-    screen.overwriting = managerPage.commands.overwriting();
   }
 
   function renderToolNav() {
@@ -847,6 +847,7 @@ export function createWorkbench(
 
     const intent = Symbol();
     selectionIntent = intent;
+    const modalGeneration = appOverlays.generation;
     const focus = document.activeElement;
     const previousEntryId = state.selectedEntryId;
     const previousRootNavigationContextId = entryLocation.group;
@@ -880,7 +881,8 @@ export function createWorkbench(
         if (previousEntryId !== entryId) scrollPageTo(0);
       }
     }
-    if (action === "edit" && result.status === "success" && !moved && !appOverlays.top()) {
+    if (action === "edit" && result.status === "success" && !moved && !screen.changing
+      && modalGeneration === appOverlays.generation && !appOverlays.top()) {
       await editorCommands().beginEditEntry();
     }
     return true;
@@ -1214,29 +1216,24 @@ export function createWorkbench(
     dictionaries.adopt(created);
     state.selectedDictionaryConfigId = dictionaryId;
     state.activeDictionaryId = dictionaryId;
-    expansion.setAll(false);
-    state.selectedEntryId = "";
-    editorCommands().closeEditor();
+    resetEntryContext();
   }
 
   function forgetDeletedDictionary(dictionaryId: string) {
     forgetDictionaryViewStates(dictionaryId);
     state.selectedDictionaryConfigId = "";
-    state.selectedEntryId = "";
-    expansion.setAll(false);
-    editorCommands().closeEditor();
   }
 
-  function resetAfterImport(dictionaryId: string, overwrite: boolean) {
-    if (overwrite) {
-      forgetDictionaryViewStates(dictionaryId);
-      expansion.setAll(false);
-    }
-    state.selectedEntryId = "";
-    editorCommands().closeEditor();
+  function forgetReplacedDictionary(dictionaryId: string) {
+    forgetDictionaryViewStates(dictionaryId);
+    // An overwrite replaces the workspace even when the index ID and
+    // timestamp stay equal. A different ID is handled by applyServerState.
+    if (dictionaryId === state.activeDictionaryId) resetEntryContext();
   }
 
-  function resetAfterActivation() {
+  function resetEntryContext() {
+    selectionIntent = null;
+    selectFirstFilterResult = false;
     expansion.setAll(false);
     state.selectedEntryId = "";
     entryReads.resetDetail();
@@ -1283,7 +1280,7 @@ export function createWorkbench(
     }
     const changed = state.activeView !== view;
     if (changed) entryLocation.abandon();
-    if (changed && screen.overwriting && view !== "manager") showToast(t("overwritePending"));
+    if (changed && managerPage.commands.overwriting() && view !== "manager") showToast(t("overwritePending"));
     state.activeView = view;
     resumeEditorView();
     render();
@@ -1459,7 +1456,7 @@ export function createWorkbench(
     const modifier = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
     const letter = modifier ? event.key.toLocaleLowerCase() : "";
     const action = letter === "k" && screen.online && activeDictionary() ? focusEntrySearch
-      : letter === "e" && !screen.editorsLocked && !editable && state.activeView === "editor" && editorCommands().mode() !== "edit" ? editorCommands().beginEditEntry
+      : letter === "e" && !screen.changing && !editable && state.activeView === "editor" && editorCommands().mode() !== "edit" ? editorCommands().beginEditEntry
       : event.key === "?" && !event.ctrlKey && !event.metaKey && !event.altKey && !editable ? showShortcutHelp
       : null;
     if (!action) {
@@ -1702,10 +1699,9 @@ export function createWorkbench(
       profileSaved: dictionaries.profileSaved,
       changeDictionary,
       activeDictionaryId: () => state.activeDictionaryId,
-      resetAfterActivation,
       adoptCreatedDictionary,
       forgetDeletedDictionary,
-      resetAfterImport,
+      forgetReplacedDictionary,
     });
     tagsPage.init({
       table: views.tags,
@@ -1865,7 +1861,7 @@ export function createWorkbench(
         return;
       }
 
-      if (screen.editorsLocked && isSaveShortcutEvent(event)) {
+      if (screen.changing && isSaveShortcutEvent(event)) {
         event.preventDefault();
         return;
       }

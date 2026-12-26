@@ -29,7 +29,7 @@ const modes = ["split", "edit", "preview"] as const;
 </script>
 
 <template>
-  <section :inert="screen.editorsLocked" :aria-busy="screen.editorsLocked || undefined" class="view docs-view" id="docsView" :class="{ active: state.activeView === 'docs' }" :aria-label="tr('languageDocs')">
+  <section :inert="screen.changing" :aria-busy="screen.changing || undefined" class="view docs-view" id="docsView" :class="{ active: state.activeView === 'docs' }" :aria-label="tr('languageDocs')">
     <section class="top-bar">
       <div>
         <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name :hidden="!screen.hasDictionary">{{ screen.dictionaryName }}</p>

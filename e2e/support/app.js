@@ -94,6 +94,21 @@ async function holdRequests(page, method, pattern) {
 }
 
 // A cancelled beforeunload asks the browser to prompt.
+// Hold the native file chooser to reproduce a write already in flight
+// when replacement starts. New edits are locked once import is confirmed.
+async function openOverwritePicker(page) {
+  await openView(page, "manager");
+  const pending = page.waitForEvent("filechooser");
+  await page.locator("#dictionaryManagerView .file-trigger").click();
+  const chooser = await pending;
+  return async dictionary => {
+    await chooser.setFiles({
+      name: "replacement.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(dictionary)),
+    });
+    await page.getByRole("button", { name: "导入并覆盖" }).click();
+  };
+}
+
 function exitPrompt(page) {
   return page.evaluate(() => {
     const event = new Event("beforeunload", { cancelable: true });
@@ -102,4 +117,4 @@ function exitPrompt(page) {
   });
 }
 
-module.exports = { api, exitPrompt, expectAppearance, getEntry, holdRequests, loadedCorpusCards, openView, putPreferences, putSettings, reloadApp, replaceFixture };
+module.exports = { api, exitPrompt, expectAppearance, getEntry, holdRequests, loadedCorpusCards, openOverwritePicker, openView, putPreferences, putSettings, reloadApp, replaceFixture };

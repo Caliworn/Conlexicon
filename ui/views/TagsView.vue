@@ -24,7 +24,7 @@ function closeOptions() {
 </script>
 
 <template>
-  <section :inert="screen.editorsLocked" :aria-busy="screen.editorsLocked || undefined" class="view" id="tagsView" :class="{ active: state.activeView === 'tags' }" data-steady-scrollbar :aria-label="tr('tagManager')">
+  <section :inert="screen.changing" :aria-busy="screen.changing || undefined" class="view" id="tagsView" :class="{ active: state.activeView === 'tags' }" data-steady-scrollbar :aria-label="tr('tagManager')">
     <section class="top-bar" v-sticky data-sticky-header>
       <div>
         <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name :hidden="!screen.hasDictionary">{{ screen.dictionaryName }}</p>

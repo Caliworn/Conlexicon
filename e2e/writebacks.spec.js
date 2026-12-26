@@ -1,7 +1,7 @@
 // A write can finish after the page, selection or dictionary has changed.
 // Delay the real SQLite receipt independently of the write.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, holdRequests, loadedCorpusCards, openView, reloadApp } = require("./support/app");
+const { api, getEntry, holdRequests, loadedCorpusCards, openOverwritePicker, openView, reloadApp } = require("./support/app");
 
 const currentCard = (page) => page.locator("#entryList .entry-card.active");
 const exported = (app) => api(app, "GET", "/api/export?dictionaryId=" + app.dictionaryId);
@@ -272,8 +272,7 @@ test("an overwrite ends a pending template save without unlocking the next one",
   const dictionary = await exported(app);
   const imports = await holdRequests(page, "POST", /\/api\/import$/);
   const writes = await holdRequests(page, "PUT", /\/morphology$/);
-  const replaced = overwrite(page, dictionary);
-  await imports.reach(1);
+  const confirmOverwrite = await openOverwritePicker(page);
   await openView(page, "morphology-tables");
   const view = page.locator("#morphologyTablesView");
   const grid = view.getByRole("radio", { name: "表格" });
@@ -284,8 +283,10 @@ test("an overwrite ends a pending template save without unlocking the next one",
   await page.keyboard.press("Control+s");
   await writes.reach(1);
   const first = await fetchOk(writes.route(0));
+  await confirmOverwrite(dictionary);
+  await imports.reach(1);
   await imports.pass(0);
-  await replaced;
+  await expect(page.locator("#toast")).toContainText("数据已导入");
   await grid.click();
   await expect(cell).toHaveValue(original);
   await cell.fill("{}-second");

@@ -3,7 +3,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test, expect } = require("./support/fixtures");
-const { api, exitPrompt, holdRequests, openView } = require("./support/app");
+const { api, exitPrompt, holdRequests, openOverwritePicker, openView } = require("./support/app");
 
 const confirmDialog = (page) => page.getByRole("dialog", { name: "确认操作" });
 const toast = (page, text) => page.locator(".toast").filter({ hasText: text });
@@ -200,12 +200,7 @@ test("a save receipt from before an overwrite cannot unlock or navigate away fro
   replacement.notes = "imported notes";
   const imports = await holdRequests(page, "POST", /\/api\/import$/);
   const updates = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
-  await openView(page, "manager");
-  await page.locator("#importInput").setInputFiles({
-    name: "same.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(dictionary)),
-  });
-  await page.getByRole("button", { name: "导入并覆盖" }).click();
-  await imports.reach(1);
+  const confirmOverwrite = await openOverwritePicker(page);
 
   // The old PUT commits before the import. Keep its reply (and a pending
   // navigation) until a second PUT locks the same form for the same ID.
@@ -222,6 +217,8 @@ test("a save receipt from before an overwrite cannot unlock or navigate away fro
   await openView(page, "tags");
   await expect(form).toHaveJSProperty("inert", true);
 
+  await confirmOverwrite(dictionary);
+  await imports.reach(1);
   await imports.pass(0);
   await expect(toast(page, "数据已导入")).toBeVisible();
   await expect(page.locator("#displayEntryNotes")).toHaveText(replacement.notes);

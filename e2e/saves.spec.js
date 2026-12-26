@@ -4,7 +4,7 @@
 // run every time. Merging both drafts and reserving the shared keepalive
 // allowance are also checked in scripts/check-exit-autosave.js.
 const { test, expect } = require("./support/fixtures");
-const { api, holdRequests, loadedCorpusCards, openView, putSettings, reloadApp } = require("./support/app");
+const { api, holdRequests, loadedCorpusCards, openOverwritePicker, openView, putSettings, reloadApp } = require("./support/app");
 
 const docsInput = (page) => page.locator("#docsMarkdownInput");
 const content = (page) => page.locator("#corpusContentInput");
@@ -193,12 +193,7 @@ for (const view of ["docs", "corpus"]) {
       dictionary.settings.docsAutoSave = dictionary.settings.corpusAutoSave = false;
       const imports = await holdRequests(page, "POST", /\/api\/import$/);
       const hidden = await holdRequests(page, "POST", /\/autosave$/);
-      await openView(page, "manager");
-      await page.locator("#importInput").setInputFiles({
-        name: "same.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(dictionary)),
-      });
-      await page.getByRole("button", { name: "导入并覆盖" }).click();
-      await imports.reach(1);
+      const confirmOverwrite = await openOverwritePicker(page);
       await openView(page, view);
       await input.fill("old write");
       await hidePage(page, "pagehide");
@@ -206,6 +201,8 @@ for (const view of ["docs", "corpus"]) {
       const response = await hidden.route(0).fetch();
       expect(await saved()).toBe("old write");
       await input.fill("further edits to the old draft");
+      await confirmOverwrite(dictionary);
+      await imports.reach(1);
       await imports.pass(0);
       await expect(page.locator("#toast")).toContainText("数据已导入");
       if (view === "corpus") await card(page, id).click();

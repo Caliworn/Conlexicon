@@ -4,7 +4,7 @@
 // not an outcome that a future backend would be required to reproduce.
 const assert = require("node:assert/strict");
 const { expect } = require("@playwright/test");
-const { openView, getEntry, holdRequests, api } = require("../../e2e/support/app");
+const { openOverwritePicker, openView, getEntry, holdRequests, api } = require("../../e2e/support/app");
 
 module.exports = async function ordering({ app, page, go, settle, emit }) {
   for (const before of [true, false]) {
@@ -20,12 +20,7 @@ module.exports = async function ordering({ app, page, go, settle, emit }) {
 
     const imports = await holdRequests(page, "POST", /\/api\/import$/);
     const writes = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);
-    await openView(page, "manager");
-    await page.locator("#importInput").setInputFiles({
-      name: "replacement.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)),
-    });
-    await page.getByRole("button", { name: "导入并覆盖" }).click();
-    await imports.reach(1);
+    const confirmOverwrite = await openOverwritePicker(page);
 
     // In both cases the request was *sent* while the old workspace was
     // displayed. Only the order in which the two transactions run differs.
@@ -36,6 +31,8 @@ module.exports = async function ordering({ app, page, go, settle, emit }) {
     await writes.reach(1);
     const write = writes.route(0);
     const early = before ? await write.fetch() : null;
+    await confirmOverwrite(data);
+    await imports.reach(1);
     await imports.pass(0);
     const notes = page.locator("#displayEntryNotes");
     await expect(notes).toHaveText(replacement);

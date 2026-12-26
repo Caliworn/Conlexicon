@@ -43,10 +43,9 @@ interface ManagerShell {
   refreshState(signal?: AbortSignal, reconcile?: (index: Index) => void): Promise<void>;
   profileSaved: Dictionaries["profileSaved"];
   activeDictionaryId(): string;
-  resetAfterActivation(): void;
   adoptCreatedDictionary(saved: Created): void;
   forgetDeletedDictionary(id: string): void;
-  resetAfterImport(id: string, overwrite: boolean): void;
+  forgetReplacedDictionary(id: string): void;
 }
 
 // The creation response is checked by the request builder before application.
@@ -60,9 +59,8 @@ export default function createManagerPage() {
   let profile: { id: string } | "" = "";
   let listReview: Review | null = null;
   let changingDictionary = false;
-  // A confirmed overwrite can be in flight while an old instance is still
-  // open. Existing editors may finish their own writes until the response.
-  // Never unlock a quick entry, profile or configuration across this boundary.
+  // Overwrite has its own warning, but keeps the same workspace lock
+  // as every other dictionary change until the replacement has loaded.
   let overwriting = false;
   // Only a failed read blocks subsequent navigation. A switch cannot
   // destroy the displayed workspace and can leave it usable on read failure.
@@ -108,7 +106,6 @@ export default function createManagerPage() {
     try {
       await shell.refreshState(AbortSignal.timeout(30_000), index => {
         if (change.kind === "activate") {
-          if (shell.activeDictionaryId() !== index.activeDictionaryId) shell.resetAfterActivation();
           shell.selectDictionaryConfig(index.activeDictionaryId);
         } else if (change.kind === "delete" && !change.confirmed && !index.dictionaries.some(row => row.id === change.id)) {
           change.keepDraft = false;
@@ -137,7 +134,6 @@ export default function createManagerPage() {
     const { kind, id } = change;
     let confirmed = true;
     overwriting = change.kind === "import" && change.mode === "overwrite";
-    if (overwriting) shell.renderAvailability();
     try {
       await shell.changeDictionary(change, AbortSignal.timeout(30_000));
     } catch (error) {
@@ -150,14 +146,11 @@ export default function createManagerPage() {
       confirmed = false;
       console.error(error);
     } finally {
-      if (overwriting) {
-        overwriting = false;
-        if (!lifetime.signal.aborted) shell.renderAvailability();
-      }
+      overwriting = false;
     }
 
     if (lifetime.signal.aborted) return "locked";
-    if (change.kind === "import") shell.resetAfterImport(id, change.mode === "overwrite");
+    if (change.kind === "import" && change.mode === "overwrite") shell.forgetReplacedDictionary(id);
     if (kind === "delete" && confirmed) shell.forgetDeletedDictionary(id);
     const keepDraft = !confirmed && kind === "delete" && config.dirty();
     const refreshed = await refreshAfterChange({ kind, id, confirmed, keepDraft });

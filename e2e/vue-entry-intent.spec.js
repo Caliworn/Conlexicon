@@ -24,7 +24,7 @@ async function settle(page, reads, fail = false) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
-for (const action of ["another visit", "a plain selection of the same card"]) {
+for (const action of ["another visit", "a closed quick entry", "a plain selection of the same card"]) {
   test("a menu edit no longer applies after " + action, async ({ page, app }) => {
     const { card, target, reads } = await askToEdit(page, app);
     if (action === "another visit") {
@@ -32,6 +32,11 @@ for (const action of ["another visit", "a plain selection of the same card"]) {
       await expect(page.locator("#docsView")).toBeVisible();
       await openView(page, "editor");
       await expect(page.locator("#editorView")).toBeVisible();
+    } else if (action === "a closed quick entry") {
+      await page.keyboard.press("Control+Enter");
+      await expect(page.locator("#quickEntryPanel").getByRole("textbox", { name: "词形", exact: true })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#quickEntryDialog")).toBeHidden();
     } else await card.press("Enter");
     await settle(page, reads);
     await expect(page.locator("#entryForm")).toBeHidden();

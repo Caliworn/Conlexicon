@@ -11,7 +11,7 @@ const events = actions.template;
 </script>
 
 <template>
-  <section :inert="screen.editorsLocked" :aria-busy="screen.editorsLocked || undefined" class="view" id="morphologyTablesView" :class="{ active: state.activeView === 'morphology-tables' }" data-steady-scrollbar :aria-label="tr('morphologyTables')">
+  <section :inert="screen.changing" :aria-busy="screen.changing || undefined" class="view" id="morphologyTablesView" :class="{ active: state.activeView === 'morphology-tables' }" data-steady-scrollbar :aria-label="tr('morphologyTables')">
     <section class="top-bar" id="morphologyTablesHeader" :ref="tables.bar" v-sticky data-sticky-header>
       <div>
         <p class="eyebrow dictionary-name-eyebrow" data-active-dictionary-name :hidden="!screen.hasDictionary">{{ screen.dictionaryName }}</p>

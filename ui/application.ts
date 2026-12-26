@@ -37,8 +37,7 @@ function createViewState() {
     connection: "initial" as "initial" | "connecting" | "retrying" | "offline" | "online",
     get online(): boolean { return this.connection === "online"; },
     get starting(): boolean { return this.connection === "initial" || this.connection === "connecting"; },
-    hasDictionary: false, changing: false, overwriting: false,
-    get editorsLocked(): boolean { return this.changing && !this.overwriting; },
+    hasDictionary: false, changing: false,
     get language() { return appearance.current.uiLanguage; },
     get configLocked(): boolean { return this.changing && this.online && this.hasDictionary; },
     get backendMessage(): string {
