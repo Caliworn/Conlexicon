@@ -20,6 +20,12 @@ function validDefinition(definition: SavedDefinition) {
     && definition.examples.every(example => nonEmpty(example?.itemId) && typeof example.content === "string");
 }
 
+function validMorphologyTable(table: EntryDetail["morphologyTables"][number]) {
+  return nonEmpty(table?.tableId) && typeof table.notes === "string" && Array.isArray(table.overrides)
+    && table.overrides.every(cell => nonEmpty(cell?.rowId) && nonEmpty(cell.columnId)
+      && (cell.kind === "absent" || (cell.kind === "form" && typeof cell.value === "string")));
+}
+
 // A successful read must be safe to use as the full baseline of a future
 // partial edit. In particular, normalization cannot restore missing links.
 function validDetail(entry: EntryDetail) {
@@ -29,7 +35,7 @@ function validDetail(entry: EntryDetail) {
     && typeof entry.etymology?.description === "string" && Array.isArray(entry.etymology.sources)
     && entry.etymology.sources.every(source => typeof source?.entryId === "string" && typeof source.text === "string")
     && (entry.morphologyMode === "auto" || entry.morphologyMode === "manual") && Array.isArray(entry.morphologyTables)
-    && entry.morphologyTables.every(table => nonEmpty(table?.tableId) && Array.isArray(table.overrides));
+    && entry.morphologyTables.every(validMorphologyTable);
 }
 
 export async function readEntry(id: string, entryId: string, signal?: AbortSignal) {

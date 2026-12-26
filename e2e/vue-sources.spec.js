@@ -1,5 +1,5 @@
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, holdRequests, openView, reloadApp } = require("./support/app");
+const { api, exitPrompt, getEntry, holdRequests, openView, reloadApp, replaceFixture } = require("./support/app");
 
 const queryPath = /\/source-candidates\/query$/;
 const collection = app => "/api/dictionaries/" + app.dictionaryId + "/entries";
@@ -11,6 +11,41 @@ async function origins(app) {
   }
   return values;
 }
+
+test("a notes edit keeps each imported free source intact and does not start dirty", async ({ page, app }) => {
+  const id = await page.locator("#entryList .entry-card.active").getAttribute("data-entry-id");
+  const dictionary = await api(app, "GET", "/api/export?dictionaryId=" + app.dictionaryId);
+  const entry = dictionary.entries.find(item => item.id === id);
+  const targets = dictionary.entries.filter(item => item.id !== id).slice(0, 2);
+  const links = targets.map(item => ({ entryId: item.id, text: item.lemma }));
+  const free = ["West, East", "北，南、北", "West, East"].map(text => ({ entryId: "", text }));
+  entry.etymology.sources = [free[0], links[0], free[1], links[1], free[2]];
+  await replaceFixture(page, app, dictionary);
+  await page.locator("#editEntryButton").click();
+  await expect(page.locator("#sourceEntryInput")).toHaveValue("West, East，北，南、北，West, East");
+  expect(await exitPrompt(page)).toBe(false);
+  await page.locator("#notesInput").fill("only the notes changed");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator("#entryForm")).toBeHidden();
+  const saved = await getEntry(app, id);
+  expect(saved.notes).toBe("only the notes changed");
+  expect(saved.etymology.sources).toEqual([...links, ...free]);
+
+  await page.locator("#displayEtymologySection").click({ button: "right" });
+  const form = page.locator(".inline-partial-edit-form");
+  const cards = form.locator(".source-reference-card");
+  await expect(cards).toHaveCount(2);
+  await cards.last().press("Alt+ArrowLeft");
+  await expect(cards.first()).toContainText(targets[1].lemma);
+  const input = page.locator("#partialSourceEntryInput");
+  await input.press("End");
+  await page.keyboard.insertText("，third, fourth、fifth");
+  await page.keyboard.press("Control+s");
+  await expect(form).toBeHidden();
+  expect((await getEntry(app, id)).etymology.sources).toEqual([
+    links[1], links[0], ...free, ...["third", "fourth", "fifth"].map(text => ({ entryId: "", text })),
+  ]);
+});
 
 for (const mode of ["full", "partial"]) {
   test(mode + " source completion ignores composition and stale choices and saves the reordered references", async ({ page, app }) => {

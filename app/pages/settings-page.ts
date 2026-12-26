@@ -85,7 +85,7 @@ export default function createSettingsPage() {
       return "invalid";
     }
     if (!validateSearchNormalizationForm(snapshot.search)) return "invalid";
-    return shell.prepareSave(dictionary.id, { ...dictionary.settings, ...snapshot }, signal);
+    return shell.prepareSave(dictionary.id, snapshot, signal);
   }
 
   return {

@@ -62,6 +62,20 @@ async function checkConfigApi(port) {
     const empty = await prepareIpaBatch(id, batch).send();
     assert.deepEqual(empty, { operation: batch.operation, targetCount: 0, dryRun: false });
 
+    // Each of these writes replaces the whole settings snapshot on the
+    // client, including values owned by the other two forms.
+    const { saveTagPreference } = require("../app/workspace/tag-api.ts");
+    for (const [send, damage, message] of [
+      [() => prepareSettingsSave(id, settings).send(), data => { delete data.search.fields.lemma; }, /configuration receipt/],
+      [() => ipa.send(), data => { data.ipaKeyboard = null; }, /configuration receipt/],
+      [() => saveTagPreference(id, { entryListTagDisplayLimit: 5 }), data => { delete data.searchHighlight; }, /tag preference receipt/],
+    ]) {
+      const receipt = structuredClone(saved);
+      damage(receipt.settings);
+      globalThis.fetch = async () => Response.json(receipt);
+      await assert.rejects(send(), message);
+    }
+
     // Reuse the three distinct, real replies from above as corruptions
     // of each other without ever issuing another batch against the server.
     for (const [body, receipt] of [

@@ -1,5 +1,5 @@
 const { test, expect } = require("./support/fixtures");
-const { getEntry, holdRequests } = require("./support/app");
+const { api, getEntry, holdRequests } = require("./support/app");
 
 const cards = page => page.locator("#entryList .entry-card");
 const retryList = page => page.getByRole("button", { name: "重新读取列表" });
@@ -77,5 +77,46 @@ test.describe("detail recovery", () => {
     await card.click();
     await expect(lemma).toHaveText((await getEntry(app, id)).lemma);
     expect(requests.count()).toBe(2);
+  });
+});
+
+test.describe("morphology detail recovery", () => {
+  test.use({ allowedConsoleErrors: [/^Error: Missing or mismatched entry detail\b/] });
+  test("incomplete morphology cannot become a baseline for a notes edit", async ({ page, app }) => {
+    const card = cards(page).nth(2);
+    const id = await card.getAttribute("data-entry-id");
+    const dictionary = "/api/dictionaries/" + app.dictionaryId;
+    const table = (await api(app, "GET", dictionary)).morphology.slots[0].tables[0];
+    const cell = { rowId: table.rows[0].id, columnId: table.columns[0].id, kind: "form", value: "kept" };
+    await api(app, "PUT", dictionary + "/entries/" + id, {
+      ...await getEntry(app, id), morphologyMode: "manual",
+      morphologyTables: [{ tableId: table.id, notes: "table note", overrides: [cell] }],
+    });
+    const before = await getEntry(app, id);
+    const reads = await holdRequests(page, "GET", new RegExp("/entries/" + id + "$"));
+    const retry = page.getByRole("button", { name: "重新读取详情" });
+    await card.click();
+    for (const [index, remove] of [
+      table => { delete table.notes; },
+      table => { delete table.overrides[0].value; },
+    ].entries()) {
+      await reads.reach(index + 1);
+      const route = reads.route(index);
+      const response = await route.fetch();
+      const json = await response.json();
+      remove(json.morphologyTables[0]);
+      await route.fulfill({ response, json });
+      await expect(retry).toBeVisible();
+      await retry.click();
+    }
+    await reads.reach(3);
+    await reads.pass(2);
+    await page.locator("#editEntryButton").click();
+    await page.locator("#notesInput").fill("updated notes");
+    await page.keyboard.press("Control+s");
+    await expect(page.locator("#entryForm")).toBeHidden();
+    const saved = await getEntry(app, id);
+    expect(saved.notes).toBe("updated notes");
+    expect(saved.morphologyTables[0]).toMatchObject({ notes: "table note", overrides: before.morphologyTables[0].overrides });
   });
 });

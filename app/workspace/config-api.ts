@@ -1,11 +1,11 @@
 // Configuration pages each prepare one snapshot. The manager edits a
 // selected dictionary, which need not be the active dictionary.
 import type { DictionaryFields, IpaBatch, TemplateSubmission } from "../../lib/api-contract.mts";
-import type { DictionarySettings } from "../../lib/dictionary-data-model.mts";
+import type { SettingsFields } from "../core/setting-fields.ts";
 import type { IpaSettings } from "../../lib/ipa-model.mts";
 import type { Morphology } from "../../lib/morphology-model.mts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
-import { identifies, validCount, validCounts } from "./receipts.ts";
+import { identifies, validCount, validCounts, validSavedSettings } from "./receipts.ts";
 import { validRegistry } from "./tag-api.ts";
 import { prepareRequest } from "../core/api.ts";
 
@@ -28,14 +28,14 @@ function configWrite<T extends { id: string; updatedAt: string }>(
   };
 }
 
-export function prepareSettingsSave(id: string, settings: DictionarySettings, signal?: AbortSignal) {
+export function prepareSettingsSave(id: string, settings: SettingsFields, signal?: AbortSignal) {
   const request = prepareRequest("PUT /api/dictionaries/:id/settings", { params: { id }, body: settings, signal });
-  return configWrite(id, request, (saved) => isPlainRecord(saved.settings));
+  return configWrite(id, request, (saved) => validSavedSettings(saved.settings));
 }
 
 export function prepareIpaSave(id: string, ipa: IpaSettings & { ipaKeyboard: string[] }, signal?: AbortSignal) {
   const request = prepareRequest("PUT /api/dictionaries/:id/settings/ipa", { params: { id }, body: ipa, signal });
-  return configWrite(id, request, (saved) => isPlainRecord(saved.settings?.ipa) && Array.isArray(saved.settings.ipaKeyboard));
+  return configWrite(id, request, (saved) => validSavedSettings(saved.settings));
 }
 
 export function prepareIpaBatch(id: string, body: IpaBatch, signal?: AbortSignal) {
@@ -87,6 +87,6 @@ export function prepareDictionarySave(id: string, fields: DictionaryFields & { i
     return configWrite(id, request, profile);
   }
   const request = prepareRequest("POST /api/dictionaries", { params: {}, body: fields, signal });
-  return configWrite(id, request, (saved) => profile(saved) && isPlainRecord(saved.settings)
+  return configWrite(id, request, (saved) => profile(saved) && validSavedSettings(saved.settings)
     && isPlainRecord(saved.docs) && isPlainRecord(saved.morphology) && validRegistry(saved.tagRegistry));
 }

@@ -530,6 +530,48 @@ test.describe("recovering dictionary creation", () => {
   });
 });
 
+test("other settings preserve newer tag, IPA keyboard and extension values", async ({ page, app }) => {
+  await openView(page, "settings");
+  const path = "/api/dictionaries/" + app.dictionaryId + "/settings";
+  const updated = { entryListTagDisplayLimit: 6, ipaKeyboard: ["χ", "ɬ"], extraField: "kept" };
+  await api(app, "PUT", path, updated);
+  await page.locator("#searchHighlightInput").uncheck();
+  const saved = page.waitForResponse(response => response.request().method() === "PUT" && response.url().endsWith(path));
+  await page.keyboard.press("Control+s");
+  const receipt = await saved;
+  expect(receipt.ok()).toBe(true);
+  expect((await dictionary(app)).settings).toMatchObject({ ...updated, searchHighlight: false });
+  await openView(page, "tags");
+  await expect(page.locator("#entryListTagDisplayLimitInput")).toHaveValue("6");
+});
+
+test("a missing setting in a successful receipt keeps the draft until a verified read", async ({ page, app }) => {
+  await openView(page, "settings");
+  const writes = await holdRequests(page, "PUT", /\/settings$/);
+  const field = page.locator("#searchHighlightInput");
+  await field.uncheck();
+  await page.keyboard.press("Control+s");
+  await writes.reach(1);
+  const route = writes.route(0);
+  const response = await route.fetch();
+  expect(response.ok()).toBe(true);
+  const json = await response.json();
+  expect(json.settings.searchHighlight).toBe(false);
+  delete json.settings.searchHighlight;
+  await openView(page, "tags");
+  await route.fulfill({ response, json });
+  await expect(toast(page)).toContainText("保存结果未确认");
+  await expect(viewId(page)).toHaveId("settingsView");
+  await expect(field).not.toBeChecked();
+  expect(await exitPrompt(page)).toBe(true);
+  await openView(page, "tags");
+  await dialog(page).getByRole("button", { name: "放弃更改" }).click();
+  await expect(viewId(page)).toHaveId("tagsView");
+  await openView(page, "settings");
+  await expect(field).not.toBeChecked();
+  expect(writes.count()).toBe(1);
+});
+
 test.describe("an uncertain settings update", () => {
   test.use({ allowedConsoleErrors: [/^HTTP 500 (PUT .*\/settings|GET \/api\/dictionaries\/[^/]+)$/] });
 

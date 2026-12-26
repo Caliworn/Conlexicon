@@ -14,13 +14,38 @@ interface SourceContext {
   lastPointerPosition(): string;
 }
 
-export function sourceSegment(text: string, cursor: number) {
-  const separators = /[,，、]/;
-  let start = Math.max(0, Math.min(cursor, text.length));
-  let end = start;
-  while (start && !separators.test(text[start - 1])) start--;
-  while (end < text.length && !separators.test(text[end])) end++;
-  return { start, end, prefix: text.slice(start, end).trim() };
+const separator = /[,，、]/;
+type SavedText = { text: string; display: string };
+type Segment = { start: number; end: number; text: string };
+
+// An imported item can itself contain a comma. Keep complete items on both
+// sides of the edit, and interpret separators only inside the changed span.
+// Completion and saving must agree about the item under the caret.
+function sourceSegments(value: string, saved: SavedText[]): Segment[] {
+  const parts: Segment[] = [];
+  const suffix: Segment[] = [];
+  let start = 0, end = value.length;
+  for (const { text, display } of saved) {
+    const next = start + display.length;
+    if (!value.startsWith(display, start) || (next < end && !separator.test(value[next]))) break;
+    parts.push({ start, end: next, text });
+    start = next + 1;
+    if (start > end) return parts;
+  }
+  for (let i = saved.length - 1; i >= parts.length && end >= start; i--) {
+    const { text, display } = saved[i];
+    const previous = end - display.length;
+    if (previous < start || !value.endsWith(display, end) || (previous > start && !separator.test(value[previous - 1]))) break;
+    suffix.push({ start: previous, end, text });
+    end = previous - 1;
+  }
+  if (start <= end) {
+    for (const item of value.slice(start, end).split(separator)) {
+      parts.push({ start, end: start + item.length, text: item.trim() });
+      start += item.length + 1;
+    }
+  }
+  return parts.concat(suffix.reverse());
 }
 
 function meanings(summary: EntrySummary) {
@@ -57,6 +82,7 @@ export function createSourceField(context: SourceContext, picker = false) {
   });
   const summaries = new Map<string, EntrySummary>();
   let owner = "";
+  let savedText: SavedText[] = [];
   let input: HTMLInputElement | null = null;
   let debounce = 0;
   let indicator = 0;
@@ -86,6 +112,7 @@ export function createSourceField(context: SourceContext, picker = false) {
     reset();
     input = null;
     summaries.clear();
+    savedText = [];
     view.sources = [];
     view.cards = [];
   }
@@ -111,7 +138,9 @@ export function createSourceField(context: SourceContext, picker = false) {
     summaries.clear();
     for (const summary of known) summaries.set(summary.id, summary);
     projectCards();
-    if (input) input.value = sources.filter(source => !source.entryId).map(source => source.text).join("，");
+    // A single-line input strips CR/LF. Keep the saved spelling for round trips.
+    savedText = sources.filter(item => !item.entryId).map(({ text }) => ({ text, display: text.replace(/[\r\n]/g, "") }));
+    if (input) input.value = savedText.map(item => item.display).join("，");
   }
   function addSummaries(known: EntrySummary[]) {
     const count = summaries.size;
@@ -121,8 +150,9 @@ export function createSourceField(context: SourceContext, picker = false) {
     if (count !== summaries.size) projectCards();
   }
   function collect() {
-    const free = (input?.value ?? "").split(/[,，、]/).map(text => text.trim()).filter(Boolean);
-    return [...view.sources.map(item => ({ ...item })), ...free.map(text => ({ entryId: "", text }))];
+    const free = sourceSegments(input?.value ?? "", savedText)
+      .filter(item => item.text).map(({ text }) => ({ entryId: "", text }));
+    return [...view.sources.map(item => ({ ...item })), ...free];
   }
   function change(sources: Source[]) {
     view.sources = sources;
@@ -143,8 +173,10 @@ export function createSourceField(context: SourceContext, picker = false) {
 
   function options(node: HTMLInputElement) {
     const instance = context.activeDictionaryInstance();
-    const segment = sourceSegment(node.value, node.selectionStart ?? node.value.length);
-    const q = picker ? node.value.trim() : segment.prefix;
+    const cursor = node.selectionStart ?? node.value.length;
+    const parts = sourceSegments(node.value, savedText);
+    const segment = parts.find(part => cursor <= part.end) ?? parts[parts.length - 1];
+    const q = picker ? node.value.trim() : segment.text;
     const excludeEntryIds = view.sources.map(item => item.entryId);
     const body = { q, ownerEntryId: owner, excludeEntryIds };
     const key = JSON.stringify([instance?.id, picker ? 0 : segment.start, q, owner, [...excludeEntryIds].sort()]);

@@ -2,7 +2,7 @@
 // shared cache or acknowledging a write. A damaged 2xx is not a refusal.
 import type { TagRegistryChange, TagRegistryRow, TagUsageRow } from "../../lib/api-contract.mts";
 import type { DictionarySettings } from "../../lib/dictionary-data-model.mts";
-import { isPlainRecord } from "../../lib/plain-record.mts";
+import { identifies, validSavedSettings } from "./receipts.ts";
 import { readDeadline, request } from "../core/api.ts";
 
 export type SwitchName = "entryListTagsIncludeParts" | "entryListTagFiltering"
@@ -44,16 +44,11 @@ export async function saveTagChange(id: string, body: TagRegistryChange) {
   return saved;
 }
 
-function includesChanges(settings: unknown, body: Partial<TagPreferences>) {
-  return isPlainRecord(settings) && Object.entries(body).every(([key, value]) => Object.hasOwn(settings, key)
-    && typeof settings[key] === typeof value);
-}
-
 export async function saveTagPreference(id: string, body: Partial<TagPreferences>) {
   const saved = await request("PUT /api/dictionaries/:id/settings", {
     params: { id }, body, signal: AbortSignal.timeout(30_000),
   });
-  if (saved?.id !== id || typeof saved.updatedAt !== "string" || !saved.updatedAt || !includesChanges(saved.settings, body)) {
+  if (!identifies(saved, id) || !validSavedSettings(saved.settings)) {
     throw new Error("Missing or mismatched tag preference receipt");
   }
   return saved;
