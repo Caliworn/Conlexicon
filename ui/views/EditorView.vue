@@ -40,8 +40,10 @@ const listRequest = reading.list.view, detailRequest = reading.detail.view;
         <section class="entry-browser view-browser" id="entryBrowser" :ref="shell.entries"
           :hidden="shell.ui.mobile && shell.ui.drawer !== 'entries'" :aria-label="tr('entryBrowser')">
           <EntryToolbar />
+          <!-- The rail manages a class on this element. A dynamic class
+               patch here would erase the rail's reserved width. -->
           <div class="content-update-frame entry-list-update-frame" id="entryListUpdateFrame" :inert="screen.editorsLocked" :ref="shell.listFrame"
-            :class="{ 'content-updating': listRequest.showing }" :aria-busy="listRequest.pending">
+            :data-updating="listRequest.showing || undefined" :aria-busy="listRequest.pending">
             <div class="entry-list" id="entryList" :ref="shell.entryList" v-edge-fade data-edge-fade @pointerover="actions.onEntryListPointerover" @scroll.passive="actions.onEntryListScroll"><EntryRows /></div>
             <div class="content-update-overlay entry-list-update-overlay" id="entryListUpdateOverlay" role="status" aria-live="polite" :hidden="!listRequest.showing">
               <span class="content-update-indicator">{{ tr('contentUpdating') }}</span>

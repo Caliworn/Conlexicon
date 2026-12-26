@@ -57,7 +57,7 @@ const surface = {
   clear() { box.rows = this.view.rows = []; },
 };
 let range;
-const list = VirtualList.create(40, surface, { afterUpdate: fn => pending.push(fn) });
+const list = VirtualList.create(40, surface, { afterUpdate: fn => pending.push(fn), scheduleEdgeFade() {} });
 const render = (items, token = "entries") => list.render(box, items, {
   getKey: value => String(value),
   renderItem: value => value,
@@ -94,6 +94,23 @@ list.width = box.clientWidth;
 observers[1].send([{ contentRect: { width: box.clientWidth + 100 } }]);
 assert.equal(list.sizes.size, 0, "width buckets do not share measurements");
 assert.equal(box.scrollTop, 205);
+
+// The top row ends in a gap under the fade. It measures 62px here but
+// the estimate at the next width is only 40. Anchoring 50px into the
+// preceding row would turn 12px of breathing room into a clipped card.
+box.hasAttribute = name => name === "data-edge-fade";
+globalThis.getComputedStyle = () => ({ getPropertyValue: () => "12px" });
+render(rows);
+flush();
+measure(box.rows[4], 62);
+box.scrollTop = 210;
+observers[1].send([{ contentRect: { width: box.clientWidth + 200 } }]);
+assert.equal(list.offsets[5] - box.scrollTop, 12, "pin the first readable row during width changes");
+render(rows);
+flush();
+measure(box.rows[4], 62);
+assert.equal(list.offsets[5] - box.scrollTop, 12, "a measurement restores the same visible offset");
+box.hasAttribute = () => false;
 
 render(rows.map(i => i + 100), "roots");
 assert.equal(box.scrollTop, 0);

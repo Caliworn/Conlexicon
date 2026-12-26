@@ -747,7 +747,7 @@ fieldset {
 }
 
 /* The virtual list re-anchors itself as soon as row heights are measured (its
-   ResizeObserver in app.js); browser scroll anchoring would compensate a second
+   ResizeObserver in virtual-list.ts); browser scroll anchoring would compensate a second
    time, and it loses its anchor node whenever rows are replaced. The corpus
    list keeps browser anchoring: its rows have fixed heights and never remeasure. */
 .entry-list-update-frame.has-list-navigator > .entry-list {
@@ -999,7 +999,7 @@ fieldset {
   animation: contentUpdateSpin 720ms linear infinite;
 }
 
-.entry-list-update-frame.content-updating > :is(.entry-list, .list-navigator),
+.entry-list-update-frame[data-updating] > :is(.entry-list, .list-navigator),
 .entry-detail-panel.content-updating > .entry-display {
   opacity: 0.56;
 }

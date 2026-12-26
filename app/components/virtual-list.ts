@@ -291,7 +291,12 @@ function create<T, V>(estimatedItemHeight: number, surface: Surface<V>, effects:
     const container = virtualList.container;
     const renderedBottom = container.scrollHeight - (container.scrollTop + container.clientHeight);
     const stickToBottom = container.scrollHeight > container.clientHeight && renderedBottom <= 2;
-    const index = indexAt(virtualList.offsets, container.scrollTop);
+    // Pin the row at the readable edge. A card aligned just below the
+    // fade leaves the preceding row's gap at scrollTop. During a resize
+    // that row's estimate can be smaller than the offset into the gap.
+    // Include half a pixel for browsers which round scrollTop.
+    const inset = edgeInset();
+    const index = indexAt(virtualList.offsets, container.scrollTop + (inset ? inset + 0.5 : 0));
     return {
       key: virtualList.items[index]?.key || "",
       offset: container.scrollTop - virtualList.offsets[index],
