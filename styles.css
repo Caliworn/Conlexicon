@@ -8361,6 +8361,8 @@ body:has(> :is(.modal-overlay, .network-overlay):not([hidden])) .app-nav {
 }
 
 .confirm-panel {
+  display: flex;
+  flex-direction: column;
   width: min(520px, calc(100vw - 48px));
 }
 
@@ -8715,19 +8717,37 @@ body:has(> :is(.modal-overlay, .network-overlay):not([hidden])) .app-nav {
   }
 }
 
+.confirm-panel > :not(.confirm-dialog-message) {
+  flex-shrink: 0;
+}
+
 .confirm-dialog-input {
   width: 100%;
 }
 
 .confirm-dialog-message {
+  min-block-size: 1.65em;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   margin: 0;
   color: var(--ui-text-muted);
   line-height: 1.65;
   white-space: pre-wrap;
 }
 
+.confirm-dialog-message:focus-visible {
+  mask-image: none;
+}
+
 .confirm-actions {
   justify-content: flex-end;
+}
+
+.confirm-panel .confirm-actions button {
+  flex-basis: auto;
+  padding-block: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .info-dialog-body {

@@ -32,6 +32,11 @@ function update(element: HTMLElement) {
   const extent = inline ? element.scrollWidth : element.scrollHeight;
   element.toggleAttribute("data-fade-top", offset > 1);
   element.toggleAttribute("data-fade-bottom", offset + size < extent - 1);
+  // Plain text needs its own stop in a modal's Tab loop only when it scrolls.
+  if (element.dataset.edgeFade === "text") {
+    if (extent <= size + 1) element.removeAttribute("tabindex");
+    else if (element.tabIndex !== 0) element.tabIndex = 0;
+  }
 }
 
 // Sticky view headers (styles.css): when the controls wrap below the title, the title scrolls

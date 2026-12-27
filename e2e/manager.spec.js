@@ -3,7 +3,7 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test, expect } = require("./support/fixtures");
-const { api, exitPrompt, holdRequests, openOverwritePicker, openView } = require("./support/app");
+const { api, exitPrompt, holdRequests, openOverwritePicker, openView, putPreferences, reloadApp } = require("./support/app");
 
 const confirmDialog = (page) => page.getByRole("dialog", { name: "确认操作" });
 const toast = (page, text) => page.locator(".toast").filter({ hasText: text });
@@ -187,6 +187,50 @@ test("a legacy export without an active ID offers the first dictionary for confi
   const dialog = page.getByRole("dialog", { name: "词典 ID 已存在" });
   await expect(dialog).toContainText("First");
   await dialog.getByRole("button", { name: "取消" }).click();
+  expect((await state(app)).dictionaries).toEqual([original]);
+});
+
+test("a narrow confirmation keeps long warnings readable and the actions in the focus loop", async ({ page, app }) => {
+  await putPreferences(app, { uiLanguage: "en" });
+  await reloadApp(page);
+  await openView(page, "manager");
+  const original = (await state(app)).dictionaries[0];
+  const upload = (id, name) => page.locator("#importInput").setInputFiles({
+    name: "test.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ id, name })),
+  });
+  const dialog = page.locator("#confirmDialog .confirm-panel");
+  const message = dialog.locator("#confirmDialogMessage");
+  const confirm = dialog.locator("#confirmAcceptButton");
+  const cancel = dialog.locator("#confirmCancelButton");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await upload([app.dictionaryId], "Copy");
+  await expect(confirm).toBeFocused();
+  expect(await confirm.evaluate(button => button.scrollWidth - button.clientWidth)).toBeLessThanOrEqual(1);
+  await page.keyboard.press("Tab");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Escape");
+
+  const longName = "LongDictionaryName".repeat(12);
+  await upload(original.id, longName);
+  await expect(confirm).toBeFocused();
+  await expect(message).toHaveAttribute("tabindex", "0");
+  await expect(message).toHaveAttribute("data-fade-bottom", "");
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Tab");
+  await expect(message).toBeFocused();
+  await page.keyboard.press("End");
+  await expect.poll(() => message.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);
+  await expect(message).toHaveAttribute("data-fade-top", "");
+  await page.keyboard.press("Tab");
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Escape");
+  await upload(original.id, longName);
+  await expect(confirm).toBeFocused();
+  expect(await message.evaluate(el => el.scrollTop)).toBe(0);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(message).not.toHaveAttribute("tabindex", "0");
+  await cancel.click();
   expect((await state(app)).dictionaries).toEqual([original]);
 });
 

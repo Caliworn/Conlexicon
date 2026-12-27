@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { isCompositionKey } from "../app/core/dom.ts";
-import { shallowRef, ref, onMounted, onBeforeUnmount, nextTick } from "vue";
+import { shallowRef, ref, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
 import { answerPrompt, editPrompt, initDialogs, closeInfoDialog, type Info, type Prompt } from "../app/core/dialogs.ts";
 import { appOverlays } from "../app/core/overlays.ts";
 import { useWorkbench } from "./application.ts";
@@ -9,11 +9,12 @@ import HelpContents from "./HelpContents.vue";
 import AppTooltip from "./AppTooltip.vue";
 import ContextMenu from "./ContextMenu.vue";
 
-const { actions, tr } = useWorkbench();
+const { actions, tr, views: { measurements: { vEdgeFade } } } = useWorkbench();
 const prompt = shallowRef<Prompt | null>(null);
 const info = shallowRef<Info | null>(null);
 const drawer = shallowRef<HTMLDialogElement | null>(null);
 const confirmation = ref<HTMLElement>();
+const message = ref<HTMLElement>();
 const information = ref<HTMLElement>();
 const accept = ref<HTMLButtonElement>();
 const close = ref<HTMLButtonElement>();
@@ -22,6 +23,10 @@ const toast = ref("");
 const visible = ref(false);
 let timer = 0;
 let dispose: (() => void) | undefined;
+
+watch(() => prompt.value?.message, () => {
+  if (message.value) message.value.scrollTop = 0;
+}, { flush: "post" });
 
 function inputKey(event: KeyboardEvent) {
   if (event.key !== "Enter" || isCompositionKey(event)) return;
@@ -86,7 +91,8 @@ onBeforeUnmount(() => {
         <input v-if="prompt?.field" ref="input" :key="prompt.field.identity" v-draft="prompt.field.initial" class="confirm-dialog-input"
           id="confirmDialogInput" type="text" autocomplete="off" spellcheck="false" :aria-label="prompt.field.label"
           :maxlength="prompt.field.maxLength" :disabled="prompt.busy" @input="editPrompt(($event.target as HTMLInputElement).value)" @keydown="inputKey">
-        <p class="confirm-dialog-message" id="confirmDialogMessage" :hidden="!prompt?.message" aria-live="polite">{{ prompt?.message }}</p>
+        <p ref="message" v-edge-fade data-edge-fade="text" class="confirm-dialog-message" id="confirmDialogMessage"
+          :hidden="!prompt?.message" aria-live="polite">{{ prompt?.message }}</p>
         <div class="form-actions confirm-actions">
           <button class="secondary-button" id="confirmCancelButton" data-control-tone="neutral" type="button"
             :hidden="!prompt?.cancel" :disabled="prompt?.busy" @click="answerPrompt('cancel')">{{ prompt?.cancel }}</button>
