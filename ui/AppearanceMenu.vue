@@ -20,6 +20,10 @@ watch(opened, (opening, _, cleanup) => {
   const { signal } = controller;
   cleanup(() => controller.abort());
 
+  // A density change can scroll the trigger into view before the click,
+  // with the scroll event delivered only after this menu has opened.
+  const { scrollX, scrollY } = window;
+  const placedAt = performance.now();
   const target = button.getBoundingClientRect();
   const size = host.getBoundingClientRect();
   const rail = button.closest('[data-nav-state="rail"]');
@@ -39,7 +43,10 @@ watch(opened, (opening, _, cleanup) => {
   document.addEventListener("pointerdown", outside, { signal, capture: true });
   document.addEventListener("focusin", outside, { signal });
   document.addEventListener("scroll", event => {
-    if (event.target instanceof Node && !host.contains(event.target)) close();
+    if (!(event.target instanceof Node) || host.contains(event.target)) return;
+    if (event.target === document) {
+      if (window.scrollX !== scrollX || window.scrollY !== scrollY) close();
+    } else if (event.timeStamp >= placedAt) close();
   }, { capture: true, signal, passive: true });
   window.addEventListener("resize", () => close(), { signal });
   document.addEventListener("visibilitychange", () => { if (document.hidden) close(); }, { signal });

@@ -29,6 +29,33 @@ test("a delayed dictionary refresh cannot undo a later saved language and skin",
   expect(reads.count()).toBe(1);
 });
 
+test("opening appearance after a scroll ignores its late event, then closes on a new scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 610 });
+  const button = page.locator("#skinToggleButton");
+  const picker = page.locator("#skinPickerMenu");
+  await button.click();
+  await picker.locator('[data-density-option="comfortable"]').click();
+  await expect(picker).toBeHidden();
+  await expect(button).toBeEnabled();
+  // Returning focus or bringing the trigger into view can move the page
+  // before the opening click. The browser emits scroll on the next frame.
+  const moved = await button.evaluate(trigger => {
+    const before = window.scrollY;
+    window.scrollBy({ top: before > 12 ? -10 : 10, behavior: "instant" });
+    trigger.click();
+    return window.scrollY !== before;
+  });
+  expect(moved).toBe(true);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(picker).toBeVisible();
+  await expect(picker.locator('[data-skin-option="classic"]')).toBeFocused();
+  await page.evaluate(() => window.scrollBy({ top: window.scrollY > 12 ? -10 : 10, behavior: "instant" }));
+  await expect(picker).toBeHidden();
+  await button.click();
+  await picker.locator('[data-density-option="compact"]').click();
+  await expect(page.locator("body")).toHaveAttribute("data-density", "compact");
+});
+
 test("keyboard changes and reopening the appearance picker keep one tab stop and persist", async ({ page, app }) => {
   const button = page.locator("#skinToggleButton");
   const picker = page.locator("#skinPickerMenu");

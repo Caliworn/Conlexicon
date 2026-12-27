@@ -848,7 +848,12 @@ test("the root list is read again when an import replaces the dictionary under t
   const written = page.waitForResponse((response) => response.request().method() === "POST" && response.url().includes("/api/import"));
   await page.locator(".app-dialog, dialog, [role=alertdialog], [role=dialog]").getByRole("button", { name: /覆盖/ }).click();
   await written;
+  await expect(page.locator(".toast").filter({ hasText: "数据已导入" })).toBeVisible();
   await openView(page, "editor");
+  // A replacement resets the entry context. Reopening root mode must
+  // request the replaced list even if the ID and version have not changed.
+  await expect(page.locator("#rootModeToggleButton")).toHaveAttribute("aria-pressed", "false");
+  await toggleRootMode(page);
   await expect(list(page).locator(`.root-entry-group[data-root-id="${first}"]`)).toContainText("aaaimported");
   expect((await api(app, "GET", `/api/dictionaries/${app.dictionaryId}`)).updatedAt).toBe(updatedAt);
 });
