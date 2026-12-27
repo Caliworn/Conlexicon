@@ -225,7 +225,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 
 前端不保存整本词条，需要遍历全部词条的编辑由服务端按**已保存**的设置完成。请求体：
 
-- `{ operation: "generateIpa", mode: "missing" | "all", dryRun? }`：为词形非空（去首尾空白后）的词条生成发音，`missing` 只处理发音为空的词条，`all` 覆盖全部；生成规则与前端相同，均由 `ipa-model` 的 `generateIpaFromLemma` 按 `settings.ipa` 计算。
+- `{ operation: "generateIpa", mode: "missing" | "all", dryRun? }`：为词形非空（去首尾空白后）的词条生成发音，`missing` 只处理发音为空或仅含空白的词条，`all` 覆盖全部；生成规则与前端相同，均由 `ipa-model` 的 `generateIpaFromLemma` 按 `settings.ipa` 计算。
 
 `dryRun: true` 只按执行时的筛选条件统计 `targetCount`，不生成发音、不写入。前端用它在确认前判断是否有目标词条。执行时目标数为 0 也不写入，返回 `dryRun: false` 且不带 `updatedAt`／`summary`。实际写入复用批量 patch 的单事务路径（含搜索投影与词根拓扑排序记录的更新）。`operation` 不受支持、`generateIpa` 缺少合法 `mode` 或 `dryRun` 不是布尔值时返回 400 `invalid_entry_batch_payload`。
 
@@ -1211,6 +1211,7 @@ source、version、options、response mode、item kind、selector 与 issue 视�
 
 ##### 规则边界行为
 
+- **缺失字段**　`missing_lemma`、`missing_definition` 和 `missing_ipa` 分别检查词形、有实际文字的释义和发音。去首尾空白后仍无内容的字段按缺失处理。释义只有标签、备注或例句时，仍可能缺释义文字。
 - **来源循环**：来源链最终进入循环的词条也产生 `source_cycle`，issue 不只属于循环参与者；`cycleEntryIds / cycleLemmas` 只记录实际循环见证，并重复首节点闭合路径。实现消费 `etymology-graph-model` 的强连通分量，按分量拓扑序记忆化传播，O(V+E)：
   - 每个循环分量（成员数大于 1；保存校验拒绝自引用）只有一条规范见证：从分量内 ID 最小的成员出发，按来源位置顺序在分量内深度优先，第一条回到起点的边闭合见证；
   - 循环分量的成员都引用本分量的见证，其他词条按自身来源位置顺序，取第一个能到达循环的来源所继承的见证；

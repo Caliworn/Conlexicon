@@ -316,6 +316,7 @@ async function checkWorkspaceAndEntryBatchContract(repository) {
     entries: [
       { id: "entry-batch-missing", lemma: "bata", tags: ["root", "x", "n"] },
       { id: "entry-batch-present", lemma: "taba", pronunciation: "/kept/", tags: ["n", "root"] },
+      { id: "entry-batch-spaces", lemma: "bat", pronunciation: "\t\u3000\u00a0", tags: ["n"] },
       { id: "entry-batch-blank", lemma: " \t\u3000\u00a0", tags: ["x"] },
     ],
   }));
@@ -331,28 +332,29 @@ async function checkWorkspaceAndEntryBatchContract(repository) {
     "the workspace carries the registry in rank order",
   );
   assert.ok(workspace.morphology);
-  assert.deepEqual(workspace.summary, { entryCount: 3, rootCount: 3 });
+  assert.deepEqual(workspace.summary, { entryCount: 4, rootCount: 4 });
 
   const batch = (body) => callApi(repository, "POST", `${dictionaryPath}/entries/batch`, body);
   const entry = async (entryId) => (await callApi(repository, "GET", `${dictionaryPath}/entries/${entryId}`)).body;
 
   const before = await repository.exportDictionary(dictionary.id);
-  for (const [mode, targetCount] of [["missing", 1], ["all", 2]]) {
+  for (const [mode, targetCount] of [["missing", 2], ["all", 3]]) {
     const preview = await batch({ operation: "generateIpa", mode, dryRun: true });
     assert.deepEqual(preview.body, { operation: "generateIpa", targetCount, dryRun: true });
   }
   assert.deepEqual(await repository.exportDictionary(dictionary.id), before, "neither preview writes entries or timestamps");
 
   let result = await batch({ operation: "generateIpa", mode: "missing" });
-  assert.equal(result.body.targetCount, 1);
-  assert.deepEqual(result.body.summary, { entryCount: 3, rootCount: 3 });
+  assert.equal(result.body.targetCount, 2);
+  assert.deepEqual(result.body.summary, { entryCount: 4, rootCount: 4 });
+  assert.equal((await entry("entry-batch-spaces")).pronunciation, ipaModel.generateIpaFromLemma("bat", ipaSettings));
   assert.equal((await entry("entry-batch-missing")).pronunciation, ipaModel.generateIpaFromLemma("bata", ipaSettings));
   assert.equal((await entry("entry-batch-present")).pronunciation, "/kept/");
   result = await batch({ operation: "generateIpa", mode: "missing" });
   assert.deepEqual(result.body, { operation: "generateIpa", targetCount: 0, dryRun: false });
 
   result = await batch({ operation: "generateIpa", mode: "all" });
-  assert.equal(result.body.targetCount, 2);
+  assert.equal(result.body.targetCount, 3);
   assert.equal((await entry("entry-batch-present")).pronunciation, ipaModel.generateIpaFromLemma("taba", ipaSettings));
 
   for (const body of [{}, { operation: "generateIpa" }, { operation: "generateIpa", mode: "some" }, { operation: "generateIpa", mode: "all", dryRun: "yes" }]) {

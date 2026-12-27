@@ -112,6 +112,18 @@ issues.forEach((issue) => {
   assert.equal(issue.module, expectedDefinitions[issue.code].module);
 });
 
+const whitespace = "\t\u3000\u00a0\n";
+const incomplete = completeRecord("blank", {
+  lemma: whitespace,
+  pronunciation: whitespace,
+  definitions: [{ id: "sense", meaning: whitespace, tags: ["has-label"] }],
+});
+assert.deepEqual(qualityModel.buildQualityIssues([incomplete]).map(issue => issue.code),
+  ["missing_lemma", "missing_definition", "missing_ipa"]);
+assert.deepEqual(qualityModel.buildQualityIssues([completeRecord("padded", {
+  lemma: "  form  ", pronunciation: "\t/a/ ", definitions: [{ id: "def", meaning: "  gloss  ", tags: [] }],
+})]), []);
+
 const issueFor = (code, entryId = null) => issues.find((issue) => (
   issue.code === code && (entryId === null || issue.entryId === entryId)
 ));
