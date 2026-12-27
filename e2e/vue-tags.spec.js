@@ -107,6 +107,99 @@ test("an add draft prompts on browser exit until canceled or saved", async ({ pa
   expect(await exitPrompt(page)).toBe(false);
 });
 
+test("finishing a filtered label does not move the next switch out from under the pointer", async ({ page, app }) => {
+  await openView(page, "tags");
+  await page.locator("#tagManagerSearchInput").fill("noun");
+  const rows = page.locator('#tagManagerZones [data-tag-zone="part"] [data-tag]');
+  await expect(rows).toHaveCount(2);
+  const label = rows.first().locator('[data-tag-control="label"]');
+  await label.fill("renamed");
+  await label.press("Enter");
+  await expect(rows.first().locator(".tag-row-chip")).toContainText("renamed");
+  const tag = await rows.last().getAttribute("data-tag");
+  const control = rows.last().locator('[data-tag-control="color"]');
+  const before = await control.isChecked();
+  const box = await control.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.mouse.up();
+  await expect(rows).toHaveCount(1);
+  await expect(control).toBeChecked({ checked: !before });
+  await expect.poll(() => exitPrompt(page)).toBe(false);
+  const saved = await api(app, "GET", "/api/dictionaries/" + app.dictionaryId + "/tag-registry");
+  expect(saved.tags.find(row => row.tag === tag).color === "red").toBe(!before);
+});
+
+for (const change of ["search match", "position", "zone"]) {
+  test("a pending change to the tag's " + change + " cannot blur an active composition", async ({ page, app }) => {
+    await openView(page, "tags");
+    const search = page.locator("#tagManagerSearchInput");
+    const general = page.locator('#tagManagerZones [data-tag-zone="general"] [data-tag]');
+    const tag = change === "search match" ? "loan" : await general.first().getAttribute("data-tag");
+    const row = page.locator(`#tagManagerZones [data-tag="${tag}"]`);
+    const input = row.locator('[data-tag-control="label"]');
+    if (change === "search match") {
+      await input.fill("oldkeyword");
+      await input.press("Enter");
+      await expect(row.locator(".tag-row-chip")).toContainText("oldkeyword");
+      await search.fill("oldkeyword");
+    }
+    const writes = await holdRequests(page, "POST", /\/tag-registry\/changes$/);
+    if (change === "search match") {
+      await input.fill("renamed");
+      await input.press("Enter");
+    } else await row.press(change === "zone" ? "Alt+ArrowUp" : "Alt+ArrowDown");
+    await writes.reach(1);
+    const first = await writes.route(0).fetch();
+    expect(first.ok()).toBe(true);
+    await input.fill("prefix");
+    await input.press("End");
+    const field = await input.elementHandle();
+    await field.evaluate(node => {
+      window.labelBlurs = 0;
+      node.addEventListener("blur", () => window.labelBlurs++);
+    });
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send("Input.imeSetComposition", { text: "zi", selectionStart: 2, selectionEnd: 2 });
+      const reply = page.waitForResponse(item => item.url().endsWith("/tag-registry/changes"));
+      await writes.route(0).fulfill({ response: first });
+      await (await reply).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      expect(await field.evaluate(node => [node.isConnected, document.activeElement === node, window.labelBlurs])).toEqual([true, true, 0]);
+      expect(writes.count()).toBe(1);
+      await expect(input).toHaveValue("prefixzi");
+      expect(await exitPrompt(page)).toBe(true);
+      await cdp.send("Input.insertText", { text: "字" });
+    } finally {
+      await cdp.detach();
+    }
+    await expect(input).toHaveValue("prefix字");
+    await input.press("Control+z");
+    await expect(input).toHaveValue("prefix");
+    await input.press("Control+y");
+    await input.press("Tab");
+    await writes.reach(2);
+    expect(writes.body(1)).toEqual({ op: "update", tag, displayLabel: "prefix字" });
+    await writes.pass(1);
+    await expect.poll(() => exitPrompt(page)).toBe(false);
+    if (change === "search match") await expect(row.locator('[data-tag-control="count"]')).toBeFocused();
+    await search.focus();
+    if (change === "search match") {
+      await expect(search).toHaveValue("oldkeyword");
+      await expect(row).toHaveCount(0);
+      await search.fill("");
+    } else if (change === "zone") {
+      await expect(page.locator('[data-tag-zone="part"] [data-tag]').last()).toHaveAttribute("data-tag", tag);
+    } else await expect(general.nth(1)).toHaveAttribute("data-tag", tag);
+    await expect(row.locator(".tag-row-chip")).toContainText("prefix字");
+    expect(writes.count()).toBe(2);
+    const registry = await api(app, "GET", "/api/dictionaries/" + app.dictionaryId + "/tag-registry");
+    expect(registry.tags.find(row => row.tag === tag).displayLabel).toBe("prefix字");
+  });
+}
+
 test("a conflict link reveals a hidden tag but keeps a search that includes both tags", async ({ page }) => {
   await openView(page, "tags");
   const source = page.locator('#tagManagerZones [data-tag="loan"]');

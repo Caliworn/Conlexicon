@@ -1,5 +1,5 @@
 import { isCompositionKey } from "../app/core/dom.ts";
-import { computed, nextTick, ref, shallowReactive } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowReactive, shallowRef } from "vue";
 import { createInlineEdits, type Edit } from "../app/workspace/inline-edits.ts";
 import type { TagActions } from "../app/pages/tags-page.ts";
 import type { TagPreferences } from "../app/workspace/tag-api.ts";
@@ -35,13 +35,66 @@ export function createTags() {
   const zones = ref<HTMLElement>(), display = ref<HTMLElement>();
   const labels = inlineEdits<string, string>();
   const colors = inlineEdits<string, boolean>();
+  // A pending rename or move can land while a new label is being typed.
+  // Removing the input would blur it and submit the unfinished text.
+  type LabelPosition = { tag: string; part: boolean; index: number };
+  const editing = shallowRef<LabelPosition>();
+  const pressed = shallowRef<LabelPosition>();
+  const retained = computed(() => pressed.value ?? editing.value);
+  let press: AbortController | undefined;
+
+  function releasePress() {
+    press?.abort();
+    press = undefined;
+    pressed.value = undefined;
+  }
+  onBeforeUnmount(releasePress);
+
+  function holdRow(event: PointerEvent) {
+    // When focus leaves a nonmatching row on pointerdown, collapsing it
+    // would move the next button out from under the pointer before click.
+    if (!editing.value || !event.isPrimary || event.button !== 0) return;
+    releasePress();
+    pressed.value = editing.value;
+    const controller = new AbortController();
+    press = controller;
+    const options = { signal: controller.signal, capture: true };
+    window.addEventListener("pointerup", up => {
+      if (up.pointerId !== event.pointerId) return;
+      requestAnimationFrame(() => { if (press === controller) releasePress(); });
+    }, options);
+    window.addEventListener("pointercancel", releasePress, options);
+    window.addEventListener("blur", releasePress, { signal: controller.signal });
+  }
+
   const visible = computed(() => {
     const rows = ui.rows || [];
     if (!rows.length || !ui.query) return rows;
     const search = actions.normalize(ui.query);
-    return rows.filter(row => actions.normalize(row.tag).includes(search)
+    const tag = retained.value?.tag;
+    return rows.filter(row => row.tag === tag || actions.normalize(row.tag).includes(search)
       || actions.normalize(row.displayLabel).includes(search));
   });
+  function rowsInZone(part: boolean) {
+    const held = retained.value;
+    const rows = visible.value.filter(row => row.partOfSpeech === part && row.tag !== held?.tag);
+    if (held?.part === part) {
+      // Only presentation is pinned. Labels, counts and queued moves use
+      // the server's latest data, and a deleted row stays deleted.
+      const current = visible.value.find(row => row.tag === held.tag);
+      if (current) rows.splice(held.index, 0, current);
+    }
+    return rows;
+  }
+  function editLabel(tag: string, part: boolean, index: number) {
+    editing.value = { tag, part, index };
+  }
+  function leaveRow(event: FocusEvent, tag: string) {
+    if (editing.value?.tag !== tag) return;
+    if (event.currentTarget instanceof HTMLElement && event.relatedTarget instanceof Node
+      && event.currentTarget.contains(event.relatedTarget)) return;
+    editing.value = undefined;
+  }
   const names = computed(() => {
     const result = new Map<string, string[]>();
     for (const row of ui.rows ?? []) {
@@ -97,6 +150,8 @@ export function createTags() {
     ui.addError = "";
   }
   function leave() {
+    releasePress();
+    editing.value = undefined;
     ui.invalidLimit = false;
     if (!ui.rows && !ui.error && !ui.highlighted.size && !ui.adding) return;
     ui.rows = null;
@@ -220,7 +275,7 @@ export function createTags() {
     if (owner !== ui.owner || !changed || !destination) return;
     ui.active = { ...ui.active, [destination]: tag };
     await nextTick();
-    if (follow && !appOverlays.top() && ui.owner === owner && zones.value?.getClientRects().length
+    if (follow && !editing.value && !appOverlays.top() && ui.owner === owner && zones.value?.getClientRects().length
       && (document.activeElement === document.body || document.activeElement === focused || row?.contains(document.activeElement))) {
       element(tag)?.focus({ preventScroll: true });
     }
@@ -238,7 +293,7 @@ export function createTags() {
     }
     if (event.target !== event.currentTarget) return;
     event.preventDefault();
-    const group = visible.value.filter(item => item.partOfSpeech === row.partOfSpeech);
+    const group = rowsInZone(row.partOfSpeech);
     const index = group.indexOf(row);
     const next = key === "Home" ? group[0] : key === "End" ? group.at(-1) : group[index + (key === "ArrowUp" ? -1 : 1)];
     if (next) reveal(next.tag);
@@ -280,12 +335,12 @@ export function createTags() {
   }
 
   return {
-    ui, zones, display, visible, names, labels, colors, focusIn, focusOut, hasDraft, highlight, leave, present, reveal,
+    ui, zones, display, rowsInZone, names, labels, colors, focusIn, focusOut, hasDraft, highlight, leave, present, reveal,
     init(api: TagActions) { actions = api; },
     retry: () => actions.retry(), entries: (tag: string) => actions.entries(tag),
     preference<K extends keyof TagPreferences>(field: K, value: TagPreferences[K]) { return actions.preference(field, value); },
     showAdd, closeAdd, addKey, addInput() { addRevision++; },
-    changeLabel, labelKey, color, menu, rowKey,
+    editLabel, leaveRow, holdRow, changeLabel, labelKey, color, menu, rowKey,
     drop: (tag: string, part: boolean, index: number) => move(tag, rows => tagMoveToIndex(rows, tag, part, index)),
   };
 }

@@ -7,9 +7,9 @@ import { useWorkbench } from "./application.ts";
 
 const props = defineProps<{ part: boolean }>();
 const { tr, views: { tags: page } } = useWorkbench();
-const { ui: tags, visible, names, labels, colors } = page;
+const { ui: tags, names, labels, colors } = page;
 const zone = computed(() => props.part ? "part" : "general");
-const rows = computed(() => visible.value.filter(row => row.partOfSpeech === props.part));
+const rows = computed(() => page.rowsInZone(props.part));
 const selected = computed(() => {
   const active = tags.active[zone.value];
   return rows.value.some(row => row.tag === active) ? active : rows.value[0]?.tag;
@@ -52,7 +52,7 @@ function addBlur(event: FocusEvent) {
     </div>
     <p v-if="!rows.length && !adding" class="tag-zone-empty">{{ tr(empty) }}</p>
     <ul class="tag-zone-list" :class="{ 'is-compact': tags.compact }">
-      <template v-for="row in rows" :key="row.tag">
+      <template v-for="(row, index) in rows" :key="row.tag">
         <li v-if="tags.compact" class="tag-tile-item">
           <button class="tag-tile" :class="[chip(row), flags(row)]" type="button" :data-tag="row.tag"
             @keydown="page.rowKey($event, row)" @focusin="page.focusIn(row)" @contextmenu="page.menu($event, row)"
@@ -64,7 +64,7 @@ function addBlur(event: FocusEvent) {
         </li>
         <li v-else class="tag-row" :class="flags(row)" :aria-label="row.tag" :data-tag="row.tag" :tabindex="row.tag === selected ? 0 : -1"
           aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" @keydown="page.rowKey($event, row)"
-          @focusin="page.focusIn(row)" @contextmenu="page.menu($event, row)">
+          @focusin="page.focusIn(row)" @focusout="page.leaveRow($event, row.tag)" @contextmenu="page.menu($event, row)">
           <button class="ipa-rule-drag-handle tag-drag-handle" type="button" data-tag-control="handle"
             :aria-disabled="!!tags.query || undefined" :draggable="!tags.query || undefined" :tabindex="tab(row.tag)"
             data-app-tooltip="always" :aria-label="tr(tags.query ? 'tagManagerDragDisabled' : 'tagManagerDrag')">⋮⋮</button>
@@ -74,7 +74,7 @@ function addBlur(event: FocusEvent) {
               <small v-if="row.displayLabel" class="tag-identity-raw">{{ row.tag }}</small>
             </span>
           </span>
-          <input v-draft="labels.read(row.tag, row.displayLabel)" @input="labelInput($event, row)"
+          <input v-draft="labels.read(row.tag, row.displayLabel)" @focus="page.editLabel(row.tag, part, index)" @input="labelInput($event, row)"
             @blur="labelBlur($event, row)" @keydown="page.labelKey($event, row)" class="tag-label-input" type="text" data-tag-control="label"
             :placeholder="row.tag" :tabindex="tab(row.tag)" :aria-label="formatText('tagManagerLabelFor', { tag: row.tag })">
           <button class="secondary-button tag-count-button" type="button" data-control-tone="neutral" data-tag-control="count" @click="page.entries(row.tag)"

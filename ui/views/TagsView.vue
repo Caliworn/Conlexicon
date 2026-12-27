@@ -56,7 +56,7 @@ function closeOptions() {
     </section>
 
     <section class="editor-panel tag-manager-layout tool-config-panel" id="tagsPanel" :hidden="!screen.online || !screen.hasDictionary">
-      <div class="tag-manager-main" id="tagManagerZones" :ref="page.zones"
+      <div class="tag-manager-main" id="tagManagerZones" :ref="page.zones" @pointerdown.capture="page.holdRow"
         @dragstart="drag.start" @dragover="drag.over" @drop="drag.drop" @dragend="drag.finish">
         <div v-if="tags.error" class="tag-zone-error">
           <p class="muted-text">{{ tr("tagManagerLoadFailed") }}</p>
