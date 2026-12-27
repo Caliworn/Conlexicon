@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 
 const { normalizeDictionary } = require("../lib/dictionary-model");
+const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
 const {
   createTempSqliteRepository,
   requireSqliteRuntime,
@@ -9,7 +10,7 @@ const {
 async function runSqliteLifecycleCheck() {
   requireSqliteRuntime("lifecycle check");
 
-  const { repository, cleanup } = await createTempSqliteRepository("conlexicon-sqlite-lifecycle-");
+  const { repository, dataDir, cleanup } = await createTempSqliteRepository("conlexicon-sqlite-lifecycle-");
   try {
     await repository.ensureDataStore();
     assert.deepEqual(await repository.readIndex(), {
@@ -113,6 +114,30 @@ async function runSqliteLifecycleCheck() {
       () => repository.initializeDictionaryDatabase("bad id"),
       (error) => error.status === 400 && error.code === "invalid_dictionary_id",
     );
+
+    // A closed repository relinquishes its data directory. When reused, it
+    // must read the state left by a subsequent owner, even at generation zero.
+    const assignment = { slots: [{ id: "slot", tables: [
+      { id: "table", matchRules: [{ all: ["fresh"], none: [] }] },
+    ] }] };
+    async function readFacts() {
+      const { facts } = await repository.getEntryFilterFacts(second.id, {
+        filters: [{ id: "tagged", filter: { tags: { values: ["fresh"], mode: "any" } } }],
+      });
+      const { tags } = await repository.getTagRegistry(second.id);
+      const { changedEntryCount } = await repository.previewMorphologyAssignment(second.id, assignment);
+      return [facts.tagged.available, tags.find(row => row.tag === "fresh")?.entryCount, changedEntryCount];
+    }
+    repository.close();
+    assert.deepEqual(await readFacts(), [false, undefined, 0]);
+    repository.close();
+    const writer = new SqliteDictionaryRepository({ dataDir });
+    try {
+      await writer.saveEntry(second.id, { id: "added", lemma: "added", tags: ["fresh"] }, { createOnly: true });
+    } finally {
+      writer.close();
+    }
+    assert.deepEqual(await readFacts(), [true, 1, 1]);
   } finally {
     await cleanup();
   }

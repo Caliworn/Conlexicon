@@ -230,6 +230,20 @@ async function checkCacheLifecycle() {
   });
   assert.deepEqual(repeatedFresh.orderedIds, ["fresh"], "an invalidated build must not overwrite a newer generation");
 
+  // clear() drops generations too, so both calls use generation zero.
+  // The retired builder can still finish after its replacement has returned.
+  const key = { kind: "entries", dictionaryId: "dict-reset", query: { q: "same" } };
+  const old = Promise.withResolvers();
+  const retired = cache.getOrCreate({ ...key, build: () => old.promise });
+  await Promise.resolve();
+  cache.clear();
+  const current = await cache.getOrCreate({ ...key, build: () => ({ orderedIds: ["current"] }) });
+  old.resolve({ orderedIds: ["retired"] });
+  await retired;
+  const again = await cache.getOrCreate({ ...key, build: () => assert.fail("replacement should stay cached") });
+  assert.equal(again.sessionId, current.sessionId, "a late result cannot repopulate a cleared cache");
+  assert.deepEqual(again.orderedIds, ["current"]);
+
   let attempts = 0;
   const failingLoad = () => {
     attempts += 1;

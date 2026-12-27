@@ -399,6 +399,7 @@ SqliteDictionaryRepository
 - 服务端为每个词典维护纯运行时 `cacheGeneration`。词条、模块、metadata、批处理、完整导入/覆盖和词典删除成功写入后，先递增 generation，再清除该词典会话。只改标签颜色时更新词典 `updatedAt`，保留 generation、会话和游标。no-op 保存不写入、不失效，失败或回滚的事务不得使仍然有效的会话失效。基准证明必要之前不按模块收窄失效范围。
 - `cacheGeneration` 只保证本进程内缓存与 cursor 的正确性：不写入 SQLite、不随导出、不参与保存冲突判断，也不是业务 revision。`updatedAt` 用于前端页面 key 和诊断，不计入服务端查询身份。两次写入落在同一毫秒时，generation 仍能区分。
 - 词根拓扑使用独立 relation generation：只有词条增删、来源目标变化、完整导入覆盖和词典删除使其失效（拓扑不依赖 lemma）。lemma 改名等普通保存和 `patchEntries()` 只同步缓存中的排序字段并清除排序视图，metadata、settings、IPA、docs、形态和语料保存不触碰拓扑。
+- 关闭仓储时清空查询、词根、筛选可用性、标签计数和形态分配的进程缓存。清空前启动的查询仍可向原调用方返回结果，不能重新写入缓存或覆盖同名的新会话。
 - 外部进程直接改写 `.sqlite` 不属于支持场景；服务重启自然清空全部运行时会话。
 
 ### 7.5 cursor 与重建
