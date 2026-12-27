@@ -525,15 +525,13 @@ body.english-locale .brand-row h1 {
   pointer-events: none;
 }
 
-/* Controls a view renders into its top bar. They are the page's own controls, so narrow
-   layouts keep them (plain .top-actions hide below 800px); rows that only some states show
-   take a full line below the title and actions. */
+/* A view's controls share the header at every width. Optional rows take a
+   full line below the title and actions. */
 .view-header-tools:not([hidden]) {
   display: contents;
 }
 
 .view-header-tools .top-actions {
-  display: flex;
   gap: 8px;
 }
 
@@ -5572,7 +5570,11 @@ span.pending-source {
 .view-header-row > .ipa-sandbox-panel > label > textarea {
   height: 42px;
   min-height: 0;
-  padding-block: 8px;
+  padding: 8px;
+}
+
+.view-header-row > .ipa-sandbox-panel > label > textarea::placeholder {
+  font-size: 0.875rem;
 }
 
 .view-header-row > .ipa-sandbox-panel > .ipa-sandbox-final > output {
@@ -5605,6 +5607,12 @@ span.pending-source {
   grid-area: 2 / 1 / auto / -1;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+  max-block-size: min(14rem, 33dvh);
+  overflow-y: auto;
+}
+
+.view-header-row .ipa-sandbox-steps > .ipa-sandbox-output {
+  grid-template-rows: auto 1fr;
 }
 
 .view-header-row > .ipa-sandbox-panel:has(> .ipa-sandbox-toggle[aria-expanded="false"]) > .ipa-sandbox-steps {
@@ -9350,11 +9358,10 @@ body:has(> :is(.modal-overlay, .network-overlay):not([hidden])) .app-nav {
   }
 
   .top-actions {
-    display: none;
+    gap: 8px;
   }
 
   .tag-manager-actions {
-    display: flex;
     flex-wrap: wrap;
   }
 
@@ -9424,11 +9431,8 @@ body:has(> :is(.modal-overlay, .network-overlay):not([hidden])) .app-nav {
     width: 100%;
   }
 
-  .top-actions {
-    flex-wrap: wrap;
-  }
-
   .top-actions button,
+  .top-actions .file-trigger,
   .form-actions button,
   .panel-actions .secondary-button {
     flex: 1;

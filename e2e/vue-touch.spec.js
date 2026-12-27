@@ -2,19 +2,98 @@
 // production drawers and the SQLite service, without dispatching DOM clicks.
 // Physical keyboards and device inertia still need a device check.
 const { test, expect } = require("./support/fixtures");
-const { getEntry, holdRequests, putSettings } = require("./support/app");
+const { api, getEntry, holdRequests, putSettings } = require("./support/app");
 
 test.use({ hasTouch: true, isMobile: true });
 
-async function narrow(page, width) {
+async function narrow(page, width, height = 610) {
   // Start with the shared fixture's visible list, then test a cold narrow
   // navigation too, where the list starts inside a closed drawer.
-  await page.setViewportSize({ width, height: 610 });
+  await page.setViewportSize({ width, height });
   await page.reload();
   await expect(page.locator("#mobileEntryListButton")).toBeEnabled();
   await expect(page.locator("#displayLemma")).toBeVisible();
   expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches && navigator.maxTouchPoints > 0)).toBe(true);
 }
+
+async function openTool(page, name) {
+  await page.locator("#mobileNavButton").tap();
+  await page.locator('#appNav [data-view="' + name + '"]').tap();
+  await expect(page.locator("#appNav")).toBeHidden();
+}
+
+test("a narrow manager offers both creation and import by touch", async ({ page, app }) => {
+  const file = await api(app, "GET", "/api/export?dictionaryId=" + app.dictionaryId);
+  delete file.id;
+  file.name = "Imported by touch";
+  await narrow(page, 320);
+  await openTool(page, "manager");
+  const create = page.locator("#addDictionaryButton");
+  const upload = page.locator("label.file-trigger:has(#importInput)");
+  await expect(create).toBeVisible();
+  await expect(upload).toBeVisible();
+  await create.tap();
+  await page.locator("#dictionaryNameInput").fill("Created by touch");
+  await page.locator("#dictionaryForm button[type=submit]").tap();
+  await expect(page.locator("#dictionaryManagerList")).toContainText("Created by touch");
+  const chooser = page.waitForEvent("filechooser");
+  await upload.tap();
+  await (await chooser).setFiles({
+    name: "test.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await expect(page.locator("#dictionaryManagerList")).toContainText(file.name);
+  expect((await api(app, "GET", "/api/state")).dictionaries.map(row => row.name)).toEqual(
+    expect.arrayContaining(["Created by touch", file.name]));
+});
+
+test("a narrow IPA header can preview and confirm both batch modes by touch", async ({ page, app }) => {
+  const collection = "/api/dictionaries/" + app.dictionaryId + "/entries";
+  await api(app, "POST", collection, { lemma: "mama" });
+  await narrow(page, 320);
+  await openTool(page, "ipa");
+  for (const [mode, button] of [["missing", "#batchIpaMissingButton"], ["all", "#batchIpaAllButton"]]) {
+    const next = () => page.waitForResponse(response => response.url().endsWith(collection + "/batch"));
+    await expect(page.locator(button)).toBeVisible();
+    const preview = next();
+    await page.locator(button).tap();
+    const result = await preview;
+    expect(result.request().postDataJSON()).toMatchObject({ mode, dryRun: true });
+    expect((await result.json()).targetCount).toBeGreaterThan(0);
+    const write = next();
+    await page.locator("#confirmAcceptButton").tap();
+    const saved = await write;
+    expect(saved.ok()).toBe(true);
+    expect(saved.request().postDataJSON()).toEqual({ operation: "generateIpa", mode });
+    await expect(page.locator("#ipaForm")).toHaveJSProperty("inert", false);
+  }
+});
+
+test("the expanded IPA steps scroll without covering the toggle or the form save action", async ({ page, app }) => {
+  await narrow(page, 320, 568);
+  await openTool(page, "ipa");
+  await page.locator("#ipaVowelsInput").fill("a e y");
+  await page.locator("#ipaSandboxInput").fill("ma".repeat(80));
+  const toggle = page.locator("#ipaSandboxToggle");
+  await toggle.tap();
+  const steps = page.locator("#ipaSandboxSteps");
+  await expect(steps).toBeVisible();
+  const save = page.locator("#ipaForm button[type=submit]");
+  await save.evaluate(node => node.scrollIntoView({ block: "end" }));
+  const reachable = target => target.evaluate(node => {
+    const { left, top, width, height } = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  });
+  await expect.poll(() => reachable(toggle)).toBe(true);
+  await expect.poll(() => reachable(save)).toBe(true);
+  await steps.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  expect(await steps.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+  const written = page.waitForResponse(r => r.url().endsWith("/settings/ipa") && r.ok());
+  await save.tap();
+  await written;
+  expect((await api(app, "GET", "/api/dictionaries/" + app.dictionaryId)).settings.ipa.syllable.vowels).toEqual(["a", "e", "y"]);
+  await toggle.tap();
+  await expect(steps).toBeHidden();
+});
 
 test("touch selection and unsaved confirmation preserve the right entry across drawer changes", async ({ page, app }) => {
   await putSettings(app, { fullEditPageSwitchAction: "prompt" });
