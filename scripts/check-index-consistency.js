@@ -236,6 +236,55 @@ async function checkDeleteIndexFailure(repository) {
   assert.equal((await repository.readIndex()).dictionaryIds.includes("dict-delete-failed"), false, "Listing repairs registration after a delete-index failure");
 }
 
+async function checkReadFailures(repository) {
+  const valid = await fs.readFile(repository.indexPath, "utf8");
+  const index = JSON.parse(valid);
+  const id = index.activeDictionaryId;
+  assert.ok(id);
+  const metadata = repository.dictionaryMetadataFromDatabase;
+  const dictionaryPath = repository.dictionaryPath;
+  try {
+    for (const failure of [
+      new Error("metadata read failed"),
+      Object.assign(new Error("a different resource is missing"), { code: "ENOENT" }),
+    ]) {
+      repository.dictionaryMetadataFromDatabase = () => { throw failure; };
+      await assert.rejects(repository.readState(), error => error === failure);
+      assert.equal(await fs.readFile(repository.indexPath, "utf8"), valid,
+        "an existing file must not lose registration on a metadata failure");
+    }
+    repository.dictionaryMetadataFromDatabase = metadata;
+    const denied = Object.assign(new Error("access denied"), { code: "EACCES" });
+    repository.dictionaryPath = () => { throw denied; };
+    for (const lookup of [repository.hasDictionary, repository.requireDictionary, repository.readState]) {
+      await assert.rejects(lookup.call(repository, id), error => error === denied);
+    }
+    assert.equal(await fs.readFile(repository.indexPath, "utf8"), valid);
+    repository.dictionaryPath = dictionaryPath;
+
+    // A parseable but invalid index must not become an empty index when
+    // listing dictionaries, saving a preference, or creating another one.
+    for (const damaged of [
+      [], null, { activeDictionaryId: id }, { ...index, dictionaryIds: "invalid" },
+      { ...index, dictionaryIds: [id, 1] }, { ...index, activeDictionaryId: [id] },
+    ]) {
+      const original = JSON.stringify(damaged);
+      await fs.writeFile(repository.indexPath, original, "utf8");
+      const expected = { status: 500, code: "system_json_parse" };
+      await assert.rejects(repository.readState(), expected);
+      await assert.rejects(repository.updatePreferences({ uiTheme: "light" }), expected);
+      await assert.rejects(repository.createDictionary(dictionary("dict-invalid-index")), expected);
+      assert.equal(await fs.readFile(repository.indexPath, "utf8"), original);
+      await assertMissing(repository.dictionaryPath("dict-invalid-index"));
+    }
+  } finally {
+    repository.dictionaryMetadataFromDatabase = metadata;
+    repository.dictionaryPath = dictionaryPath;
+    await fs.writeFile(repository.indexPath, valid, "utf8");
+  }
+  assert.equal((await repository.readState()).activeDictionaryId, id, "the queue still runs after a failed read");
+}
+
 async function main() {
   requireSqliteRuntime("index consistency check");
   const { repository, cleanup } = await createTempSqliteRepository("conlexicon-index-consistency-");
@@ -247,6 +296,7 @@ async function main() {
     await checkDatabaseFailures(repository);
     await checkCompensationFailure(repository);
     await checkDeleteIndexFailure(repository);
+    await checkReadFailures(repository);
   } finally {
     await cleanup();
   }

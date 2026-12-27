@@ -189,9 +189,9 @@ To upgrade a dictionary from the previous morphology schema, export it as JSON u
 
 Legacy JSON tables that declare their size by number can have up to 4,096 rows and 4,096 columns each. The combined count of rows and columns across those tables is limited to 65,536 per dictionary. Exceeding either limit cancels the import and leaves the original dictionary intact. These limits apply only to legacy tables.
 
-Run only one server process per data directory at a time. Index reads and updates are serialized within that process, and writes use atomic file replacement; this does not coordinate multiple server processes.
+Run one server process per data directory. Each process serializes index access and replaces the file atomically. If the index is malformed or a dictionary cannot be read, the app reports the error and keeps the existing index. Only a missing database file removes its entry from the list.
 
-`data/index.json` 保存词典索引、当前词典及全局界面语言、主题、皮肤和界面密度；每个词典的内容与设置保存在 `data/dictionaries/*.sqlite`。`data/` 已被 Git 忽略，个人词库不会被提交。
+`data/index.json` 保存词典索引、当前词典及全局界面语言、主题、皮肤和界面密度。每本词典的内容与设置保存在 `data/dictionaries/*.sqlite`。索引格式错误或词典读取失败时会报错并保留原索引。只有确认数据库文件缺失时，才从列表中移除登记。Git 已忽略 `data/` 目录。
 
 自动 IPA 的元音音位用空格、逗号或顿号分隔（例如 `a e i o u`）。连写的元音按一个音位处理。IPA 统计保留音节边界，即使登记了 `ai`，`a.i` 仍分别计数。旧 JSON 导入时会自动转换。
 

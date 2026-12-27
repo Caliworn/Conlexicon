@@ -210,9 +210,12 @@ JSON 导出顶层带 `tagRegistry`（含未使用的行，不含 `displayAmbiguo
   "uiLanguage": "zh",
   "uiTheme": "light",
   "uiSkin": "classic",
+  "uiDensity": "auto",
   "dictionaryIds": ["dict-..."]
 }
 ```
+
+现有索引的登记列表必须是合法词典 ID 数组，可以为空。索引格式错误或读取词典资料失败时停止本次读取并保留索引文件。
 
 词典名称、语言、描述、`entryCount` 和严格 `rootCount` 都从各 SQLite 文件轻量查询；`rootCount` 按没有来源记录的词条数计算，不建立词根拓扑。未加载词典不会因启动或词典管理页建立拓扑，这些派生值也不写入 `index.json` 作为第二份真相。不为存储分流给 `index.json` 增加 `storage/path` 字段。
 

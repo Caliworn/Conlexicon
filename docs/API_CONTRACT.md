@@ -378,6 +378,8 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 
 SQLite repository 的 `readState()` / `listDictionaries()` 只返回词典 metadata 和 summary；前端启动流程始终将 `/api/state` 的 `dictionaries` 当作 metadata，再按需加载 active dictionary。每本词典都通过轻量 SQL 返回 `entryCount` 和 `rootCount`，不会在启动、词典切换或打开词典管理页时建立词根拓扑。
 
+只有登记的数据库文件不存在时才清理登记。权限不足返回 `system_file_permission`，索引无法解析、缺少有效的 `dictionaryIds` 数组或当前词典 ID 类型错误时返回 `system_json_parse`。读取元数据失败时保留索引并报告错误。
+
 基础关系统计按来源记录是否存在严格分类：没有任何 `entry_sources` 行的词条计入 `rootCount`，至少有一行的词条计入 `derivedCount`，两类互斥。词根模式的分组按下文“词根拓扑语义”计算：只有未解析来源的词条和无外部祖先的循环成员也会各自成组，但不改变基础分类，因此 `/root-groups` 的分组总数不保证等于 `rootCount`。
 
 ### 词条列表查询
