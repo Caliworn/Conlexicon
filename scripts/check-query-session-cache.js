@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 
-const { normalizeDictionary } = require("../lib/dictionary-model");
+const { normalizeDictionary } = require("../lib/dictionary-model.mts");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
 const {
   QuerySessionCache,

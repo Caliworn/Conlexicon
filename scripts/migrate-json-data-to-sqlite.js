@@ -7,7 +7,7 @@ const {
   normalizeUiLanguage,
   normalizeUiSkin,
   normalizeUiTheme,
-} = require("../lib/dictionary-model");
+} = require("../lib/dictionary-model.mts");
 const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service");
 const { isDictionaryId } = require("../lib/dictionary-conversion-input.mts");
 const { isPlainRecord } = require("../lib/plain-record.mts");

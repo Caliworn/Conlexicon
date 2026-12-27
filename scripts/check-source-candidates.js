@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { Readable } = require("node:stream");
 
 const { createApiRouter } = require("../lib/api-routes");
-const { normalizeDictionary } = require("../lib/dictionary-model");
+const { normalizeDictionary } = require("../lib/dictionary-model.mts");
 const { createTempSqliteRepository, requireSqliteRuntime } = require("./sqlite-check-utils");
 
 const DICTIONARY_ID = "dict-source-candidates";

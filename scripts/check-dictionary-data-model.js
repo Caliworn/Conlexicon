@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const path = require("node:path");
 const dataModel = require("../lib/dictionary-data-model.mts");
-const { normalizeDictionary } = require("../lib/dictionary-model");
+const { normalizeDictionary } = require("../lib/dictionary-model.mts");
 
 const {
   DEFAULT_TOOL_NAV_ORDER,

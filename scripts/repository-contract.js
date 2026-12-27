@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { Readable } = require("node:stream");
 
-const { assertUniqueDictionaryEntityIds, normalizeDictionary } = require("../lib/dictionary-model");
+const { assertUniqueDictionaryEntityIds, normalizeDictionary } = require("../lib/dictionary-model.mts");
 const { createApiRouter } = require("../lib/api-routes");
 const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service");
 const { migrateLegacyDictionary } = require("../lib/legacy-dictionary-migration");

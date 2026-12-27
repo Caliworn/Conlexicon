@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 const assert = require("node:assert/strict");
 
-const { normalizeDictionary } = require("../lib/dictionary-model");
+const { normalizeDictionary } = require("../lib/dictionary-model.mts");
 const entrySearchModel = require("../lib/entry-search-model.mts");
 const morphologyModel = require("../lib/morphology-model.mts");
 const searchNormalizationModel = require("../lib/search-normalization-model.mts");

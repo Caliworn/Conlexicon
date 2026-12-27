@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const { normalizeEntryQuery } = require("../lib/entry-query-model.mts");
-const { normalizeDictionary } = require("../lib/dictionary-model");
+const { normalizeDictionary } = require("../lib/dictionary-model.mts");
 const { planMorphologyWrite } = require("../lib/morphology-write-plan.mts");
 
 const {

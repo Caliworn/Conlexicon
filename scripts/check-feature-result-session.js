@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { AnalysisFeatureService } = require("../lib/analysis-feature-service.mts");
-const { normalizeDictionary } = require("../lib/dictionary-model");
+const { normalizeDictionary } = require("../lib/dictionary-model.mts");
 const {
   FeatureResultQueryValidationError,
   featureResultViewIdentity,

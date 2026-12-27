@@ -2,7 +2,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 
-const { normalizeDictionary } = require("../lib/dictionary-model");
+const { normalizeDictionary } = require("../lib/dictionary-model.mts");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
 
 async function createTempSqliteRepository(prefix = "conlexicon-sqlite-check-") {

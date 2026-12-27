@@ -12,7 +12,7 @@ import type { TagListSeparatorStyle } from "./tag-model.mts";
 
 // Pure data rules shared by the server and the browser. Server-only concerns
 // (API errors, strict source validation, entity ID uniqueness, import) stay in
-// dictionary-model.js; localized defaults and display views stay in app.js.
+// dictionary-model.mts. The application supplies localized defaults and views.
 export type GlossStyleKey = "preamble" | "gla" | "glb" | "glc" | "ft";
 export type GlossFontFamily = "serif" | "sans" | "mono";
 export type GlossFontSize = "small" | "medium" | "large";
