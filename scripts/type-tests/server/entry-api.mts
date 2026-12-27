@@ -1,6 +1,6 @@
 // Compile only. Exercise the real parsing, projection and response functions
 // and the types inferred from the JavaScript repository between them.
-import { parseEntryWrite, parseSourceBinding } from "../../../lib/dictionary-write-input.mts";
+import { parseEntryPatches, parseEntryWrite, parseSourceBinding } from "../../../lib/dictionary-write-input.mts";
 import { collectEntryDetails } from "../../../lib/entry-details.mts";
 import { createEntry, createSourceEntry, readEntry, updateEntry } from "../../../lib/entry-http.mts";
 import type { SqliteDictionaryRepository } from "../../../lib/sqlite-dictionary-repository.js";
@@ -8,6 +8,12 @@ import type { CreateSourceResponse, EntryDetail, EntryRelations, EntryWriteRespo
 
 export async function checkEntryEndpoints(repository: SqliteDictionaryRepository, id: string, entryId: string, body: unknown) {
   const parsed = parseEntryWrite(body, { entryId });
+  const patches = parseEntryPatches([{ id: entryId, patch: { tags: ["n"] } }]);
+  const patch = patches.get(entryId)!;
+  // @ts-expect-error A partial update cannot overwrite the definition list.
+  patch.definitions = [];
+  // @ts-expect-error A tag must remain text in a stored patch.
+  patch.tags = [null];
   const meaning: string | undefined = parsed.entry.definitions?.[0].meaning;
   const binding = parseSourceBinding(body, true);
   const detail = await readEntry(repository, id, entryId);

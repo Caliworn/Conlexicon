@@ -100,6 +100,8 @@ export interface SourceBinding {
   expectedSources: SourceReference[];
 }
 
+export type EntryPatch = Partial<Pick<EntryDetail, "pronunciation" | "tags">>;
+
 export interface EntryWriteResponse {
   entry: EntryDetail;
   summary: { entryCount: number; rootCount: number };
@@ -597,6 +599,10 @@ export interface ApiEndpoints extends ReportEndpoints {
   "GET /api/dictionaries/:id/entries": {
     query: EntryListParams & WindowParams;
     response: WindowResponse<ListedEntry>;
+  };
+  "PATCH /api/dictionaries/:id/entries": {
+    body: { updates: { id: string; patch: EntryPatch }[]; settings?: SettingsChange };
+    response: DictionaryWrite & { entries: EntryDetail[]; settings?: SettingsChange; tagRegistry?: TagRegistryRow[] };
   };
   "GET /api/dictionaries/:id/entries/:entryId/location": {
     query: EntryListParams & { limit?: string };

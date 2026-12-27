@@ -4,7 +4,8 @@
 import { randomUUID } from "node:crypto";
 import { apiError } from "./api-error.mts";
 import { isPlainRecord } from "./plain-record.mts";
-import type { EntryWriteFields, SourceBinding } from "./api-contract.mts";
+import { normalizeTagList } from "./tag-model.mts";
+import type { EntryPatch, EntryWriteFields, SourceBinding } from "./api-contract.mts";
 
 type Row = Record<string, unknown>;
 
@@ -100,6 +101,38 @@ export function parseEntryWrite(
   }
   const id = typeof target === "string" ? `entry-${randomUUID()}` : target.entryId;
   return { entry: { ...entry, id }, options };
+}
+
+// Check the complete batch before any write, even if a later row replaces
+// a bad value for the same ID. Only the last valid value of each field wins.
+export function parseEntryPatches(updates: readonly unknown[]) {
+  const edits = new Map<string, EntryPatch>();
+  for (const [index, update] of updates.entries()) {
+    if (!isPlainRecord(update) || typeof update.id !== "string" || !update.id.trim() || !isPlainRecord(update.patch)) {
+      throw apiError("Invalid entry updates payload", 400, "invalid_entry_updates_payload", { index });
+    }
+    const id = update.id.trim();
+    const patch = update.patch;
+    const invalidFields = Object.keys(patch).filter(field => field !== "tags" && field !== "pronunciation");
+    if (invalidFields.length) {
+      throw apiError("Unsupported entry patch fields", 400, "unsupported_entry_patch_fields", { fields: invalidFields });
+    }
+    const fields = edits.get(id) ?? {};
+    if (Object.hasOwn(patch, "tags")) {
+      if (!Array.isArray(patch.tags) || !patch.tags.every(tag => typeof tag === "string")) {
+        throw apiError("Entry patch tags must be a string array", 400, "entry_patch_tags_invalid");
+      }
+      fields.tags = normalizeTagList(patch.tags);
+    }
+    if (Object.hasOwn(patch, "pronunciation")) {
+      if (typeof patch.pronunciation !== "string") {
+        throw apiError("Entry patch pronunciation must be a string", 400, "entry_patch_pronunciation_invalid");
+      }
+      fields.pronunciation = patch.pronunciation;
+    }
+    edits.set(id, fields);
+  }
+  return edits;
 }
 
 function isExpectedSource(value: unknown): value is SourceBinding["expectedSources"][number] {

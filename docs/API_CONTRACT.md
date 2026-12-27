@@ -159,8 +159,10 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `GET` | `/api/dictionaries/:id/entries/:entryId` | 读取单个词条 | 词条 JSON | 未找到返回 `entry_not_found`。 |
 | `PUT` | `/api/dictionaries/:id/entries/:entryId` | 保存已有词条 | `{ entry, summary, tagRegistry? }` | 只更新已有词条，词条不存在时返回 404 `entry_not_found`，不按客户端 ID 新建。不做实体 ID 检查：释义 ID 重复（无论同一词条内还是撞到其他词条）由主键约束失败并整体回滚。`summary` 是写入后的轻量词典计数。 |
 | `DELETE` | `/api/dictionaries/:id/entries/:entryId` | 删除单个词条 | `{ updatedAt, summary }` | 不因无关历史重复 ID 阻断删除；`summary` 是删除后的轻量词典计数。 |
-| `PATCH` | `/api/dictionaries/:id/entries` | 批量更新词条字段 | `{ id, updatedAt, entries, settings? }` | 当前仅允许 patch `tags`（词条级标签）和 `pronunciation`，不接受释义标签；`entries` 只包含本次更新的词条；可附带 `settings` 与本次更新一并保存，附带时与 `PUT /settings` 一样检查搜索自定义规则。 |
+| `PATCH` | `/api/dictionaries/:id/entries` | 批量更新词条字段 | `{ id, updatedAt, entries, settings?, tagRegistry? }` | 提交 `{ updates: [{ id, patch }], settings? }`。仅更新词条级 `tags` 和 `pronunciation`，每个词条在响应中最多出现一次。附带设置时与更新一起保存，沿用 `PUT /settings` 的自定义搜索规则校验。 |
 | `POST` | `/api/dictionaries/:id/entries/batch` | 按已保存设置批量改写整本词典 | 试运行：`{ operation, targetCount, dryRun: true }`；执行：`{ id, updatedAt, operation, targetCount, dryRun: false, summary }` | 见下方“整词典批处理”。 |
+
+批量更新时，每一项都需要非空字符串 `id` 和对象 `patch`。`tags` 必须是字符串数组，空数组移除词条级标签。`pronunciation` 必须是字符串。`settings` 可以省略，提供时必须是对象。同一 ID 的更新按请求顺序合并，同字段取最后一次提交的值。任何一项格式不合法都返回 400，词条、例句连接、标签登记表、设置和查询版本均保持原状。
 
 单条详情、关系和三种写入的接口类型见 `lib/api-contract.mts`。详情包含完整释义及例句的 `itemId` 和 `content`。写入响应的 `entry` 与详情同形，`summary` 包含 `entryCount` 和 `rootCount`。仅在这次写入登记了新标签时返回 `tagRegistry`，行中含显示名消歧信息，不含使用计数。
 
@@ -298,7 +300,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `duplicate_entity_ids_scoped` | 当前保存范围存在重复实体 ID。 |
 | `invalid_entry_payload` | 词条请求体格式无效。 |
 | `entry_id_not_allowed` | 新建词条 POST 携带了只能由后端生成的词条 ID。 |
-| `invalid_entry_updates_payload` | 批量词条更新请求格式无效。 |
+| `invalid_entry_updates_payload` | 批量词条更新缺少 `updates` 数组，更新项、ID、`patch` 或随附的 `settings` 格式无效。 |
 | `invalid_entry_batch_payload` | 整词典批处理的 operation、mode 或 dryRun 无效。 |
 | `entry_not_found` | 词条不存在或已被删除。 |
 | `invalid_entry_morphology` | 词条的形态模式或表列表无效，或引用的表不存在或重复。 |
@@ -351,7 +353,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `incompatible_sqlite_schema` | 409。目标是旧形态结构的 SQLite，须用旧版导出 JSON，再导入新库。 |
 | `invalid_ipa_settings_payload` | IPA 设置请求体格式无效。 |
 | `unsupported_entry_patch_fields` | 批量词条 patch 包含不支持字段。 |
-| `entry_patch_tags_invalid` | 批量标签 patch 值不是数组。 |
+| `entry_patch_tags_invalid` | 批量标签 patch 值不是字符串数组。 |
 | `entry_patch_pronunciation_invalid` | 批量 IPA patch 值不是字符串。 |
 | `system_file_permission` | 文件权限不足。 |
 | `system_disk_full` | 磁盘空间不足。 |

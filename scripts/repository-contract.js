@@ -70,7 +70,7 @@ async function checkEntryAndIpaWriteContract(repository) {
     entries: [{
       id: "owner",
       createdAt: "2021-06-07T08:09:10.000Z",
-      lemma: "original",
+      lemma: "original", tags: ["original-tag"],
       definitions: [{ id: "sense", meaning: "Original meaning", examples: [{ itemId: "sentence" }] }],
       etymology: { sources: [{ entryId: "", text: "pending" }] },
     }],
@@ -99,6 +99,22 @@ async function checkEntryAndIpaWriteContract(repository) {
       assert.equal(error.code, code, label);
       assert.deepEqual(await readBack(), before, label);
     }
+
+    const update = { id: "owner", patch: { pronunciation: "must not be committed" } };
+    const generation = repository.querySessionGeneration(id);
+    for (const tags of [[null], ["first", {}], [false], [1]]) {
+      await rejects("PATCH", "/entries", {
+        updates: [update, { id: "owner", patch: { tags } }], settings: { allowEmptyLemma: true },
+      }, "entry_patch_tags_invalid");
+    }
+    for (const malformed of [null, [], { id: 1, patch: {} }, { id: " ", patch: {} }, { id: "owner" },
+      { id: "owner", patch: null }, { id: "owner", patch: [] }]) {
+      await rejects("PATCH", "/entries", { updates: [update, malformed] }, "invalid_entry_updates_payload");
+    }
+    for (const settings of [false, null, [], "omitted by mistake"]) {
+      await rejects("PATCH", "/entries", { updates: [update], settings }, "invalid_entry_updates_payload");
+    }
+    assert.equal(repository.querySessionGeneration(id), generation, "malformed patches retain the previous query generation");
 
     const invalidEntry = "invalid_entry_payload";
     for (const fields of [
