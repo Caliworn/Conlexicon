@@ -12,6 +12,7 @@ interface ServerOptions {
   repository: SqliteDictionaryRepository;
   rootDir: string;
   lanDebug?: string;
+  reportError?: (error: unknown) => void;
 }
 
 // Both callers run while the server is listening on a TCP port.
@@ -19,7 +20,7 @@ export function listeningPort(server: http.Server) {
   return (server.address() as AddressInfo).port;
 }
 
-export function createHttpServer({ repository, rootDir, lanDebug = "" }: ServerOptions) {
+export function createHttpServer({ repository, rootDir, lanDebug = "", reportError = console.error }: ServerOptions) {
   const lanEnabled = lanDebug === "1";
   const listenHost = lanEnabled ? "0.0.0.0" : "127.0.0.1";
   const lanAddresses = lanEnabled ? [...new Set(Object.values(os.networkInterfaces())
@@ -40,7 +41,7 @@ export function createHttpServer({ repository, rootDir, lanDebug = "" }: ServerO
       }
       await serveStatic(request, response, url);
     } catch (error) {
-      console.error(error);
+      reportError(error);
       if (!url) {
         sendText(response, 400, "Invalid request URL");
         return;

@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
-import { validateClientFiles } from "./lib/static-server.mts";
+import {
+  FIRST_PAINT_CACHE, FIRST_PAINT_SCRIPTS, prepareFirstPaintScript, validateClientFiles,
+} from "./lib/static-server.mts";
 
 // Leave the parser-blocking preferences and acrylic scripts in place. The labs and
 // the product share the same explicitly served local CSS, fonts and worker.
@@ -14,6 +16,7 @@ export default defineConfig({
       name: "conlexicon-client",
       buildStart() {
         this.addWatchFile("index.html");
+        for (const name of FIRST_PAINT_SCRIPTS) this.addWatchFile(name);
       },
       generateBundle(_, bundle) {
         const main = Object.values(bundle).filter(file => file.type === "chunk").find(chunk => chunk.isEntry);
@@ -39,6 +42,10 @@ export default defineConfig({
         this.emitFile({ type: "asset", fileName: "index.html",
           source: html.replace(src, 'src="' + main.fileName + '"').replace("  </head>", dependencies + "\n  </head>") });
         this.emitFile({ type: "asset", fileName: "client.json", source: JSON.stringify(files) });
+        const firstPaint = Object.fromEntries(FIRST_PAINT_SCRIPTS.map(name => [
+          name, prepareFirstPaintScript(readFileSync(name, "utf8")),
+        ]));
+        this.emitFile({ type: "asset", fileName: FIRST_PAINT_CACHE, source: JSON.stringify(firstPaint) });
       },
     },
   ],

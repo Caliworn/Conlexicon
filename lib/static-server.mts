@@ -1,3 +1,4 @@
+import { hash } from "node:crypto";
 import type { Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -20,12 +21,42 @@ const contentTypes: Record<string, string> = {
   ".ttf": "font/ttf",
 };
 
+export const FIRST_PAINT_SCRIPTS = Object.freeze(["lib/layered-acrylic.ts", "boot.ts"]);
+export const FIRST_PAINT_CACHE = "first-paint.json";
+
+// Keep the classic scripts at their original URLs and positions. The
+// server can skip starting Node's type stripper on the first page load.
+function firstPaintKey(source: string, script: string) {
+  return hash("sha256", JSON.stringify([source, script]));
+}
+
+export function prepareFirstPaintScript(source: string) {
+  const script = stripTypeScriptTypes(source, { mode: "strip" });
+  return { key: firstPaintKey(source, script), script };
+}
+
+async function firstPaintScript(clientRoot: string, name: string, source: string) {
+  let cache: unknown;
+  try {
+    cache = JSON.parse(await fs.readFile(path.join(clientRoot, FIRST_PAINT_CACHE), "utf8"));
+  } catch (error) {
+    // Watch builds may replace the cache between reads. Strip the current
+    // source in that case, just as when it has changed since the build.
+    if (error instanceof SyntaxError || (isPlainRecord(error) && error.code === "ENOENT")) return;
+    throw error;
+  }
+  const item = isPlainRecord(cache) ? cache[name] : null;
+  if (isPlainRecord(item) && typeof item.script === "string" && item.key === firstPaintKey(source, item.script)) {
+    return item.script;
+  }
+}
+
 export const PUBLIC_STATIC_FILES = Object.freeze([
   "index.html",
   "liquid-glass-lab.html",
   "control-gallery.html",
   "layered-acrylic-lab.html",
-  "boot.ts",
+  ...FIRST_PAINT_SCRIPTS,
   "liquid-glass-lab.ts",
   "control-gallery.ts",
   "layered-acrylic-lab.ts",
@@ -33,7 +64,6 @@ export const PUBLIC_STATIC_FILES = Object.freeze([
   "theme-classic.css",
   "theme-layered-glass.css",
   "theme-liquid-glass.css",
-  "lib/layered-acrylic.ts",
   "lib/liquid-glass-geometry.mts",
   "lib/liquid-glass-engine.mts",
   "lib/liquid-glass-map-worker.mts",
@@ -57,20 +87,21 @@ export const PUBLIC_STATIC_FILES = Object.freeze([
 const TYPESCRIPT_EXTENSIONS = new Set([".ts", ".mts"]);
 
 // The browser runs only JavaScript, so a TypeScript file is served with its types stripped
-// (docs/TYPESCRIPT_PLAN.md 2.2). Strip mode replaces them with whitespace, so lines and columns
+// (docs/API_CONTRACT.md). Strip mode replaces them with whitespace, so lines and columns
 // stay those of the source. A result is kept until the file's modification time or size changes;
 // a file that does not strip throws (a 500), and nothing is kept, so the next request after the
 // fix strips again.
-function createTypeScriptStripper() {
+function createTypeScriptStripper(clientRoot: string) {
   const stripped = new Map<string, { mtimeMs: number; size: number; content: Buffer }>();
-  return async function readStripped(filePath: string) {
+  return async function readStripped(filePath: string, name: string) {
     const { mtimeMs, size } = await fs.stat(filePath);
     const cached = stripped.get(filePath);
     if (cached?.mtimeMs === mtimeMs && cached.size === size) {
       return cached.content;
     }
     const source = await fs.readFile(filePath, "utf8");
-    const content = Buffer.from(stripTypeScriptTypes(source, { mode: "strip" }));
+    const prepared = FIRST_PAINT_SCRIPTS.includes(name) ? await firstPaintScript(clientRoot, name, source) : undefined;
+    const content = Buffer.from(prepared ?? stripTypeScriptTypes(source, { mode: "strip" }));
     stripped.set(filePath, { mtimeMs, size, content });
     return content;
   };
@@ -120,7 +151,7 @@ export async function readClientPage(directory: string, files: readonly string[]
 export function createStaticFileServer({ rootDir, files }: { rootDir: string; files: readonly string[] }) {
   const publicPaths = new Map(files.map((file) => [`/${file}`, path.join(rootDir, file)]));
   const clientRoot = path.join(rootDir, CLIENT_DIR);
-  const readStripped = createTypeScriptStripper();
+  const readStripped = createTypeScriptStripper(clientRoot);
   return async function serveStatic(request: IncomingMessage, response: ServerResponse, url: URL) {
     if (request.method !== "GET" && request.method !== "HEAD") {
       sendText(response, 405, "Method not allowed");
@@ -154,7 +185,7 @@ export function createStaticFileServer({ rootDir, files }: { rootDir: string; fi
       if (!file) return sendText(response, 404, "Not found");
       filePath = file;
       content = TYPESCRIPT_EXTENSIONS.has(path.extname(filePath))
-        ? await readStripped(filePath)
+        ? await readStripped(filePath, script)
         : await fs.readFile(filePath);
     }
     response.writeHead(200, {

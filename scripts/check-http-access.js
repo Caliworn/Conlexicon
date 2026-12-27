@@ -5,7 +5,9 @@ const { stripTypeScriptTypes } = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
 const { createHttpServer } = require("../lib/http-server.mts");
-const { createStaticFileServer, PUBLIC_STATIC_FILES, CLIENT_DIR, clientScripts } = require("../lib/static-server.mts");
+const {
+  createStaticFileServer, PUBLIC_STATIC_FILES, CLIENT_DIR, clientScripts, FIRST_PAINT_CACHE, prepareFirstPaintScript,
+} = require("../lib/static-server.mts");
 const { createTempSqliteRepository, requireSqliteRuntime } = require("./sqlite-check-utils");
 const { checkEntryApi } = require("./entry-api-contract");
 const { checkAutosaveApi } = require("./autosave-api-contract");
@@ -59,7 +61,12 @@ function assertError(response, status, code) {
 
 async function withServer(lanDebug, fn, rootDir = ROOT_DIR) {
   const context = await createTempSqliteRepository("conlexicon-http-access-");
-  const { server, listenHost, lanAddresses } = createHttpServer({ repository: context.repository, rootDir, lanDebug });
+  // Scope failures to this server. SQLite and the TypeScript stripper can
+  // report runtime warnings to the process console on supported Node versions.
+  const expectedErrors = [];
+  const { server, listenHost, lanAddresses } = createHttpServer({
+    repository: context.repository, rootDir, lanDebug, reportError: error => expectedErrors.push(error),
+  });
   let port;
   try {
     await context.repository.ensureDataStore();
@@ -71,7 +78,11 @@ async function withServer(lanDebug, fn, rootDir = ROOT_DIR) {
       server.listen(0, "127.0.0.1", resolve);
     });
     port = server.address().port;
-    await fn({ port, server, repository: context.repository, lanAddresses, listenHost });
+    await fn({ port, server, repository: context.repository, lanAddresses, listenHost, expectedErrors });
+    for (const error of expectedErrors) {
+      assert.ok([403, 415].includes(error.status)
+        || ["ERR_INVALID_URL", "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX"].includes(error.code), error.stack || error);
+    }
   } finally {
     if (server.listening) {
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
@@ -258,6 +269,7 @@ async function checkStaticResources(port) {
     "/lib/server.mts", "/lib/http-server.mts", "/lib/http-router.mts", "/lib/api-routes.mts", "/lib/static-server.mts",
     "/lib/sqlite-dictionary-repository.mts", "/APP.JS", "/%2e%2e/package.json", "/lib/../server.js",
     "/app.js", "/workbench.ts", "/ui/App.vue", "/ui/application.ts", "/ui/main.ts", "/client/not-built-12345678.js", "/client.json", "/dist/conlexicon/index.html",
+    "/" + FIRST_PAINT_CACHE, "/" + CLIENT_DIR + "/" + FIRST_PAINT_CACHE,
     "/app/core/page-registry.ts", "/node_modules/vue/package.json", "/.env", "/%61pp.js", "/lib%2ftag-model.js", "/%", "/assets/liquid-glass-lab/not-public.jpg",
   ]) {
     assert.equal((await request(port, pathname)).status, 404, `${pathname} is outside the public resource boundary`);
@@ -274,6 +286,8 @@ async function checkTypeScriptStripping() {
   try {
     const target = path.join(rootDir, file);
     await fs.mkdir(path.dirname(target), { recursive: true });
+    const cache = path.join(rootDir, CLIENT_DIR, FIRST_PAINT_CACHE);
+    await fs.mkdir(path.dirname(cache), { recursive: true });
     const original = await fs.readFile(resource(file), "utf8");
     await fs.writeFile(target, original);
     await withServer(undefined, async ({ port }) => {
@@ -281,16 +295,22 @@ async function checkTypeScriptStripping() {
       assert.equal((await request(port, "/")).status, 503);
       assert.deepEqual((await get()).buffer, strip(original));
       const changed = `${original}export const added: number = 1;\n`;
+      const prepared = prepareFirstPaintScript(original);
+      await fs.writeFile(cache, JSON.stringify({ [file]: prepared }));
       await fs.writeFile(target, changed);
       assert.deepEqual((await get()).buffer, strip(changed), "a changed file is stripped again");
       await fs.writeFile(target, `${original}export enum Unsupported { A }\n`);
       const failed = await get();
       assert.equal(failed.status, 500, "syntax that strip mode does not support is a 500");
       assert.match(failed.text, /enum/);
+      await fs.writeFile(cache, JSON.stringify({ [file]: { ...prepared, script: "throw new Error()" } }));
       await fs.writeFile(target, original);
       const recovered = await get();
       assert.equal(recovered.status, 200, "the fixed file is served without a restart");
-      assert.deepEqual(recovered.buffer, strip(original));
+      assert.deepEqual(recovered.buffer, strip(original), "damaged prepared code must never replace a source script");
+      await fs.writeFile(cache, "{");
+      await fs.writeFile(target, changed);
+      assert.deepEqual((await get()).buffer, strip(changed), "an interrupted watch build still serves the current script");
     }, rootDir);
   } finally {
     await fs.rm(rootDir, { recursive: true, force: true });
@@ -447,41 +467,28 @@ async function checkLanMode() {
 
 async function main() {
   requireSqliteRuntime("HTTP access check");
-  const originalConsoleError = console.error;
-  const expectedErrors = [];
-  console.error = (error) => expectedErrors.push(error);
-  try {
-    await checkPublicResourceContract();
-    await checkTypeScriptStripping();
-    await checkClientRefresh();
-    await withServer(undefined, async ({ port, server, repository }) => {
-      assert.equal(server.address().address, "127.0.0.1");
-      await checkHosts(port);
-      await checkWrites(port);
-      await checkStaticResources(port);
-      await checkEntryPaths(port, repository);
-      const invalid = expectedErrors.length;
-      await checkRequestBodies(port, repository);
-      for (const error of expectedErrors.splice(invalid)) assert.equal(error.status, 400, error.stack || error);
-      const start = expectedErrors.length;
-      await checkEntryApi(port);
-      await checkAutosaveApi(port);
-      await checkConfigApi(port);
-      const refusals = new Set(["source_binding_conflict", "entry_not_found", "entry_id_not_allowed",
-        "corpus_item_not_found", "corpus_item_linked", "invalid_entry_payload", "invalid_corpus_payload", "invalid_autosave_payload",
-        "query_cursor_stale"]);
-      for (const error of expectedErrors.splice(start)) assert.ok(refusals.has(error.code), error.stack || error);
-    });
-    await checkLanMode();
-    // Stripping prints Node's experimental warning once per process (docs/TYPESCRIPT_PLAN.md 2.2).
-    expectedErrors.forEach((error) => assert.ok(
-      [403, 415].includes(error.status) || ["ERR_INVALID_URL", "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX"].includes(error.code)
-        || (typeof error === "string" && error.includes("ExperimentalWarning: stripTypeScriptTypes")),
-      error.stack || error,
-    ));
-  } finally {
-    console.error = originalConsoleError;
-  }
+  await checkPublicResourceContract();
+  await checkTypeScriptStripping();
+  await checkClientRefresh();
+  await withServer(undefined, async ({ port, server, repository, expectedErrors }) => {
+    assert.equal(server.address().address, "127.0.0.1");
+    await checkHosts(port);
+    await checkWrites(port);
+    await checkStaticResources(port);
+    await checkEntryPaths(port, repository);
+    const invalid = expectedErrors.length;
+    await checkRequestBodies(port, repository);
+    for (const error of expectedErrors.splice(invalid)) assert.equal(error.status, 400, error.stack || error);
+    const start = expectedErrors.length;
+    await checkEntryApi(port);
+    await checkAutosaveApi(port);
+    await checkConfigApi(port);
+    const refusals = new Set(["source_binding_conflict", "entry_not_found", "entry_id_not_allowed",
+      "corpus_item_not_found", "corpus_item_linked", "invalid_entry_payload", "invalid_corpus_payload", "invalid_autosave_payload",
+      "query_cursor_stale"]);
+    for (const error of expectedErrors.splice(start)) assert.ok(refusals.has(error.code), error.stack || error);
+  });
+  await checkLanMode();
   console.log("HTTP Host, Origin, media type, JSON payload, static allowlist, TypeScript stripping and LAN debug checks passed.");
 }
 

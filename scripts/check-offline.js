@@ -14,7 +14,14 @@ async function check(directory) {
   assert.ok(!packageInfo.dependencies && !packageInfo.devDependencies);
   const paths = await fs.readdir(directory, { recursive: true });
   assert.ok(paths.every(name => !/(^|[\\/])(?:node_modules|\.git|data|\.env|ui|app)(?:[\\/]|$)|\.(?:sqlite|vue|map)$/i.test(name)));
-  const { PUBLIC_STATIC_FILES, CLIENT_DIR, clientScripts } = local("./lib/static-server.mts");
+  const {
+    PUBLIC_STATIC_FILES, CLIENT_DIR, clientScripts, FIRST_PAINT_SCRIPTS, FIRST_PAINT_CACHE, prepareFirstPaintScript,
+  } = local("./lib/static-server.mts");
+  const ready = JSON.parse(await fs.readFile(path.join(directory, CLIENT_DIR, FIRST_PAINT_CACHE), "utf8"));
+  for (const file of FIRST_PAINT_SCRIPTS) {
+    const source = await fs.readFile(path.join(directory, file), "utf8");
+    assert.deepEqual(ready[file], prepareFirstPaintScript(source), "the offline copy can serve the current " + file);
+  }
   const { startServer } = local("./e2e/support/server.js");
   const app = await startServer({ entryCount: 60, rootDir: directory });
   try {
