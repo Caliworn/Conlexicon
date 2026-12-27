@@ -7,6 +7,7 @@ const {
   normalizeFeatureResultQuery,
 } = require("../lib/feature-result-query-model");
 const { FeatureResultSessionCache } = require("../lib/feature-result-session-cache");
+const { estimateValueBytes } = require("../lib/query-session-cache");
 const { buildIpaDistributionResult } = require("../lib/ipa-distribution-feature");
 const {
   buildMorphologyAnalysisResult,
@@ -437,6 +438,66 @@ async function checkCache() {
   assert.equal(cache.stats().sessionCount, 1, "per-dictionary session limit should evict the oldest result");
 }
 
+async function checkViewBudget() {
+  let time = 0;
+  let estimates = 0;
+  const cache = new FeatureResultSessionCache({
+    idleTtlMs: 100, now: () => time,
+    estimateBytes(session) { estimates++; return estimateValueBytes(session); },
+  });
+  const load = dictionaryId => cache.getOrCreate({
+    descriptor: { dictionaryId, generation: 1 }, build: () => ({ recordsById: new Map() }),
+  });
+  const checkBytes = () => {
+    let total = 0;
+    for (const session of cache.sessions.values()) {
+      const actual = estimateValueBytes(session);
+      assert.equal(session.estimatedBytes, actual, "stored orderings count toward their base session");
+      total += actual;
+    }
+    assert.equal(cache.stats().estimatedBytes, total);
+    assert.ok(total <= cache.maxBytes);
+    return total;
+  };
+  const { session } = await load("first");
+  const base = checkBytes();
+  const view = { orderedIds: ["one", "two"] };
+  cache.setView(session, "A", view);
+  const added = checkBytes() - base;
+  assert.ok(added > 0);
+  cache.maxBytes = base + 2 * added;
+  cache.setView(session, "B", structuredClone(view));
+  assert.equal(cache.getView(session, "A"), view);
+  cache.setView(session, "C", structuredClone(view));
+  assert.equal(cache.getView(session, "B"), null, "the oldest ordering yields to a more recent one");
+  assert.equal(checkBytes(), cache.maxBytes);
+  cache.setView(session, "C", { orderedIds: [] });
+  assert.ok(checkBytes() < cache.maxBytes, "replacement releases the old ordering");
+  cache.setView(session, "big", { orderedIds: ["x".repeat(cache.maxBytes)] });
+  assert.equal(cache.getView(session, "big"), null);
+  assert.equal(cache.getView(session, "A"), view, "an oversized view leaves usable orderings intact");
+  assert.equal(estimates, 1, "view changes and hits do not rescan the base session");
+
+  cache.maxBytes = 32 * 1024 * 1024;
+  for (let i = 0; i < 13; i++) cache.setView(session, String(i), structuredClone(view));
+  assert.equal(session.viewCache.size, 12);
+  assert.equal(cache.getView(session, "0"), null);
+  checkBytes();
+  const next = (await load("second")).session;
+  cache.maxBytes = checkBytes();
+  cache.setView(next, "A", structuredClone(view));
+  assert.equal(cache.stats().sessionCount, 1, "growth evicts an older session when the global budget is full");
+  cache.setView(session, "late", view);
+  assert.equal(checkBytes(), next.estimatedBytes);
+  time = 101;
+  assert.equal(cache.stats().estimatedBytes, 0, "expiry releases all the session's views");
+
+  const pending = load("pending");
+  cache.clear();
+  cache.setView((await pending).session, "late", view);
+  assert.equal(checkBytes(), 0, "a build started before clear cannot reclaim the budget");
+}
+
 async function checkRepositoryIntegration() {
   requireSqliteRuntime("feature result session integration check");
   const { repository, cleanup } = await createTempSqliteRepository("conlexicon-feature-result-");
@@ -541,6 +602,7 @@ async function checkRepositoryIntegration() {
       strictMismatch: 2,
     });
 
+    const summaryBytes = service.sessionCache.stats().estimatedBytes;
     const strict = await service.query(dictionary.id, featureRequest("strictMismatch", { limit: 1 }));
     assert.equal(strict.items.length, 1);
     assert.equal(strict.pageInfo.total, 2);
@@ -560,6 +622,8 @@ async function checkRepositoryIntegration() {
       looseMismatch: 1,
       strictMismatch: 2,
     });
+    const strictBytes = service.sessionCache.stats().estimatedBytes;
+    assert.ok(strictBytes > summaryBytes, "the analysis ordering is charged to its session");
     assert.equal(generateCalls, 5, "item query must reuse the summary request's base feature session");
     assert.equal(orderedViewCalls, 1);
     assert.equal(entrySummaryCalls, 1);
@@ -568,6 +632,8 @@ async function checkRepositoryIntegration() {
       limit: 1,
       cursor: strict.pageInfo.nextCursor,
     }));
+    assert.equal(strictNext.diagnostics.viewCache, "hit");
+    assert.equal(service.sessionCache.stats().estimatedBytes, strictBytes);
     assert.equal(strictNext.items[0].feature.outcome, "mismatch");
     assert.equal(generateCalls, 5, "paging must reuse the base feature session");
 
@@ -823,6 +889,7 @@ async function main() {
   await checkIpaDistributionModel();
   await checkMorphologyAnalysisModel();
   await checkCache();
+  await checkViewBudget();
   await checkRepositoryIntegration();
   console.log("Feature result session checks passed.");
 }

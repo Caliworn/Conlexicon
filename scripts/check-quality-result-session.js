@@ -189,8 +189,10 @@ async function checkService(repository) {
   assert.deepEqual(summary.summary, report.summary);
   assert.equal(Object.hasOwn(summary, "items"), false);
 
+  const summaryBytes = service.sessionCache.stats().estimatedBytes;
   const allIssues = await service.query(DICTIONARY_ID, issueRequest());
   assert.equal(allIssues.diagnostics.cache, "hit");
+  assert.ok(service.sessionCache.stats().estimatedBytes > summaryBytes, "issue indexes count against the budget");
   assert.deepEqual(stableProjection(allIssues.items.map((item) => item.issue)), stableProjection(report.issues));
   const issueIds = allIssues.items.map((item) => item.issue.id);
   assert.equal(new Set(issueIds).size, issueIds.length, "issue ids are unique within one result");
@@ -216,7 +218,9 @@ async function checkService(repository) {
 
   // Entry windows count unique affected entries, include members of global
   // issues and attach only issues matching the selector.
+  const issueBytes = service.sessionCache.stats().estimatedBytes;
   const tagEntries = await service.query(DICTIONARY_ID, entryRequest({ group: "module", value: "tags" }));
+  assert.ok(service.sessionCache.stats().estimatedBytes > issueBytes, "affected-entry IDs count against the budget");
   assert.equal(tagEntries.pageInfo.total, report.summary.modules.find((row) => row.key === "tags").entryCount);
   const nearTagEntry = tagEntries.items.find((item) => item.entry.id === "entry-near-tag-a");
   assert.deepEqual(nearTagEntry.issues.map((issue) => issue.code), ["near_duplicate_tags"]);
