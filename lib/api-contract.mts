@@ -394,7 +394,7 @@ export interface CorpusQualitySummary {
 }
 
 type Source<Name extends string> = { type: Name; version: 1; options: Record<string, never> };
-type FeatureSource = Source<keyof FeatureSummaries>;
+export type FeatureSource = Source<keyof FeatureSummaries>;
 export type DictionaryQuality = Source<"dictionaryQuality">;
 export type CorpusQuality = Source<"corpusQuality">;
 export type ResultSource = FeatureSource | DictionaryQuality;
@@ -423,7 +423,7 @@ type CorpusQuery = {
 export type QualityReportQuery = SummaryQuery<DictionaryQuality | CorpusQuality> | IssueQuery | CorpusQuery;
 
 type Report<S, Summary> = { dictionaryId: string; generation: number; source: S; summary: Summary };
-type FeatureReport<S extends FeatureSource> = Report<S, FeatureSummaries[S["type"]]> & { resultKey: string };
+export type FeatureReport<S extends FeatureSource> = Report<S, FeatureSummaries[S["type"]]> & { resultKey: string };
 export type DictionaryReport = Report<DictionaryQuality, QualitySummary & {
   issueCount: number; inputEntryCount: number; globalIssueCount: number;
   severities: (EntryCount<"key"> & { issueCount: number })[];

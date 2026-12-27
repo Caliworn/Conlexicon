@@ -1,8 +1,27 @@
-const {
-  EntryQueryValidationError,
-  entryQueryIdentity,
-  normalizeEntryQuery,
-} = require("./entry-query-model.mts");
+import { EntryQueryValidationError, entryQueryIdentity, normalizeEntryQuery } from "./entry-query-model.mts";
+import type { EntryQueryPage, EntryQuerySort, EntrySearchQuery } from "./entry-query-model.mts";
+import type { FeatureSource } from "./api-contract.mts";
+import { isPlainRecord } from "./plain-record.mts";
+
+export interface FeatureSelectors {
+  ipaAutoCompare: ReturnType<typeof normalizeIpaAutoCompareView>;
+  ipaDistribution: ReturnType<typeof normalizeIpaDistributionView>;
+  morphologyAnalysis: ReturnType<typeof normalizeMorphologyAnalysisView>;
+}
+export type FeatureView = FeatureSelectors[FeatureSource["type"]] & {
+  value?: string;
+  scope?: string;
+  search: EntrySearchQuery & { rawText?: string };
+  sort: EntryQuerySort;
+};
+export interface FeatureItemsQuery {
+  source: FeatureSource;
+  responseMode: "items";
+  view: FeatureView;
+  page: EntryQueryPage;
+}
+export type FeatureLocationQuery = FeatureItemsQuery & { entryId: string };
+export type FeatureQuery = FeatureItemsQuery | { source: FeatureSource; responseMode: "summary" };
 
 const FEATURE_RESULT_SOURCE_TYPE = "ipaAutoCompare";
 const FEATURE_RESULT_SOURCE_VERSION = 1;
@@ -14,27 +33,30 @@ const FEATURE_RESULT_CATEGORIES = new Set([
   "match",
   "looseMismatch",
   "strictMismatch",
-]);
+] as const);
 const IPA_DISTRIBUTION_CATEGORIES = new Set([
   "unit",
   "initial",
   "final",
   "syllableCount",
-]);
+] as const);
 const MORPHOLOGY_ANALYSIS_CATEGORIES = new Set([
   "assignment",
   "mode",
   "table",
   "override",
   "overrideTable",
-]);
-const MORPHOLOGY_OVERRIDE_SCOPES = new Set(["any", "active", "inactive"]);
+] as const);
+const MORPHOLOGY_OVERRIDE_SCOPES = new Set(["any", "active", "inactive"] as const);
 const FEATURE_RESULT_PAGE_LIMIT_DEFAULT = 200;
 const FEATURE_RESULT_PAGE_LIMIT_MAX = 200;
 const FEATURE_RESULT_RESPONSE_MODES = new Set(["items", "summary"]);
 
 class FeatureResultQueryValidationError extends Error {
-  constructor(message, code, details = undefined) {
+  readonly code: string;
+  readonly details?: unknown;
+
+  constructor(message: string, code: string, details?: unknown) {
     super(message);
     this.name = "FeatureResultQueryValidationError";
     this.code = code;
@@ -42,16 +64,21 @@ class FeatureResultQueryValidationError extends Error {
   }
 }
 
-function assertObject(value, code, message) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+function isMember<T extends string>(choices: ReadonlySet<T>, key: string): key is T {
+  const values: ReadonlySet<string> = choices;
+  return values.has(key);
+}
+
+function assertObject(value: unknown, code: string, message: string) {
+  if (!isPlainRecord(value)) {
     throw new FeatureResultQueryValidationError(message, code);
   }
   return value;
 }
 
-function normalizeIpaAutoCompareView(view) {
+function normalizeIpaAutoCompareView(view: Record<string, unknown>) {
   const category = String(view.category || "match").trim();
-  if (!FEATURE_RESULT_CATEGORIES.has(category)) {
+  if (!isMember(FEATURE_RESULT_CATEGORIES, category)) {
     throw new FeatureResultQueryValidationError(
       "Unsupported feature result category",
       "invalid_feature_result_category",
@@ -61,9 +88,9 @@ function normalizeIpaAutoCompareView(view) {
   return { category };
 }
 
-function normalizeIpaDistributionView(view) {
+function normalizeIpaDistributionView(view: Record<string, unknown>) {
   const category = String(view.category || "").trim();
-  if (!IPA_DISTRIBUTION_CATEGORIES.has(category)) {
+  if (!isMember(IPA_DISTRIBUTION_CATEGORIES, category)) {
     throw new FeatureResultQueryValidationError(
       "Unsupported IPA distribution category",
       "invalid_feature_result_category",
@@ -92,9 +119,9 @@ function normalizeIpaDistributionView(view) {
   return { category, value: rawValue };
 }
 
-function normalizeMorphologyAnalysisView(view) {
+function normalizeMorphologyAnalysisView(view: Record<string, unknown>) {
   const category = String(view.category || "").trim();
-  if (!MORPHOLOGY_ANALYSIS_CATEGORIES.has(category)) {
+  if (!isMember(MORPHOLOGY_ANALYSIS_CATEGORIES, category)) {
     throw new FeatureResultQueryValidationError(
       "Unsupported morphology analysis category",
       "invalid_feature_result_category",
@@ -102,15 +129,13 @@ function normalizeMorphologyAnalysisView(view) {
     );
   }
   const value = String(view.value ?? "").trim();
-  const allowedValues = {
+  const allowedValues: Partial<Record<typeof category, ReadonlySet<string>>> = {
     assignment: new Set(["assigned", "unassigned"]),
     mode: new Set(["auto", "manual"]),
     override: MORPHOLOGY_OVERRIDE_SCOPES,
   };
-  if (
-    (allowedValues[category] && !allowedValues[category].has(value))
-    || (!allowedValues[category] && !value)
-  ) {
+  const allowed = allowedValues[category];
+  if (allowed ? !allowed.has(value) : !value) {
     throw new FeatureResultQueryValidationError(
       "Invalid morphology analysis value",
       "invalid_feature_result_value",
@@ -130,7 +155,7 @@ function normalizeMorphologyAnalysisView(view) {
     return { category, value };
   }
   const scope = view.scope === undefined ? "any" : String(view.scope).trim();
-  if (!MORPHOLOGY_OVERRIDE_SCOPES.has(scope)) {
+  if (!isMember(MORPHOLOGY_OVERRIDE_SCOPES, scope)) {
     throw new FeatureResultQueryValidationError(
       "Invalid morphology analysis scope",
       "invalid_feature_result_value",
@@ -140,30 +165,24 @@ function normalizeMorphologyAnalysisView(view) {
   return { category, value, scope };
 }
 
-const FEATURE_RESULT_SOURCE_DEFINITIONS = new Map([
-  [FEATURE_RESULT_SOURCE_TYPE, {
-    version: FEATURE_RESULT_SOURCE_VERSION,
-    normalizeView: normalizeIpaAutoCompareView,
-  }],
-  [IPA_DISTRIBUTION_SOURCE_TYPE, {
-    version: IPA_DISTRIBUTION_SOURCE_VERSION,
-    normalizeView: normalizeIpaDistributionView,
-  }],
-  [MORPHOLOGY_ANALYSIS_SOURCE_TYPE, {
-    version: MORPHOLOGY_ANALYSIS_SOURCE_VERSION,
-    normalizeView: normalizeMorphologyAnalysisView,
-  }],
-]);
+const FEATURE_RESULT_SOURCE_DEFINITIONS = {
+  [FEATURE_RESULT_SOURCE_TYPE]: { version: FEATURE_RESULT_SOURCE_VERSION, normalizeView: normalizeIpaAutoCompareView },
+  [IPA_DISTRIBUTION_SOURCE_TYPE]: { version: IPA_DISTRIBUTION_SOURCE_VERSION, normalizeView: normalizeIpaDistributionView },
+  [MORPHOLOGY_ANALYSIS_SOURCE_TYPE]: { version: MORPHOLOGY_ANALYSIS_SOURCE_VERSION, normalizeView: normalizeMorphologyAnalysisView },
+} as const;
 
-function normalizeFeatureResultSource(value) {
+function isSourceType(type: string): type is keyof typeof FEATURE_RESULT_SOURCE_DEFINITIONS {
+  return Object.hasOwn(FEATURE_RESULT_SOURCE_DEFINITIONS, type);
+}
+
+function normalizeFeatureResultSource(value: unknown): FeatureSource {
   const source = assertObject(
     value,
     "invalid_feature_result_source",
     "Feature result source is required",
   );
   const type = String(source.type || "").trim();
-  const definition = FEATURE_RESULT_SOURCE_DEFINITIONS.get(type);
-  if (!definition) {
+  if (!isSourceType(type)) {
     throw new FeatureResultQueryValidationError(
       "Unsupported feature result source",
       "unsupported_feature_result_source",
@@ -171,7 +190,7 @@ function normalizeFeatureResultSource(value) {
     );
   }
   const version = Number(source.version);
-  if (version !== definition.version) {
+  if (version !== FEATURE_RESULT_SOURCE_DEFINITIONS[type].version) {
     throw new FeatureResultQueryValidationError(
       "Unsupported feature result source version",
       "invalid_feature_result_source_version",
@@ -200,19 +219,7 @@ function normalizeFeatureResultSource(value) {
   };
 }
 
-function normalizeFeatureResultView(source, view) {
-  const definition = FEATURE_RESULT_SOURCE_DEFINITIONS.get(source.type);
-  if (!definition) {
-    throw new FeatureResultQueryValidationError(
-      "Unsupported feature result source",
-      "unsupported_feature_result_source",
-      { type: source.type },
-    );
-  }
-  return definition.normalizeView(view);
-}
-
-function normalizeFeatureResultQuery(value = {}) {
+function normalizeFeatureResultQuery(value: unknown = {}): FeatureQuery {
   const request = assertObject(
     value,
     "invalid_feature_result_query_payload",
@@ -241,6 +248,11 @@ function normalizeFeatureResultQuery(value = {}) {
       responseMode,
     };
   }
+  return normalizeItems(source, request);
+}
+
+function normalizeItems(source: FeatureSource, request: Record<string, unknown>): FeatureItemsQuery {
+  const responseMode = "items";
   const view = request.view === undefined
     ? {}
     : assertObject(
@@ -248,7 +260,7 @@ function normalizeFeatureResultQuery(value = {}) {
       "invalid_feature_result_view",
       "Invalid feature result query view",
     );
-  const normalizedView = normalizeFeatureResultView(source, view);
+  const normalizedView = FEATURE_RESULT_SOURCE_DEFINITIONS[source.type].normalizeView(view);
 
   let entryQuery;
   try {
@@ -279,7 +291,7 @@ function normalizeFeatureResultQuery(value = {}) {
   };
 }
 
-function normalizeFeatureResultLocationQuery(value = {}) {
+function normalizeFeatureResultLocationQuery(value: unknown = {}): FeatureLocationQuery {
   const request = assertObject(
     value,
     "invalid_feature_result_location_payload",
@@ -299,30 +311,24 @@ function normalizeFeatureResultLocationQuery(value = {}) {
       { responseMode: request.responseMode },
     );
   }
-  return {
-    ...normalizeFeatureResultQuery({
-      source: request.source,
-      responseMode: "items",
-      view: request.view,
-      page: {
-        ...(request.page && typeof request.page === "object" && !Array.isArray(request.page)
-          ? request.page
-          : {}),
-        cursor: "",
-        windowOffset: null,
-        offset: 0,
-      },
-    }),
-    entryId,
-  };
+  const query = normalizeItems(normalizeFeatureResultSource(request.source), {
+    view: request.view,
+    page: {
+      ...(isPlainRecord(request.page) ? request.page : {}),
+      cursor: "",
+      windowOffset: null,
+      offset: 0,
+    },
+  });
+  return { ...query, entryId };
 }
 
-function featureResultSourceIdentity(source) {
+function featureResultSourceIdentity(source: unknown) {
   return normalizeFeatureResultSource(source);
 }
 
-function featureResultViewIdentity(query) {
-  const normalized = query.source && query.view && query.page
+function featureResultViewIdentity(query: FeatureQuery) {
+  const normalized = query.source && "view" in query && query.view && query.page
     ? query
     : normalizeFeatureResultQuery(query);
   if (normalized.responseMode === "summary") {
@@ -342,7 +348,7 @@ function featureResultViewIdentity(query) {
   };
 }
 
-module.exports = {
+export {
   FEATURE_RESULT_CATEGORIES,
   FEATURE_RESULT_PAGE_LIMIT_DEFAULT,
   FEATURE_RESULT_PAGE_LIMIT_MAX,

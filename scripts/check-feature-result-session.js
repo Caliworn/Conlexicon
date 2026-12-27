@@ -1,11 +1,11 @@
 const assert = require("node:assert/strict");
-const { AnalysisFeatureService } = require("../lib/analysis-feature-service");
+const { AnalysisFeatureService } = require("../lib/analysis-feature-service.mts");
 const { normalizeDictionary } = require("../lib/dictionary-model");
 const {
   FeatureResultQueryValidationError,
   featureResultViewIdentity,
   normalizeFeatureResultQuery,
-} = require("../lib/feature-result-query-model");
+} = require("../lib/feature-result-query-model.mts");
 const { FeatureResultSessionCache } = require("../lib/feature-result-session-cache.mts");
 const { estimateValueBytes } = require("../lib/session-cache.mts");
 const {

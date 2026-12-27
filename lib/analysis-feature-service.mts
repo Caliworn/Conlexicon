@@ -1,30 +1,80 @@
-const crypto = require("node:crypto");
-const { apiError } = require("./api-error.mts");
-const { searchSettingsQueryOptions } = require("./entry-search-model.mts");
-const {
-  FeatureResultQueryValidationError,
-  FEATURE_RESULT_SOURCE_TYPE,
-  featureResultViewIdentity,
-  IPA_DISTRIBUTION_SOURCE_TYPE,
-  MORPHOLOGY_ANALYSIS_SOURCE_TYPE,
-  normalizeFeatureResultLocationQuery,
-  normalizeFeatureResultQuery,
-} = require("./feature-result-query-model");
-const { FeatureResultSessionCache } = require("./feature-result-session-cache.mts");
-const { encodeResultWindowCursor, resultWindowOffset } = require("./result-window-cursor.mts");
-const {
-  buildIpaDistributionResult,
-  ipaDistributionItemFeature,
-  ipaDistributionRecordMatches,
-  normalizeIpaDistributionSettings,
-} = require("./ipa-distribution-feature.mts");
-const { normalizeIpaSettings } = require("./ipa-model.mts");
-const {
-  buildMorphologyAnalysisResult,
-  morphologyAnalysisItemFeature,
-  morphologyAnalysisRecordMatches,
-} = require("./morphology-analysis-feature.mts");
-const { createSimpleIpaEngine } = require("./phonology-engine.mts");
+import { createHash, randomUUID } from "node:crypto";
+import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
+import { apiError } from "./api-error.mts";
+import { searchSettingsQueryOptions } from "./entry-search-model.mts";
+import {
+  FeatureResultQueryValidationError, FEATURE_RESULT_SOURCE_TYPE, featureResultViewIdentity,
+  IPA_DISTRIBUTION_SOURCE_TYPE, MORPHOLOGY_ANALYSIS_SOURCE_TYPE,
+  normalizeFeatureResultLocationQuery, normalizeFeatureResultQuery,
+  type FeatureItemsQuery, type FeatureQuery, type FeatureSelectors,
+} from "./feature-result-query-model.mts";
+import { FeatureResultSessionCache, type FeatureSession } from "./feature-result-session-cache.mts";
+import { encodeResultWindowCursor, resultWindowOffset, type ResultWindowContext } from "./result-window-cursor.mts";
+import {
+  buildIpaDistributionResult, ipaDistributionItemFeature, ipaDistributionRecordMatches,
+  normalizeIpaDistributionSettings, type DistributionRecord,
+} from "./ipa-distribution-feature.mts";
+import { normalizeIpaSettings } from "./ipa-model.mts";
+import {
+  buildMorphologyAnalysisResult, morphologyAnalysisItemFeature, morphologyAnalysisRecordMatches,
+  type MorphologyAnalysisRecord,
+} from "./morphology-analysis-feature.mts";
+import { createSimpleIpaEngine, type PhonologyEngine } from "./phonology-engine.mts";
+import { isPlainRecord } from "./plain-record.mts";
+import type { CacheStatus, SessionCacheOptions } from "./session-cache.mts";
+import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.js";
+import type {
+  FeatureSource, FeatureSummaries, FeatureReport, ListedEntry, SearchSummary, WindowResponse,
+} from "./api-contract.mts";
+
+type Repository = Pick<SqliteDictionaryRepository,
+  "querySessionGeneration" | "dictionaryQueryContext" | "analysisFeatureEntryRecords"
+  | "ipaDistributionFeatureInput" | "morphologyAnalysisFeatureInput"
+  | "orderedAnalysisFeatureEntryIds" | "analysisFeatureEntrySummaries"
+>;
+type Dictionary = ReturnType<Repository["dictionaryQueryContext"]>;
+type Source = FeatureSource["type"];
+type SourceProfile = { settingsDigest?: string; engine?: { id: string; version: string } };
+type Descriptor = SourceProfile & { dictionaryId: string; generation: number; source: FeatureSource };
+type PronunciationEntry = { id: string; lemma: string; pronunciation: string };
+type Outcome = typeof OUTCOME_KEYS[number];
+type Comparison = { outcome: Outcome; generated: string; diagnostics: unknown[] };
+interface Records {
+  ipaAutoCompare: Comparison;
+  ipaDistribution: DistributionRecord;
+  morphologyAnalysis: MorphologyAnalysisRecord;
+}
+interface Features {
+  ipaAutoCompare: Comparison;
+  ipaDistribution: ReturnType<typeof ipaDistributionItemFeature>;
+  morphologyAnalysis: ReturnType<typeof morphologyAnalysisItemFeature>;
+}
+type Results = {
+  [S in Source]: {
+    resultKey: string;
+    summary: FeatureSummaries[S];
+    recordsById: Map<string, Records[S]>;
+  } & (S extends "morphologyAnalysis" ? { tableIds: Set<string> } : object)
+};
+interface SourceAdapter<S extends Source> {
+  descriptor(dictionary: Dictionary): SourceProfile;
+  build(dictionary: Dictionary, descriptor: Descriptor): Promise<Results[S]>;
+  validateView?(session: Results[S], view: FeatureSelectors[S]): void;
+  recordMatches(record: Records[S], view: FeatureSelectors[S]): boolean;
+  itemFeature(record: Records[S], view: FeatureSelectors[S]): Features[S];
+}
+type Adapters = { [S in Source]: SourceAdapter<S> };
+type Order = { orderedIds: string[]; searchSummary: SearchSummary | null };
+type Session = FeatureSession<Results[Source], Order, Descriptor>;
+type Cache = FeatureResultSessionCache<Results[Source], Order, Descriptor>;
+type Diagnostics = { cache: CacheStatus; elapsedMs: number };
+type WindowDiagnostics = Diagnostics & { viewCache: "hit" | "miss" };
+type Summary = FeatureReport<FeatureSource> & { diagnostics: Diagnostics };
+type Item = { entry: ListedEntry; feature: Features[Source] };
+type WindowResult = Summary & WindowResponse<Item> & {
+  diagnostics: WindowDiagnostics;
+  pageInfo: { limit: number; windowOffset: number };
+};
 
 const OUTCOME_KEYS = [
   "exactMatch",
@@ -32,33 +82,33 @@ const OUTCOME_KEYS = [
   "mismatch",
   "unavailable",
   "failed",
-];
-const VIEW_OUTCOMES = {
+] as const;
+const VIEW_OUTCOMES: Record<FeatureSelectors["ipaAutoCompare"]["category"], ReadonlySet<Outcome>> = {
   match: new Set(["exactMatch"]),
   looseMismatch: new Set(["mismatch"]),
   strictMismatch: new Set(["normalizedOnlyMatch", "mismatch"]),
 };
 
-function sha256(value) {
-  return crypto.createHash("sha256").update(String(value)).digest("base64url");
+function sha256(value: string) {
+  return createHash("sha256").update(String(value)).digest("base64url");
 }
 
-function stableDiagnostic(code, details = undefined) {
+function stableDiagnostic(code: string, details?: unknown) {
   return {
     code,
     ...(details === undefined ? {} : { details }),
   };
 }
 
-function featureValidationApiError(error) {
+function featureValidationApiError(error: unknown): never {
   if (!(error instanceof FeatureResultQueryValidationError)) {
     throw error;
   }
   throw apiError(error.message, 400, error.code, error.details);
 }
 
-function normalizeFeatureRecordResult(result) {
-  if (!result || typeof result !== "object" || Array.isArray(result)) {
+function normalizeFeatureRecordResult(result: unknown): Comparison | { outcome: ""; generated: string; diagnostics: unknown[] } {
+  if (!isPlainRecord(result)) {
     return {
       outcome: "failed",
       generated: "",
@@ -87,23 +137,31 @@ function normalizeFeatureRecordResult(result) {
   };
 }
 
-function nextEventLoopTurn() {
-  return new Promise((resolve) => setImmediate(resolve));
-}
-
 class AnalysisFeatureService {
-  constructor(options = {}) {
-    if (!options.repository) {
+  readonly repository: Repository;
+  readonly engine: PhonologyEngine;
+  readonly sessionCache: Cache;
+  readonly processEpoch: string;
+  readonly sourceAdapters: Adapters;
+
+  constructor(options: {
+    repository: Repository;
+    engine?: PhonologyEngine;
+    sessionCache?: Cache;
+    sessionCacheOptions?: SessionCacheOptions;
+    processEpoch?: string;
+  }) {
+    if (!options?.repository) {
       throw new TypeError("AnalysisFeatureService requires a repository.");
     }
     this.repository = options.repository;
     this.engine = options.engine || createSimpleIpaEngine();
     this.sessionCache = options.sessionCache || new FeatureResultSessionCache(options.sessionCacheOptions);
-    this.processEpoch = options.processEpoch || crypto.randomUUID();
+    this.processEpoch = options.processEpoch || randomUUID();
     this.sourceAdapters = this.createSourceAdapters();
   }
 
-  normalizeQuery(source) {
+  normalizeQuery(source: unknown) {
     try {
       return normalizeFeatureResultQuery(source);
     } catch (error) {
@@ -111,7 +169,7 @@ class AnalysisFeatureService {
     }
   }
 
-  normalizeLocationQuery(source) {
+  normalizeLocationQuery(source: unknown) {
     try {
       return normalizeFeatureResultLocationQuery(source);
     } catch (error) {
@@ -119,9 +177,9 @@ class AnalysisFeatureService {
     }
   }
 
-  createSourceAdapters() {
-    return new Map([
-      [FEATURE_RESULT_SOURCE_TYPE, {
+  createSourceAdapters(): Adapters {
+    return {
+      [FEATURE_RESULT_SOURCE_TYPE]: {
         descriptor: (dictionary) => ({
           engine: {
             id: String(this.engine.id || "unknown"),
@@ -132,16 +190,16 @@ class AnalysisFeatureService {
         build: (dictionary, descriptor) => this.buildIpaAutoCompareSession(dictionary, descriptor),
         recordMatches: (record, view) => VIEW_OUTCOMES[view.category].has(record.outcome),
         itemFeature: (record) => record,
-      }],
-      [IPA_DISTRIBUTION_SOURCE_TYPE, {
+      },
+      [IPA_DISTRIBUTION_SOURCE_TYPE]: {
         descriptor: (dictionary) => ({
           settingsDigest: sha256(JSON.stringify(normalizeIpaDistributionSettings(dictionary.settings?.ipa))),
         }),
         build: (dictionary, descriptor) => this.buildIpaDistributionSession(dictionary, descriptor),
         recordMatches: (record, view) => ipaDistributionRecordMatches(record, view.category, view.value),
         itemFeature: (record, view) => ipaDistributionItemFeature(record, view.category, view.value),
-      }],
-      [MORPHOLOGY_ANALYSIS_SOURCE_TYPE, {
+      },
+      [MORPHOLOGY_ANALYSIS_SOURCE_TYPE]: {
         descriptor: () => ({}),
         build: (dictionary, descriptor) => this.buildMorphologyAnalysisSession(dictionary, descriptor),
         validateView: (session, view) => {
@@ -154,21 +212,20 @@ class AnalysisFeatureService {
         },
         recordMatches: morphologyAnalysisRecordMatches,
         itemFeature: morphologyAnalysisItemFeature,
-      }],
-    ]);
+      },
+    };
   }
 
-  sourceAdapter(source) {
-    const adapter = this.sourceAdapters.get(source.type);
-    if (!adapter) {
+  sourceAdapter<S extends Source>(source: { type: S }): SourceAdapter<S> {
+    if (!Object.hasOwn(this.sourceAdapters, source.type)) {
       throw apiError("Unsupported feature result source", 400, "unsupported_feature_result_source", {
         type: source.type,
       });
     }
-    return adapter;
+    return this.sourceAdapters[source.type];
   }
 
-  sessionDescriptor(dictionary, generation, source) {
+  sessionDescriptor(dictionary: Dictionary, generation: number, source: FeatureSource): Descriptor {
     return {
       dictionaryId: dictionary.id,
       generation,
@@ -177,9 +234,9 @@ class AnalysisFeatureService {
     };
   }
 
-  async buildIpaAutoCompareSession(dictionary, descriptor) {
-    const records = this.repository.analysisFeatureEntryRecords(dictionary.id);
-    const recordsById = new Map();
+  async buildIpaAutoCompareSession(dictionary: Dictionary, descriptor: Descriptor): Promise<Results["ipaAutoCompare"]> {
+    const records: PronunciationEntry[] = this.repository.analysisFeatureEntryRecords(dictionary.id);
+    const recordsById = new Map<string, Comparison>();
     const outcomeCounts = Object.fromEntries(OUTCOME_KEYS.map((key) => [key, 0]));
     const profile = {
       ipaSettings: normalizeIpaSettings(dictionary.settings?.ipa),
@@ -187,33 +244,33 @@ class AnalysisFeatureService {
 
     for (let index = 0; index < records.length; index += 1) {
       const entry = records[index];
-      let feature;
+      let feature: Comparison;
       try {
-        const generated = normalizeFeatureRecordResult(await this.engine.generate({
+        const result = normalizeFeatureRecordResult(await this.engine.generate({
           input: {
             orthography: entry.lemma || "",
           },
           profile,
         }));
-        feature = generated;
-        if (!feature.outcome) {
+        if (result.outcome) {
+          feature = result;
+        } else {
           const comparison = await this.engine.compare({
-            generated: feature.generated,
+            generated: result.generated,
             observed: entry.pronunciation || "",
             profile,
           });
           if (!comparison || typeof comparison.exact !== "boolean" || typeof comparison.equivalent !== "boolean") {
             feature = {
               outcome: "failed",
-              generated: feature.generated,
+              generated: result.generated,
               diagnostics: [stableDiagnostic("invalid_phonology_engine_comparison")],
             };
           } else {
-            feature.outcome = comparison.exact
-              ? "exactMatch"
-              : comparison.equivalent
-                ? "normalizedOnlyMatch"
-                : "mismatch";
+            feature = {
+              ...result,
+              outcome: comparison.exact ? "exactMatch" : comparison.equivalent ? "normalizedOnlyMatch" : "mismatch",
+            };
           }
         }
       } catch (error) {
@@ -221,7 +278,7 @@ class AnalysisFeatureService {
           outcome: "failed",
           generated: "",
           diagnostics: [stableDiagnostic("phonology_engine_failed", {
-            cause: String(error?.code || error?.name || "unknown"),
+            cause: String(isPlainRecord(error) ? error.code || error.name || "unknown" : "unknown"),
           })],
         };
       }
@@ -247,7 +304,7 @@ class AnalysisFeatureService {
     };
   }
 
-  async buildIpaDistributionSession(dictionary, descriptor) {
+  async buildIpaDistributionSession(dictionary: Dictionary, descriptor: Descriptor): Promise<Results["ipaDistribution"]> {
     const input = this.repository.ipaDistributionFeatureInput(dictionary.id);
     const result = await buildIpaDistributionResult(
       input.records,
@@ -263,7 +320,7 @@ class AnalysisFeatureService {
     };
   }
 
-  async buildMorphologyAnalysisSession(dictionary, descriptor) {
+  async buildMorphologyAnalysisSession(dictionary: Dictionary, descriptor: Descriptor): Promise<Results["morphologyAnalysis"]> {
     const result = await buildMorphologyAnalysisResult(
       this.repository.morphologyAnalysisFeatureInput(dictionary.id),
       { yieldControl: nextEventLoopTurn },
@@ -274,11 +331,11 @@ class AnalysisFeatureService {
     };
   }
 
-  async buildSession(dictionary, descriptor) {
+  async buildSession(dictionary: Dictionary, descriptor: Descriptor) {
     return this.sourceAdapter(descriptor.source).build(dictionary, descriptor);
   }
 
-  async currentSession(id, source) {
+  async currentSession(id: string, source: FeatureSource) {
     while (true) {
       const generation = this.repository.querySessionGeneration(id);
       const dictionary = this.repository.dictionaryQueryContext(id);
@@ -300,30 +357,30 @@ class AnalysisFeatureService {
     }
   }
 
-  normalizeRuntimeSearch(query, dictionary) {
+  normalizeRuntimeSearch(query: FeatureItemsQuery, dictionary: Dictionary) {
     const runtime = searchSettingsQueryOptions(dictionary.settings?.search);
     query.view.search.rawText = query.view.search.text;
     query.view.search.text = runtime.normalizeText(query.view.search.text);
     return query;
   }
 
-  viewCacheKey(query) {
+  viewCacheKey(query: FeatureItemsQuery) {
     return JSON.stringify(featureResultViewIdentity(query));
   }
 
-  orderedViewIds(dictionary, session, query) {
+  orderedViewIds(dictionary: Dictionary, session: Session, query: FeatureItemsQuery): Order & { cacheStatus: "hit" | "miss" } {
     const adapter = this.sourceAdapter(query.source);
     adapter.validateView?.(session, query.view);
     const key = this.viewCacheKey(query);
     const cached = this.sessionCache.getView(session, key);
     if (cached) return { ...cached, cacheStatus: "hit" };
-    const candidateIds = new Set();
+    const candidateIds = new Set<string>();
     session.recordsById.forEach((record, entryId) => {
       if (adapter.recordMatches(record, query.view)) {
         candidateIds.add(entryId);
       }
     });
-    const result = this.repository.orderedAnalysisFeatureEntryIds(
+    const result: Order = this.repository.orderedAnalysisFeatureEntryIds(
       dictionary.id,
       candidateIds,
       {
@@ -337,7 +394,7 @@ class AnalysisFeatureService {
     return { ...result, cacheStatus: "miss" };
   }
 
-  cursorDigest(dictionary, generation, session, query) {
+  cursorDigest(dictionary: Dictionary, generation: number, session: Session, query: FeatureItemsQuery) {
     return sha256(JSON.stringify({
       dictionaryId: dictionary.id,
       generation,
@@ -346,23 +403,20 @@ class AnalysisFeatureService {
     }));
   }
 
-  prepareCursor(dictionary, session, query) {
+  prepareCursor(dictionary: Dictionary, session: Session, query: FeatureItemsQuery) {
     const generation = session.generation;
-    query.cursorContext = {
+    const context: ResultWindowContext = {
       processEpoch: this.processEpoch,
       generation,
       descriptorDigest: this.cursorDigest(dictionary, generation, session, query),
     };
-    query.page.offset = resultWindowOffset(query.page, query.cursorContext);
+    query.page.offset = resultWindowOffset(query.page, context);
+    return context;
   }
 
-  encodeCursor(query, offset) {
-    return encodeResultWindowCursor(query.cursorContext, offset);
-  }
-
-  responseItems(dictionary, session, orderedIds, query, offset) {
+  responseItems(dictionary: Dictionary, session: Session, orderedIds: string[], query: FeatureItemsQuery, offset: number): Item[] {
     const pageIds = orderedIds.slice(offset, offset + query.page.limit);
-    const entries = this.repository.analysisFeatureEntrySummaries(
+    const entries: ListedEntry[] = this.repository.analysisFeatureEntrySummaries(
       dictionary.id,
       pageIds,
       {
@@ -375,7 +429,8 @@ class AnalysisFeatureService {
     );
     const adapter = this.sourceAdapter(query.source);
     return entries.map((entry) => {
-      const record = session.recordsById.get(entry.id);
+      // The order was built only from matching records in this same session.
+      const record = session.recordsById.get(entry.id)!;
       return {
         entry,
         feature: adapter.itemFeature(record, query.view),
@@ -383,7 +438,10 @@ class AnalysisFeatureService {
     });
   }
 
-  baseResponse(dictionary, session, query, view, items, diagnostics) {
+  baseResponse(
+    dictionary: Dictionary, session: Session, query: FeatureItemsQuery, view: Order, items: Item[],
+    context: ResultWindowContext, diagnostics: WindowDiagnostics,
+  ): WindowResult {
     const offset = query.page.offset;
     const nextOffset = offset + items.length;
     const hasMore = nextOffset < view.orderedIds.length;
@@ -399,15 +457,15 @@ class AnalysisFeatureService {
         total: view.orderedIds.length,
         limit: query.page.limit,
         windowOffset: offset,
-        nextCursor: hasMore ? this.encodeCursor(query, nextOffset) : "",
-        windowCursor: this.encodeCursor(query, 0),
+        nextCursor: hasMore ? encodeResultWindowCursor(context, nextOffset) : "",
+        windowCursor: encodeResultWindowCursor(context, 0),
         hasMore,
       },
       diagnostics,
     };
   }
 
-  summaryResponse(dictionary, session, query, diagnostics) {
+  summaryResponse(dictionary: Dictionary, session: Session, query: FeatureQuery, diagnostics: Diagnostics): Summary {
     return {
       dictionaryId: dictionary.id,
       generation: session.generation,
@@ -418,7 +476,7 @@ class AnalysisFeatureService {
     };
   }
 
-  async query(id, source = {}) {
+  async query(id: string, source: unknown = {}): Promise<Summary | WindowResult> {
     const startedAt = Date.now();
     const query = this.normalizeQuery(source);
     const cached = await this.currentSession(id, query.source);
@@ -433,20 +491,22 @@ class AnalysisFeatureService {
       });
     }
     this.normalizeRuntimeSearch(query, dictionary);
-    this.prepareCursor(dictionary, cached.session, query);
+    const context = this.prepareCursor(dictionary, cached.session, query);
     const view = this.orderedViewIds(dictionary, cached.session, query);
     const items = this.responseItems(dictionary, cached.session, view.orderedIds, query, query.page.offset);
     if (cached.session.generation !== this.repository.querySessionGeneration(id)) {
       return this.query(id, source);
     }
-    return this.baseResponse(dictionary, cached.session, query, view, items, {
+    return this.baseResponse(dictionary, cached.session, query, view, items, context, {
       cache: cached.cacheStatus,
       viewCache: view.cacheStatus,
       elapsedMs: Math.max(0, Date.now() - startedAt),
     });
   }
 
-  async location(id, source = {}) {
+  async location(id: string, source: unknown = {}): Promise<WindowResult & {
+    location: { found: boolean; index: number; windowIndex: number; windowOffset: number };
+  }> {
     const startedAt = Date.now();
     const query = this.normalizeLocationQuery(source);
     const cached = await this.currentSession(id, query.source);
@@ -455,7 +515,7 @@ class AnalysisFeatureService {
     if (cached.session.generation !== this.repository.querySessionGeneration(id)) {
       return this.location(id, source);
     }
-    this.prepareCursor(dictionary, cached.session, query);
+    const context = this.prepareCursor(dictionary, cached.session, query);
     const view = this.orderedViewIds(dictionary, cached.session, query);
     const index = view.orderedIds.indexOf(query.entryId);
     const found = index >= 0;
@@ -470,7 +530,7 @@ class AnalysisFeatureService {
       return this.location(id, source);
     }
     return {
-      ...this.baseResponse(dictionary, cached.session, query, view, items, {
+      ...this.baseResponse(dictionary, cached.session, query, view, items, context, {
         cache: cached.cacheStatus,
         viewCache: view.cacheStatus,
         elapsedMs: Math.max(0, Date.now() - startedAt),
@@ -485,7 +545,7 @@ class AnalysisFeatureService {
   }
 }
 
-module.exports = {
+export {
   AnalysisFeatureService,
   OUTCOME_KEYS,
   VIEW_OUTCOMES,

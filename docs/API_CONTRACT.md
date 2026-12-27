@@ -969,7 +969,7 @@ Widget 通过以下任务依赖生成：
 
 #### Feature result query
 
-IPA 自动比较（`ipaAutoCompare`）、IPA 分布（`ipaDistribution`）和形态分析（`morphologyAnalysis`）三个 source 共用以下端点，由 `AnalysisFeatureService`（`lib/analysis-feature-service.js`）实现，分析页与高级筛选都消费它：
+IPA 自动比较（`ipaAutoCompare`）、IPA 分布（`ipaDistribution`）和形态分析（`morphologyAnalysis`）三个 source 共用以下端点，由 `AnalysisFeatureService`（`lib/analysis-feature-service.mts`）实现，分析页与高级筛选都消费它：
 
 ```text
 POST /api/dictionaries/:id/analysis/features/query

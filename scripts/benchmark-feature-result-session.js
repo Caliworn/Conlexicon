@@ -1,5 +1,5 @@
 const { performance } = require("node:perf_hooks");
-const { AnalysisFeatureService } = require("../lib/analysis-feature-service");
+const { AnalysisFeatureService } = require("../lib/analysis-feature-service.mts");
 const { normalizeDictionary } = require("../lib/dictionary-model");
 const ipaModel = require("../lib/ipa-model.mts");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
