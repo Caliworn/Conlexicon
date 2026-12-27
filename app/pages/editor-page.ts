@@ -75,6 +75,7 @@ interface Shell {
   activeDictionaryInstance(): DictionaryInstance | undefined;
   openEntryEdit(owner: DictionaryInstance, opening: Opening, form: EntryForm): Session;
   dictionarySettings(): DictionarySettings;
+  captureEditIntent(): () => boolean;
   loadSelectedDetail: EntryReads["loadSelected"];
   relationState: EntryReads["relationState"];
   requirementMessage(missing: EntryRequirement[]): string;
@@ -358,8 +359,9 @@ export default function createEditorPage() {
     const id = shell.selectedEntryId();
     if (!dictionary || !id || !(await closePendingEditsForPageSwitch())) return null;
     // Discarding an unconfirmed update invalidates the selected detail.
+    const mayEdit = shell.captureEditIntent();
     const result = await shell.loadSelectedDetail();
-    if (disposed || dictionary !== shell.activeDictionaryInstance() || id !== shell.selectedEntryId() || shell.activeView() !== "editor") return null;
+    if (disposed || dictionary !== shell.activeDictionaryInstance() || id !== shell.selectedEntryId() || !mayEdit()) return null;
     return result?.status === "success" && result.entry === shell.selectedEntry() ? result.entry : null;
   }
 

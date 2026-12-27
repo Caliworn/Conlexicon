@@ -127,9 +127,15 @@ export function createWorkbench(
   let rootMode = false;
   // A filter was just opened or changed and its first result is to be selected.
   let selectFirstFilterResult = false;
+  let selectionRevision = 0;
   const entryConditions = toolbar.init({
     dictionary: activeDictionary,
-    controls: renderPartFilter,
+    searchEdited() {
+      // Cancel the old command on input, before the debounced read. Blurring
+      // the search field must not restore an earlier request to edit.
+      selectionRevision++;
+      renderPartFilter();
+    },
     refresh: refreshEntryList,
     applyFilter: applyEntryFilterDraft,
     hideTooltip: hideAppTooltip,
@@ -842,20 +848,28 @@ export function createWorkbench(
     }
   }
 
-  // Sharing the HTTP result does not share the action. A newer click on
-  // the same entry or another visit can consume that result as a display
-  // without reviving an earlier menu edit. Scrolling has its own lifetime.
-  let selectionIntent: symbol | null = null;
+  // A page visit, a search edit or another selection can reuse an in-flight
+  // detail read without inheriting the right to open a form. Focus can move
+  // back to the body when the originating card or menu is unmounted.
+  function captureEntryIntent() {
+    const revision = selectionRevision;
+    const modalGeneration = appOverlays.generation;
+    const focus = document.activeElement;
+    const current = () => revision === selectionRevision && editorIsActive() && !lifetime.signal.aborted;
+    const moved = () => document.activeElement !== focus && document.activeElement !== document.body;
+    const mayEdit = () => current() && !moved() && !screen.changing
+      && modalGeneration === appOverlays.generation && !appOverlays.top();
+    return { current, moved, mayEdit };
+  }
+
   async function switchToEntry(entryId: string, options: ScrollOptions = {}, action: "display" | "edit" = "display") {
     const owner = activeDictionaryInstance();
     if (!entryId || !owner || !editorIsActive()) return false;
     const ready = await closePendingEditsForPageSwitch();
     if (!ready || !editorIsActive() || activeDictionaryInstance() !== owner) return false;
 
-    const intent = Symbol();
-    selectionIntent = intent;
-    const modalGeneration = appOverlays.generation;
-    const focus = document.activeElement;
+    selectionRevision++;
+    const intent = captureEntryIntent();
     const previousEntryId = state.selectedEntryId;
     const previousRootNavigationContextId = entryLocation.group;
     state.selectedEntryId = entryId;
@@ -878,18 +892,15 @@ export function createWorkbench(
       }
       return false;
     }
-    if (selectionIntent !== intent || !editorIsActive()) return false;
-    const active = document.activeElement;
-    const moved = active !== focus && active !== document.body;
+    if (!intent.current()) return false;
     if (scrollTicket === entryLocation.ticket) {
       entryLocation.schedule(entryId, navigationOptions);
-      if (shell.ui.drawer === "entries" && !moved) {
+      if (shell.ui.drawer === "entries" && !intent.moved()) {
         closeMobileDrawers();
         if (previousEntryId !== entryId) scrollPageTo(0);
       }
     }
-    if (action === "edit" && result.status === "success" && !moved && !screen.changing
-      && modalGeneration === appOverlays.generation && !appOverlays.top()) {
+    if (action === "edit" && result.status === "success" && intent.mayEdit()) {
       await editorCommands().beginEditEntry();
     }
     return true;
@@ -940,7 +951,7 @@ export function createWorkbench(
       ? await closePendingEditsForPageSwitch({ resumeList: false })
       : await leaveActiveView();
     if (!ready || owner !== activeDictionaryInstance()) return false;
-    selectionIntent = null;
+    selectionRevision++;
     entryLocation.abandon();
     entryFilters.open(action.variants);
     setRootMode(false);
@@ -1239,7 +1250,7 @@ export function createWorkbench(
   }
 
   function resetEntryContext() {
-    selectionIntent = null;
+    selectionRevision++;
     selectFirstFilterResult = false;
     expansion.setAll(false);
     state.selectedEntryId = "";
@@ -1312,7 +1323,7 @@ export function createWorkbench(
 
   function announcePageShown(view: View) {
     if (view !== "editor") {
-      selectionIntent = null;
+      selectionRevision++;
       rail.hide();
     }
     appPages.all().forEach((page) => {
@@ -1483,6 +1494,7 @@ export function createWorkbench(
         writes: dictionaries.entries,
       }, opening, form),
       dictionarySettings,
+      captureEditIntent: () => captureEntryIntent().mayEdit,
       loadSelectedDetail: entryReads.loadSelected,
       relationState,
       requirementMessage,

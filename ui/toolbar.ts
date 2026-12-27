@@ -28,7 +28,7 @@ interface Controls {
 interface Commands {
   dictionary: Parameters<typeof createEntryConditions>[0];
   refresh(): void;
-  controls(): void;
+  searchEdited(): void;
   applyFilter(part: string): Promise<boolean>;
   hideTooltip(): void;
 }
@@ -119,7 +119,7 @@ export function createToolbar(tr: (key: string) => string) {
     get: () => selection.text,
     set(value: string) {
       conditions.setText(value);
-      commands.controls();
+      commands.searchEdited();
       cancelSearch();
       timer = window.setTimeout(() => {
         timer = undefined;
@@ -153,7 +153,7 @@ export function createToolbar(tr: (key: string) => string) {
   });
   function updateFields() {
     cancelSearch();
-    commands.controls();
+    commands.searchEdited();
     commands.refresh();
   }
   function fieldChanged(field: EntrySearchField, key: "enabled" | "fuzzy", event: Event) {

@@ -3,14 +3,20 @@
 const { test, expect } = require("./support/fixtures");
 const { getEntry, holdRequests, loadedCorpusCards, openView } = require("./support/app");
 
-async function askToEdit(page, app) {
+async function askToEdit(page, app, shortcut = false) {
   await expect(page.locator("#editEntryButton")).toBeEnabled();
   const card = page.locator("#entryList .entry-card").nth(2);
   const target = await getEntry(app, await card.getAttribute("data-entry-id"));
   const reads = await holdRequests(page, "GET", new RegExp("/entries/" + target.id + "$"));
-  await card.click({ button: "right" });
-  await page.getByRole("menu", { name: "词条操作" }).getByRole("menuitem", { name: "编辑词条" }).click();
-  await reads.reach(1);
+  if (shortcut) {
+    await card.click();
+    await reads.reach(1);
+    await page.keyboard.press("Control+e");
+  } else {
+    await card.click({ button: "right" });
+    await page.getByRole("menu", { name: "词条操作" }).getByRole("menuitem", { name: "编辑词条" }).click();
+    await reads.reach(1);
+  }
   await expect(page.locator("#entryList .entry-card.active")).toHaveAttribute("data-entry-id", target.id);
   return { card, target, reads };
 }
@@ -96,6 +102,39 @@ test("a menu read cannot move a new caret out of search", async ({ page, app }) 
   await expect(input).toBeFocused();
   await expect(page.locator("#entryForm")).toBeHidden();
   await expect(page.locator("#displayLemma")).toHaveText(target.lemma);
+});
+
+for (const command of ["menu", "Ctrl+E"]) {
+  test(command + " edit stays cancelled when search loses focus before the detail arrives", async ({ page, app }) => {
+    const { target, reads } = await askToEdit(page, app, command === "Ctrl+E");
+    const input = page.locator("#searchInput");
+    await input.fill(target.lemma);
+    await input.blur();
+    await settle(page, reads);
+    await expect(page.locator("#entryForm")).toBeHidden();
+    await expect(page.locator("#displayLemma")).toHaveText(target.lemma);
+    await expect(input).toHaveValue(target.lemma);
+    expect(reads.count()).toBe(1);
+  });
+}
+
+test("Ctrl+E on a loading entry opens it once if the command is still current", async ({ page, app }) => {
+  const { target, reads } = await askToEdit(page, app, true);
+  await settle(page, reads);
+  await expect(page.locator("#lemmaInput")).toHaveValue(target.lemma);
+  expect(reads.count()).toBe(1);
+});
+
+test("Ctrl+E on a loading entry cannot start an edit after leaving and returning", async ({ page, app }) => {
+  const { target, reads } = await askToEdit(page, app, true);
+  await openView(page, "docs");
+  await expect(page.locator("#docsView")).toBeVisible();
+  await openView(page, "editor");
+  await expect(page.locator("#editorView")).toBeVisible();
+  await settle(page, reads);
+  await expect(page.locator("#entryForm")).toBeHidden();
+  await expect(page.locator("#displayLemma")).toHaveText(target.lemma);
+  expect(reads.count()).toBe(1);
 });
 
 test("the detail arriving on another page defers its relation until the user returns", async ({ page, app }) => {
