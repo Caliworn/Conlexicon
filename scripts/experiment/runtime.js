@@ -5,7 +5,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { createRequire, isBuiltin } = require("node:module");
 const ts = require("typescript");
-const { CLIENT_DIR, PUBLIC_STATIC_FILES, clientScripts } = require("../../lib/static-server");
+const { CLIENT_DIR, PUBLIC_STATIC_FILES, clientScripts } = require("../../lib/static-server.mts");
 
 const root = path.resolve(__dirname, "../..");
 

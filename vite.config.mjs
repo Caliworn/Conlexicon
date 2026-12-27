@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
-import { validateClientFiles } from "./lib/static-server.js";
+import { validateClientFiles } from "./lib/static-server.mts";
 
 // Leave the parser-blocking preferences and acrylic scripts in place. The labs and
 // the product share the same explicitly served local CSS, fonts and worker.

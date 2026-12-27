@@ -3,7 +3,7 @@
 const path = require("node:path");
 const { test, expect } = require("./support/fixtures");
 const { expectAppearance, holdRequests, putPreferences, reloadApp, replaceFixture } = require("./support/app");
-const { clientScripts } = require("../lib/static-server");
+const { clientScripts } = require("../lib/static-server.mts");
 
 const root = path.resolve(__dirname, "..");
 const workerPath = "/lib/liquid-glass-map-worker.mts";

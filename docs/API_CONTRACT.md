@@ -50,7 +50,7 @@
 静态请求按区分大小写的 URL pathname 精确匹配，路径保留原编码。没有其他路径到入口页的回退。
 
 - `/` 与 `/index.html` 都取自 `dist/conlexicon/index.html`。源码根目录的同名文件只作构建模板。入口请求会检查构建清单、主脚本名、预加载引用和所有清单脚本是否为非空普通文件。切换版本后须重新构建，这些检查不比较源文件时间或计算文件内容的校验和。
-- `lib/static-server.js` 只从 `dist/conlexicon/client.json` 接受不重复的 `client/<名称>-<8 位哈希>.js` 路径和唯一的 main 入口。只有在清单内的分块能访问，使用 `private, max-age=31536000, immutable`，其他成功静态响应使用 `no-cache`。清单自身、源码目录、依赖、源映射以及任意其他产物路径均不公开。
+- `lib/static-server.mts` 只从 `dist/conlexicon/client.json` 接受不重复的 `client/<名称>-<8 位哈希>.js` 路径和唯一的 main 入口。只有在清单内的分块能访问，使用 `private, max-age=31536000, immutable`，其他成功静态响应使用 `no-cache`。清单自身、源码目录、依赖、源映射以及任意其他产物路径均不公开。
 - 经典脚本、Markdown、样式、液态玻璃模块 Worker 和几何模块、本地字体（`font/ttf`）、三张辅助页及其模块、Lab 图片和层叠玻璃噪点贴图仍走逐文件清单。
 
 清单里的 TypeScript 文件（`.ts`、`.mts`）以 `text/javascript; charset=utf-8` 返回剥离类型后的内容，不是磁盘上的原文：Node 的 `stripTypeScriptTypes` 在 `strip` 模式下把类型换成等长的空白，行号和列号不变。`HEAD` 返回剥离结果的 `Content-Length`，不带响应体。结果缓存到文件的修改时间或大小改变；文件含剥离不支持的语法时返回 500，纯文本为 Node 的错误信息，失败不缓存，改好后下一次请求即恢复。

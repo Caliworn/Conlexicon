@@ -9,7 +9,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { stripTypeScriptTypes } = require("node:module");
 const { pathToFileURL } = require("node:url");
-const { PUBLIC_STATIC_FILES } = require("../lib/static-server");
+const { PUBLIC_STATIC_FILES } = require("../lib/static-server.mts");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
 const read = (file) => fs.readFileSync(path.join(ROOT_DIR, file), "utf8");

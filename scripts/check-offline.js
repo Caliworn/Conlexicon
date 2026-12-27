@@ -13,7 +13,7 @@ async function check(directory) {
   assert.ok(!packageInfo.dependencies && !packageInfo.devDependencies);
   const paths = await fs.readdir(directory, { recursive: true });
   assert.ok(paths.every(name => !/(^|[\\/])(?:node_modules|\.git|data|\.env|ui|app)(?:[\\/]|$)|\.(?:sqlite|vue|map)$/i.test(name)));
-  const { PUBLIC_STATIC_FILES, CLIENT_DIR, clientScripts } = local("./lib/static-server.js");
+  const { PUBLIC_STATIC_FILES, CLIENT_DIR, clientScripts } = local("./lib/static-server.mts");
   const { startServer } = local("./e2e/support/server.js");
   const app = await startServer({ entryCount: 60, rootDir: directory });
   try {

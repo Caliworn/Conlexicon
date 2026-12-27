@@ -1,9 +1,12 @@
-const fs = require("node:fs/promises");
-const { stripTypeScriptTypes } = require("node:module");
-const path = require("node:path");
-const { sendText } = require("./http-utils.mts");
+import type { Stats } from "node:fs";
+import * as fs from "node:fs/promises";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { stripTypeScriptTypes } from "node:module";
+import * as path from "node:path";
+import { sendText } from "./http-utils.mts";
+import { isPlainRecord } from "./plain-record.mts";
 
-const contentTypes = {
+const contentTypes: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -17,7 +20,7 @@ const contentTypes = {
   ".ttf": "font/ttf",
 };
 
-const PUBLIC_STATIC_FILES = Object.freeze([
+export const PUBLIC_STATIC_FILES = Object.freeze([
   "index.html",
   "liquid-glass-lab.html",
   "control-gallery.html",
@@ -59,8 +62,8 @@ const TYPESCRIPT_EXTENSIONS = new Set([".ts", ".mts"]);
 // a file that does not strip throws (a 500), and nothing is kept, so the next request after the
 // fix strips again.
 function createTypeScriptStripper() {
-  const stripped = new Map();
-  return async function readStripped(filePath) {
+  const stripped = new Map<string, { mtimeMs: number; size: number; content: Buffer }>();
+  return async function readStripped(filePath: string) {
     const { mtimeMs, size } = await fs.stat(filePath);
     const cached = stripped.get(filePath);
     if (cached?.mtimeMs === mtimeMs && cached.size === size) {
@@ -73,32 +76,32 @@ function createTypeScriptStripper() {
   };
 }
 
-const CLIENT_DIR = "dist/conlexicon";
+export const CLIENT_DIR = "dist/conlexicon";
 const CLIENT_SCRIPT = /^client\/[a-zA-Z0-9_-]+-[a-zA-Z0-9_-]{8}\.js$/;
 const MAIN_SCRIPT = /^client\/main-[a-zA-Z0-9_-]{8}\.js$/;
 class InvalidBuild extends Error {}
 
 // Re-read for watch builds. Never resolve a URL or an arbitrary manifest
 // path against the repository. Only direct children of client/ are scripts.
-async function clientScripts(rootDir) {
+export async function clientScripts(rootDir: string) {
   return validateClientFiles(JSON.parse(await fs.readFile(path.join(rootDir, CLIENT_DIR, "client.json"), "utf8")));
 }
 
-function validateClientFiles(files) {
-  if (!Array.isArray(files) || !files.every(file => typeof file === "string" && CLIENT_SCRIPT.test(file))
+export function validateClientFiles(files: unknown): string[] {
+  if (!Array.isArray(files) || !files.every((file: unknown) => typeof file === "string" && CLIENT_SCRIPT.test(file))
     || files.filter(file => MAIN_SCRIPT.test(file)).length !== 1 || new Set(files).size !== files.length) {
     throw new InvalidBuild("Invalid client build. Run npm run build.");
   }
   return files;
 }
 
-function isClientScript(stat) {
+function isClientScript(stat: Stats) {
   return stat.isFile() && stat.size > 0;
 }
 
 // Publishing an incomplete build should give a readable error on the first
 // request, not an empty app with a broken import several requests later.
-async function readClientPage(directory, files) {
+async function readClientPage(directory: string, files: readonly string[]) {
   const [html, ...scripts] = await Promise.all([
     fs.readFile(path.join(directory, "index.html")),
     ...files.map(file => fs.lstat(path.join(directory, file))),
@@ -114,45 +117,45 @@ async function readClientPage(directory, files) {
   return html;
 }
 
-function createStaticFileServer({ rootDir, files }) {
+export function createStaticFileServer({ rootDir, files }: { rootDir: string; files: readonly string[] }) {
   const publicPaths = new Map(files.map((file) => [`/${file}`, path.join(rootDir, file)]));
   const clientRoot = path.join(rootDir, CLIENT_DIR);
   const readStripped = createTypeScriptStripper();
-  return async function serveStatic(request, response, url) {
+  return async function serveStatic(request: IncomingMessage, response: ServerResponse, url: URL) {
     if (request.method !== "GET" && request.method !== "HEAD") {
       sendText(response, 405, "Method not allowed");
       return;
     }
-    let filePath = publicPaths.get(url.pathname);
+    let filePath: string;
     const script = url.pathname.slice(1);
     const entry = url.pathname === "/" || url.pathname === "/index.html";
     const hashed = CLIENT_SCRIPT.test(script);
-    let content;
+    let content: Buffer;
     if (entry || hashed) {
       try {
         const files = await clientScripts(rootDir);
         if (entry) {
           filePath = path.join(clientRoot, "index.html");
           content = await readClientPage(clientRoot, files);
-        } else if (files.includes(script)) {
+        } else {
+          if (!files.includes(script)) return sendText(response, 404, "Not found");
           filePath = path.join(clientRoot, script);
           if (!isClientScript(await fs.lstat(filePath))) throw new InvalidBuild("Expected a client script.");
           content = await fs.readFile(filePath);
         }
       } catch (error) {
-        if (!(error instanceof InvalidBuild || error instanceof SyntaxError)
-          && !["ENOENT", "EISDIR", "ENOTDIR"].includes(error.code)) throw error;
+        const missing = isPlainRecord(error) && (error.code === "ENOENT" || error.code === "EISDIR" || error.code === "ENOTDIR");
+        if (!(missing || error instanceof InvalidBuild || error instanceof SyntaxError)) throw error;
         sendText(response, 503, "Conlexicon client missing or incomplete. Run npm ci and npm run build.");
         return;
       }
-    } else if (filePath) {
+    } else {
+      const file = publicPaths.get(url.pathname);
+      if (!file) return sendText(response, 404, "Not found");
+      filePath = file;
       content = TYPESCRIPT_EXTENSIONS.has(path.extname(filePath))
         ? await readStripped(filePath)
         : await fs.readFile(filePath);
-    }
-    if (!content) {
-      sendText(response, 404, "Not found");
-      return;
     }
     response.writeHead(200, {
       "Content-Type": contentTypes[path.extname(filePath)],
@@ -162,11 +165,3 @@ function createStaticFileServer({ rootDir, files }) {
     response.end(request.method === "HEAD" ? undefined : content);
   };
 }
-
-module.exports = {
-  CLIENT_DIR,
-  clientScripts,
-  validateClientFiles,
-  createStaticFileServer,
-  PUBLIC_STATIC_FILES,
-};
