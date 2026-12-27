@@ -1,7 +1,7 @@
 // An import can replace every row while keeping both dictionary ID and
 // updatedAt. Exercise the real overwrite prompt and delayed HTTP responses.
 const { test, expect } = require("./support/fixtures");
-const { api, openView, reloadApp } = require("./support/app");
+const { api, openView, reloadApp, replaceFixture } = require("./support/app");
 
 const summary = page => page.locator("#analysisView .analysis-overview-primary strong").first();
 const issues = page => page.locator("#qualityView .analysis-issue button[data-entry-id]");
@@ -172,6 +172,30 @@ test("all analytics categories use eight reads, including the count shared with 
   await expect(subTab(page, "usage")).toHaveAttribute("aria-selected", "true");
   expect(reads).toHaveLength(8);
   expect(reads.filter(request => request.source?.type === "morphologyAnalysis")).toHaveLength(1);
+});
+
+test("IPA unit counts and drill-down agree across explicit syllable boundaries", async ({ page, app }) => {
+  await replaceFixture(page, app, {
+    id: app.dictionaryId, name: "IPA",
+    settings: { ipa: { syllable: { vowels: ["a", "i", "ai"] } } },
+    entries: [
+      { id: "split", lemma: "split", pronunciation: "/a.i/" },
+      { id: "intact", lemma: "intact", pronunciation: "/ai/" },
+    ],
+  });
+  await openView(page, "analysis");
+  await mainTab(page, "ipa").click();
+  await subTab(page, "units").click();
+  const units = page.locator("#analysisPanel .analysis-bars").first();
+  for (const [unit, id] of [["a", "split"], ["ai", "intact"]]) {
+    const button = units.getByRole("button", { name: unit, exact: true });
+    const row = units.locator(".analysis-bar-row").filter({ has: page.getByRole("button", { name: unit, exact: true }) });
+    await expect(row.locator("strong")).toHaveText(/1\s*\/\s*1/);
+    await button.click();
+    await expect(page.locator("#entryListStatusCount")).toHaveText("1 条");
+    await expect(page.locator("#entryList .entry-card[data-entry-id]")).toHaveAttribute("data-entry-id", id);
+    if (id === "split") await openView(page, "analysis");
+  }
 });
 
 test("returning a slow IPA result preserves the focused tab and keyboard-accessible facts", async ({ page }) => {

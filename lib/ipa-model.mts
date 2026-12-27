@@ -354,8 +354,12 @@ function afterLastToneLetter(value: string): number {
 }
 
 function tokenizePhonemeUnits(value: unknown, complexPhonemes: unknown = []): PhonemeToken[] {
-  const phonemes = normalizeClusterList(complexPhonemes);
-  const text = String(value || "");
+  return tokenizePreparedUnits(String(value || ""), normalizeClusterList(complexPhonemes));
+}
+
+// The distribution pass has already normalized its units once per dictionary.
+// A separate call per syllable keeps a token from spanning a separator.
+function tokenizePreparedUnits(text: string, phonemes: readonly string[]): PhonemeToken[] {
   const tokens: PhonemeToken[] = [];
   let index = 0;
 
@@ -521,4 +525,5 @@ export {
   splitSymbolList,
   syllabifyIpaOutput,
   tokenizePhonemeUnits,
+  tokenizePreparedUnits,
 };

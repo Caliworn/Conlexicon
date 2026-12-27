@@ -1036,7 +1036,7 @@ IPA 分布使用以下 source 和 view：
 
 summary 模式同样只传 `source` 与 `responseMode: "summary"`。`summary.distributions` 一次返回 `units`、`initials`、`finals` 和 `syllableCounts` 全部桶，每行形如 `{ value, occurrenceCount, entryCount }`。音素单元的 `occurrenceCount` 是总出现次数，`entryCount` 是至少包含一次该单元的唯一词条数；其余三类每个词条只贡献一次，因此两者相同。summary 另含全部词条数 `dictionaryEntryCount`、实际参与 IPA 分布的非空 IPA 词条数 `ipaEntryCount`、`unitOccurrenceCount`、`syllableEntryCount`、`syllableOccurrenceCount` 和按两位小数舍入的数值型 `averageSyllablesPerIpaEntry`。
 
-分布解析先移除 IPA 包裹符和重音符，再按空白、传统 `.` 及当前 IPA 设置中的音节分隔符切分；音素单元切分复用 `ipa-model` 的 `tokenizePhonemeUnits`：连续的调字母算一个单元，其余按 `phonemeUnits`（`complexPhonemes` 与多字符元音）最长优先。桶查询的搜索语义为 `Distribution(category, value) ∩ EntrySearch`，不会重跑分布计算。items 中的 source-specific feature 为 `{ category, value, occurrenceCount }`；其中 unit 的 `occurrenceCount` 是该词条内出现次数，其余类别为 1。
+分布解析先移除 IPA 包裹符和重音符，再按空白、传统 `.` 及当前 IPA 设置中的音节分隔符切分。每个音节单独用 `ipa-model` 的分词逻辑处理。连续的调字母算一个单元，其余按 `phonemeUnits`（`complexPhonemes` 与多字符元音）最长优先。显式边界两侧的字符不合并，即使登记了 `ai`，`a.i` 仍计为 `a` 和 `i`。桶查询的搜索语义为 `Distribution(category, value) ∩ EntrySearch`，不会重跑分布计算。items 中的 source-specific feature 为 `{ category, value, occurrenceCount }`；其中 unit 的 `occurrenceCount` 是该词条内出现次数，其余类别为 1。
 
 形态分析使用以下 source 和 view：
 

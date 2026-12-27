@@ -183,7 +183,7 @@ data/dictionaries/*.sqlite   one file per dictionary: content and settings
 
 The `data/` directory is ignored by Git so personal dictionaries are never committed.
 
-Separate Auto IPA vowels with spaces, commas or ideographic commas (for example `a e i o u`). Joined vowels count as a single phoneme. Legacy JSON is converted on import.
+Separate Auto IPA vowels with spaces, commas or ideographic commas (for example `a e i o u`). Joined vowels count as a single phoneme. IPA frequency counts respect syllable boundaries, so `a.i` stays separate even when `ai` is listed. Legacy JSON is converted on import.
 
 To upgrade a dictionary from the previous morphology schema, export it as JSON using the previous version and back up the SQLite data. Start the current version with a new data directory and import the JSON. The current version detects the old morphology schema before writing to it.
 
@@ -193,7 +193,7 @@ Run only one server process per data directory at a time. Index reads and update
 
 `data/index.json` 保存词典索引、当前词典及全局界面语言、主题、皮肤和界面密度；每个词典的内容与设置保存在 `data/dictionaries/*.sqlite`。`data/` 已被 Git 忽略，个人词库不会被提交。
 
-自动 IPA 的元音音位用空格、逗号或顿号分隔（例如 `a e i o u`）。连写的元音按一个音位处理。旧 JSON 导入时会自动转换。
+自动 IPA 的元音音位用空格、逗号或顿号分隔（例如 `a e i o u`）。连写的元音按一个音位处理。IPA 统计保留音节边界，即使登记了 `ai`，`a.i` 仍分别计数。旧 JSON 导入时会自动转换。
 
 升级到新的形态存储结构前，用旧版将每本词典导出为 JSON 并备份 SQLite 数据。用当前版本启动一个新的数据目录，再导入 JSON。当前版本会在写入前识别旧形态结构。
 

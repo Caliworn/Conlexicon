@@ -8,7 +8,9 @@ const {
 } = require("../lib/feature-result-query-model");
 const { FeatureResultSessionCache } = require("../lib/feature-result-session-cache.mts");
 const { estimateValueBytes } = require("../lib/session-cache.mts");
-const { buildIpaDistributionResult } = require("../lib/ipa-distribution-feature");
+const {
+  buildIpaDistributionResult, ipaDistributionItemFeature, ipaDistributionRecordMatches,
+} = require("../lib/ipa-distribution-feature");
 const {
   buildMorphologyAnalysisResult,
   morphologyAnalysisItemFeature,
@@ -283,6 +285,25 @@ async function checkIpaDistributionModel() {
   assert.equal(result.recordsById.get("complex").initial, "t͡s");
   assert.equal(result.recordsById.get("complex").final, "a");
   assert.equal(result.recordsById.get("legacy-dot").syllableCount, 2);
+
+  const boundaries = await buildIpaDistributionResult([
+    { id: "split", pronunciation: "/ˈa.i/" },
+    { id: "word", pronunciation: "[t s]" },
+    { id: "custom", pronunciation: "˥|˧" },
+    { id: "intact", pronunciation: "ai.ts|˥˧" },
+  ], { syllable: { vowels: ["a", "i", "ai"], complexPhonemes: ["ts"], separator: "|" } });
+  assert.deepEqual(distributionCounts(boundaries, "units"), {
+    a: 1, i: 1, t: 1, s: 1, "˥": 1, "˧": 1, ai: 1, ts: 1, "˥˧": 1,
+  });
+  assert.deepEqual(distributionCounts(boundaries, "syllableCounts", "entryCount"), { 2: 3, 3: 1 });
+  for (const [id, first, last] of [["split", "a", "i"], ["word", "t", "s"], ["custom", "˥", "˧"]]) {
+    const record = boundaries.recordsById.get(id);
+    assert.equal(record.initial, first);
+    assert.equal(record.final, last);
+    assert.equal(ipaDistributionRecordMatches(record, "unit", first + last), false);
+    assert.equal(ipaDistributionItemFeature(record, "unit", first).occurrenceCount, 1);
+    assert.equal(ipaDistributionRecordMatches(boundaries.recordsById.get("intact"), "unit", first + last), true);
+  }
 }
 
 async function checkMorphologyAnalysisModel() {
