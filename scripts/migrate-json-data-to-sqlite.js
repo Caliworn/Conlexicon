@@ -3,13 +3,14 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 
 const {
-  DEFAULT_INDEX,
   normalizeUiDensity,
   normalizeUiLanguage,
   normalizeUiSkin,
   normalizeUiTheme,
 } = require("../lib/dictionary-model");
 const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service");
+const { isDictionaryId } = require("../lib/dictionary-conversion-input.mts");
+const { isPlainRecord } = require("../lib/plain-record.mts");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
 
 function usage() {
@@ -87,24 +88,23 @@ function dictionaryReportBase(id) {
   };
 }
 
-async function readJsonFile(filePath, fallback) {
+async function readJsonFile(filePath) {
+  const raw = await fs.readFile(filePath, "utf8");
   try {
-    return JSON.parse(await fs.readFile(filePath, "utf8"));
+    return JSON.parse(raw);
   } catch (error) {
-    if (error.code === "ENOENT" && fallback !== undefined) {
-      return fallback;
-    }
-    throw error;
+    throw new Error(`Invalid JSON in ${path.basename(filePath)}`, { cause: error });
   }
 }
 
 async function readLegacyDataIndex(sourceDataDir) {
-  const source = await readJsonFile(path.join(sourceDataDir, "index.json"), DEFAULT_INDEX);
+  const source = await readJsonFile(path.join(sourceDataDir, "index.json"));
+  if (!isPlainRecord(source) || !Array.isArray(source.dictionaryIds)) {
+    throw new Error("Invalid source index.json: expected a dictionaryIds array");
+  }
   return {
-    activeDictionaryId: String(source.activeDictionaryId || ""),
-    dictionaryIds: Array.isArray(source.dictionaryIds)
-      ? source.dictionaryIds.map(String).filter(Boolean)
-      : [],
+    activeDictionaryId: typeof source.activeDictionaryId === "string" ? source.activeDictionaryId : "",
+    dictionaryIds: source.dictionaryIds,
     uiLanguage: normalizeUiLanguage(source.uiLanguage),
     uiTheme: normalizeUiTheme(source.uiTheme),
     uiSkin: normalizeUiSkin(source.uiSkin),
@@ -113,8 +113,8 @@ async function readLegacyDataIndex(sourceDataDir) {
 }
 
 function legacyDictionaryPath(sourceDataDir, dictionaryId) {
-  if (!/^dict-[a-z0-9-]+$/i.test(dictionaryId)) {
-    throw new Error(`Invalid legacy dictionary id: ${dictionaryId}`);
+  if (!isDictionaryId(dictionaryId)) {
+    throw Object.assign(new Error("Invalid dictionary ID in source index.json"), { code: "invalid_dictionary_id" });
   }
   return path.join(sourceDataDir, "dictionaries", `${dictionaryId}.json`);
 }
@@ -159,22 +159,26 @@ async function migrateJsonDataDirectoryToSqlite({
     await targetRepository.ensureDataStore();
 
     const migratedIds = [];
-    for (const dictionaryId of sourceIndex.dictionaryIds) {
-      const itemReport = dictionaryReportBase(dictionaryId);
+    let migratedActiveId = "";
+    for (const [index, dictionaryId] of sourceIndex.dictionaryIds.entries()) {
+      const itemReport = dictionaryReportBase(typeof dictionaryId === "string" ? dictionaryId : `dictionaryIds[${index}]`);
       report.dictionaries.push(itemReport);
       try {
         const rawPayload = await readJsonFile(legacyDictionaryPath(sourceResolved, dictionaryId));
         const { dictionary, report: importReport } = conversionService.importDictionaryFromJsonPayload(rawPayload, {
           profile: "legacy-json",
         });
-        itemReport.id = dictionary.id;
         itemReport.name = dictionary.name || "";
         itemReport.entryCount = Array.isArray(dictionary.entries) ? dictionary.entries.length : 0;
         itemReport.warnings = importReport?.warnings || [];
         itemReport.repairs = importReport?.repairs || [];
-        await targetRepository.importDictionary(dictionary, { overwrite: true });
+        // Two source files can declare the same target. Keep the first
+        // successful import, and keep the source ID for failed report rows.
+        const saved = await targetRepository.importDictionary(dictionary, { overwrite: false });
+        itemReport.id = saved.id;
         itemReport.status = "migrated";
-        migratedIds.push(dictionary.id);
+        migratedIds.push(saved.id);
+        if (dictionaryId === sourceIndex.activeDictionaryId) migratedActiveId = saved.id;
         report.migratedCount += 1;
       } catch (error) {
         itemReport.status = "failed";
@@ -186,9 +190,7 @@ async function migrateJsonDataDirectoryToSqlite({
       }
     }
 
-    const activeDictionaryId = migratedIds.includes(sourceIndex.activeDictionaryId)
-      ? sourceIndex.activeDictionaryId
-      : migratedIds[0] || "";
+    const activeDictionaryId = migratedActiveId || migratedIds[0] || "";
     await targetRepository.updateIndex(() => ({
       activeDictionaryId,
       dictionaryIds: migratedIds,

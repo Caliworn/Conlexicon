@@ -64,6 +64,69 @@ async function checkMixedDirectory(tempRoot) {
   }
 }
 
+async function checkResolvedIds(tempRoot) {
+  const sourceDataDir = path.join(tempRoot, "names-source");
+  const targetDataDir = path.join(tempRoot, "names-target");
+  const files = [
+    ["dict-first", { id: "dict-shared", name: "First", docs: { markdown: "Keep it" } }],
+    ["dict-second", { id: "dict-shared", name: "Conflicting" }],
+    ["dict-spaces", { id: "  dict-trimmed ", name: "Trimmed" }],
+    ["dict-active", { name: "Generated" }],
+    ["dict-last", { id: "dict-active", name: "Unrelated" }],
+  ];
+  const dictionaryIds = files.map(([id]) => id);
+  for (const [file, document] of files) {
+    await writeJson(path.join(sourceDataDir, "dictionaries", file + ".json"), document);
+  }
+  await writeJson(path.join(sourceDataDir, "index.json"), { activeDictionaryId: "dict-active", dictionaryIds });
+  const before = await readSourceSnapshot(sourceDataDir, dictionaryIds);
+  const report = await migrateJsonDataDirectoryToSqlite({ sourceDataDir, targetDataDir });
+  assert.deepEqual(await readSourceSnapshot(sourceDataDir, dictionaryIds), before);
+  assert.equal(report.migratedCount, 4);
+  assert.equal(report.failedCount, 1);
+  assert.equal(report.dictionaries[1].error.code, "dictionary_id_exists");
+  assert.equal(report.dictionaries[1].id, "dict-second", "identify the source file to fix");
+  const generated = report.dictionaries[3].id;
+  assert.match(generated, /^dict-/);
+  assert.notEqual(generated, "dict-active");
+  const saved = ["dict-shared", "dict-trimmed", generated, "dict-active"];
+  assert.deepEqual(report.dictionaries.filter(row => row.status === "migrated").map(row => row.id), saved);
+  assert.equal(report.targetActiveDictionaryId, generated);
+  const repository = new SqliteDictionaryRepository({ dataDir: targetDataDir });
+  try {
+    const state = await repository.readState();
+    assert.deepEqual(state.dictionaries.map(row => row.id), saved);
+    assert.equal(state.activeDictionaryId, generated);
+    assert.deepEqual(state.dictionaries.map(row => row.name), ["First", "Trimmed", "Generated", "Unrelated"]);
+    assert.equal((await repository.getDictionarySnapshot("dict-shared")).docs.markdown, "Keep it");
+  } finally {
+    repository.close();
+  }
+}
+
+async function checkSourceIndex(tempRoot) {
+  const sourceDataDir = path.join(tempRoot, "index-source");
+  const original = { id: "dict-valid", name: "Original" };
+  await writeJson(path.join(sourceDataDir, "dictionaries", "dict-valid.json"), original);
+  const index = path.join(sourceDataDir, "index.json");
+  for (const [label, raw] of [["missing"], ["malformed", { dictionaryIds: "dict-valid" }], ["truncated", "{"]]) {
+    if (typeof raw === "string") await fs.writeFile(index, raw);
+    else if (raw) await writeJson(index, raw);
+    const targetDataDir = path.join(tempRoot, label + "-index-target");
+    await assert.rejects(migrateJsonDataDirectoryToSqlite({ sourceDataDir, targetDataDir }), /index\.json/);
+    await assert.rejects(fs.access(path.join(targetDataDir, "index.json")), { code: "ENOENT" });
+  }
+  // An array is not a filename. Coercion would let it import the valid file first.
+  await writeJson(index, { dictionaryIds: [["dict-valid"], "dict-valid"], activeDictionaryId: "dict-valid" });
+  const result = await migrateJsonDataDirectoryToSqlite({
+    sourceDataDir, targetDataDir: path.join(tempRoot, "index-target"),
+  });
+  assert.equal(result.dictionaries[0].error.code, "invalid_dictionary_id");
+  assert.equal(result.dictionaries[0].id, "dictionaryIds[0]");
+  assert.equal(result.dictionaries[1].status, "migrated");
+  assert.equal(result.targetActiveDictionaryId, original.id);
+}
+
 async function main() {
   requireSqliteRuntime("JSON directory conversion check");
 
@@ -138,6 +201,8 @@ async function main() {
     }
 
     await checkMixedDirectory(tempRoot);
+    await checkResolvedIds(tempRoot);
+    await checkSourceIndex(tempRoot);
     console.log("JSON directory conversion check passed.");
   } finally {
     targetRepository.close();
