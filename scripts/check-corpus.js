@@ -110,9 +110,11 @@ async function checkGroupOperations(repository) {
   assert.deepEqual(changedRows(before, rows()), [], "a move to the current place writes nothing");
   // A gap left by a delete does not break the shifts.
   await repository.deleteCorpusItem(id, "a4");
-  await move("a1", { afterItemId: "a0" });
+  moved = await move("a1", { afterItemId: "a0" });
+  assert.deepEqual(moved.body.location, { group: "A", index: 2 }, "list index counts surviving items across a gap");
   assert.deepEqual(await order("A"), ["a2", "a0", "a1", "a3", "a5"]);
-  await move("a5", { beforeItemId: "a2" });
+  moved = await move("a5", { beforeItemId: "a2" });
+  assert.deepEqual(moved.body.location, { group: "A", index: 0 });
   assert.deepEqual(await order("A"), ["a5", "a2", "a0", "a1", "a3"]);
   const positions = db.prepare("SELECT position FROM corpus_items WHERE group_name = 'A'").all().map((row) => row.position);
   assert.equal(new Set(positions).size, positions.length, "positions within a group never repeat");
