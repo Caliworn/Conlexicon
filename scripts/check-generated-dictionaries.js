@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+const { generatedDataTarget } = require("./data-directories.mts");
 const { normalizeDictionary } = require("../lib/dictionary-model.mts");
 const { importDictionaryFromJsonPayload } = require("../lib/dictionary-conversion-service.mts");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository.mts");
@@ -31,6 +32,42 @@ function checkSources(dictionary) {
   return { linked, unbound };
 }
 
+async function checkGeneratedTargets(tempRoot) {
+  // All protected paths here are synthetic, including the project root.
+  const project = path.join(tempRoot, "fixture");
+  const protectedDirectory = path.join(project, "data");
+  const alias = path.join(tempRoot, "alias");
+  await fs.mkdir(protectedDirectory, { recursive: true });
+  await fs.symlink(protectedDirectory, alias, process.platform === "win32" ? "junction" : "dir");
+  try {
+    for (const target of [protectedDirectory, path.join(protectedDirectory, "..draft"), alias, path.join(alias, "new", "test")]) {
+      await assert.rejects(generatedDataTarget(project, target), /project's real data directory/);
+    }
+    const sibling = path.join(project, "data-new");
+    assert.equal(await generatedDataTarget(project, sibling), sibling);
+    assert.deepEqual(await fs.readdir(protectedDirectory), []);
+  } finally {
+    await fs.unlink(alias);
+  }
+
+  const initialized = path.join(tempRoot, "initialized");
+  await fs.mkdir(initialized);
+  const generate = () => generateStressDictionary({ dataDir: initialized, entryCount: 1 });
+  const index = path.join(initialized, "index.json");
+  for (const [ids, error] of [["invalid", /Invalid dictionary index/], [["dict-existing"], /already contains registered/]]) {
+    const source = JSON.stringify({ dictionaryIds: ids });
+    await fs.writeFile(index, source);
+    await assert.rejects(generate(), error);
+    await assert.rejects(writeMorphologyTestData(initialized), /empty or not exist/);
+    assert.deepEqual(await fs.readdir(initialized), ["index.json"]);
+    assert.equal(await fs.readFile(index, "utf8"), source);
+  }
+  await fs.writeFile(index, JSON.stringify({ dictionaryIds: [], uiLanguage: "en" }));
+  await generate();
+  assert.equal(JSON.parse(await fs.readFile(index, "utf8")).uiLanguage, "en");
+  await assert.rejects(generate(), /already contains/);
+}
+
 async function main() {
   requireSqliteRuntime("generated dictionary checks");
   const stress = buildDictionary(256);
@@ -41,6 +78,7 @@ async function main() {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-generated-"));
   let repository;
   try {
+    await checkGeneratedTargets(tempRoot);
     const result = await generateStressDictionary({ dataDir: path.join(tempRoot, "stress"), entryCount: 256 });
     repository = new SqliteDictionaryRepository({ dataDir: result.dataDir });
     const stored = await repository.getDictionarySnapshot(result.dictionary.id);

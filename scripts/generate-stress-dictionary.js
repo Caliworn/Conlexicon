@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { directoryEntries, generatedDataTarget } = require("./data-directories.mts");
 
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository.mts");
 const { importDictionaryFromJsonPayload } = require("../lib/dictionary-conversion-service.mts");
 
 const ROOT = path.resolve(__dirname, "..");
-const REAL_DATA_DIR = path.join(ROOT, "data");
 const DICTIONARY_ID = "dict-7a4f7f2b-71dd-4c9f-8d3f-7bb391000000";
 const DEFAULT_ENTRY_COUNT = 10000;
 const CREATED_AT = "2026-07-01T00:00:00.000Z";
@@ -376,44 +376,19 @@ function parseArgs(argv) {
   return options;
 }
 
-function isWithinDirectory(parentDirectory, candidatePath) {
-  const relative = path.relative(parentDirectory, candidatePath);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
-}
-
 async function assertSafeTargetDirectory(dataDir) {
-  const target = path.resolve(dataDir);
-  if (isWithinDirectory(REAL_DATA_DIR, target)) {
-    throw new Error("Target data directory cannot be the project's real data directory");
-  }
-  try {
-    const entries = await fs.readdir(target, { withFileTypes: true });
-    const unexpected = entries.filter((entry) => !["index.json", "dictionaries"].includes(entry.name));
-    if (unexpected.length) {
-      throw new Error("Target data directory must not contain files other than an empty data index");
-    }
-    const indexEntry = entries.find((entry) => entry.name === "index.json");
-    if (indexEntry) {
-      if (!indexEntry.isFile()) {
-        throw new Error("Target data index must be a regular file");
-      }
-      const index = JSON.parse(await fs.readFile(path.join(target, "index.json"), "utf8"));
-      if (index.activeDictionaryId || (Array.isArray(index.dictionaryIds) && index.dictionaryIds.length)) {
-        throw new Error("Target data directory already contains registered dictionaries");
-      }
-    }
-    const dictionariesEntry = entries.find((entry) => entry.name === "dictionaries");
-    if (dictionariesEntry) {
-      if (!dictionariesEntry.isDirectory()) {
-        throw new Error("Target dictionaries path must be a directory");
-      }
+  const target = await generatedDataTarget(ROOT, dataDir);
+  const entries = await directoryEntries(target);
+  for (const entry of entries) {
+    if (entry.name === "index.json") {
+      if (!entry.isFile()) throw new Error("Target data index must be a regular file");
+    } else if (entry.name === "dictionaries") {
+      if (!entry.isDirectory()) throw new Error("Target dictionaries path must be a directory");
       if ((await fs.readdir(path.join(target, "dictionaries"))).length) {
         throw new Error("Target data directory already contains dictionary files");
       }
-    }
-  } catch (error) {
-    if (error.code !== "ENOENT") {
-      throw error;
+    } else {
+      throw new Error("Target data directory must not contain files other than an empty data index");
     }
   }
   return target;
@@ -424,9 +399,13 @@ async function generateStressDictionary({ dataDir, entryCount = DEFAULT_ENTRY_CO
     throw new Error("SQLite runtime is unavailable");
   }
   const target = await assertSafeTargetDirectory(dataDir);
-  const dictionary = buildDictionary(entryCount);
   const repository = new SqliteDictionaryRepository({ dataDir: target });
   try {
+    const index = await repository.readIndex();
+    if (index.activeDictionaryId || index.dictionaryIds.length) {
+      throw new Error("Target data directory already contains registered dictionaries");
+    }
+    const dictionary = buildDictionary(entryCount);
     await repository.importDictionary(dictionary);
     return {
       dataDir: target,

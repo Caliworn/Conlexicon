@@ -12,6 +12,7 @@ const root = path.resolve(__dirname, "../..");
 async function serverFiles() {
   const sources = new Set([
     "server.js", "scripts/demo.js", "e2e/support/server.js", "scripts/generate-stress-dictionary.js",
+    "scripts/data-directories.mts",
   ]);
   for (const name of sources) {
     const file = path.join(root, name);

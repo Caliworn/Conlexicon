@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { assertEmptyDirectory, generatedDataTarget } = require("./data-directories.mts");
 
 const CREATED_AT = "2026-07-11T12:00:00.000Z";
 const DICTIONARY_ID = "dict-7a4f7f2b-0000-4000-8000-000000000001";
@@ -257,34 +258,18 @@ function parseArgs(argv) {
   return args;
 }
 
-async function assertEmptyDirectory(dataDir) {
-  try {
-    const entries = await fs.readdir(dataDir);
-    if (entries.length) {
-      throw new Error("Target data directory must be empty or not exist");
-    }
-  } catch (error) {
-    if (error.code !== "ENOENT") {
-      throw error;
-    }
-  }
-}
-
 async function writeMorphologyTestData(dataDir) {
-  const target = path.resolve(dataDir);
+  const target = await generatedDataTarget(path.resolve(__dirname, ".."), dataDir);
   await assertEmptyDirectory(target);
   const dictionary = buildMorphologyTestDictionary();
   await fs.mkdir(path.join(target, "dictionaries"), { recursive: true });
-  await fs.writeFile(
-    path.join(target, "index.json"),
-    `${JSON.stringify({ activeDictionaryId: dictionary.id, dictionaryIds: [dictionary.id], uiLanguage: "zh", uiTheme: "light", uiSkin: "classic" }, null, 2)}\n`,
-    "utf8",
-  );
-  await fs.writeFile(
-    path.join(target, "dictionaries", `${dictionary.id}.json`),
-    `${JSON.stringify(dictionary, null, 2)}\n`,
-    "utf8",
-  );
+  const index = {
+    activeDictionaryId: dictionary.id, dictionaryIds: [dictionary.id],
+    uiLanguage: "zh", uiTheme: "light", uiSkin: "classic",
+  };
+  const write = (file, value) => fs.writeFile(file, JSON.stringify(value, null, 2) + "\n", { encoding: "utf8", flag: "wx" });
+  await write(path.join(target, "dictionaries", `${dictionary.id}.json`), dictionary);
+  await write(path.join(target, "index.json"), index);
   return { dataDir: target, dictionary };
 }
 

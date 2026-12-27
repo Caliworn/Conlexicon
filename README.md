@@ -206,9 +206,9 @@ Run one server process per data directory. Each process serializes index access 
 
 同一数据目录同一时间只允许一个服务进程写入。索引读取和更新在该进程内串行执行，写入通过原子替换文件发布，不协调多个服务进程。
 
-Startup leaves legacy JSON dictionaries untouched. Import individual files from the dictionary manager. For a directory migration, the script reads the source `index.json` and writes to a separate, empty or new directory. If several files declare the same dictionary ID, it keeps the first successful import and reports later conflicts.
+Startup leaves legacy JSON dictionaries untouched. Import individual files from the dictionary manager. For a directory migration, the script reads the source `index.json` and writes to a separate, empty or new directory. Source and target must remain separate after resolving symlinks and directory junctions. If several files declare the same dictionary ID, it keeps the first successful import and reports later conflicts.
 
-启动时不会自动迁移旧 JSON 词典。单个文件可从词典管理页导入。批量迁移脚本读取源目录的 `index.json`，只写入独立的新目录或空目录。多个文件声明同一词典 ID 时，保留第一本成功导入的词典，并报告后续冲突。
+启动时不会自动迁移旧 JSON 词典。单个文件可从词典管理页导入。批量迁移脚本读取源目录的 `index.json`，只写入独立的新目录或空目录。解析符号链接和目录联接后，源和目标也不能相同或互相嵌套。多个文件声明同一词典 ID 时，保留第一本成功导入的词典，并报告后续冲突。
 
 ```bash
 node scripts/migrate-json-data-to-sqlite.js --from /path/to/json-data --to /path/to/sqlite-data

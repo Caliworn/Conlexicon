@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { assertMigrationTarget } = require("./data-directories.mts");
 
 const {
   normalizeUiDensity,
@@ -53,27 +54,6 @@ async function directoryExists(directoryPath) {
       return false;
     }
     throw error;
-  }
-}
-
-async function assertTargetDirectoryIsSafe(sourceDataDir, targetDataDir) {
-  const sourceResolved = path.resolve(sourceDataDir);
-  const targetResolved = path.resolve(targetDataDir);
-  const sourceLower = sourceResolved.toLowerCase();
-  const targetLower = targetResolved.toLowerCase();
-
-  if (sourceLower === targetLower) {
-    throw new Error("Target data directory must be different from source data directory");
-  }
-  if (targetLower.startsWith(`${sourceLower}${path.sep}`) || sourceLower.startsWith(`${targetLower}${path.sep}`)) {
-    throw new Error("Source and target data directories must not be nested inside each other");
-  }
-
-  if (await directoryExists(targetResolved)) {
-    const entries = await fs.readdir(targetResolved);
-    if (entries.length) {
-      throw new Error("Target data directory must be empty or not exist");
-    }
   }
 }
 
@@ -136,7 +116,7 @@ async function migrateJsonDataDirectoryToSqlite({
   if (!(await directoryExists(sourceResolved))) {
     throw new Error(`Source data directory does not exist: ${sourceResolved}`);
   }
-  await assertTargetDirectoryIsSafe(sourceResolved, targetResolved);
+  await assertMigrationTarget(sourceResolved, targetResolved);
 
   const targetRepository = new SqliteDictionaryRepository({ dataDir: targetResolved });
   const startedAt = new Date().toISOString();

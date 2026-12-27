@@ -127,6 +127,25 @@ async function checkSourceIndex(tempRoot) {
   assert.equal(result.targetActiveDictionaryId, original.id);
 }
 
+async function checkDirectoryIsolation(tempRoot) {
+  const source = path.join(tempRoot, "protected-source");
+  const alias = path.join(tempRoot, "legacy-path");
+  await writeJson(path.join(source, "index.json"), { dictionaryIds: [] });
+  await fs.symlink(source, alias, process.platform === "win32" ? "junction" : "dir");
+  try {
+    const migrate = (sourceDataDir, targetDataDir) => migrateJsonDataDirectoryToSqlite({ sourceDataDir, targetDataDir });
+    await assert.rejects(migrate(source, path.join(alias, "new", "nested")), /nested/);
+    await assert.rejects(migrate(alias, path.join(source, "..draft")), /nested/);
+    await assert.rejects(migrate(alias, source), /different from source/);
+    assert.deepEqual(await fs.readdir(source), ["index.json"]);
+    const sibling = path.join(tempRoot, "protected-source-sibling");
+    assert.equal((await migrate(alias, sibling)).failedCount, 0);
+    assert.deepEqual(await fs.readdir(source), ["index.json"]);
+  } finally {
+    await fs.unlink(alias);
+  }
+}
+
 async function main() {
   requireSqliteRuntime("JSON directory conversion check");
 
@@ -136,6 +155,7 @@ async function main() {
   const targetRepository = new SqliteDictionaryRepository({ dataDir: targetDataDir });
 
   try {
+    await checkDirectoryIsolation(tempRoot);
     const first = normalizeDictionary({
       id: "dict-migration-first",
       name: "Migration First",
@@ -157,6 +177,7 @@ async function main() {
       uiLanguage: "en",
       uiTheme: "dark",
       uiSkin: "layered-glass",
+      uiDensity: "compact",
     });
 
     const before = await readSourceSnapshot(sourceDataDir, [first.id, second.id]);
@@ -174,6 +195,7 @@ async function main() {
     assert.equal(state.uiLanguage, "en");
     assert.equal(state.uiTheme, "dark");
     assert.equal(state.uiSkin, "layered-glass");
+    assert.equal(state.uiDensity, "compact");
     assert.deepEqual(state.dictionaries.map((dictionary) => dictionary.id), [first.id, second.id]);
     assert.deepEqual(state.dictionaries.map((dictionary) => dictionary.summary.entryCount), [1, 1]);
 
@@ -186,7 +208,7 @@ async function main() {
 
     for (const [label, preferences] of [
       ["missing-preferences", {}],
-      ["invalid-preferences", { uiLanguage: "unsupported", uiTheme: "unsupported", uiSkin: "unsupported" }],
+      ["invalid-preferences", { uiLanguage: "unsupported", uiTheme: "unsupported", uiSkin: "unsupported", uiDensity: "bad" }],
     ]) {
       const source = path.join(tempRoot, `${label}-source`);
       const target = path.join(tempRoot, `${label}-target`);
@@ -194,8 +216,8 @@ async function main() {
       await migrateJsonDataDirectoryToSqlite({ sourceDataDir: source, targetDataDir: target });
       const index = JSON.parse(await fs.readFile(path.join(target, "index.json"), "utf8"));
       assert.deepEqual(
-        { uiLanguage: index.uiLanguage, uiTheme: index.uiTheme, uiSkin: index.uiSkin },
-        { uiLanguage: "zh", uiTheme: "light", uiSkin: "classic" },
+        { uiLanguage: index.uiLanguage, uiTheme: index.uiTheme, uiSkin: index.uiSkin, uiDensity: index.uiDensity },
+        { uiLanguage: "zh", uiTheme: "light", uiSkin: "classic", uiDensity: "auto" },
         "Directory migration must persist canonical preference values, not rely on normalization when reading",
       );
     }
