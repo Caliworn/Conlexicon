@@ -1,34 +1,9 @@
 #!/usr/bin/env node
-// Types, names and imports of the front-end and server modules (docs/APP_SHELL_SPEC.md 5.7), checked
-// with the TypeScript compiler (a dev dependency; npm run check:types). There is one program for
-// each environment, its options and files from tsconfig.browser.json, tsconfig.worker.json or
-// tsconfig.server.json, with checkJs turned on: without it the compiler reports nothing for a
-// JavaScript file. A lib/ module's layer follows from the configs that list it
-// (docs/TYPESCRIPT_PLAN.md 2.10): shared (browser and server), browser only, geometry (browser and
-// worker), worker only; one no config but the server's lists is a server module. The pages' script
-// tags name the rest: their classic scripts, and the helper pages' module entries. It fails on:
-//   - any diagnostic in a TypeScript file (.ts, .mts, .d.ts), all of them strict;
-//   - in a JavaScript file, a name that is not declared or imported, also in a shorthand property
-//     ({ name }); an import of a module or an exported name that does not exist; an imported name
-//     that is never used. Other type errors in JavaScript are ignored;
-//   - a syntax error, a compiler option error or a file that cannot be read;
-//   - an import or re-export whose path, joined to its file's folder, is not exactly a file on disk,
-//     extension and case included: the browser loads that path as written. Only the server may
-//     import node: built-ins; CommonJS require() is left to Node's rules;
-//   - an import against the layers, type-only imports included: core imports core; the workspace
-//     uses core, shared models and itself; pages and components can refer to workspace types but
-//     get its operations from the shell. Only the application provider imports workbench.ts.
-//     Front-end layers and helpers may import the shared, browser and geometry modules. Shared
-//     modules import only each other; browser modules import shared, browser and geometry ones;
-//     geometry imports only geometry; the worker imports geometry; server.js and the server
-//     modules import each other and the shared modules;
-//   - an unlisted source or a page or worker entry missing from its own project;
-//   - a classic script that imports, exports or cannot be parsed as a script after stripping;
-//   - a geometry or worker module that the server config lists;
-//   - an initialization cycle among static imports and re-exports that survive stripping.
-// Names that lib/ classic scripts leave on the global object are declared in
-// scripts/browser-globals.d.ts. Before the real files, the check runs on a set of counter-examples
-// kept in this file and fails unless it reports each one.
+// Check production TypeScript under its actual browser, server and worker
+// options. The Vue project checks templates separately. Each program gets
+// independent root coverage, import direction, exact path and cycle checks.
+// Counter-examples exercise both accepted and rejected inputs.
+// See docs/APP_SHELL_SPEC.md 5.8 and scripts/browser-globals.d.ts.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire, stripTypeScriptTypes } from "node:module";
@@ -43,30 +18,6 @@ const VUE_CONFIG = "tsconfig.vue.json";
 const WORKER_CONFIG = "tsconfig.worker.json";
 const SERVER_CONFIG = "tsconfig.server.json";
 const PAGES = ["index.html", "liquid-glass-lab.html", "control-gallery.html", "layered-acrylic-lab.html"];
-
-// Diagnostic codes that are failures in a JavaScript file.
-const MISSING_NAME = new Set([
-  2304, // Cannot find name 'x'.
-  2552, // Cannot find name 'x'. Did you mean 'y'?
-  2582, 2583, 2584, // Cannot find name 'x'. Do you need … ?
-  18004, // No value exists in scope for the shorthand property 'x'.
-]);
-const MISSING_IMPORT = new Set([
-  2305, // Module 'm' has no exported member 'x'.
-  2724, // 'm' has no exported member named 'x'. Did you mean 'y'?
-  2614, // Module 'm' has no exported member 'x'. Did you mean to use 'import x from "m"' instead?
-  1192, // Module 'm' has no default export.
-  2613, // Module 'm' has no default export. Did you mean to use 'import { x } from "m"' instead?
-  2306, // File 'm' is not a module.
-  2307, // Cannot find module 'm' or its corresponding type declarations.
-]);
-// Unused names are failures in JavaScript only inside an import declaration.
-const UNUSED = new Set([
-  6133, // 'x' is declared but its value is never read.
-  6192, // All imports in import declaration are unused.
-]);
-
-const isTypeScript = (file) => /\.(?:[cm]?ts|tsx)$/.test(file);
 
 // The declaration files of the compiler and of Node, parsed once for all the programs: each case is
 // a program of its own, and lib.dom.d.ts alone takes a large part of a second to parse.
@@ -138,8 +89,8 @@ function sourceFiles() {
   const files = ts.sys.readDirectory(ROOT_DIR, [".ts", ".mts", ".cts", ".tsx", ".vue"],
     ["lib/vendor", "**/node_modules", "**/.tmp", "**/test-results"],
     ["*", ...dirs.map((dir) => `${dir}/**/*`)]);
-  for (const dir of ["app", "ui"]) {
-    files.push(...ts.sys.readDirectory(path.join(ROOT_DIR, dir), [".js", ".jsx", ".mjs", ".cjs"]));
+  for (const dir of ["app", "ui", "lib"]) {
+    files.push(...ts.sys.readDirectory(path.join(ROOT_DIR, dir), [".js", ".jsx", ".mjs", ".cjs"], ["vendor"]));
   }
   return files.map((file) => path.relative(ROOT_DIR, file).split(path.sep).join("/"));
 }
@@ -153,6 +104,7 @@ function checkCoverage(sources, browser, worker, server, pageScripts, ui = []) {
   for (const file of sources) {
     if (!listed.has(file)) problems.push(`${file}: not listed or included in any TypeScript project`);
     if (file.startsWith("app/") && !file.endsWith(".ts")) problems.push(`${file}: app modules must use TypeScript`);
+    if (file.startsWith("lib/") && !file.endsWith(".mts") && !file.endsWith(".ts")) problems.push(`${file}: lib modules must use TypeScript`);
     if (file.startsWith("ui/") && (!ui.includes(file) || !/\.(?:ts|vue)$/.test(file))) problems.push(`${file}: missing TypeScript or SFC root in ${VUE_CONFIG}`);
     if (file.startsWith("ui/") || file.startsWith("app/") || file.startsWith("scripts/type-tests/browser/") || file === "scripts/browser-globals.d.ts") frontEnd.add(file);
     if (file.startsWith("scripts/type-tests/server/") && !serverFiles.has(file)) problems.push(`${file}: missing from ${SERVER_CONFIG}`);
@@ -169,7 +121,7 @@ function checkCoverage(sources, browser, worker, server, pageScripts, ui = []) {
 
 // A config's options and the files it lists or includes, relative to root.
 function readConfig(config) {
-  const parsed = ts.getParsedCommandLineOfConfigFile(path.join(ROOT_DIR, config), { checkJs: true }, {
+  const parsed = ts.getParsedCommandLineOfConfigFile(path.join(ROOT_DIR, config), {}, {
     ...ts.sys,
     onUnRecoverableConfigFileDiagnostic: (diagnostic) => {
       throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, " "));
@@ -239,7 +191,7 @@ export function checkTypes({ root, files, readFile, exists, layers, options, ui 
     if (file.startsWith("scripts/type-tests/server/")) return "serverTest";
     const listed = LISTED_LAYERS.find((name) => layers[name].has(file));
     if (listed) return listed;
-    if (file === "server.js" || /^lib\/[^/]+\.m?[jt]s$/.test(file)) return "server";
+    if (/^lib\/[^/]+\.m?ts$/.test(file)) return "server";
     const [top, layer] = file.split("/");
     return (top === "app" && { core: "core", workspace: "workspace", components: "component", pages: "page" }[layer]) || "outside";
   };
@@ -263,10 +215,10 @@ export function checkTypes({ root, files, readFile, exists, layers, options, ui 
   for (const sourceFile of [...compilerSources, ...setupSources]) {
     const file = relative(sourceFile.fileName);
     const view = ui.includes(file);
-    if (file.startsWith("app/") || layerOf(file) === "shell") checkSuppression(file, sourceFile.text, problems);
+    const production = !file.startsWith("scripts/type-tests/");
+    if (!view && production) checkSuppression(file, sourceFile.text, problems);
     // Vue checks the original project, never the setup-script fragments.
     if (!view) program.getSyntacticDiagnostics(sourceFile).forEach(report);
-    const imports = sourceFile.statements.filter(ts.isImportDeclaration);
     const isExported = (statement) => ts.canHaveModifiers(statement)
       && (ts.getModifiers(statement) || []).some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
     if (layerOf(file) === "classic") {
@@ -282,12 +234,7 @@ export function checkTypes({ root, files, readFile, exists, layers, options, ui 
         problems.push(`${file}: invalid classic script after stripping: ${error.message}`);
       }
     }
-    const inImport = (position) => imports.some((statement) => position >= statement.getStart(sourceFile) && position < statement.end);
-    for (const diagnostic of view ? [] : program.getSemanticDiagnostics(sourceFile)) {
-      if (isTypeScript(file) || MISSING_NAME.has(diagnostic.code) || MISSING_IMPORT.has(diagnostic.code) || (UNUSED.has(diagnostic.code) && inImport(diagnostic.start))) {
-        report(diagnostic);
-      }
-    }
+    if (!view) program.getSemanticDiagnostics(sourceFile).forEach(report);
 
     // All module references follow the same path and layer rules. Only static runtime
     // dependencies determine the order in which the modules initialize.
@@ -330,7 +277,7 @@ export function checkTypes({ root, files, readFile, exists, layers, options, ui 
       }
     }
     function visitReference(node) {
-      if ((view || file.startsWith("app/") || layerOf(file) === "shell") && node.kind === ts.SyntaxKind.AnyKeyword) {
+      if (production && node.kind === ts.SyntaxKind.AnyKeyword) {
         problems.push(`${file}: explicit any in application code`);
       }
       if (ts.isImportDeclaration(node)) {
@@ -394,7 +341,7 @@ export function checkTypes({ root, files, readFile, exists, layers, options, ui 
 // lab.ts a helper page, first.ts a classic script and lib/server.mts a server module.
 const BROWSER_LIB = { "lib/b.mts": "export const b = 1;\n" };
 const GEOMETRY = { "lib/g.mts": "export const g = 1;\n" };
-const CORE = { "app/core/a.js": "export const a = 1;\nexport const b = 2;\n" };
+const CORE = { "app/core/a.ts": "export const a = 1;\nexport const b = 2;\n" };
 const TYPES = { "app/core/a.ts": "export interface Row { tag: string }\nexport const a = 1;\n" };
 const WORKSPACE = { "app/workspace/w.ts": "export interface Draft { lemma: string }\nexport const load = () => 1;\n" };
 const SERVER = { "lib/server.mts": "export interface Secret { key: string }\nexport const secret = 1;\n" };
@@ -420,7 +367,7 @@ const COUNTER_EXAMPLES = [
     "scripts/type-tests/browser/check.ts": "export type Name = string;",
     "app/core/a.ts": 'export type { Name } from "../../scripts/type-tests/browser/check.ts";',
   }, /a core module imports the browserTest module/],
-  ["a page importing workspace operations", { ...WORKSPACE, "app/pages/p.js": 'export { load } from "../workspace/w.ts";' }, /a page module may only import workspace types/],
+  ["a page importing workspace operations", { ...WORKSPACE, "app/pages/p.ts": 'export { load } from "../workspace/w.ts";' }, /a page module may only import workspace types/],
   ["a component loading workspace operations", { ...WORKSPACE, "app/components/c.ts": 'export const start = () => import("../workspace/w.ts");' }, /a component module may only import workspace types/],
   ["a core module importing a workspace type", { ...WORKSPACE, "app/core/a.ts": 'export type Draft = import("../workspace/w.ts").Draft;' }, /a core module imports the workspace module/],
   ["the workspace importing a page", { "app/pages/p.ts": "export const render = () => 1;", "app/workspace/w.ts": 'export { render } from "../pages/p.ts";' }, /a workspace module imports the page module/],
@@ -435,27 +382,27 @@ const COUNTER_EXAMPLES = [
     const options = { key: "x", load: () => 1, transform: (n: number) => String(n) };
     new QueryPageCache<number>().load(options);
   ` }, /No overload matches this call/],
-  ["dynamic import against the layers", { ...TYPES, "app/pages/p.js": "export default {};", "app/core/b.js": 'export const load = () => import("../pages/p.js");' }, /a core module imports the page module/],
+  ["dynamic import against the layers", { ...TYPES, "app/pages/p.ts": "export default {};", "app/core/b.ts": 'export const load = () => import("../pages/p.ts");' }, /a core module imports the page module/],
   ["dynamic import with a wrong extension", { ...TYPES, "app/core/b.ts": 'export const load = () => import("./a.js");' }, /imports ".\/a.js", which is not a file/],
-  ["computed import path", { "app/core/b.js": "export const load = path => import(path);" }, /import\(\) requires a literal module path/],
+  ["computed import path", { "app/core/b.ts": "export const load = path => import(path);" }, /import\(\) requires a literal module path/],
   ["inline import of a server type", { ...SERVER, "lib/s.mts": 'export type Row = import("./server.mts").Secret;' }, /imports lib\/server.mts, which is not a shared module/],
   ["typeof import with a wrong extension", { ...TYPES, "app/core/b.ts": 'export type A = typeof import("./a.js");' }, /imports ".\/a.js", which is not a file/],
-  ["a name that is not declared", { ...CORE, "app/pages/p.js": "export default { id: missing };\n" }, /Cannot find name 'missing'/],
-  ["a misspelled name", { ...CORE, "app/pages/p.js": "const total = 1;\nexport default totl;\n" }, /Cannot find name 'totl'. Did you mean 'total'/],
-  ["a shorthand property", { ...CORE, "app/pages/p.js": "export default { a };\n" }, /shorthand property 'a'/],
-  ["an exported name that does not exist", { ...CORE, "app/pages/p.js": 'import { c } from "../core/a.js";\nexport default c;\n' }, /no exported member 'c'/],
-  ["a module that does not exist", { ...CORE, "app/pages/p.js": 'import { a } from "../core/gone.js";\nexport default a;\n' }, /imports "..\/core\/gone.js", which is not a file/],
-  ["a default import of a module without one", { ...CORE, "app/pages/p.js": 'import a from "../core/a.js";\nexport default a;\n' }, /has no default export/],
-  ["one unused name in an import", { ...CORE, "app/pages/p.js": 'import { a, b } from "../core/a.js";\nexport default a;\n' }, /'b' is declared but its value is never read/],
-  ["an import none of whose names is used", { ...CORE, "app/pages/p.js": 'import { a, b } from "../core/a.js";\nexport default 1;\n' }, /All imports in import declaration are unused/],
-  ["a syntax error", { ...CORE, "app/pages/p.js": "export default (;\n" }, /app\/pages\/p.js:1:\d+: Expression expected/],
-  ["a file that cannot be read", { ...CORE, "app/pages/p.js": undefined }, /app\/pages\/p.js: cannot be read/],
-  ["core importing a component", { ...CORE, "app/components/c.js": "export const C = {};\n", "app/core/b.js": 'import { C } from "../components/c.js";\nexport const b = C;\n' }, /a core module imports the component module app\/components\/c.js/],
-  ["a page importing a page", { ...CORE, "app/pages/q.js": "export default {};\n", "app/pages/p.js": 'import q from "./q.js";\nexport default q;\n' }, /a page module imports the page module app\/pages\/q.js/],
-  ["a multi-line import against the layers", { ...CORE, "app/components/c.js": "export const C = {};\n", "app/core/b.js": 'import {\n  // the component\n  C,\n} from "../components/c.js";\nexport const b = C;\n' }, /a core module imports the component module/],
-  ["a re-export against the layers", { ...CORE, "app/pages/q.js": "export default {};\n", "app/core/b.js": 'export { default } from "../pages/q.js";\n' }, /a core module imports the page module app\/pages\/q.js/],
-  ["importing workbench.ts", { ...CORE, "workbench.ts": "export const shell = 1;\n", "app/components/c.js": 'import { shell } from "../../workbench.ts";\nexport const C = shell;\n' }, /imports workbench.ts/],
-  ["an import cycle", { "app/core/a.js": 'import { b } from "./b.js";\nexport const a = () => b;\n', "app/core/b.js": 'import { a } from "./a.js";\nexport const b = () => a;\n' }, /import cycle: app\/core\/([ab]).js -> app\/core\/(?!\1)[ab].js -> app\/core\/\1.js/],
+  ["a name that is not declared", { ...CORE, "app/pages/p.ts": "export default { id: missing };\n" }, /Cannot find name 'missing'/],
+  ["a misspelled name", { ...CORE, "app/pages/p.ts": "const total = 1;\nexport default totl;\n" }, /Cannot find name 'totl'. Did you mean 'total'/],
+  ["a shorthand property", { ...CORE, "app/pages/p.ts": "export default { a };\n" }, /shorthand property 'a'/],
+  ["an exported name that does not exist", { ...CORE, "app/pages/p.ts": 'import { c } from "../core/a.ts";\nexport default c;\n' }, /no exported member 'c'/],
+  ["a module that does not exist", { ...CORE, "app/pages/p.ts": 'import { a } from "../core/gone.ts";\nexport default a;\n' }, /imports "..\/core\/gone.ts", which is not a file/],
+  ["a default import of a module without one", { ...CORE, "app/pages/p.ts": 'import a from "../core/a.ts";\nexport default a;\n' }, /has no default export/],
+  ["one unused name in an import", { ...CORE, "app/pages/p.ts": 'import { a, b } from "../core/a.ts";\nexport default a;\n' }, /'b' is declared but its value is never read/],
+  ["an import none of whose names is used", { ...CORE, "app/pages/p.ts": 'import { a, b } from "../core/a.ts";\nexport default 1;\n' }, /All imports in import declaration are unused/],
+  ["a syntax error", { ...CORE, "app/pages/p.ts": "export default (;\n" }, /app\/pages\/p.ts:1:\d+: Expression expected/],
+  ["a file that cannot be read", { ...CORE, "app/pages/p.ts": undefined }, /app\/pages\/p.ts: cannot be read/],
+  ["core importing a component", { ...CORE, "app/components/c.ts": "export const C = {};\n", "app/core/b.ts": 'import { C } from "../components/c.ts";\nexport const b = C;\n' }, /a core module imports the component module app\/components\/c.ts/],
+  ["a page importing a page", { ...CORE, "app/pages/q.ts": "export default {};\n", "app/pages/p.ts": 'import q from "./q.ts";\nexport default q;\n' }, /a page module imports the page module app\/pages\/q.ts/],
+  ["a multi-line import against the layers", { ...CORE, "app/components/c.ts": "export const C = {};\n", "app/core/b.ts": 'import {\n  // the component\n  C,\n} from "../components/c.ts";\nexport const b = C;\n' }, /a core module imports the component module/],
+  ["a re-export against the layers", { ...CORE, "app/pages/q.ts": "export default {};\n", "app/core/b.ts": 'export { default } from "../pages/q.ts";\n' }, /a core module imports the page module app\/pages\/q.ts/],
+  ["importing workbench.ts", { ...CORE, "workbench.ts": "export const shell = 1;\n", "app/components/c.ts": 'import { shell } from "../../workbench.ts";\nexport const C = shell;\n' }, /imports workbench.ts/],
+  ["an import cycle", { "app/core/a.ts": 'import { b } from "./b.ts";\nexport const a = () => b;\n', "app/core/b.ts": 'import { a } from "./a.ts";\nexport const b = () => a;\n' }, /import cycle: app\/core\/([ab]).ts -> app\/core\/(?!\1)[ab].ts -> app\/core\/\1.ts/],
   ["a type error in TypeScript", { ...TYPES, "app/pages/p.ts": 'import { a } from "../core/a.ts";\nexport default { id: a.toUpperCase() };\n' }, /Property 'toUpperCase' does not exist on type '1'/],
   ["an implicit any in TypeScript", { "app/core/b.ts": "export function f(value) {\n  return value;\n}\n" }, /Parameter 'value' implicitly has an 'any' type/],
   ["an enum", { "app/core/b.ts": "export enum Mode { List }\n" }, /not allowed when 'erasableSyntaxOnly' is enabled/],
@@ -463,7 +410,7 @@ const COUNTER_EXAMPLES = [
   ["a .ts file imported as .js", { ...TYPES, "app/core/b.ts": 'import { a } from "./a.js";\nexport const b = a;\n' }, /imports ".\/a.js", which is not a file/],
   ["an import without its extension", { ...TYPES, "app/core/b.ts": 'import { a } from "./a";\nexport const b = a;\n' }, /imports ".\/a", which is not a file/],
   ["an import whose case differs", { ...TYPES, "app/core/b.ts": 'import { a } from "./A.ts";\nexport const b = a;\n' }, /imports ".\/A.ts", which is not a file/],
-  ["a page importing a server module", { ...SERVER, "app/pages/p.js": 'import { secret } from "../../lib/server.mts";\nexport default secret;\n' }, /imports lib\/server.mts, which is not a shared module/],
+  ["a page importing a server module", { ...SERVER, "app/pages/p.ts": 'import { secret } from "../../lib/server.mts";\nexport default secret;\n' }, /imports lib\/server.mts, which is not a shared module/],
   ["a shared module importing a server type", { ...SERVER, "lib/s.mts": 'import type { Secret } from "./server.mts";\nexport const s: Secret = { key: "" };\n' }, /lib\/s.mts: imports lib\/server.mts, which is not a shared module/],
   ["a shared module importing app/", { ...TYPES, "lib/s.mts": 'import { a } from "../app/core/a.ts";\nexport const s = a;\n' }, /a shared module imports the core module app\/core\/a.ts/],
   ["a shared module importing node:", { "lib/s.mts": 'import path from "node:path";\nexport const s = path.sep;\n' }, /lib\/s.mts: imports "node:path"/],
@@ -489,13 +436,15 @@ const WORKER_ACCEPTED = [
 ];
 // The same, checked with the server's options.
 const SERVER_COUNTER_EXAMPLES = [
+  ["a server module suppressing type checks", { "lib/server.mts": "// @ts-nocheck\nexport const count: number = 'one';" }, /type suppression/],
+  ["an unchecked parameter type in a shared model", { "lib/s.mts": "export const normalize = (raw: any) => raw;" }, /explicit any/],
   ["the server importing a type test", {
     "scripts/type-tests/server/check.mts": "export const test = 0;",
     "lib/server.mts": 'export { test } from "../scripts/type-tests/server/check.mts";',
   }, /a server module imports the serverTest module/],
   ["a server module using the DOM", { "lib/server.mts": "export const title = document.title;\n" }, /Cannot find name 'document'/],
   ["a server module importing app/", { ...TYPES, "lib/server.mts": 'import { a } from "../app/core/a.ts";\nexport const b = a;\n' }, /a server module imports the core module app\/core\/a.ts/],
-  ["a name that is not declared in server JavaScript", { "server.js": "module.exports = missing;\n" }, /Cannot find name 'missing'/],
+  ["a name that is not declared in a server module", { "lib/server.mts": "export const name = missing;\n" }, /Cannot find name 'missing'/],
   ["a server module importing a module that does not exist", { "lib/server.mts": 'import gone from "./gone.js";\nexport const b = gone;\n' }, /imports ".\/gone.js", which is not a file/],
   ["a server module importing a browser module", { ...BROWSER_LIB, "lib/server.mts": 'import { b } from "./b.mts";\nexport const s = b;\n' }, /a server module imports the browser module lib\/b.mts/],
 ];
@@ -504,10 +453,10 @@ const SERVER_ACCEPTED = [
     ...SERVER,
     "scripts/type-tests/server/check.mts": 'export type { Secret } from "../../../lib/server.mts";',
   }],
-  ["a server module importing node:, CommonJS and a shared module", {
+  ["a server importing node:, another server module and a shared type", {
     "lib/s.mts": "export interface Row { tag: string }\n",
-    "lib/c.js": "module.exports = { count: 1 };\n",
-    "lib/server.mts": 'import path from "node:path";\nimport c from "./c.js";\nimport type { Row } from "./s.mts";\nexport const row: Row = { tag: path.sep + c.count };\n',
+    "lib/c.mts": "export const count = 1;\n",
+    "lib/server.mts": 'import path from "node:path";\nimport { count } from "./c.mts";\nimport type { Row } from "./s.mts";\nexport const row: Row = { tag: path.sep + count };\n',
   }],
 ];
 // Valid calls and dependencies that must not be rejected.
@@ -536,7 +485,6 @@ const ACCEPTED = [
     "app/core/a.ts": 'export const load = () => import("./b.ts"); export type B = import("./b.ts").B;',
     "app/core/b.ts": 'import { load } from "./a.ts"; export type B = typeof load;',
   }],
-  ["a type error in JavaScript", { ...CORE, "app/pages/p.js": 'import { a } from "../core/a.js";\nexport default a.toUpperCase();\n' }],
   ["a cycle through import type", { "app/core/a.ts": 'import type { B } from "./b.ts";\nexport interface A { b?: B }\nexport const a = 1;\n', "app/core/b.ts": 'import { a } from "./a.ts";\nexport interface B { a: number }\nexport const b = a;\n' }],
   ["front-end code importing the browser, geometry and shared modules", {
     ...GEOMETRY,
@@ -598,6 +546,7 @@ const layers = readLayers(browser, worker, server);
 const ui = viewProject();
 const coverageCases = [
   ["app/pages/unchecked.js", /app modules must use TypeScript/],
+  ["lib/helper.js", /lib modules must use TypeScript/],
   ["ui/Excluded.vue", /missing TypeScript or SFC root/],
   ["forgotten.ts", /not listed or included/],
   ["scripts/nested/types.d.ts", /not listed or included/],

@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.browser.json",
-  "compilerOptions": { "strict": true, "checkJs": false },
+  "compilerOptions": { "strict": true },
   "vueCompilerOptions": {
     "strictTemplates": true,
     "dataAttributes": ["data-*"],

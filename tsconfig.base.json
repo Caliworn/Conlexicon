@@ -7,8 +7,7 @@
     "strict": true,
     "target": "es2022",
     "moduleDetection": "force",
-    "allowJs": true,
-    "checkJs": false,
+    "allowJs": false,
     "noUnusedLocals": true
   }
 }
