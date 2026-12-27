@@ -169,7 +169,7 @@ writeEntryChanges(db, previous, next, position, dictionary, options)
 
 ### 4.3 前端
 
-[前端重构](FRONTEND_REFACTOR_PLAN.md#22-提交后结束编辑的表单)的 F0 解决单个窗口内的重复提交。F2 沿用现行 PUT，F3 在打开编辑器时记录基准。以下版本条件、409 处理和冲突弹窗随 A05 一起启用，届时同步切换 [TS 端点声明](TYPESCRIPT_PLAN.md#26-f2-的首组端点)、服务端和两个编辑入口。
+[词条编辑会话](APP_SHELL_SPEC.md#未保存检查)在打开时记录编辑基准，阻止同一窗口内的重复提交。保存仍使用现行 PUT。以下版本条件、409 处理和冲突弹窗随 A05 一起启用，届时同步切换 [TS 端点声明](TYPESCRIPT_PLAN.md#26-f2-的首组端点)、服务端和两个编辑入口。
 
 **记录基准**
 

@@ -15,7 +15,6 @@
 | [Audit Open Issues](AUDIT_OPEN_ISSUES.md) | 长期清单 | 审计、安全审计与技术债复查中所有未解决问题的唯一清单：保存一致性、规则执行与算法、无关全量工作、代码质量与待测风险，含处理顺序；不含皮肤与视觉问题。 |
 | [SQLite Backend Specification](SQLITE_BACKEND_SPEC.md) | 现行规范 | SQLite 存储形态、索引串行与原子写入、repository 分层与能力边界、schema、搜索 projection、查询会话与结果缓存（身份、失效、cursor 重建、容量），以及基准前暂缓的优化。 |
 | [Import and Export Specification](IMPORT_EXPORT_SPEC.md) | 现行规范 | 旧 JSON 导入与转换服务、目录迁移脚本、导出 profile、备份与回滚；未实装的 SQLite／XLSX 交换与产品内迁移入口。 |
-| [Frontend Refactor Plan](FRONTEND_REFACTOR_PLAN.md) | 重构计划 | 导航与编辑会话、页面和外壳的职责边界、动态表单的节点寿命与时序验收。 |
 | [TypeScript Plan](TYPESCRIPT_PLAN.md) | 迁移计划 | 前端、共享模型和服务端的类型边界，剩余迁移范围及严格检查的验收条件。 |
 | [Entry Incremental Save Plan](ENTRY_INCREMENTAL_SAVE_PLAN.md) | 设计草案 | 审计 A20＋A05：词条写入只改动变化的主表列、子表和投影字段；`PUT` 基于 `updatedAt` 的条件保存与冲突确认。 |
 | [Search Optimization Plan](SEARCH_OPTIMIZATION_PLAN.md) | 设计草案 | 词条搜索：匹配程度优先排序、以编辑距离取代子序列的模糊语义、命中显示与搜索性能，附基准与原型数据。 |
@@ -44,7 +43,7 @@
 4. 处理查询窗口、cursor、筛选或功能结果时，读 API Contract 的“读取 API”与“分析、功能结果与质量查询”两节。
 5. 修改主题、材质或组件视觉时先读 [Style Skin Plan](STYLE_SKIN_PLAN.md)；实现层叠玻璃或液态玻璃时再读各自的皮肤规范。
 6. 修改语料库、Gloss 解析或例句前读 [Corpus Specification](CORPUS_SPEC.md)。
-7. 接手前端重构时，先读[前端重构计划](FRONTEND_REFACTOR_PLAN.md)和[应用外壳规范](APP_SHELL_SPEC.md)的未保存检查，再按涉及的模块查[TS 迁移计划](TYPESCRIPT_PLAN.md)。
+7. 修改前端导航和编辑流程时，先读[未保存检查](APP_SHELL_SPEC.md#未保存检查)和[前端代码结构](APP_SHELL_SPEC.md#5-前端代码结构)。类型迁移范围和验收见 [TS 迁移计划](TYPESCRIPT_PLAN.md)。
 8. 开始阶段 A+ 或其他计划前，先读对应计划文档并按 `AGENTS.md` 做独立复评。追溯历史决策背景时再查 [Handoff History](archive/HANDOFF_HISTORY.md)。
 
 文档中以反引号标出的源码和脚本路径默认相对于仓库根目录；Markdown 链接则相对于当前文档解析。
