@@ -1,3 +1,4 @@
+import { isCompositionKey } from "../app/core/dom.ts";
 import { computed, nextTick, ref, shallowReactive } from "vue";
 import { createInlineEdits, type Edit } from "../app/workspace/inline-edits.ts";
 import type { TagActions } from "../app/pages/tags-page.ts";
@@ -152,7 +153,7 @@ export function createTags() {
     void showPending();
   }
   async function addKey(event: KeyboardEvent) {
-    if (event.isComposing || event.keyCode === 229) return;
+    if (isCompositionKey(event)) return;
     if (event.key === "Escape") return closeAdd();
     const input = event.currentTarget;
     if (!(input instanceof HTMLInputElement) || event.key !== "Enter") return;
@@ -188,7 +189,7 @@ export function createTags() {
       () => actions.registry({ op: "update", tag: row.tag, displayLabel }));
   }
   function labelKey(event: KeyboardEvent, row: TagUsageRow) {
-    if (event.isComposing || event.keyCode === 229 || !(event.currentTarget instanceof HTMLInputElement)) return;
+    if (isCompositionKey(event) || !(event.currentTarget instanceof HTMLInputElement)) return;
     if (event.key === "Enter") {
       event.preventDefault();
       changeLabel(row, event.currentTarget);
@@ -225,7 +226,7 @@ export function createTags() {
     }
   }
   function rowKey(event: KeyboardEvent, row: TagUsageRow) {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229
+    if (event.defaultPrevented || isCompositionKey(event)
       || (event.target instanceof HTMLInputElement && event.target.type === "text")) return;
     const key = ui.compact && event.key === "ArrowLeft" ? "ArrowUp"
       : ui.compact && event.key === "ArrowRight" ? "ArrowDown" : event.key;

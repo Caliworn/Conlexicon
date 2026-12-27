@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isCompositionKey } from "../app/core/dom.ts";
 import { shallowRef, ref, onMounted, onBeforeUnmount, nextTick } from "vue";
 import { answerPrompt, editPrompt, initDialogs, closeInfoDialog, type Info, type Prompt } from "../app/core/dialogs.ts";
 import { appOverlays } from "../app/core/overlays.ts";
@@ -23,7 +24,7 @@ let timer = 0;
 let dispose: (() => void) | undefined;
 
 function inputKey(event: KeyboardEvent) {
-  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+  if (event.key !== "Enter" || isCompositionKey(event)) return;
   event.preventDefault();
   answerPrompt("accept");
 }

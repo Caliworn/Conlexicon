@@ -1,5 +1,5 @@
 const { test, expect } = require("./support/fixtures");
-const { api, exitPrompt, holdRequests, loadedCorpusCards, openView, putSettings, reloadApp } = require("./support/app");
+const { api, compositionKey, exitPrompt, holdRequests, loadedCorpusCards, openView, putSettings, reloadApp } = require("./support/app");
 
 function compose(cdp, text) {
   return cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
@@ -97,9 +97,7 @@ test("example search defers the IME pre-edit and reserves Tab for the input meth
   await row.locator('[data-optional-definition-field="example"]').click();
   const search = row.locator("[data-example-search]");
   await search.focus();
-  expect.soft(await search.evaluate(node => node.dispatchEvent(new KeyboardEvent("keydown", {
-    key: "Tab", keyCode: 229, bubbles: true, cancelable: true,
-  })))).toBe(true);
+  expect(await compositionKey(search, "Tab", { keyCode: 229 })).toBe(false);
   expect.soft(await search.inputValue()).toBe("");
   const queries = [];
   page.on("request", request => {

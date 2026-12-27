@@ -1,7 +1,7 @@
 // Entry reads can outlive their selection. Stop the actual HTTP request
 // and decide whether to return the response before or after navigating.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, holdRequests, putSettings, reloadApp } = require("./support/app");
+const { api, compositionKey, getEntry, holdRequests, putSettings, reloadApp } = require("./support/app");
 
 const cards = (page) => page.locator("#entryList .entry-card");
 const selected = (page) => page.locator("#entryList .entry-card.active");
@@ -206,6 +206,8 @@ async function leaveNetworkForChild(page, app) {
   const child = network.locator('.network-svg-node.derived[data-network-active="true"]')
     .filter({ has: page.locator("text", { hasText: entry.lemma }) });
   await child.focus();
+  expect(await compositionKey(child, "Enter", { keyCode: 229 })).toBe(false);
+  await expect(child).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(network.locator('.network-svg-node.focus[data-network-active="true"]')).toHaveAccessibleName(/^zznetworkchild/);
   await page.keyboard.press("Escape");

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isCompositionKey } from "../app/core/dom.ts";
 import { nextTick, ref, watch } from "vue";
 import { useWorkbench } from "./application.ts";
 import { skins, densities } from "./appearance.ts";
@@ -51,7 +52,7 @@ watch(opened, (opening, _, cleanup) => {
   window.addEventListener("resize", () => close(), { signal });
   document.addEventListener("visibilitychange", () => { if (document.hidden) close(); }, { signal });
   document.addEventListener("keydown", event => {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || appOverlays.top()) return;
+    if (event.defaultPrevented || isCompositionKey(event) || appOverlays.top()) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -61,7 +62,7 @@ watch(opened, (opening, _, cleanup) => {
 }, { flush: "post" });
 
 function keydown(event: KeyboardEvent) {
-  if (!menu.value || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+  if (!menu.value || isCompositionKey(event) || event.defaultPrevented) return;
   const items = [...menu.value.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
   const index = items.findIndex(item => item === document.activeElement);
   if (index < 0) return;

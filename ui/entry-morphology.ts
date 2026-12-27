@@ -1,3 +1,4 @@
+import { isCompositionKey } from "../app/core/dom.ts";
 import { shallowReactive } from "vue";
 import { aText, t } from "../app/core/i18n.ts";
 import { appConfirm } from "../app/core/dialogs.ts";
@@ -174,7 +175,7 @@ function createForm(
     set(id, cell, value ? { rowId: cell.rowId, columnId: cell.columnId, kind: "form", value } : null);
   }
   function menu(id: string, cell: EditCell, event: MouseEvent | KeyboardEvent) {
-    if (event instanceof KeyboardEvent && (event.isComposing || !(event.key === "ContextMenu" || event.shiftKey && event.key === "F10"))) return;
+    if (event instanceof KeyboardEvent && (isCompositionKey(event) || !(event.key === "ContextMenu" || event.shiftKey && event.key === "F10"))) return;
     const input = cell.field.input;
     if (!input) return;
     event.preventDefault();

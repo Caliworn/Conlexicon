@@ -1,3 +1,5 @@
+import { isCompositionKey } from "./dom.ts";
+
 // Arrow keys move focus. A radio changes on movement; a tab waits for
 // native activation. Ignore composition and shortcuts handled by a child.
 function isElement(target: EventTarget | null): target is Element {
@@ -5,7 +7,7 @@ function isElement(target: EventTarget | null): target is Element {
 }
 
 export function handleSelectionKeydown(event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || !isElement(event.target)) return;
+  if (isCompositionKey(event) || event.defaultPrevented || !isElement(event.target)) return;
   const item = event.target.closest<HTMLButtonElement>('[role="tab"], [role="radio"]');
   const group = item?.closest('[role="tablist"], [role="radiogroup"]');
   const radio = item?.getAttribute("role") === "radio";

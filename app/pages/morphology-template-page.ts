@@ -2,6 +2,7 @@
 // in a structure view (slots, rules, inheritance, assignment trial) and a tables view (rows,
 // columns, cells, word-form trial). The controller owns transitions, persistence and keyboard/drag
 // operations. Vue owns both layouts, the preview, the confirmation and the input nodes.
+import { isCompositionKey } from "../core/dom.ts";
 import { FilterActions } from "../components/filter-actions.ts";
 import { aText, t } from "../core/i18n.ts";
 import { appOverlays } from "../core/overlays.ts";
@@ -897,9 +898,8 @@ export default function createMorphologyTemplatePage() {
     showToast(message);
   }
 
-  function handleMorphologyPickKeydown(event: KeyboardEvent) {
-    const page = morphologyPageState();
-    if (!page.pick || event.isComposing) return false;
+  function handleMorphologyPickKeydown(event: KeyboardEvent, page: TemplateSession) {
+    if (!page.pick) return false;
     const shape = draftModel.rootTable(page.draft, page.selectedTableId);
     const { pick } = page;
     const step = (axis: MorphologyAxis, id: string, delta: number) => {
@@ -1431,9 +1431,9 @@ export default function createMorphologyTemplatePage() {
   };
 
   function handleMorphologyPageKeydown(event: KeyboardEvent) {
+    if (isCompositionKey(event)) return;
     const page = morphologyPageState();
-    if (page.pick && handleMorphologyPickKeydown(event)) return;
-    if (event.isComposing || event.keyCode === 229) return;
+    if (handleMorphologyPickKeydown(event, page)) return;
     if (page.parentPickerTableId) {
       if (event.key === "Escape") {
         event.preventDefault();

@@ -1,7 +1,7 @@
 // Real template editing, including the interaction between keyed fields,
 // the native modal drawer, preview ownership and the server's removal guard.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, holdRequests, openView, reloadApp } = require("./support/app");
+const { api, compositionKey, getEntry, holdRequests, openView, reloadApp } = require("./support/app");
 
 const panel = page => page.locator("#morphologyTablesView");
 const card = page => panel(page).locator(".morphology-table-card").first();
@@ -62,6 +62,9 @@ test("inherited cells, keyboard reference picking and axis moves persist with th
   await expect(second).toHaveAttribute("placeholder", /继承.*-na/);
   await second.press("Shift+F10");
   await item(page, /设为同/).click();
+  await expect(panel(page).locator(".morphology-pick-banner")).toBeVisible();
+  expect(await compositionKey(second, "Escape", { keyCode: 229 })).toBe(false);
+  expect(await compositionKey(second, "Enter")).toBe(false);
   await expect(panel(page).locator(".morphology-pick-banner")).toBeVisible();
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Enter");

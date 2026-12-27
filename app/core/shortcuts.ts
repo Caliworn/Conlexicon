@@ -2,7 +2,7 @@
 // available now. Pages own their forms and the modal stack owns key priority.
 import { closeContextMenu } from "./context-menu.ts";
 import { appInfoDialog } from "./dialogs.ts";
-import { isSaveShortcutEvent, singleLineField } from "./dom.ts";
+import { isSaveShortcutEvent, singleLineField, isCompositionKey } from "./dom.ts";
 import { t } from "./i18n.ts";
 import { appOverlays } from "./overlays.ts";
 
@@ -44,7 +44,7 @@ export function bindAppShortcuts(signal: AbortSignal, controls: Controls) {
   // Ctrl/Cmd+Enter is decided once, before a local handler can change the
   // active form or the top layer. Quick entry receives the key via "pass".
   function handleNewEntryShortcut(event: KeyboardEvent) {
-    if (event.isComposing || event.keyCode === 229 || event.key !== "Enter"
+    if (isCompositionKey(event) || event.key !== "Enter"
       || !(event.ctrlKey || event.metaKey) || event.altKey) return;
     if (appOverlays.blocksShortcut("newEntry", event)) return;
     event.preventDefault();
@@ -63,7 +63,7 @@ export function bindAppShortcuts(signal: AbortSignal, controls: Controls) {
   }
 
   function handleKeydown(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented || isCompositionKey(event)) return;
     if (appOverlays.handleKeydown(event)) return;
     const save = isSaveShortcutEvent(event);
     const layer = appOverlays.top();

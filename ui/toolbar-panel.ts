@@ -1,3 +1,4 @@
+import { isCompositionKey } from "../app/core/dom.ts";
 import { computed, onUpdated, ref, watch } from "vue";
 import type { Menu, createToolbar } from "./toolbar.ts";
 import { appOverlays } from "../app/core/overlays.ts";
@@ -46,7 +47,7 @@ export function useToolbarPanel(toolbar: ReturnType<typeof createToolbar>, type:
       if (event.target instanceof Node && !host.contains(event.target) && !target.contains(event.target)) toolbar.close();
     }, { signal, capture: true });
     document.addEventListener("keydown", event => {
-      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || appOverlays.top()) return;
+      if (isCompositionKey(event) || event.defaultPrevented || appOverlays.top()) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -60,7 +61,7 @@ export function useToolbarPanel(toolbar: ReturnType<typeof createToolbar>, type:
 
   function navigate(event: KeyboardEvent) {
     const host = panel.value;
-    if (!host || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (!host || event.defaultPrevented || isCompositionKey(event)) return;
     if (event.key === "Tab") {
       if (type !== "sort") {
         const items = [...host.querySelectorAll<HTMLElement>("button, input")]

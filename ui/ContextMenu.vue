@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isCompositionKey } from "../app/core/dom.ts";
 import { onMounted, onBeforeUnmount, shallowRef, ref, watch } from "vue";
 import { initContextMenu, closeContextMenu, cancelMenu, activateMenuItem, type ContextMenu } from "../app/core/context-menu.ts";
 import { appOverlays } from "../app/core/overlays.ts";
@@ -34,7 +35,7 @@ watch(current, (session, _, cleanup) => {
     if (event.target instanceof Node && !host.contains(event.target)) closeContextMenu();
   }, { signal, capture: true });
   document.addEventListener("keydown", event => {
-    if (session.owner !== appOverlays.top() || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+    if (session.owner !== appOverlays.top() || isCompositionKey(event) || event.defaultPrevented) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopImmediatePropagation();

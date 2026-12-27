@@ -2,7 +2,7 @@
 // (README, "语料库"). Order, groups and links are read back through the API. The corpus
 // auto-save is covered in autosave.spec.js.
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, loadedCorpusCards, openView, reloadApp } = require("./support/app");
+const { api, compositionKey, getEntry, loadedCorpusCards, openView, reloadApp } = require("./support/app");
 
 const list = (page) => page.locator("#corpusItemList");
 const card = (page, id) => page.locator(`#corpusItemList .corpus-item-card[data-corpus-item-id="${id}"]`);
@@ -93,6 +93,7 @@ test("Alt+arrows move an item within its group", async ({ page, app }) => {
   await openCorpus(page);
 
   await card(page, ids.a1).focus();
+  expect(await compositionKey(card(page, ids.a1), "ArrowDown", { altKey: true, keyCode: 229 })).toBe(false);
   let moved = waitForCorpus(page, "POST", /\/move$/);
   await page.keyboard.press("Alt+ArrowDown");
   await moved;

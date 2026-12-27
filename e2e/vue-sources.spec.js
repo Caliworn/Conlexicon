@@ -1,5 +1,5 @@
 const { test, expect } = require("./support/fixtures");
-const { api, exitPrompt, getEntry, holdRequests, openView, reloadApp, replaceFixture } = require("./support/app");
+const { api, compositionKey, exitPrompt, getEntry, holdRequests, openView, reloadApp, replaceFixture } = require("./support/app");
 
 const queryPath = /\/source-candidates\/query$/;
 const collection = app => "/api/dictionaries/" + app.dictionaryId + "/entries";
@@ -124,6 +124,8 @@ for (const mode of ["full", "partial"]) {
     await options.first().click();
     await expect(cards).toHaveCount(before + 2);
     const moved = await cards.last().elementHandle();
+    expect(await compositionKey(cards.last(), "ArrowLeft", { altKey: true })).toBe(false);
+    await expect(cards.last()).toContainText(a.lemma);
     await cards.last().press("Alt+ArrowLeft");
     await expect(cards.nth(before)).toContainText(a.lemma);
     expect(await moved.evaluate(item => item === document.activeElement)).toBe(true);

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isCompositionKey } from "../app/core/dom.ts";
 import { computed } from "vue";
 import { useWorkbench } from "./application.ts";
 import { useToolbarPanel } from "./toolbar-panel.ts";
@@ -47,7 +48,7 @@ function choose(value: EntryQuerySort) {
   toolbar.sort(value);
 }
 function handleKey(event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229 || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+  if (isCompositionKey(event) || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
   event.preventDefault();
   toolbar.open("sort", event.key === "ArrowUp");
 }

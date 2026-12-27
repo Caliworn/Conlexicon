@@ -1,5 +1,5 @@
 const { test, expect } = require("./support/fixtures");
-const { api, getEntry, reloadApp } = require("./support/app");
+const { api, compositionKey, getEntry, reloadApp } = require("./support/app");
 
 const action = (scope, key) => scope.locator('[data-entry-morphology-action="' + key + '"]');
 const cell = (scope, label) => scope.getByRole("textbox", { name: label, exact: true });
@@ -47,6 +47,8 @@ for (const mode of ["full", "partial"]) {
     await expect(source).toBeFocused();
     await expect(follower).toHaveAttribute("placeholder", "override-test");
     const node = await source.elementHandle();
+    expect(await compositionKey(follower, "F10", { keyCode: 229, shiftKey: true })).toBe(false);
+    await expect(page.getByRole("menu")).toHaveCount(0);
     await follower.press("Shift+F10");
     await page.getByRole("menuitem", { name: "标为不存在" }).click();
     await expect(follower).toHaveAttribute("placeholder", "覆写为不存在");

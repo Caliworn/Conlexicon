@@ -1,3 +1,5 @@
+import { isCompositionKey } from "./dom.ts";
+
 // Open modal surfaces form a stack, and only the top one decides what a key does. The shell's
 // document keydown handler routes Tab and Escape through handleKeydown(); the global shortcuts
 // ask blocksShortcut() before they act. Menus, popovers and tooltips are not layers.
@@ -102,7 +104,7 @@ export const appOverlays = (() => {
     },
     // True when the top layer took the key, so the page underneath must not handle it.
     handleKeydown(event: KeyboardEvent): boolean {
-      if (event.isComposing || event.keyCode === 229) return false;
+      if (isCompositionKey(event)) return false;
       const layer = top();
       if (!layer) {
         return false;

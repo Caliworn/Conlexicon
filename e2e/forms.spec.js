@@ -3,7 +3,7 @@
 // "未保存检查"). Saved values are read back through the API; the docs auto-save is covered in
 // autosave.spec.js.
 const { test, expect } = require("./support/fixtures");
-const { api, openView, putSettings, reloadApp } = require("./support/app");
+const { api, compositionKey, openView, putSettings, reloadApp } = require("./support/app");
 
 const confirmDialog = (page) => page.getByRole("dialog", { name: "确认操作" });
 const toast = (page, text) => page.locator(".toast").filter({ hasText: text });
@@ -84,6 +84,8 @@ test.describe("other settings", () => {
     const toolsBefore = await shownOrder(tools, "data-view");
 
     await sections.locator(".tool-order-card").first().focus();
+    expect(await compositionKey(sections.locator(".tool-order-card").first(), "ArrowDown", { altKey: true })).toBe(false);
+    expect(await shownOrder(sections, "data-entry-section")).toEqual(sectionsBefore);
     await page.keyboard.press("Alt+ArrowDown");
     await expect(sections.locator(".tool-order-card").nth(1)).toBeFocused();
     await tools.locator(".tool-order-card").first().focus();

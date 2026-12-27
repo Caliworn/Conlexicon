@@ -6,7 +6,7 @@ import { appOverlays } from "../core/overlays.ts";
 import { closeContextMenu } from "../core/context-menu.ts";
 import { showApiErrorToast } from "../core/api.ts";
 
-import { applyTextEdit } from "../core/dom.ts";
+import { applyTextEdit, isCompositionKey } from "../core/dom.ts";
 import type { Dictionary, PageDescriptor, View } from "../core/page-registry.ts";
 import type { EntryDetail, EntrySummary, EntryRelations, SourceBinding } from "../../lib/api-contract.mts";
 import type { DictionarySettings } from "../../lib/dictionary-data-model.mts";
@@ -663,7 +663,7 @@ export default function createEditorPage() {
   // fell back to the body after a click on empty form space; elsewhere, such as the search box,
   // Escape keeps its own meaning.
   function handleEscape(event: KeyboardEvent) {
-    if (!currentEdit || event.isComposing) return false;
+    if (!currentEdit || isCompositionKey(event)) return false;
     const onBody = event.target === document.body && (editingFullEntry() || currentEdit.session.saving);
     if (!onBody && !entryEditFormAt(event.target)) return false;
     event.preventDefault();

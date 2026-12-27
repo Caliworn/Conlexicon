@@ -1,6 +1,6 @@
 // Read-only column layout, localized diagnostics and native text edits.
 // The source text is projected as text nodes by the Vue GlossText component.
-import { applyTextEdit } from "../core/dom.ts";
+import { applyTextEdit, isCompositionKey } from "../core/dom.ts";
 import { formatText } from "../core/i18n.ts";
 import type { GlaLayout, GlossIssue, ParsedGloss } from "../../lib/gloss-model.mts";
 import * as glossModel from "../../lib/gloss-model.mts";
@@ -59,7 +59,7 @@ export const GlossView = (() => {
   // boxes. K is small caps there instead of the entry search.
   function handleGlossFormatShortcut(event: KeyboardEvent) {
     const textarea = event.target;
-    if (!(textarea instanceof HTMLTextAreaElement) || !textarea.hasAttribute("data-gloss-format") || event.isComposing || event.keyCode === 229
+    if (!(textarea instanceof HTMLTextAreaElement) || !textarea.hasAttribute("data-gloss-format") || isCompositionKey(event)
       || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
       return false;
     }

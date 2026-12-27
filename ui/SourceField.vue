@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isCompositionKey } from "../app/core/dom.ts";
 import { vHint } from "./tooltips.ts";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useWorkbench } from "./application.ts";
@@ -44,7 +45,7 @@ function select(index: number) {
   if (summary) emit("pick", summary);
 }
 function keydown(event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229 || view.composing) return;
+  if (isCompositionKey(event) || view.composing) return;
   const count = open.value && !view.stale ? view.candidates.length : 0;
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     if (!count) return;
@@ -125,7 +126,7 @@ function drop(event: DragEvent) {
   finish();
 }
 function reorder(event: KeyboardEvent, index: number) {
-  if (!event.altKey || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+  if (isCompositionKey(event) || !event.altKey || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
   event.preventDefault();
   move(index, index + (["ArrowLeft", "ArrowUp"].includes(event.key) ? -1 : 1));
 }

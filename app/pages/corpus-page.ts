@@ -1,5 +1,6 @@
 // The page owns editor lifetime, movement and leave decisions. Its window
 // cache has snapshot lifetime and publishes only to the current list.
+import { isCompositionKey } from "../core/dom.ts";
 import { VirtualList } from "../components/virtual-list.ts";
 import { aText, formatText, t } from "../core/i18n.ts";
 import { appConfirm, appInfoDialog, appTextPrompt, showToast } from "../core/dialogs.ts";
@@ -198,7 +199,7 @@ export default function createCorpusPage() {
   }
 
   function moveKey(id: string, event: KeyboardEvent) {
-    if (!(event.currentTarget instanceof HTMLElement) || event.isComposing || !event.currentTarget.draggable || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+    if (!(event.currentTarget instanceof HTMLElement) || isCompositionKey(event) || !event.currentTarget.draggable || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
       || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
     event.preventDefault();
     moveCorpusItemBy(id, event.key === "ArrowUp" ? -1 : 1);

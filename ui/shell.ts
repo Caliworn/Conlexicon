@@ -1,3 +1,4 @@
+import { isCompositionKey } from "../app/core/dom.ts";
 import { nextTick, ref, shallowReactive } from "vue";
 import { appOverlays } from "../app/core/overlays.ts";
 
@@ -107,7 +108,7 @@ export function createShell(canBrowse: () => boolean) {
     }, { once: true });
   }
   function keydown(event: KeyboardEvent) {
-    if (!ui.drawer || appOverlays.top() || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return false;
+    if (!ui.drawer || appOverlays.top() || isCompositionKey(event) || event.defaultPrevented) return false;
     if (event.key === "Escape") {
       event.preventDefault();
       return close(true);

@@ -1,3 +1,4 @@
+import { isCompositionKey } from "../app/core/dom.ts";
 import { computed, nextTick, ref, shallowReactive, shallowRef, type ObjectDirective } from "vue";
 import { formatText, t } from "../app/core/i18n.ts";
 import { appOverlays, type Layer } from "../app/core/overlays.ts";
@@ -419,7 +420,7 @@ export function createQuickEntry(tr: (key: string) => string) {
 
   function keydown(event: KeyboardEvent) {
     const state = active.value;
-    if (!state || appOverlays.top() !== layer || event.isComposing || event.keyCode === 229) return;
+    if (!state || appOverlays.top() !== layer || isCompositionKey(event)) return;
     const modifier = (event.ctrlKey || event.metaKey) && !event.altKey;
     if (modifier && (event.key === "Enter" || (!event.shiftKey && event.key.toLowerCase() === "s"))) {
       event.preventDefault();

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isCompositionKey } from "../app/core/dom.ts";
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef } from "vue";
 import { useWorkbench } from "./application.ts";
 import { inlineEdits } from "./tags.ts";
@@ -49,7 +50,7 @@ function inputLimit(event: Event) {
   limits.edit("limit", event.currentTarget.value);
 }
 function submitLimit(event: Event) {
-  if (event instanceof KeyboardEvent && (event.isComposing || event.keyCode === 229)) return;
+  if (event instanceof KeyboardEvent && isCompositionKey(event)) return;
   const input = event.currentTarget;
   if (!(input instanceof HTMLInputElement)) return;
   event.preventDefault();

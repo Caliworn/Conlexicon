@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Keep the marker and the cached static SVG nodes in the graph's lifetime.
 // The panel remains mounted between openings, but the graph can be large.
+import { activateOnKey } from "../app/core/dom.ts";
 import { vHint } from "./tooltips.ts";
 import { useWorkbench } from "./application.ts";
 import type { NetworkScene } from "./network.ts";
@@ -39,7 +40,7 @@ function retire(node: Element) {
         data-network-active="true" :data-entry-id="node.id" :aria-label="node.label"
         data-app-tooltip="always" data-app-tooltip-wrap="true" data-app-tooltip-variant="rich"
         v-hint="node.tooltip" @click="network.navigate(node.id)"
-        @keydown.enter.prevent="network.navigate(node.id)" @keydown.space.prevent="network.navigate(node.id)">
+        @keydown="activateOnKey($event, () => network.navigate(node.id))">
         <rect rx="10" ry="10" :x="-node.box.width / 2" :y="-node.box.height / 2"
           :width="node.box.width" :height="node.box.height"></rect>
         <text class="network-node-lemma" text-anchor="middle" :y="node.lemmaY">{{ node.lemma }}</text>

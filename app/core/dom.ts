@@ -1,3 +1,16 @@
+// At an IME boundary the browser may report only the compatibility
+// code, without setting isComposing on the first or last keystroke.
+export function isCompositionKey(event: KeyboardEvent) {
+  return event.isComposing || event.keyCode === 229;
+}
+
+// Non-native role="button" controls supply their own keyboard activation.
+export function activateOnKey(event: KeyboardEvent, activate: () => void) {
+  if (event.defaultPrevented || isCompositionKey(event) || (event.key !== "Enter" && event.key !== " ")) return;
+  event.preventDefault();
+  activate();
+}
+
 export function isSaveShortcutEvent(event: KeyboardEvent) {
   return (event.ctrlKey || event.metaKey)
     && !event.altKey

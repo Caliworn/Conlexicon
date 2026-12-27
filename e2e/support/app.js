@@ -93,7 +93,18 @@ async function holdRequests(page, method, pattern) {
   };
 }
 
-// A cancelled beforeunload asks the browser to prompt.
+// A candidate key may arrive with only the legacy code on the first or
+// last keystroke. Return whether the application consumed the key.
+function compositionKey(target, key, options = {}) {
+  return target.evaluate((node, { key, options }) => {
+    const event = new KeyboardEvent("keydown", {
+      key, isComposing: options.keyCode !== 229, bubbles: true, cancelable: true, ...options,
+    });
+    node.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, { key, options });
+}
+
 // Hold the native file chooser to reproduce a write already in flight
 // when replacement starts. New edits are locked once import is confirmed.
 async function openOverwritePicker(page) {
@@ -109,6 +120,7 @@ async function openOverwritePicker(page) {
   };
 }
 
+// A cancelled beforeunload asks the browser to prompt.
 function exitPrompt(page) {
   return page.evaluate(() => {
     const event = new Event("beforeunload", { cancelable: true });
@@ -117,4 +129,4 @@ function exitPrompt(page) {
   });
 }
 
-module.exports = { api, exitPrompt, expectAppearance, getEntry, holdRequests, loadedCorpusCards, openOverwritePicker, openView, putPreferences, putSettings, reloadApp, replaceFixture };
+module.exports = { api, compositionKey, exitPrompt, expectAppearance, getEntry, holdRequests, loadedCorpusCards, openOverwritePicker, openView, putPreferences, putSettings, reloadApp, replaceFixture };

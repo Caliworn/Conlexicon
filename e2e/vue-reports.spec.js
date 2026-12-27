@@ -1,7 +1,7 @@
 // An import can replace every row while keeping both dictionary ID and
 // updatedAt. Exercise the real overwrite prompt and delayed HTTP responses.
 const { test, expect } = require("./support/fixtures");
-const { api, openView, reloadApp, replaceFixture } = require("./support/app");
+const { api, compositionKey, openView, reloadApp, replaceFixture } = require("./support/app");
 
 const summary = page => page.locator("#analysisView .analysis-overview-primary strong").first();
 const issues = page => page.locator("#qualityView .analysis-issue button[data-entry-id]");
@@ -220,6 +220,8 @@ test("returning a slow IPA result preserves the focused tab and keyboard-accessi
   await expect(fact).toBeVisible();
   const count = await fact.locator("dd").textContent();
   const label = await fact.locator("dt").textContent();
+  expect(await compositionKey(fact, " ", { keyCode: 229 })).toBe(false);
+  await expect(fact).toBeVisible();
   await fact.press("Space");
   await expect(page.locator("#activeFilterLabel")).toContainText(label);
   await expect(page.locator("#entryListStatusCount")).toHaveText(count + " 条");

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isCompositionKey } from "../app/core/dom.ts";
 import { nextTick, onBeforeUnmount, ref, shallowRef } from "vue";
 import { GlossView } from "../app/components/gloss-view.ts";
 import { GlossText } from "./gloss.ts";
@@ -63,7 +64,7 @@ function schedule(mode: "clear" | "delayed" | "immediate") {
 function fillLemma(event: KeyboardEvent) {
   const input = search.value;
   if (!input || input.value || event.defaultPrevented || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey
-    || composing || event.isComposing || event.keyCode === 229) return;
+    || composing || isCompositionKey(event)) return;
   const full = input.form?.querySelector<HTMLTextAreaElement>("#lemmaInput");
   const lemma = (full?.value ?? actions.selectedEntryLemma()).trim();
   if (!lemma) return;

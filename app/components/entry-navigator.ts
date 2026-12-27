@@ -1,5 +1,6 @@
 // Own the rail, its hover read and the two stages of a tick jump. The
 // current query, expansion decisions and selection belong to the caller.
+import { isCompositionKey } from "../core/dom.ts";
 import { aText } from "../core/i18n.ts";
 import { VirtualList, type VirtualController } from "./virtual-list.ts";
 import { EntryRowLayout, type EntryRow } from "./entry-row-layout.ts";
@@ -191,7 +192,7 @@ function create<V>(list: VirtualController<EntryRow, V>, options: Options) {
       if (event.button === 1) interrupt();
     }, { signal, passive: true });
     frame.addEventListener("keydown", event => {
-      if (!event.isComposing && ["PageDown", "PageUp", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+      if (!isCompositionKey(event) && ["PageDown", "PageUp", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
         interrupt();
       }
     }, { signal, passive: true });

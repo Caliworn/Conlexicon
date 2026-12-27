@@ -1,3 +1,4 @@
+import { isCompositionKey } from "../app/core/dom.ts";
 import { nextTick, type ObjectDirective } from "vue";
 import { useWorkbench } from "./application.ts";
 
@@ -76,6 +77,7 @@ export function useSortable(item: string, handle = item): ObjectDirective<HTMLEl
       }, { signal });
       list.addEventListener("dragend", finish, { signal });
       list.addEventListener("keydown", event => {
+        if (isCompositionKey(event)) return;
         const target = event.target;
         if (!(target instanceof HTMLElement) || !target.matches(handle) || !event.altKey
           || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
