@@ -6,7 +6,8 @@ import { GlossView } from "../app/components/gloss-view.ts";
 import { GlossText } from "./gloss.ts";
 import { glossSourceStart } from "../lib/gloss-model.mts";
 
-const { actions: { corpus, dictionarySettings }, tr, views: { measurements: { vAutoHeight }, corpus: { view } } } = useWorkbench();
+const { actions: { corpus, dictionarySettings }, tr, views: { measurements: { vAutoHeight }, corpus: { view, composition } } } = useWorkbench();
+const editEvents = composition.edits(corpus.edited);
 function format(command: string) {
   const box = view.fields?.content.input;
   if (box instanceof HTMLTextAreaElement) GlossView.applyInlineMark(box, command);
@@ -27,7 +28,7 @@ function jump(event: MouseEvent) {
 </script>
 <template>
   <form v-if="view.fields" :key="view.fields.key" class="corpus-form" :data-corpus-item-id="view.id"
-    :aria-busy="view.deleting || undefined" :inert="view.deleting" autocomplete="off" @submit.prevent="corpus.save" @input="corpus.edited">
+    :aria-busy="view.deleting || undefined" :inert="view.deleting" autocomplete="off" @submit.prevent="corpus.save" v-on="editEvents">
     <div class="form-heading compact-heading">
       <div>
         <p class="eyebrow">{{ tr("corpusItem") }}</p>

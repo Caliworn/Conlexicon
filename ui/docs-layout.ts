@@ -5,6 +5,7 @@ import { t } from "../app/core/i18n.ts";
 import { appOverlays } from "../app/core/overlays.ts";
 import type { DictionaryInstance } from "../app/workspace/entry-writes.ts";
 import { createMarkdown } from "./markdown.ts";
+import { createDraftComposition } from "./native.ts";
 
 type Pane = "editor" | "preview";
 type Mode = "edit" | "preview" | "split";
@@ -18,6 +19,7 @@ interface Nodes {
 }
 
 export function createDocsLayout() {
+  const composition = createDraftComposition();
   // The mode the user chose. Up to 980px wide there is no split mode, and "split" shows the
   // editor until the window is wide again.
   let docsViewMode: Mode = "split";
@@ -93,6 +95,7 @@ export function createDocsLayout() {
   }
 
   function replace(markdown: string) {
+    composition.reset();
     if (dom.input.value !== markdown) {
       dom.input.value = markdown;
       stale.editor = true;
@@ -621,7 +624,8 @@ export function createDocsLayout() {
 
   return {
     display, mount, show, replace, restorePaneScroll,
-    read: () => dom.input.value,
+    composition, composing: composition.changed,
+    read: () => composition.committed(dom.input),
     hidden: () => Boolean(dom.panel.hidden),
     edit: handleDocsInput,
     scrollEditor: () => handlePaneScroll("editor"),

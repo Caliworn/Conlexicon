@@ -18,6 +18,9 @@ type Failure =
 interface Draft<T, Receipt> {
   current(): boolean;
   automatic(): boolean;
+  // read() exposes committed text only. Until the input method commits or
+  // cancels, even a successful receipt cannot authorize leaving the draft.
+  composing(): boolean;
   read(): T;
   saved(): T;
   apply(receipt: Receipt): void;
@@ -56,11 +59,12 @@ function createQueue<T, Receipt>(draft: Draft<T, Receipt>, writer: Writer<T, Rec
   }
 
   function dirty() {
-    return draft.current() && (pending !== null || changed(draft.read()));
+    return draft.current() && (pending !== null || draft.composing() || changed(draft.read()));
   }
 
   function protectExit() {
     if (!draft.current()) return false;
+    if (draft.composing()) return true;
     const value = draft.read();
     if (!pending) return changed(value);
     return failure?.kind === "unconfirmed" || !pending.keepalive || !writer.same(value, pending.snapshot);
@@ -123,9 +127,9 @@ function createQueue<T, Receipt>(draft: Draft<T, Receipt>, writer: Writer<T, Rec
       followPending = true;
       return pending.done;
     }
-    if (!draft.current() || writer.blocked()) return Promise.resolve(false);
+    if (!draft.current() || writer.blocked() || (force && draft.composing())) return Promise.resolve(false);
     const value = draft.read();
-    if (!force && !changed(value)) return Promise.resolve(true);
+    if (!force && !changed(value)) return Promise.resolve(!draft.composing());
     return start(value, writer.send(value), (result) => result);
   }
 

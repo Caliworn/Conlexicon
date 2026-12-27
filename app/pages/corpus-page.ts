@@ -86,6 +86,7 @@ interface CorpusEditor {
   open(text: CorpusText): symbol;
   close(message?: string): void;
   read(key: symbol): CorpusText | null;
+  composing(): boolean;
   rename(key: symbol, from: string, to: string): void;
   focus(key: symbol): Promise<void>;
 }
@@ -417,6 +418,7 @@ export default function createCorpusPage() {
       queue: shell.openCorpusQueue(dictionary.id, {
         current: () => corpusDraftState === draftState && shell.activeDictionaryInstance() === instance,
         automatic: () => shell.dictionarySettings().corpusAutoSave,
+        composing: shell.editor.composing,
         structurePending: () => corpusGroupRenameInFlight || Boolean(draftState.verifyGroup)
           || Boolean(deletions.get(instance)?.has(draftState.itemId)),
         itemId: () => draftState.itemId,
@@ -544,7 +546,7 @@ export default function createCorpusPage() {
   // Item choices and cross-page jumps compete for the same in-flight write.
   // Only the first destination can consume the answer.
   async function resolveCorpusDraft() {
-    if (leaving) return false;
+    if (leaving || shell.editor.composing()) return false;
     leaving = true;
     const instance = shell.activeDictionaryInstance();
     try {

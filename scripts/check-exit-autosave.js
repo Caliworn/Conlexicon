@@ -30,6 +30,7 @@ function draft(value) {
     current() { return this.active; },
     saved() { return this.baseline; },
     automatic: () => true,
+    composing: () => false,
     failureChanged(problem) { this.problems.push(problem?.kind); },
   };
 }
@@ -77,6 +78,27 @@ test("combined JSON keeps the path, timestamp, document and item identity", () =
   const request = prepareAutosave(id, [{ docs }, null, { corpusItem: initial }], stamp);
   assert.equal(request.path, base + "/autosave");
   assert.deepEqual(JSON.parse(request.payload), { updatedAt: stamp, docs, corpusItem: initial });
+});
+
+test("IME pre-edit stays protected while the last committed words can still leave with keepalive", async (t) => {
+  const { calls, docs, item, flush } = fixture(t);
+  docs.live = "confirmed text";
+  docs.composing = item.composing = () => true;
+  flush();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].body.docs, { markdown: docs.live });
+  assert.equal(calls[0].body.corpusItem, undefined);
+  assert.equal(docs.queue.protectExit(), true);
+  assert.equal(item.queue.protectExit(), true);
+  assert.equal(item.queue.dirty(), true);
+  calls[0].confirm();
+  assert.equal(await docs.queue.pending, false, "The receipt cannot authorize leaving a live composition");
+  assert.equal(docs.baseline, docs.live);
+  assert.equal(docs.queue.protectExit(), true);
+  docs.composing = item.composing = () => false;
+  assert.equal(docs.queue.dirty(), false);
+  assert.equal(item.queue.protectExit(), false);
+  assert.equal(calls.length, 1);
 });
 
 for (const bytes of [65535, 65536, 65537]) {

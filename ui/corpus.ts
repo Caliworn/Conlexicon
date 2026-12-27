@@ -2,6 +2,7 @@ import { nextTick, shallowReactive, shallowRef } from "vue";
 import type { CorpusText } from "../lib/api-contract.mts";
 import { appOverlays } from "../app/core/overlays.ts";
 import { field } from "./editor.ts";
+import { createDraftComposition, type TextField } from "./native.ts";
 
 function openFields(text: CorpusText) {
   return {
@@ -17,6 +18,7 @@ interface Link {
 }
 
 export function createCorpusEditor() {
+  const composition = createDraftComposition();
   const panel = shallowRef<HTMLElement>(), browserSlot = shallowRef<HTMLElement>();
   const searchInput = shallowRef<HTMLInputElement>(), itemList = shallowRef<HTMLElement>(), editor = shallowRef<HTMLElement>();
   function elements() {
@@ -37,22 +39,25 @@ export function createCorpusEditor() {
   // An ID is assigned *during* editing on first POST. A language change or
   // save only publishes metadata, leaving these uncontrolled nodes intact.
   function open(text: CorpusText) {
+    composition.reset();
     view.fields = openFields(text);
     return view.fields.key;
   }
   function close(message = "") {
+    composition.reset();
     view.fields = null;
     view.empty = message;
     view.links = [];
     view.preview = "";
   }
+  function committed(field: TextField) {
+    return field.input ? composition.committed(field.input) : field.initial;
+  }
   function read(key: symbol): CorpusText | null {
     const fields = view.fields;
     if (fields?.key !== key) return null;
     return {
-      name: fields.name.input?.value ?? fields.name.initial,
-      group: fields.group.input?.value ?? fields.group.initial,
-      content: fields.content.input?.value ?? fields.content.initial,
+      name: committed(fields.name), group: committed(fields.group), content: committed(fields.content),
     };
   }
   function rename(key: symbol, from: string, to: string) {
@@ -66,5 +71,8 @@ export function createCorpusEditor() {
     if (view.fields?.key !== key || appOverlays.top()) return;
     view.fields.content.input?.focus();
   }
-  return { panel, browserSlot, searchInput, itemList, editor, elements, view, open, close, read, rename, focus };
+  return {
+    panel, browserSlot, searchInput, itemList, editor, elements, view, open, close, read, rename, focus,
+    composition, composing: composition.changed,
+  };
 }

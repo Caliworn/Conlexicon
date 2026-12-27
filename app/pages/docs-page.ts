@@ -23,6 +23,7 @@ interface DocsShell {
     show(owner: DictionaryInstance | undefined, localeChanged: boolean): void;
     replace(text: string): void;
     read(): string;
+    composing(): boolean;
     hidden(): boolean;
     restorePaneScroll(): void;
   };
@@ -55,8 +56,8 @@ export default function createDocsPage() {
 
   // ---- Drafts and saving ----
 
-  // The textarea is the live draft, including edits that have not yet
-  // dispatched an input event. Only opening a draft fills the control.
+  // Read committed text directly from the textarea, even before an input
+  // event. Its active IME candidate remains local to the editor.
   function openDocsDraft(dictionary: Dictionary | null) {
     const instance = shell.activeDictionaryInstance();
     if (docsDraftState && docsDraftState.instance === instance) return;
@@ -77,6 +78,7 @@ export default function createDocsPage() {
         || detachedDocs.get(instance)?.draft === draft,
       automatic: () => shell.dictionarySettings().docsAutoSave,
       read: () => shell.layout.read(),
+      composing: () => docsDraftState === draft && shell.layout.composing(),
       saved: () => draft.saved,
       apply(result) {
         draft.saved = result.docs.markdown;
@@ -164,7 +166,7 @@ export default function createDocsPage() {
     render: dictionary => renderLanguageDocs(dictionary),
     renderLocale: dictionary => renderLanguageDocs(dictionary, true),
     async confirmLeave() {
-      if (leaving) return false;
+      if (leaving || shell.layout.composing()) return false;
       const draft = docsDraftState;
       if (!draft || !draft.queue.dirty()) return true;
       const { queue } = draft;

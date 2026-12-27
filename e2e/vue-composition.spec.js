@@ -1,5 +1,5 @@
 const { test, expect } = require("./support/fixtures");
-const { api, exitPrompt, holdRequests, loadedCorpusCards, openView } = require("./support/app");
+const { api, exitPrompt, holdRequests, loadedCorpusCards, openView, putSettings, reloadApp } = require("./support/app");
 
 function compose(cdp, text) {
   return cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
@@ -86,6 +86,100 @@ test("a previous result cannot start the next search while the IME is open", asy
   await reads.pass(1);
   await expect(field).toHaveValue("A礼仪");
   await expect(cards.first()).toHaveAttribute("data-corpus-item-id", item.id);
+});
+
+for (const view of ["docs", "corpus"]) {
+  test(view + " waits for the committed IME text before saving or creating an item", async ({ page, app }) => {
+    const docs = view === "docs";
+    if (!docs) {
+      await putSettings(app, { corpusAutoSave: true });
+      await reloadApp(page);
+    }
+    await openView(page, view);
+    if (!docs) await page.locator("#newCorpusItemButton").click();
+    const input = page.locator(docs ? "#docsMarkdownInput" : "#corpusContentInput");
+    const initial = await input.inputValue();
+    const writes = [];
+    const saves = request => ["POST", "PUT"].includes(request.method())
+      && /\/(docs|autosave|corpus\/items(?:\/[^/]+)?)$/.test(new URL(request.url()).pathname);
+    page.on("request", request => {
+      if (saves(request)) writes.push(request.postDataJSON());
+    });
+    await input.focus();
+    await input.press("Control+End");
+    await page.clock.install();
+    await page.clock.pauseAt(Date.now() + 1000);
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await compose(cdp, "ci");
+      await page.clock.runFor(950);
+      expect.soft(await exitPrompt(page)).toBe(true);
+      await compose(cdp, "");
+      await page.clock.runFor(950);
+      await expect(input).toHaveValue(initial);
+      expect.soft(writes).toEqual([]);
+      expect.soft(await exitPrompt(page)).toBe(false);
+
+      await compose(cdp, "ci");
+      await cdp.send("Input.insertText", { text: "词" });
+    } finally {
+      await cdp.detach();
+    }
+    const response = page.waitForResponse(item => saves(item.request()));
+    await page.clock.runFor(950);
+    await page.clock.resume();
+    const saved = await (await response).json();
+    expect(writes).toHaveLength(1);
+    expect(docs ? saved.docs.markdown : saved.item.content).toBe(initial + "词");
+    await expect(input).toBeFocused();
+    expect(await input.evaluate(node => node.selectionStart)).toBe(initial.length + 1);
+    await input.press("Control+z");
+    await expect(input).toHaveValue(initial);
+  });
+}
+
+test("a first corpus receipt adopts the ID without committing an unfinished name", async ({ page, app }) => {
+  await putSettings(app, { corpusAutoSave: true });
+  await reloadApp(page);
+  await openView(page, "corpus");
+  const creates = await holdRequests(page, "POST", /\/corpus\/items$/);
+  const updates = await holdRequests(page, "PUT", /\/corpus\/items\/[^/]+$/);
+  await page.locator("#newCorpusItemButton").click();
+  const field = page.locator('.corpus-form [data-field="name"]');
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  await page.locator("#corpusContentInput").fill("confirmed before composition");
+  await field.fill("A");
+  await field.press("End");
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await compose(cdp, "ci");
+    expect(await exitPrompt(page)).toBe(true);
+    await creates.reach(1);
+    expect(creates.body(0).item).toMatchObject({ name: "A", content: "confirmed before composition" });
+    const response = await creates.route(0).fetch();
+    const { item } = await response.json();
+    await creates.route(0).fulfill({ response });
+    await expect(page.locator(".corpus-form")).toHaveAttribute("data-corpus-item-id", item.id);
+    await page.clock.runFor(950);
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("Aci");
+    expect(updates.count()).toBe(0);
+    expect(await exitPrompt(page)).toBe(true);
+    await cdp.send("Input.insertText", { text: "词" });
+    await page.clock.runFor(950);
+    await page.clock.resume();
+    await updates.reach(1);
+    expect(new URL(updates.route(0).request().url()).pathname).toBe("/api/dictionaries/" + app.dictionaryId + "/corpus/items/" + item.id);
+    expect(updates.body(0).item.name).toBe("A词");
+    const update = page.waitForResponse(item => item.request().method() === "PUT" && item.url() === updates.route(0).request().url());
+    await updates.pass(0);
+    expect((await (await update).json()).item.name).toBe("A词");
+    expect(await exitPrompt(page)).toBe(false);
+    expect(creates.count()).toBe(1);
+  } finally {
+    await cdp.detach();
+  }
 });
 
 for (const [view, selector] of [

@@ -34,8 +34,8 @@ export const vDraft: ObjectDirective<NonNullable<TextField["input"]>, string> = 
   },
 };
 
-// v-model waits for compositionend. Protect the text still visible only
-// in a draft field during beforeunload, without saving a partial composition.
+// V-model postpones its update while an IME candidate is visible. Native
+// autosave editors keep the pre-composition text for their save queue too.
 export function createDraftComposition() {
   let pending: { field: HTMLInputElement | HTMLTextAreaElement; initial: string } | undefined;
   function start({ target }: CompositionEvent) {
@@ -43,10 +43,35 @@ export function createDraftComposition() {
       pending = { field: target, initial: target.value };
     }
   }
-  function finish() { pending = undefined; }
+  function reset() { pending = undefined; }
+  function changed() {
+    return !!pending && pending.field.isConnected && pending.field.value !== pending.initial;
+  }
+  function finish(event: Event) {
+    if (!pending || event.target !== pending.field) return false;
+    const edited = changed();
+    reset();
+    return edited;
+  }
+  function committed(input: HTMLTextAreaElement | HTMLInputElement) {
+    return input === pending?.field ? pending.initial : input.value;
+  }
+  function edits(onEdit: () => void) {
+    // Edge can deliver its last input before compositionend. Cancellation
+    // must not restart the auto-save timer after a previous refusal.
+    function end(event: Event) {
+      if (finish(event)) onEdit();
+    }
+    return {
+      compositionstart: start, compositionend: end, focusout: end,
+      input(event: Event) {
+        if (event.target !== pending?.field) onEdit();
+      },
+    };
+  }
   return {
     events: { compositionstart: start, compositionend: finish, focusout: finish },
-    changed: () => !!pending && pending.field.isConnected && pending.field.value !== pending.initial,
+    changed, committed, edits, reset,
   };
 }
 
