@@ -2,10 +2,45 @@ const assert = require("node:assert/strict");
 
 const { normalizeDictionary } = require("../lib/dictionary-model.mts");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
+const { writeTransaction } = require("../lib/sqlite-transaction.mts");
 const {
   createTempSqliteRepository,
   requireSqliteRuntime,
 } = require("./sqlite-check-utils");
+
+async function checkRolledBackWrite(repository, id) {
+  const db = repository.openDictionaryDatabase(id);
+  const before = await repository.exportDictionary(id);
+  const generation = repository.querySessionGeneration(id);
+  // A failure in the timestamp write comes after replacing the docs module.
+  // Some SQLite errors also end the transaction before control returns to JS.
+  db.exec(`CREATE TEMP TRIGGER reject_update BEFORE UPDATE ON dictionary_meta
+    BEGIN SELECT RAISE(ROLLBACK, 'metadata write rolled back'); END`);
+  try {
+    await assert.rejects(() => repository.saveDocs(id, { markdown: "will be rolled back" }), /metadata write rolled back/);
+  } finally {
+    db.exec("DROP TRIGGER reject_update");
+  }
+  assert.equal(db.isTransaction, false);
+  assert.deepEqual(await repository.exportDictionary(id), before);
+
+  // A deferred source constraint fails at COMMIT, after the write callback
+  // has returned. The connection must still be usable for the next save.
+  let inserted = false;
+  assert.throws(() => writeTransaction(db, () => {
+    db.prepare(`INSERT INTO entry_sources(entry_id, position, source_text, target_entry_id)
+      VALUES ('entry-first-root', 0, 'missing', 'absent')`).run();
+    inserted = true;
+  }), /FOREIGN KEY constraint failed/);
+  assert.equal(inserted, true);
+  assert.equal(db.isTransaction, false);
+  assert.deepEqual(await repository.exportDictionary(id), before);
+  assert.equal(repository.querySessionGeneration(id), generation);
+  const same = await repository.saveMorphology(id, before.morphology);
+  assert.equal(same.updatedAt, before.updatedAt);
+  assert.equal(db.isTransaction, false);
+  assert.equal(repository.querySessionGeneration(id), generation, "an unchanged template keeps existing cursors");
+}
 
 async function runSqliteLifecycleCheck() {
   requireSqliteRuntime("lifecycle check");
@@ -49,6 +84,8 @@ async function runSqliteLifecycleCheck() {
         },
       ],
     }));
+
+    await checkRolledBackWrite(repository, first.id);
 
     let topologyBuilds = 0;
     const buildRootTopology = repository.rootTopologyFromDatabase.bind(repository);

@@ -3,12 +3,16 @@ import type { DictionaryIndexRow } from "../../../lib/api-contract.mts";
 import type { DictionaryFiles } from "../../../lib/dictionary-files.mts";
 import { dictionaryMetadata, select } from "../../../lib/sqlite-select.mts";
 import { pronunciationRecords, qualityInputRecords } from "../../../lib/sqlite-analysis-input.mts";
+import { writeTransaction } from "../../../lib/sqlite-transaction.mts";
 
 export async function checkStoredDictionary(files: DictionaryFiles, db: DatabaseSync, id: string) {
   const index = await files.readIndex();
   await files.requireDictionaryInIndex(id, index);
   // @ts-expect-error Updating a preference must return all registrations too.
   files.updateIndex(() => ({ uiLanguage: "en" }));
+  const value: number = writeTransaction(db, () => 1);
+  // @ts-expect-error An async callback would commit before its continuation can finish writing.
+  writeTransaction(db, async () => value);
   const meta = dictionaryMetadata(db, id);
   // @ts-expect-error A metadata row needs explicit counts to appear in the index.
   meta satisfies DictionaryIndexRow;
