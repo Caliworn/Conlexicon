@@ -21,7 +21,7 @@ interface Shell {
   draft: {
     snapshot(): SettingsFields;
     saved(settings: Dictionary["settings"]): SettingsFields;
-    open(settings: Dictionary["settings"]): void;
+    open(settings: Dictionary["settings"], keepRuleKeys?: boolean): void;
   };
   prepareSave: typeof prepareSettingsSave;
   cancelScheduledDocsSave(): void;
@@ -40,11 +40,11 @@ export default function createSettingsPage() {
       promptKey: "unsavedSettingsConfirm",
       dirty: settingsFormIsDirty,
       prepare: prepareSettings,
-      fill(dictionary) {
+      fill(dictionary, source) {
         if (!dictionary.settings.docsAutoSave) shell.cancelScheduledDocsSave();
         if (!dictionary.settings.corpusAutoSave) shell.cancelScheduledCorpusSave();
         shell.renderToolNav();
-        fillSettingsForm(dictionary);
+        shell.draft.open(shell.dictionarySettings(dictionary), source === "saved");
       },
     });
   }

@@ -22,7 +22,7 @@ interface Shell {
   stableJson(value: unknown): string;
   draft: {
     fields: { stress: string };
-    open(settings: Dictionary["settings"]): void;
+    open(settings: Dictionary["settings"], keepRuleKeys?: boolean): void;
     snapshot(): Snapshot;
     parseStress(text: string): number | null;
   };
@@ -50,7 +50,7 @@ export default function createIpaPage() {
       savedKey: "ipaSaved",
       dirty: ipaFormIsDirty,
       prepare: prepareIpaSettings,
-      fill: renderIpa,
+      fill: (dictionary, source) => shell.draft.open(shell.dictionarySettings(dictionary), source === "saved"),
     });
   }
 

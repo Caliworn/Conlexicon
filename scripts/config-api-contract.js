@@ -69,6 +69,11 @@ async function checkConfigApi(port) {
     for (const [send, damage, message] of [
       [() => prepareSettingsSave(id, settings).send(), data => { delete data.search.fields.lemma; }, /configuration receipt/],
       [() => ipa.send(), data => { data.ipaKeyboard = null; }, /configuration receipt/],
+      [() => ipa.send(), data => { data.ipa.mappings.pop(); }, /configuration receipt/],
+      [() => ipa.send(), data => { data.ipa.mappings[0].to = "wrong"; }, /configuration receipt/],
+      [() => other.send(), data => {
+        data.search.normalization.customRules.push({ canonical: "x", variants: ["y"] });
+      }, /configuration receipt/],
       [() => saveTagPreference(id, { entryListTagDisplayLimit: 5 }), data => { delete data.searchHighlight; }, /tag preference receipt/],
     ]) {
       const receipt = structuredClone(saved);

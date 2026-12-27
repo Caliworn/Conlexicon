@@ -5,19 +5,21 @@ import { isPlainRecord } from "../lib/plain-record.mts";
 
 export function createSettingsDraft() {
   let sequence = 0;
-  function rule(value?: unknown) {
+  function rule(value?: unknown, key = ++sequence) {
     const data = isPlainRecord(value) ? value : {};
     return {
-      key: ++sequence,
+      key,
       canonical: typeof data.canonical === "string" ? data.canonical : "",
       variants: Array.isArray(data.variants) ? data.variants.join("\n") : "",
     };
   }
   const fields = reactive(settingsFields({}));
   const rules = reactive<ReturnType<typeof rule>[]>([]);
-  function open(source: unknown) {
+  function open(source: unknown, keepRuleKeys = false) {
     Object.assign(fields, settingsFields(source));
-    rules.splice(0, rules.length, ...fields.search.normalization.customRules.map(rule));
+    const saved = fields.search.normalization.customRules;
+    const rows = saved.map((value, index) => rule(value, keepRuleKeys ? rules[index].key : undefined));
+    rules.splice(0, rules.length, ...rows);
   }
   function snapshot() {
     const customRules = rules.map(row => ({

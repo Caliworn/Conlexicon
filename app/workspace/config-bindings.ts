@@ -30,7 +30,7 @@ type Manual<T extends Receipt> = Pick<Options<T>, "target" | "dirty" | "prepare"
   reviewCreation?(): Promise<void>;
 };
 type Module = Pick<Manual<ModuleSave>, "promptKey" | "savedKey" | "dirty"> & {
-  fill(dictionary: DictionaryWorkspace): void;
+  fill(dictionary: DictionaryWorkspace, source: "saved" | "reloaded"): void;
 } & (
   | { module: "settings"; prepare: Options<SettingsSaveResponse>["prepare"] }
   | { module: "morphology"; prepare: Options<MorphologySaveResponse>["prepare"] }
@@ -68,11 +68,11 @@ export function createConfigBindings(context: Context) {
   }
   function bindModuleForm(controls: FormControls, options: Module) {
     const { module, dirty, fill } = options;
-    function apply(saved: ModuleSave) {
+    function apply(saved: ModuleSave, source: "saved" | "reloaded") {
       const owner = context.instance();
       const dictionary = owner && context.moduleSaved(owner, saved);
       if (!dictionary) throw new Error("Dictionary changed during configuration save");
-      fill(dictionary);
+      fill(dictionary, source);
     }
     return bind<ModuleSave>(controls, {
       ...options,
@@ -80,14 +80,16 @@ export function createConfigBindings(context: Context) {
       // A navigation drawer makes the workspace inert. It blocks direct
       // submits, but a page switch and beforeunload still own this draft.
       dirty: () => Boolean(context.instance()) && dirty(),
-      apply,
+      apply: saved => apply(saved, "saved"),
       async recover(signal) {
         const owner = context.instance();
         if (!owner) throw new Error("No dictionary during recovery");
         const saved = await readDictionaryWorkspace(owner.id, signal);
         if (context.instance() !== owner) throw new Error("Dictionary changed during recovery");
         const version = { id: owner.id, updatedAt: saved.updatedAt };
-        apply(module === "settings" ? { ...version, settings: saved.settings } : { ...version, morphology: saved.morphology });
+        apply(module === "settings"
+          ? { ...version, settings: saved.settings }
+          : { ...version, morphology: saved.morphology }, "reloaded");
       },
     });
   }

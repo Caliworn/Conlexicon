@@ -10,18 +10,24 @@ export const ruleFields = [
 
 export function createIpaDraft() {
   let sequence = 0;
-  function mapping(rule: IpaRule = normalizeIpaRule()) {
-    return { key: ++sequence, ...rule };
+  function mapping(rule: IpaRule = normalizeIpaRule(), key = ++sequence) {
+    return { ...rule, key };
   }
   const fields = reactive({
     vowels: "", separator: "", onsetClusters: "", codaClusters: "", complexPhonemes: "",
     stress: "", unstress: false, keyboard: "", mappings: [] as ReturnType<typeof mapping>[],
     example: "", expanded: false,
   });
-  function open({ ipa, ipaKeyboard }: { ipa: IpaSettings; ipaKeyboard: string[] }) {
+  function open({ ipa, ipaKeyboard }: { ipa: IpaSettings; ipaKeyboard: string[] }, keepRuleKeys = false) {
     const { syllable } = ipa;
+    // The form is inert until its own ordered receipt is accepted. Blank
+    // mappings were omitted on submission, so skip their keys too.
+    const submitted = keepRuleKeys
+      ? fields.mappings.filter(row => ruleFields.some(([field]) => row[field].trim()))
+      : null;
     Object.assign(fields, {
-      mappings: ipa.mappings.map(mapping), vowels: syllable.vowels.join(" "), separator: syllable.separator,
+      mappings: ipa.mappings.map((row, index) => mapping(row, submitted?.[index].key)),
+      vowels: syllable.vowels.join(" "), separator: syllable.separator,
       onsetClusters: syllable.onsetClusters.join(" "), codaClusters: syllable.codaClusters.join(" "),
       complexPhonemes: syllable.complexPhonemes.join(" "), stress: String(ipa.defaultStress),
       unstress: ipa.unstressMonosyllables, keyboard: ipaKeyboard.join(" "),

@@ -8,6 +8,7 @@ import { isPlainRecord } from "../../lib/plain-record.mts";
 import { identifies, validCount, validCounts, validSavedSettings } from "./receipts.ts";
 import { validRegistry } from "./tag-api.ts";
 import { prepareRequest } from "../core/api.ts";
+import { stableJson } from "../core/values.ts";
 
 // A 2xx without the module would refill the form from the previous
 // snapshot. Require the data needed to apply this particular save.
@@ -30,12 +31,16 @@ function configWrite<T extends { id: string; updatedAt: string }>(
 
 export function prepareSettingsSave(id: string, settings: SettingsFields, signal?: AbortSignal) {
   const request = prepareRequest("PUT /api/dictionaries/:id/settings", { params: { id }, body: settings, signal });
-  return configWrite(id, request, (saved) => validSavedSettings(saved.settings));
+  const rules = stableJson(settings.search.normalization.customRules);
+  return configWrite(id, request, saved => validSavedSettings(saved.settings)
+    && stableJson(saved.settings.search.normalization.customRules) === rules);
 }
 
 export function prepareIpaSave(id: string, ipa: IpaSettings & { ipaKeyboard: string[] }, signal?: AbortSignal) {
   const request = prepareRequest("PUT /api/dictionaries/:id/settings/ipa", { params: { id }, body: ipa, signal });
-  return configWrite(id, request, (saved) => validSavedSettings(saved.settings));
+  const mappings = stableJson(ipa.mappings);
+  return configWrite(id, request, saved => validSavedSettings(saved.settings)
+    && stableJson(saved.settings.ipa.mappings) === mappings);
 }
 
 export function prepareIpaBatch(id: string, body: IpaBatch, signal?: AbortSignal) {

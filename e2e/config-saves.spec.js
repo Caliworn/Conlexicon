@@ -779,6 +779,52 @@ test.describe("IPA settings and batch generation", () => {
   });
 });
 
+for (const pageName of ["settings", "ipa"]) {
+  test(pageName + " keeps a saved rule's input, selection and native undo", async ({ page, app }) => {
+    await openView(page, pageName);
+    const isIpa = pageName === "ipa";
+    const form = page.locator(isIpa ? "#ipaForm" : "#settingsForm");
+    const writes = await holdRequests(page, "PUT", isIpa ? /\/settings\/ipa$/ : /\/settings$/);
+    if (isIpa) {
+      // The submitted list skips this empty rule. The following field must
+      // keep its own node even when its index changes in the receipt.
+      await page.locator("#addIpaMappingButton").click();
+      await page.locator("#addIpaMappingButton").click();
+      await form.locator('[data-field="from"]').last().fill("xy");
+    } else {
+      await page.locator("#addSearchNormalizationRuleButton").click();
+      await form.locator("[data-search-rule-canonical]").last().fill("z");
+    }
+    const field = form.locator(isIpa ? '[data-field="to"]' : "[data-search-rule-variants]").last();
+    await field.focus();
+    await page.keyboard.insertText("alpha");
+    await field.evaluate(node => node.setSelectionRange(1, 4, "backward"));
+    const live = await field.elementHandle();
+    await field.press("Control+s");
+    await writes.reach(1);
+    await expect(form).toHaveJSProperty("inert", true);
+    await writes.pass(0);
+    await expect(form).toHaveJSProperty("inert", false);
+    const { settings } = await dictionary(app);
+    if (isIpa) {
+      expect(settings.ipa.mappings.at(-1)).toMatchObject({ from: "xy", to: "alpha" });
+      await expect(form.locator(".ipa-rule-card")).toHaveCount(settings.ipa.mappings.length);
+    } else {
+      expect(settings.search.normalization.customRules.at(-1)).toMatchObject({ canonical: "z", variants: ["alpha"] });
+    }
+    expect(await live.evaluate(node => [node.isConnected, document.activeElement === node,
+      node.selectionStart, node.selectionEnd, node.selectionDirection])).toEqual([true, true, 1, 4, "backward"]);
+    expect(await exitPrompt(page)).toBe(false);
+    await field.press("Control+z");
+    await expect(field).toHaveValue("");
+    expect(await exitPrompt(page)).toBe(true);
+    await field.press("Control+y");
+    await expect(field).toHaveValue("alpha");
+    expect(await exitPrompt(page)).toBe(false);
+    expect(writes.count()).toBe(1);
+  });
+}
+
 test.describe("a refused configuration save", () => {
   test.use({ allowedConsoleErrors: [/^HTTP 400 PUT .*\/(settings|settings\/ipa|morphology|meta)$|test_refusal/] });
   for (const spec of forms) {
