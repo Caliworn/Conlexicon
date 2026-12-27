@@ -1,4 +1,5 @@
 const { test, expect } = require("./support/fixtures");
+const { openView } = require("./support/app");
 
 async function basicFields(page, mode) {
   const full = mode === "full";
@@ -13,6 +14,49 @@ async function basicFields(page, mode) {
     generate: form.locator(full ? "#autoIpaButton" : '[data-action="partial-auto-ipa"]'),
   };
 }
+
+for (const mode of ["full", "partial", "quick", "ipa"]) {
+  test(mode + " single-line fields undo a multiline replacement and preserve the caret", async ({ page }) => {
+    let field;
+    if (mode === "quick") {
+      await page.keyboard.press("Control+Enter");
+      field = page.locator("#quickEntryFields textarea").first();
+    } else if (mode === "ipa") {
+      await openView(page, "ipa");
+      field = page.locator("#ipaSandboxInput");
+    } else {
+      field = (await basicFields(page, mode)).lemma;
+    }
+    await field.fill("LEFT right");
+    await field.evaluate(node => node.setSelectionRange(2, 7, "backward"));
+    await page.keyboard.insertText("ə\r\n\nɲ");
+    await expect(field).toHaveValue("LEə ɲght");
+    await expect(field).toBeFocused();
+    expect(await field.evaluate(node => [node.selectionStart, node.selectionEnd])).toEqual([5, 5]);
+    await field.press("Control+z");
+    await expect(field).toHaveValue("LEFT right");
+    await field.press("Control+y");
+    await expect(field).toHaveValue("LEə ɲght");
+  });
+}
+
+test("single-line paste honors maxlength without moving the caret past the suffix", async ({ page }) => {
+  const { lemma } = await basicFields(page, "full");
+  const prefix = "a".repeat(await lemma.evaluate(node => node.maxLength) - 3);
+  await lemma.fill(prefix + "zz");
+  await lemma.evaluate(node => {
+    const start = node.value.length - 2;
+    node.setSelectionRange(start, start);
+    // Exercise the paste input path without reading or writing the clipboard.
+    node.dispatchEvent(new InputEvent("beforeinput", {
+      inputType: "insertFromPaste", bubbles: true, cancelable: true, data: "x\r\ny",
+    }));
+  });
+  await expect(lemma).toHaveValue(prefix + "xzz");
+  expect(await lemma.evaluate(node => node.selectionStart)).toBe(prefix.length + 1);
+  await lemma.press("Control+z");
+  await expect(lemma).toHaveValue(prefix + "zz");
+});
 
 for (const mode of ["full", "partial"]) {
   test(mode + " IPA button replaces the selection as one undoable edit", async ({ page }) => {

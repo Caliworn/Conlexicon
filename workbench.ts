@@ -16,7 +16,7 @@ import { createListCache } from "./app/workspace/list-cache.ts";
 import { saveTagChange, saveTagPreference } from "./app/workspace/tag-api.ts";
 import { createTagUsage } from "./app/workspace/tag-usage.ts";
 import { aText, currentLanguage, formatText, t } from "./app/core/i18n.ts";
-import { isSaveShortcutEvent } from "./app/core/dom.ts";
+import { bindSingleLineInputs, isSaveShortcutEvent, singleLineField } from "./app/core/dom.ts";
 import { handleSelectionKeydown } from "./app/core/selection.ts";
 import { createPageRegistry, labels } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
@@ -1824,27 +1824,7 @@ export function createWorkbench(
       mobileShellMode,
       serializeTagList,
     });
-    document.addEventListener("beforeinput", (event) => {
-      if (!(event.target instanceof HTMLTextAreaElement) || !event.target.matches(".ipa-single-line")) {
-        return;
-      }
-      if (event.inputType === "insertLineBreak" || event.inputType === "insertParagraph") {
-        event.preventDefault();
-      }
-    }, { signal });
-    document.addEventListener("input", (event) => {
-      const field = event.target;
-      if (!(field instanceof HTMLTextAreaElement) || !field.matches(".ipa-single-line") || !/[\r\n]/.test(field.value)) {
-        return;
-      }
-      const start = field.selectionStart ?? field.value.length;
-      const end = field.selectionEnd ?? start;
-      const normalizeLineBreaks = (value: string) => value.replace(/[\r\n]+/g, " ");
-      const nextStart = normalizeLineBreaks(field.value.slice(0, start)).length;
-      const nextEnd = normalizeLineBreaks(field.value.slice(0, end)).length;
-      field.value = normalizeLineBreaks(field.value);
-      field.setSelectionRange(nextStart, nextEnd);
-    }, { signal, capture: true });
+    bindSingleLineInputs(signal);
     window.addEventListener("keydown", handleNewEntryShortcut, { signal, capture: true });
     document.addEventListener("keydown", (event) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
@@ -1852,7 +1832,7 @@ export function createWorkbench(
       const layer = appOverlays.top();
       if (layer && (!(event.target instanceof Node) || !layer.element.contains(event.target)) && !isSaveShortcutEvent(event)) return;
 
-      if (event.target instanceof HTMLTextAreaElement && event.target.matches(".ipa-single-line") && event.key === "Enter" && !event.isComposing) {
+      if (event.key === "Enter" && singleLineField(event.target)) {
         event.preventDefault();
         event.target.form?.requestSubmit();
         return;

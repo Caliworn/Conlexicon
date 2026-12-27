@@ -76,6 +76,7 @@ Press `?` outside a text field to see every shortcut in the app. `Ctrl` and `Cmd
 - `Ctrl` + `S`: save the active edit form or module when saving is available. In a Save / Discard / Cancel prompt it chooses Save and closes the prompt.
 - `Alt` + arrow keys on a focused sort card or drag handle: move it one place.
 - In the corpus content box and a new example box: `Ctrl` + `B` bold, `Ctrl` + `I` italic, `Ctrl` + `K` small caps. Pressing one with the caret or selection inside the same mark removes the mark. `{` gets its `}` when only a space or nothing follows.
+- Single-line lemma and IPA fields turn each run of line breaks into a space. In Edge, `Ctrl` + `Z` undoes the insertion in one step.
 
 在文本框以外按 `?` 可以查看应用内的完整快捷键列表。`Ctrl` 和 `Cmd` 通用。常用的有：
 
@@ -87,6 +88,7 @@ Press `?` outside a text field to see every shortcut in the app. `Ctrl` and `Cmd
 - `Ctrl` + `S`：在当前表单或模块支持保存时执行保存。在“保存 / 放弃更改 / 取消”弹窗中按下时选择保存并关闭弹窗。
 - 聚焦排序卡片或拖动把手后按 `Alt` + 方向键：移动一位。
 - 在语料内容框和写新例句的框里：`Ctrl` + `B` 粗体，`Ctrl` + `I` 斜体，`Ctrl` + `K` 小型大写；光标或选区已在同类标记内时按下去掉标记。输入 `{` 时，后面是空白或没有内容就自动补上 `}`。
+- 词形和 IPA 单行框把连续换行转成一个空格。在 Edge 中可按 `Ctrl` + `Z` 撤销整次插入。
 
 ## Run locally / 本地运行
 
