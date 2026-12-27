@@ -13,18 +13,32 @@ import type { createEntryMorphology } from "./entry-morphology.ts";
 import type { createSources } from "./sources.ts";
 import type { DictionaryWorkspace, EntryDetail, EntrySummary, EntryRelations, SavedDefinition } from "../lib/api-contract.mts";
 
-import { field, type TextField } from "./native.ts";
+import { normalizeTagList } from "../lib/tag-model.mts";
+import { listSegments, savedItems } from "./list-text.ts";
+import { field, submittedText, type TextField } from "./native.ts";
 export { field, vField } from "./native.ts";
-function text(field: TextField): string { return (field.input?.value ?? field.initial).trim(); }
+
+function text(field: TextField): string {
+  return field.input ? submittedText(field.initial, field.input.value) : field.initial;
+}
+
+function tagField(display = "", items: string[] = []) {
+  return { ...field(display), saved: savedItems(items) };
+}
+
+function readTags(field: ReturnType<typeof tagField>): string[] {
+  if (!field.input || field.input.value === field.initial) return field.saved.map(item => item.text);
+  return normalizeTagList(listSegments(field.input.value, field.saved, "tags").map(item => item.text));
+}
 
 export function exampleDraft(example: DefinitionExample = { content: "" }) {
   return { key: Symbol(), itemId: example.itemId, content: field(example.content) };
 }
 
-export function definitionDraft(definition: EntryDraft["definitions"][number] = normalizeDefinition(), tags = "") {
+export function definitionDraft(definition: EntryDraft["definitions"][number] = normalizeDefinition(), tags = tagField()) {
   return shallowReactive({
     key: Symbol(), id: definition.id || uid("def"),
-    meaning: field(definition.meaning), tags: field(tags), note: field(definition.note),
+    meaning: field(definition.meaning), tags, note: field(definition.note),
     showNote: Boolean(definition.note), showExamples: Boolean(definition.examples?.length),
     examples: shallowReactive((definition.examples ?? []).map(item => exampleDraft({ itemId: item.itemId, content: item.content ?? "" }))),
   });
@@ -59,15 +73,14 @@ type Context = Parameters<typeof describeEntry>[1] & {
   sources: ReturnType<typeof createSources>;
   morphology: ReturnType<typeof createEntryMorphology>;
   activeDictionary(): DictionaryWorkspace | null;
-  parseTagListText(text: string): string[];
   serializeTagList(tags: string[]): string;
   arrangedTags(tags: string[]): string[];
 };
 
-function inputs(entry?: EntryDraft, tags = "") {
+function inputs(entry?: EntryDraft, tags = tagField()) {
   return {
     key: Symbol("entry fields"),
-    lemma: field(entry?.lemma), pronunciation: field(entry?.pronunciation), tags: field(tags),
+    lemma: field(entry?.lemma), pronunciation: field(entry?.pronunciation), tags,
     notes: field(entry?.notes), description: field(entry?.etymology.description),
   };
 }
@@ -77,14 +90,17 @@ export function createEditor() {
   const fullForm = shallowRef<HTMLFormElement>();
   const editButton = shallowRef<HTMLButtonElement>();
   const definitions = shallowReactive<DefinitionDraft[]>([]);
-  function format(tags: string[]) { return context.serializeTagList(context.arrangedTags(tags)); }
+  function format(tags: string[]) {
+    const items = context.arrangedTags(tags);
+    return tagField(context.serializeTagList(items), items);
+  }
   function open(items: EntryDraft["definitions"]) {
     definitions.splice(0, definitions.length, ...(items.length ? items : [normalizeDefinition()])
       .map(item => definitionDraft(item, format(item.tags))));
   }
   function collect(): Definition[] {
     return definitions.map(row => ({
-      id: row.id, meaning: text(row.meaning), tags: context.parseTagListText(text(row.tags)), note: text(row.note),
+      id: row.id, meaning: text(row.meaning), tags: readTags(row.tags), note: text(row.note),
       examples: row.examples.map(({ itemId, content }) => itemId
         ? { itemId, content: content.initial }
         : { content: text(content) }).filter(item => item.itemId || item.content),
@@ -100,7 +116,7 @@ export function createEditor() {
   // opening retires those refs, without ever patching a live input's value.
   function basic() {
     const { lemma, pronunciation, tags } = view.partial?.controls ?? view.controls;
-    return { lemma: text(lemma), pronunciation: text(pronunciation), tags: context.parseTagListText(text(tags)) };
+    return { lemma: text(lemma), pronunciation: text(pronunciation), tags: readTags(tags) };
   }
   function etymology() {
     const { description } = view.partial?.controls ?? view.controls;

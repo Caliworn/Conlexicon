@@ -1449,7 +1449,6 @@ export function createWorkbench(
       entryPartText,
       entrySearchQueryOptions: entryConditions.options,
       highlightSearchText: views.entries.highlight,
-      parseTagListText,
       serializeTagList,
       tagIdentityText,
       tagIsRedHighlighted,

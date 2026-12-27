@@ -5,6 +5,7 @@ import { t } from "../app/core/i18n.ts";
 import { showToast } from "../app/core/dialogs.ts";
 import type { EntrySummary } from "../lib/api-contract.mts";
 import type { DictionaryInstance } from "../app/workspace/entry-writes.ts";
+import { listSegments, savedItems, type SavedText } from "./list-text.ts";
 
 export interface Source { entryId: string; text: string }
 interface SourceContext {
@@ -12,40 +13,6 @@ interface SourceContext {
   parts(summary: EntrySummary): string;
   entrySummaryHint(summary: EntrySummary): EntryHint;
   lastPointerPosition(): string;
-}
-
-const separator = /[,，、]/;
-type SavedText = { text: string; display: string };
-type Segment = { start: number; end: number; text: string };
-
-// An imported item can itself contain a comma. Keep complete items on both
-// sides of the edit, and interpret separators only inside the changed span.
-// Completion and saving must agree about the item under the caret.
-function sourceSegments(value: string, saved: SavedText[]): Segment[] {
-  const parts: Segment[] = [];
-  const suffix: Segment[] = [];
-  let start = 0, end = value.length;
-  for (const { text, display } of saved) {
-    const next = start + display.length;
-    if (!value.startsWith(display, start) || (next < end && !separator.test(value[next]))) break;
-    parts.push({ start, end: next, text });
-    start = next + 1;
-    if (start > end) return parts;
-  }
-  for (let i = saved.length - 1; i >= parts.length && end >= start; i--) {
-    const { text, display } = saved[i];
-    const previous = end - display.length;
-    if (previous < start || !value.endsWith(display, end) || (previous > start && !separator.test(value[previous - 1]))) break;
-    suffix.push({ start: previous, end, text });
-    end = previous - 1;
-  }
-  if (start <= end) {
-    for (const item of value.slice(start, end).split(separator)) {
-      parts.push({ start, end: start + item.length, text: item.trim() });
-      start += item.length + 1;
-    }
-  }
-  return parts.concat(suffix.reverse());
 }
 
 function meanings(summary: EntrySummary) {
@@ -139,7 +106,7 @@ export function createSourceField(context: SourceContext, picker = false) {
     for (const summary of known) summaries.set(summary.id, summary);
     projectCards();
     // A single-line input strips CR/LF. Keep the saved spelling for round trips.
-    savedText = sources.filter(item => !item.entryId).map(({ text }) => ({ text, display: text.replace(/[\r\n]/g, "") }));
+    savedText = savedItems(sources.filter(item => !item.entryId).map(item => item.text));
     if (input) input.value = savedText.map(item => item.display).join("，");
   }
   function addSummaries(known: EntrySummary[]) {
@@ -150,7 +117,7 @@ export function createSourceField(context: SourceContext, picker = false) {
     if (count !== summaries.size) projectCards();
   }
   function collect() {
-    const free = sourceSegments(input?.value ?? "", savedText)
+    const free = listSegments(input?.value ?? "", savedText, "sources")
       .filter(item => item.text).map(({ text }) => ({ entryId: "", text }));
     return [...view.sources.map(item => ({ ...item })), ...free];
   }
@@ -174,7 +141,7 @@ export function createSourceField(context: SourceContext, picker = false) {
   function options(node: HTMLInputElement) {
     const instance = context.activeDictionaryInstance();
     const cursor = node.selectionStart ?? node.value.length;
-    const parts = sourceSegments(node.value, savedText);
+    const parts = listSegments(node.value, savedText, "sources");
     const segment = parts.find(part => cursor <= part.end) ?? parts[parts.length - 1];
     const q = picker ? node.value.trim() : segment.text;
     const excludeEntryIds = view.sources.map(item => item.entryId);

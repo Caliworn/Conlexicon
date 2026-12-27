@@ -5,7 +5,7 @@ import { showContextMenu } from "../app/core/context-menu.ts";
 import type { DictionaryInstance } from "../app/workspace/entry-writes.ts";
 import * as model from "../lib/morphology-model.mts";
 import { axisLabel, choices, contextLabeler, displayMorphology, resolverFor, title, type DefinitionContext } from "./morphology.ts";
-import { field, type TextField } from "./native.ts";
+import { field, submittedText, type TextField } from "./native.ts";
 
 type Opening = model.EntryMorphologyInput & { id: string };
 type Preview = model.MorphologyMatchSource & { lemma: string; definitions: DefinitionContext[] };
@@ -38,6 +38,7 @@ function createForm(
     choices: [] as ReturnType<typeof choices>, mode: "auto" as model.MorphologyMode,
   });
   const state = model.normalizeEntryMorphologyState(initial);
+  const initialNotes = new Map(state.morphologyTables.map(table => [table.tableId, table.notes]));
   const resolver = resolverFor(morphology);
   const templates = new Map(morphology.slots.flatMap(slot => slot.tables).map(table => [table.id, table]));
   const buffers = new Map<string, { notes: TextField; cells: Map<string, TextField> }>();
@@ -47,7 +48,7 @@ function createForm(
     return model.normalizeEntryMorphologyState({
       morphologyMode: state.morphologyMode,
       morphologyTables: state.morphologyTables.filter(layer => templates.has(layer.tableId))
-        .map(layer => ({ ...layer, notes: layer.notes.trim() })),
+        .map(layer => ({ ...layer, notes: submittedText(initialNotes.get(layer.tableId) ?? "", layer.notes) })),
     });
   }
   function layer(id: string) {

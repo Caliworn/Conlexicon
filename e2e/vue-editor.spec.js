@@ -1,5 +1,5 @@
 const { test, expect } = require("./support/fixtures");
-const { openView } = require("./support/app");
+const { api, exitPrompt, getEntry, openView, replaceFixture } = require("./support/app");
 
 async function basicFields(page, mode) {
   const full = mode === "full";
@@ -14,6 +14,69 @@ async function basicFields(page, mode) {
     generate: form.locator(full ? "#autoIpaButton" : '[data-action="partial-auto-ipa"]'),
   };
 }
+
+test("full edits keep imported whitespace and tag boundaries outside the edited field", async ({ page, app }) => {
+  const id = await page.locator("#entryList .entry-card.active").getAttribute("data-entry-id");
+  const dictionary = await api(app, "GET", "/api/export?dictionaryId=" + app.dictionaryId);
+  const entry = dictionary.entries.find(item => item.id === id);
+  const tableId = dictionary.morphology.slots[0].tables[0].id;
+  Object.assign(entry, {
+    pronunciation: "  ka  ", tags: ["n", "base,variant", "A，B", "C、D"],
+    definitions: [{ id: "sense", meaning: "  a\r\nb  ", note: "  comment  ", tags: ["one、two"] }],
+    etymology: { description: "  a root  ", sources: [] },
+    morphologyTables: [{ tableId, notes: "  table notes  ", overrides: [] }],
+  });
+  dictionary.settings.tagListSeparatorStyle = "commaSpace";
+  await replaceFixture(page, app, dictionary);
+  const before = await getEntry(app, id);
+  await basicFields(page, "full");
+  expect.soft(await exitPrompt(page)).toBe(false);
+  await page.locator("#notesInput").fill("  only this changed  ");
+  await page.keyboard.press("Control+s");
+  await expect(page.locator("#entryForm")).toBeHidden();
+  const after = await getEntry(app, id);
+  expect(after).toMatchObject({
+    notes: "only this changed", pronunciation: before.pronunciation, tags: before.tags,
+    definitions: before.definitions, etymology: before.etymology,
+    morphologyTables: [{ tableId, notes: "  table notes  " }],
+  });
+
+  await basicFields(page, "partial");
+  const tags = page.locator('.inline-partial-edit-form [data-field="tags"]');
+  await tags.press("End");
+  await page.keyboard.insertText(", fresh");
+  await page.keyboard.press("Control+s");
+  await expect(tags).toBeHidden();
+  expect((await getEntry(app, id)).tags).toEqual([...before.tags, "fresh"].sort());
+});
+
+test("partial edits parse new tags but retain untouched imported tags and definition notes", async ({ page, app }) => {
+  const entry = {
+    id: "sample", lemma: "  root  ", tags: ["a,b"], definitions: [
+      { id: "first", meaning: "one", note: "  keep  ", tags: ["noun、verb"] },
+      { id: "second", meaning: "two", tags: ["other"] },
+    ],
+  };
+  await replaceFixture(page, app, { id: app.dictionaryId, name: "tags", entries: [entry] });
+  const { input } = await basicFields(page, "partial");
+  const form = page.locator(".inline-partial-edit-form");
+  expect.soft(await exitPrompt(page)).toBe(false);
+  await input.fill("  ə  ");
+  await page.keyboard.press("Control+s");
+  await expect(form).toBeHidden();
+  expect.soft(await getEntry(app, entry.id)).toMatchObject({ tags: entry.tags, lemma: entry.lemma, pronunciation: "ə" });
+
+  await page.locator('#entryDisplay [data-edit-section="definitions"]').click({ button: "right" });
+  expect.soft(await exitPrompt(page)).toBe(false);
+  await form.locator('[data-field="meaning"]').first().fill("  revised  ");
+  await form.locator('[data-field="tags"]').last().fill("a，b、c,d ,a");
+  await page.keyboard.press("Control+s");
+  await expect(form).toBeHidden();
+  expect((await getEntry(app, entry.id)).definitions).toMatchObject([
+    { ...entry.definitions[0], meaning: "revised" },
+    { ...entry.definitions[1], tags: ["a", "b", "c", "d"] },
+  ]);
+});
 
 for (const mode of ["full", "partial", "quick", "ipa"]) {
   test(mode + " single-line fields undo a multiline replacement and preserve the caret", async ({ page }) => {

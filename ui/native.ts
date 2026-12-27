@@ -18,6 +18,12 @@ export const vField: ObjectDirective<NonNullable<TextField["input"]>, TextField>
   },
 };
 
+// Textareas normalize CRLF on assignment. Retain the source text, including
+// outer whitespace, when the visible value has not actually changed.
+export function submittedText(initial: string, value: string): string {
+  return value === initial || value === initial.replace(/\r\n?/g, "\n") ? initial : value.trim();
+}
+
 // Used for model-owned drafts. Updates originating in this input already have
 // the right value. Only a genuine external edit (undo, discard, autofill) may
 // replace the text, so an unrelated patch never cancels composition or undo.
