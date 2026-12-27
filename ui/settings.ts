@@ -8,7 +8,7 @@ export function createSettingsDraft() {
   function rule(value?: unknown, key = ++sequence) {
     const data = isPlainRecord(value) ? value : {};
     return {
-      key,
+      key, initial: data,
       canonical: typeof data.canonical === "string" ? data.canonical : "",
       variants: Array.isArray(data.variants) ? data.variants.join("\n") : "",
     };
@@ -23,7 +23,10 @@ export function createSettingsDraft() {
   }
   function snapshot() {
     const customRules = rules.map(row => ({
-      canonical: row.canonical.trim(), variants: row.variants.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
+      ...row.initial,
+      canonical: row.canonical === row.initial.canonical ? row.canonical : row.canonical.trim(),
+      variants: Array.isArray(row.initial.variants) && row.variants === row.initial.variants.join("\n")
+        ? row.initial.variants : row.variants.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
     }));
     return settingsFields({
       ...fields,

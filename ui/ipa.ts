@@ -3,6 +3,7 @@ import {
   type IpaRule, type IpaSettings, ipaPipelinePreview, normalizeClusterList, normalizeIpaKeyboard,
   normalizeIpaRule, normalizeIpaSettings, splitSymbolList,
 } from "../lib/ipa-model.mts";
+import { submittedText } from "./native.ts";
 
 export const ruleFields = [
   ["from", "ruleFrom"], ["to", "ruleTo"], ["before", "ruleBefore"], ["after", "ruleAfter"],
@@ -11,22 +12,31 @@ export const ruleFields = [
 export function createIpaDraft() {
   let sequence = 0;
   function mapping(rule: IpaRule = normalizeIpaRule(), key = ++sequence) {
-    return { ...rule, key };
+    return { ...rule, key, initial: rule };
   }
   const fields = reactive({
     vowels: "", separator: "", onsetClusters: "", codaClusters: "", complexPhonemes: "",
     stress: "", unstress: false, keyboard: "", mappings: [] as ReturnType<typeof mapping>[],
     example: "", expanded: false,
   });
+  const initial = reactive({ separator: "", keyboard: [] as string[] });
+  // An imported space can itself be a rule or a condition. Decide once
+  // which rows will be sent so the receipt reuses precisely their keys.
+  const submitted = computed(() => fields.mappings.map(row => ({
+    key: row.key,
+    rule: {
+      from: submittedText(row.initial.from, row.from), to: submittedText(row.initial.to, row.to),
+      before: submittedText(row.initial.before, row.before), after: submittedText(row.initial.after, row.after),
+    },
+  })).filter(({ rule }) => ruleFields.some(([field]) => rule[field])));
+
   function open({ ipa, ipaKeyboard }: { ipa: IpaSettings; ipaKeyboard: string[] }, keepRuleKeys = false) {
     const { syllable } = ipa;
-    // The form is inert until its own ordered receipt is accepted. Blank
-    // mappings were omitted on submission, so skip their keys too.
-    const submitted = keepRuleKeys
-      ? fields.mappings.filter(row => ruleFields.some(([field]) => row[field].trim()))
-      : null;
+    const previous = keepRuleKeys ? submitted.value : null;
+    initial.separator = syllable.separator;
+    initial.keyboard = ipaKeyboard;
     Object.assign(fields, {
-      mappings: ipa.mappings.map((row, index) => mapping(row, submitted?.[index].key)),
+      mappings: ipa.mappings.map((row, index) => mapping(row, previous?.[index].key)),
       vowels: syllable.vowels.join(" "), separator: syllable.separator,
       onsetClusters: syllable.onsetClusters.join(" "), codaClusters: syllable.codaClusters.join(" "),
       complexPhonemes: syllable.complexPhonemes.join(" "), stress: String(ipa.defaultStress),
@@ -37,11 +47,9 @@ export function createIpaDraft() {
     return /^[+-]?\d+$/.test(value) ? Number.parseInt(value, 10) : null;
   }
   const settings = computed(() => normalizeIpaSettings({
-    mappings: fields.mappings.map(row => ({
-      from: row.from.trim(), to: row.to.trim(), before: row.before.trim(), after: row.after.trim(),
-    })),
+    mappings: submitted.value.map(item => item.rule),
     syllable: {
-      vowels: fields.vowels, separator: fields.separator.trim() || ".",
+      vowels: fields.vowels, separator: submittedText(initial.separator, fields.separator) || ".",
       onsetClusters: normalizeClusterList(fields.onsetClusters),
       codaClusters: normalizeClusterList(fields.codaClusters),
       complexPhonemes: normalizeClusterList(fields.complexPhonemes),
@@ -50,7 +58,9 @@ export function createIpaDraft() {
     unstressMonosyllables: fields.unstress,
   }));
   function snapshot() {
-    return { ...settings.value, defaultStress: fields.stress.trim(), ipaKeyboard: normalizeIpaKeyboard(fields.keyboard) };
+    const ipaKeyboard = fields.keyboard === initial.keyboard.join(" ")
+      ? [...initial.keyboard] : normalizeIpaKeyboard(fields.keyboard);
+    return { ...settings.value, defaultStress: fields.stress.trim(), ipaKeyboard };
   }
   const preview = computed(() => ipaPipelinePreview(fields.example, settings.value));
   function reorder(from: number, to: number) {

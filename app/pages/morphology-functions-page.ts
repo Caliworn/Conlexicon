@@ -21,6 +21,7 @@ interface Shell {
 export default function createMorphologyFunctionsPage() {
   let shell: Shell;
   let config: FormSession;
+  let initial = morphologyModel.normalizeMorphologyFunctions();
 
   function init(shellApi: Shell) {
     shell = shellApi;
@@ -39,8 +40,8 @@ export default function createMorphologyFunctionsPage() {
 
   function collectMorphologyFunctions() {
     return morphologyModel.normalizeMorphologyFunctions({
-      leftV: shell.draft.leftV,
-      rightV: shell.draft.rightV,
+      leftV: shell.draft.leftV === initial.leftV.join("，") ? initial.leftV : shell.draft.leftV,
+      rightV: shell.draft.rightV === initial.rightV.join("，") ? initial.rightV : shell.draft.rightV,
     });
   }
 
@@ -50,9 +51,9 @@ export default function createMorphologyFunctionsPage() {
   }
 
   function fillMorphologyFunctionsForm(dictionary: Dictionary | null) {
-    const functions = savedFunctions(dictionary);
-    shell.draft.leftV = functions.leftV.join("，");
-    shell.draft.rightV = functions.rightV.join("，");
+    initial = savedFunctions(dictionary);
+    shell.draft.leftV = initial.leftV.join("，");
+    shell.draft.rightV = initial.rightV.join("，");
   }
 
   function prepareFunctions(signal: AbortSignal, unconfirmed: boolean) {

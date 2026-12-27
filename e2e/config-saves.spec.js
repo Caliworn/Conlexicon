@@ -1,7 +1,7 @@
 // Hold both sides of a real configuration write. A pending form owns one
 // request, one result and at most one navigation target.
 const { test, expect } = require("./support/fixtures");
-const { api, exitPrompt, holdRequests, openView, putSettings, reloadApp } = require("./support/app");
+const { api, exitPrompt, holdRequests, openView, putSettings, reloadApp, replaceFixture } = require("./support/app");
 
 const dialog = (page) => page.locator("#confirmDialog");
 const toast = (page) => page.locator("#toast");
@@ -31,6 +31,54 @@ const forms = [
     change: (page) => page.locator("#dictionaryNameInput").fill("Updated dictionary"),
   },
 ];
+
+for (const spec of forms.filter(form => form.page !== "manager")) {
+  test(spec.label + " form keeps untouched imported lists and literal rule text on unrelated saves", async ({ page, app }) => {
+    const ipa = {
+      mappings: [{ from: " ", to: "", before: "", after: "" }, { from: " k ", to: " g ", before: " ", after: "" }],
+      syllable: { separator: " " },
+    };
+    const customRules = [{ canonical: " z ", variants: [" x ", "u\nv"] }];
+    const ipaKeyboard = ["a b", "k,p"];
+    const rightV = ["a,b", "e"];
+    await replaceFixture(page, app, {
+      id: app.dictionaryId, name: "lists", entries: [{ id: "sample", lemma: "test" }],
+      settings: { ipa, ipaKeyboard, searchHighlight: true, search: { normalization: { customRules } } },
+      morphology: { slots: [], functions: { leftV: ["o"], rightV } },
+    });
+    await openView(page, spec.page);
+    expect.soft(await exitPrompt(page)).toBe(false);
+    const writes = await holdRequests(page, "PUT", spec.url);
+    await spec.change(page);
+    await page.keyboard.press("Control+s");
+    await writes.reach(1);
+    await writes.pass(0);
+    await expect(page.locator(spec.form)).toHaveJSProperty("inert", false);
+    const saved = await dictionary(app);
+    expect(spec.stored(saved)).toEqual(spec.expected);
+    expect(saved).toMatchObject({
+      settings: { ipa, ipaKeyboard, search: { normalization: { customRules } } },
+      morphology: { functions: { rightV } },
+    });
+    expect(await exitPrompt(page)).toBe(false);
+
+    // Updating one part of a rule must not reparse its other fields.
+    if (spec.page === "morphology-functions") return;
+    if (spec.page === "ipa") {
+      await page.locator('#ipaForm [data-field="to"]').last().fill("  changed  ");
+      ipa.mappings[1].to = "changed";
+    } else {
+      await page.locator("[data-search-rule-canonical]").fill("  changed  ");
+      customRules[0].canonical = "changed";
+    }
+    await page.keyboard.press("Control+s");
+    await writes.reach(2);
+    await writes.pass(1);
+    await expect(page.locator(spec.form)).toHaveJSProperty("inert", false);
+    expect((await dictionary(app)).settings).toMatchObject({ ipa, ipaKeyboard, search: { normalization: { customRules } } });
+    expect(await exitPrompt(page)).toBe(false);
+  });
+}
 
 for (const spec of forms) {
   test(spec.label + " prompts on exit until its changes are saved or discarded", async ({ page }) => {
