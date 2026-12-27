@@ -6,8 +6,8 @@ const {
   QuerySessionCache,
   createQueryDescriptor,
   queryDescriptorKey,
-} = require("../lib/query-session-cache");
-const { RootTopologyCache } = require("../lib/root-topology-cache");
+} = require("../lib/query-session-cache.mts");
+const { RootTopologyCache } = require("../lib/root-topology-cache.mts");
 const {
   createTempSqliteRepository,
   requireSqliteRuntime,

@@ -369,7 +369,7 @@ entry_morphology_search_values(entry_id, position, template_table_id, row_id, co
 前端 QueryPageCache（lib/query-page-cache.mts）
   可渲染窗口状态 + in-flight Promise
         ↓ HTTP
-后端 QuerySessionCache（lib/query-session-cache.js）
+后端 QuerySessionCache（lib/query-session-cache.mts）
   查询身份 + 有序结果身份 + 命中定位索引
         ↓
 SqliteDictionaryRepository
@@ -404,10 +404,11 @@ SqliteDictionaryRepository
 
 ### 7.5 cursor 与重建
 
-cursor 由 `lib/result-window-cursor.js` 编码，绑定 process epoch、`cacheGeneration`、descriptor（或 feature 视图）digest 和 offset，客户端不得解析。缓存只是加速器，不是 cursor 正确性的必要状态：会话被 TTL/LRU 淘汰，或单项因超过容量从未缓存时，只要 epoch、generation 和 descriptor 仍匹配，就按 descriptor 重算并从 offset 继续。服务重启、generation 变更或 descriptor 不匹配时返回 `query_cursor_stale`，前端从首窗重建查询并按列表锚点恢复位置。
+cursor 由 `lib/result-window-cursor.mts` 编码，绑定 process epoch、`cacheGeneration`、descriptor（或 feature 视图）digest 和 offset，客户端不得解析。缓存只是加速器，不是 cursor 正确性的必要状态：会话被 TTL/LRU 淘汰，或单项因超过容量从未缓存时，只要 epoch、generation 和 descriptor 仍匹配，就按 descriptor 重算并从 offset 继续。服务重启、generation 变更或 descriptor 不匹配时返回 `query_cursor_stale`，前端从首窗重建查询并按列表锚点恢复位置。
 
 ### 7.6 容量与并发
 
+- `lib/session-cache.mts` 管理服务端列表、分析和质量会话的并发构建、到期和容量淘汰。`lib/query-session-cache.mts` 负责词条和词根查询的身份与词典失效。`lib/feature-result-session-cache.mts` 管理结果会话中按需生成的排序视图。词根拓扑单独由 `lib/root-topology-cache.mts` 按词典保存。
 - 当前参数：`QuerySessionCache` 每词典 8 个会话、全局约 64 MiB、空闲 2 分钟；`FeatureResultSessionCache` 默认每词典 4 份、约 32 MiB、空闲 2 分钟；前端页面缓存分三份，分别用于普通列表窗口、词条定位、词根模式与标签用量，每份 4 项、约 16 MiB，单条详情缓存 12 项、约 12 MiB。它们是实现参数而非 API 语义，应按 `estimatedBytes` 和实际命中率调整。
 - 每个缓存同时受数量、全局估算字节、idle TTL 和 LRU 限制。单项超过上限时直接不缓存，但正常返回结果；淘汰只影响性能，不改变查询结果，也不使有效 cursor 失效。分析和词条质量的排序视图与所属会话共用字节预算。每次插入、替换或移除视图时按该项的估算字节增减，命中只更新使用顺序。每个会话最多保留 12 个视图，若单个会话会超限，先淘汰较久未用的视图。基础会话加新视图仍放不下时只返回这次结果，不保留新视图。
 - 同 key 的并发构建合并为一个 in-flight Promise；失败的 Promise 不留在缓存中。

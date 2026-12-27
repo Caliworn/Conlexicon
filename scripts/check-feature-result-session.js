@@ -6,8 +6,8 @@ const {
   featureResultViewIdentity,
   normalizeFeatureResultQuery,
 } = require("../lib/feature-result-query-model");
-const { FeatureResultSessionCache } = require("../lib/feature-result-session-cache");
-const { estimateValueBytes } = require("../lib/query-session-cache");
+const { FeatureResultSessionCache } = require("../lib/feature-result-session-cache.mts");
+const { estimateValueBytes } = require("../lib/session-cache.mts");
 const { buildIpaDistributionResult } = require("../lib/ipa-distribution-feature");
 const {
   buildMorphologyAnalysisResult,
