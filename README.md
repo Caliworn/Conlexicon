@@ -187,6 +187,8 @@ Separate Auto IPA vowels with spaces, commas or ideographic commas (for example 
 
 To upgrade a dictionary from the previous morphology schema, export it as JSON using the previous version and back up the SQLite data. Start the current version with a new data directory and import the JSON. The current version detects the old morphology schema before writing to it.
 
+Legacy JSON tables that declare their size by number can have up to 4,096 rows and 4,096 columns each. The combined count of rows and columns across those tables is limited to 65,536 per dictionary. Exceeding either limit cancels the import and leaves the original dictionary intact. These limits apply only to legacy tables.
+
 Run only one server process per data directory at a time. Index reads and updates are serialized within that process, and writes use atomic file replacement; this does not coordinate multiple server processes.
 
 `data/index.json` 保存词典索引、当前词典及全局界面语言、主题、皮肤和界面密度；每个词典的内容与设置保存在 `data/dictionaries/*.sqlite`。`data/` 已被 Git 忽略，个人词库不会被提交。
@@ -194,6 +196,8 @@ Run only one server process per data directory at a time. Index reads and update
 自动 IPA 的元音音位用空格、逗号或顿号分隔（例如 `a e i o u`）。连写的元音按一个音位处理。旧 JSON 导入时会自动转换。
 
 升级到新的形态存储结构前，用旧版将每本词典导出为 JSON 并备份 SQLite 数据。用当前版本启动一个新的数据目录，再导入 JSON。当前版本会在写入前识别旧形态结构。
+
+旧 JSON 用数字声明形态表尺寸时，每张表最多 4,096 行、4,096 列，整本词典各表的行数与列数之和最多 65,536。超限时取消导入，保留原词典。现行格式不受这项旧表转换限制。
 
 同一数据目录同一时间只允许一个服务进程写入。索引读取和更新在该进程内串行执行，写入通过原子替换文件发布，不协调多个服务进程。
 

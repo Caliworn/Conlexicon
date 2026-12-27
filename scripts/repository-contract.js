@@ -256,6 +256,9 @@ async function checkImportWriteContract(repository) {
       { stressMappings: {} }, { syllable: { vowels: ["a", null] } },
     ]) await rejects({ settings: { ipa } });
     await rejects({ settings: { ipaKeyboard: [{}] } });
+    await rejects({ morphology: { tables: [{ rows: 4097, cols: 1 }] } }, "invalid_morphology_shape");
+    await rejects({ morphology: { templateGroups: [{ tables: [{ rowCount: 1, columnCount: 4097 }] }] } },
+      "invalid_morphology_shape");
     await rejects({ corpus: { items: [null] } });
     await rejects({ corpus: { items: [{ content: {} }] } });
     await rejects({ corpus: { blocks: [{ layers: [null] }] } });
@@ -1557,6 +1560,26 @@ function checkModelNormalization() {
   assert.deepEqual(migrated.entries.map((entry) => morphologyModel.morphologySearchStrings(entry, migrated)), [
     ["roots"], ["root-manual"], [],
   ]);
+  // Legacy files declare axis lengths with numbers, before any labels
+  // or stable IDs exist. Both generations of the format share the budget.
+  const converted = tables => migrateLegacyDictionary({ name: "Bounds", morphology: { tables } });
+  const boundary = converted([{ id: "wide", rows: 1, cols: 4096, cells: { "0,4095": "last" } }])
+    .dictionary.morphology.slots[0].tables[0];
+  assert.equal(boundary.columns.length, 4096);
+  assert.equal(boundary.cells[0].columnId, boundary.columns.at(-1).id);
+  assert.throws(() => converted([{ rows: 4097, cols: 1 }]), error => error.status === 400
+    && error.code === "invalid_morphology_shape" && error.details.axis === "rows" && error.details.limit === 4096);
+  const groups = Array.from({ length: 2 }, (_, group) => ({
+    id: "group-" + group,
+    tables: Array.from({ length: 8 }, (_, index) => ({
+      id: `table-${group}-${index}`, rowCount: 4095, columnCount: 1,
+    })),
+  }));
+  const withGroups = () => migrateLegacyDictionary({ name: "All tables", morphology: { templateGroups: groups } });
+  assert.equal(withGroups().dictionary.morphology.slots.length, 16);
+  groups[1].tables[7].columnCount++;
+  assert.throws(withGroups, error => error.status === 400 && error.code === "invalid_morphology_shape"
+    && error.details.reason === "legacy_axis_total" && error.details.limit === 65536 && error.details.tableId === "table-1-7");
 
 
   const normalized = normalizeDictionary({

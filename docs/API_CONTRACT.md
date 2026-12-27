@@ -72,6 +72,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 - 普通单对象与设置端点最多接受 5 MiB 请求体，包括全局偏好、新建词典、词典 metadata、普通设置、IPA 设置以及单词条新建/保存。
 - 模块级或批量保存端点最多接受 32 MiB，包括 `autosave`、语言文档、形态学、形态分配预览和批量词条 patch。
 - JSON 导入端点最多接受 64 MiB。该上限只控制 HTTP 请求边界；导入仍会经历 JSON 解析、legacy migration 和规范化，不能据此推断峰值内存等于文件大小。
+- 旧 JSON 按数字声明形态表行列时，每张表最多 4,096 行、4,096 列。所选词典各表的行数与列数合计最多 65,536。超过任一上限返回 400 `invalid_morphology_shape`。限制只适用于[旧形态转换](IMPORT_EXPORT_SPEC.md#52-旧形态转换)。
 - 后端会用合法的 `Content-Length` 提前拒绝明显超限请求，同时继续按实际收到的字节流累计检查；缺失、伪造或偏小的声明长度不能绕过上限。超限统一返回 `request_body_too_large`，并在 `details.limitBytes` 中给出当前端点的字节上限。
 
 ## 当前端点
@@ -338,7 +339,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `invalid_morphology_payload` | 形态请求结构、确认标记、格的规则语法或函数配置无效。 |
 | `invalid_morphology_slot` | 槽位无效或槽位中没有表。 |
 | `invalid_morphology_match_rule` | 匹配规则不合法。行级错误返回 `details.tableId/row/reason`，行号从 1 开始。 |
-| `invalid_morphology_shape` | 链顶表缺少行或列，或形态模块内的行列 ID 无效、重复。 |
+| `invalid_morphology_shape` | 链顶表缺少行或列，形态模块内的行列 ID 无效、重复，或旧表行列超限。旧单轴超限返回 `details.reason = legacy_axis_limit`、`axis`（`rows` 或 `columns`），总数超限返回 `legacy_axis_total`。两者都给出 `tableId` 和 `limit`。 |
 | `invalid_morphology_inheritance` | 继承目标、继承环、子表形状或行列映射无效。 |
 | `morphology_coordinates_changed` | 409。行列映射对应的表版本已变化，`details.tableId` 指明受影响的表。 |
 | `invalid_morphology_cell` | 模板格的坐标、状态字段或 syncretism 引用无效，包括叠好继承才出现的引用环。 |

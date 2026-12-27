@@ -31,6 +31,7 @@ async function checkMixedDirectory(tempRoot) {
     { id: "dict-bad-sense", entries: [{ lemma: "bad", definitions: [null] }] },
     { id: "dict-old", entries: [{ lemma: "old", meaning: "legacy", example: "old sentence" }] },
     { id: "dict-bad-ipa", settings: { ipa: { stressMappings: [{ from: "a", to: {} }] } } },
+    { id: "dict-bad-table", morphology: { tables: [{ rowCount: 1, columnCount: 4097 }] } },
     { id: "dict-empty", entries: [], settings: { ipa: { mappings: [] } } },
   ];
   const dictionaryIds = dictionaries.map(({ id }) => id);
@@ -42,9 +43,9 @@ async function checkMixedDirectory(tempRoot) {
   const report = await migrateJsonDataDirectoryToSqlite({ sourceDataDir, targetDataDir });
   assert.deepEqual(await readSourceSnapshot(sourceDataDir, dictionaryIds), before);
   assert.equal(report.migratedCount, 2);
-  assert.equal(report.failedCount, 2);
+  assert.equal(report.failedCount, 3);
   assert.deepEqual(report.dictionaries.map((item) => item.error?.code || item.status),
-    ["invalid_import_payload", "migrated", "invalid_import_payload", "migrated"]);
+    ["invalid_import_payload", "migrated", "invalid_import_payload", "invalid_morphology_shape", "migrated"]);
   assert.match(report.dictionaries[0].error.message, /entries\[0\]\.definitions\[0\]/);
   assert.match(report.dictionaries[2].error.message, /settings\.ipa\.stressMappings\[0\]\.to/);
   const repository = new SqliteDictionaryRepository({ dataDir: targetDataDir });
