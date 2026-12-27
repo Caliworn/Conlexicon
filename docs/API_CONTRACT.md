@@ -26,7 +26,7 @@
 - `message` 保留技术信息，主要用于控制台、诊断和未来错误详情页；普通 toast 不应直接依赖英文 `message`。
 - `details` 可选。重复实体 ID 错误固定返回 `details.duplicates: Array<{ id, types }>`，前端使用应用内弹窗本地化展示；其他错误详情主要用于调试。
 - 前端应继续在控制台保留原始错误对象；普通错误 toast 不直接展示英文 `message`。
-- `lib/api-contract.mts` 按 HTTP 方法和路径声明客户端请求与成功响应。统计组件的输入与结果在 `lib/analysis-contract.mts`。两边只用 `import type` 引用这些类型（[后端规范](SQLITE_BACKEND_SPEC.md)第 4 节）。接口改动同步更新对应类型。
+- `lib/api-contract.mts` 按 HTTP 方法和路径声明请求与成功响应。统计组件的输入与结果在 `lib/analysis-contract.mts`。两端只用 `import type` 引用这些类型。服务端的 `lib/api-routes.mts` 按相同的键列出处理函数，`lib/http-router.mts` 按方法、路径段数和固定段匹配，再将每个非空的参数段解码一次。导入的词条 ID 可以包含编码后的斜杠，也可以与其他方法的固定段同名。改接口时同步更新类型和处理函数。仓储与业务服务的分工见[后端规范](SQLITE_BACKEND_SPEC.md)第 4 节。
 
 ### 本地 HTTP 访问边界
 

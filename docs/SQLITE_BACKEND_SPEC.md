@@ -54,7 +54,7 @@ data/dictionaries/<dictionary-id>.sqlite
 当前分层：
 
 ```text
-HTTP 路由（lib/api-routes.js）
+HTTP 路由（lib/http-router.mts、lib/api-routes.mts）
   ↓
 功能服务
   AnalysisFeatureService（feature result）、QualityResultService（质量结果）
@@ -78,9 +78,9 @@ data/dictionaries/<dictionary-id>.sqlite
 
 - 服务端按 [TypeScript 计划](TYPESCRIPT_PLAN.md)逐个文件改用 `.mts`。CommonJS 模块用带扩展名的 `require()` 加载，例如 `require("./api-error.mts")`。整条依赖链不能有顶层 `await`。`.mts` 对尚未迁移的 CommonJS 模块用默认导入，迁移后用具名导入。
 - 服务端入口 `server.js` 在加载其他模块前开启 Node 的编译缓存（`module.enableCompileCache()`），缓存放在系统临时文件夹下的 `node-compile-cache`，按文件内容和 Node 版本区分。之后的启动不再为 `.mts` 剥离类型和编译，也不重新编译 JavaScript。开始监听后调用一次 `flushCompileCache()`：Node 只在正常退出时写缓存，而服务一般用 `Ctrl+C` 停止。缓存不可用时打印一行警告照常启动；`NODE_DISABLE_COMPILE_CACHE=1` 关闭它。启动时不再需要剥离类型，Node 的类型剥离器（首次调用约 20 ms）改在浏览器第一次请求 `.ts`／`.mts` 时初始化。
-- `lib/api-contract.mts` 中的 `ApiEndpoints` 按方法和路径描述客户端调用。`lib/analysis-contract.mts` 按组件类型描述统计结果。两者只导出类型，服务端和浏览器都用 `import type` 引用。HTTP 字段、领域对象和 SQLite 查询行分别建模。
-- `lib/http-access.mts` 检查请求来源及媒体类型，`lib/http-utils.mts` 按字节数读取请求，解析结果保留为 `unknown`。`lib/api-error.mts` 负责错误码和响应结构。`lib/api-routes.js` 匹配路径、解码参数并按请求上限读取。词条处理函数在 `lib/entry-http.mts`，由 `lib/dictionary-write-input.mts` 的 `parseEntryWrite()` 区分新建、更新和创建来源，校验包装、文本、标签、释义和例句。形态及来源引用仍由领域校验收窄。来源绑定先检查外层对象，在保存事务里写入新词条后再通过 `parseSourceBinding()` 检查字段，随后核对原词条版本和有序来源。任一步失败都回滚。
-- `lib/sqlite-dictionary-repository.mts` 负责协调读写、事务、缓存和响应组装。`lib/dictionary-model.mts` 区分导入规范化后的 `DictionarySnapshot` 与导出的 `DictionaryExport`。前者含完整模块，后者保留存储中的设置、文档和可空的语料时间戳，释义例句只存 `itemId`，原文在语料中。工作区读取也允许旧设置和文档缺字段，由前端接收时规范化。
+- `lib/api-contract.mts` 中的 `ApiEndpoints` 按方法和路径描述客户端调用与服务端成功响应。`lib/analysis-contract.mts` 按组件类型描述统计结果。两者只导出类型，服务端和浏览器都用 `import type` 引用。HTTP 字段、领域对象和 SQLite 查询行分别建模。
+- `lib/http-access.mts` 检查请求来源及媒体类型，`lib/http-utils.mts` 按字节数读取请求，解析结果保留为 `unknown`。`lib/api-error.mts` 负责错误码和响应结构。`lib/http-router.mts` 按方法和路径段匹配，单独解码每个参数，按端点的上限读取请求体。`lib/api-routes.mts` 为每个共享端点定义处理函数。词条处理函数在 `lib/entry-http.mts`，由 `lib/dictionary-write-input.mts` 的 `parseEntryWrite()` 区分新建、更新和创建来源，校验包装、文本、标签、释义和例句。形态及来源引用仍由领域校验收窄。来源绑定先检查外层对象，在保存事务里写入新词条后再通过 `parseSourceBinding()` 检查字段，随后核对原词条版本和有序来源。任一步失败都回滚。
+- `lib/sqlite-dictionary-repository.mts` 负责协调读写、事务、缓存和响应组装。导入规范化后的 `DictionarySnapshot` 在 `lib/dictionary-model.mts` 定义，导出的 `DictionaryExport` 在 `lib/api-contract.mts` 定义。前者含完整模块，后者保留存储中的设置、文档和可空的语料时间戳，释义例句只存 `itemId`，原文在语料中。工作区读取也允许旧设置和文档缺字段，由前端接收时规范化。
 - `lib/sqlite-select.mts` 给每条读取语句标明列名、SQLite 标量和可空值，单行读取允许没有结果。列名与 SQL 是否匹配依靠真实数据库检查。元数据查询在这里共用，应用状态另外附加计数。`lib/sqlite-analysis-input.mts` 为发音、形态、词条质量和语料质量查询组装所需字段，按数据库顺序读取。
 - `lib/sqlite-transaction.mts` 的 `writeTransaction()` 用 `BEGIN IMMEDIATE` 包裹同步写入和提交。语句失败或提交时延迟外键检查失败，只在事务仍打开时回滚。SQLite 已自行回滚时直接上报原始异常，回滚本身也失败时保留两个异常。缓存失效和词根记录刷新在提交成功后执行。
 - `lib/sqlite-entry-reader.mts` 按 ID 分批读取摘要和详情。摘要或搜索命中请求中同一 ID 多次出现时，先按 ID 去重读取关联行，再按请求顺序组装所有出现位置。`lib/entry-details.mts` 的 `collectEntryDetails()` 将查询行组装成完整词条，释义和形态表先于各自的子项加入。单条读取、写入回读、导出和形态搜索索引共用此路径。列表、词根、分析和关系读取共用 `entrySummary()`，按批读取释义、释义标签与词条标签，从保存的位置生成释义预览。`entryRelations()` 按目标 ID 关联已绑定来源，保留来源顺序和未绑定文本，另附按词形排序的直接衍生词摘要。写入回执从仓储的实际返回类型取词条、计数和可选的标签登记表，仅创建来源时附带原词条。

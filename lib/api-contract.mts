@@ -221,6 +221,20 @@ interface DictionaryModules {
 
 export type DictionaryWorkspace = DictionaryIndexRow & DictionaryModules;
 
+// The portable form carries example text once in corpus.items. Stored
+// settings and docs can omit fields introduced after the dictionary was saved.
+type ExportDefinition = Omit<SavedDefinition, "examples"> & { examples: { itemId: string }[] };
+type ExportEntry = Omit<EntryDetail, "definitions"> & { definitions: ExportDefinition[] };
+type ExportCorpusItem = CorpusText & { id: string; createdAt: string | null; updatedAt: string | null };
+export interface DictionaryExport extends DictionaryMetadata {
+  settings: Partial<DictionarySettings>;
+  docs: Partial<LanguageDocs>;
+  morphology: Morphology;
+  tagRegistry: Omit<TagRegistryRow, "displayAmbiguous">[];
+  corpus: { items: ExportCorpusItem[] };
+  entries: ExportEntry[];
+}
+
 // The manager sends only the three editable fields. The ID is assigned by
 // the server on creation and belongs in the path on an update.
 type DictionaryFormBody = DictionaryFields & { id?: never };
@@ -495,8 +509,7 @@ export interface ApiEndpoints extends ReportEndpoints {
   };
   "GET /api/export": {
     query: { dictionaryId: string; format?: "json"; profile?: "legacy-json" };
-    // A download crosses the conversion boundary again on import.
-    response: Record<string, unknown>;
+    response: DictionaryExport;
   };
   "POST /api/import": {
     // A JSON object or a legacy collection. Validation belongs to the conversion service.
@@ -674,8 +687,9 @@ type PathKeys<Path extends string> = Path extends `${string}:${infer Key}/${infe
   ? Key | PathKeys<Tail>
   : Path extends `${string}:${infer Key}` ? Key : never;
 
+export type ApiParams<K extends ApiEndpoint> = Record<PathKeys<K>, string>;
 export type ApiRequest<K extends ApiEndpoint> =
-  { params: Record<PathKeys<K>, string> }
+  { params: ApiParams<K> }
   & (ApiEndpoints[K] extends { body: infer B } ? { body: B } : { body?: never })
   & (ApiEndpoints[K] extends { query: infer Q extends Record<string, string> } ? { query: Q } : { query?: never });
 

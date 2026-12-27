@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { Readable } = require("node:stream");
 const { createTempSqliteRepository, requireSqliteRuntime } = require("./sqlite-check-utils");
-const { createApiRouter } = require("../lib/api-routes");
+const { createApiRouter } = require("../lib/api-routes.mts");
 const { importDictionaryFromJsonPayload } = require("../lib/dictionary-conversion-service.mts");
 const {
   NO_DATE_KEY,

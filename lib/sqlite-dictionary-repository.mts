@@ -1,12 +1,11 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type {
-  ApiRequest, ApiResponse, CorpusMove, CorpusText, DictionaryFields, DictionaryIndexRow,
+  ApiRequest, ApiResponse, CorpusMove, CorpusText, DictionaryExport, DictionaryFields, DictionaryIndexRow,
   EntryDetail, EntryPatch, IpaBatch, LanguageDocs, Preferences, RootGroupOverview, RootGroupWindow,
   RootWindowMetric, SearchSummary,
 } from "./api-contract.mts";
 import type { AnalysisTasks } from "./analysis-query-model.mts";
 import type { EntryQuery, EntryQuerySort } from "./entry-query-model.mts";
-import type { CoordinateMapping } from "./morphology-draft-model.mts";
 import type { EntrySearchValueRecord } from "./entry-search-model.mts";
 import fs from "node:fs/promises";
 import crypto from "node:crypto";
@@ -22,7 +21,7 @@ import { createEntryRowWriter } from "./sqlite-entry-writer.mts";
 import { parseEntryPatches, parseSourceBinding } from "./dictionary-write-input.mts";
 import {
   assertUniqueDictionaryEntityIds, normalizeDictionary, type ConvertedEntry,
-  type DictionaryExport, type DictionaryInput, type DictionarySnapshot,
+  type DictionaryInput, type DictionarySnapshot,
 } from "./dictionary-model.mts";
 import { DictionaryFiles, SQLITE_FUZZY_MATCH_FUNCTION } from "./dictionary-files.mts";
 import { writeTransaction } from "./sqlite-transaction.mts";
@@ -120,7 +119,7 @@ type EditOptions = { settings?: Settings; includeEntries?: boolean };
 type TemplateOptions = {
   confirmReferenceRemoval?: unknown;
   confirmedReferences?: unknown;
-  coordinateMappings?: readonly CoordinateMapping[];
+  coordinateMappings?: unknown;
 };
 type CorpusQuery = { q?: string; group?: string; offset?: number; limit?: number };
 interface RepositoryOptions {
@@ -557,9 +556,7 @@ export class SqliteDictionaryRepository extends DictionaryFiles {
         || morphologyReferenceSummaryKey(references.details) !== confirmedSummaryKey)) {
         throw apiError("Morphology templates are still referenced by entries", 409, "morphology_references_in_use", references.details);
       }
-      const timestamp = coordinateMappings.reduce((time, { expectedUpdatedAt }) =>
-        Math.max(time, (Date.parse(expectedUpdatedAt) || 0) + 1), Date.now());
-      const now = new Date(timestamp).toISOString();
+      const now = new Date(Math.max(Date.now(), plan.earliestWriteTime)).toISOString();
       const projection = morphologyProjectionEntryChanges(db, plan);
       const dictionary = { ...baseDictionary, morphology: next };
       removeMorphologyReferences(db, references);
@@ -1649,7 +1646,9 @@ export class SqliteDictionaryRepository extends DictionaryFiles {
 
   // Whole-dictionary edits computed from saved settings, so the app never needs
   // every entry. A dry run only counts the entries the operation would write.
-  async batchUpdateEntries(id: string, { operation, mode, dryRun = false }: IpaBatch) {
+  async batchUpdateEntries(
+    id: string, { operation, mode, dryRun = false }: IpaBatch,
+  ): Promise<ApiResponse<"POST /api/dictionaries/:id/entries/batch">> {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const where = mode === "missing" ? `WHERE NOT (${hasTextSql("pronunciation")})` : "";

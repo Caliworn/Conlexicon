@@ -1,5 +1,6 @@
 import { apiError } from "./api-error.mts";
-import { normalizeImportedDictionary, type DictionaryExport, type DictionarySnapshot } from "./dictionary-model.mts";
+import type { DictionaryExport } from "./api-contract.mts";
+import { normalizeImportedDictionary, type DictionarySnapshot } from "./dictionary-model.mts";
 import { migrateLegacyDictionaryPayload } from "./legacy-dictionary-migration.mts";
 
 const JSON_EXPORT_PROFILES = new Set(["legacy-json", "portable-json"]);

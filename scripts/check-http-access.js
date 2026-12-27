@@ -138,6 +138,28 @@ async function checkWrites(port) {
   assert.equal((await request(port, "/api/state", { origin: "http://evil.example", contentType: "text/plain" })).status, 200);
 }
 
+// Method and literal segments must agree before accepting a match. Imported
+// entry IDs can also be the literal name of a collection operation.
+async function checkEntryPaths(port, repository) {
+  const id = "dict-paths";
+  const names = ["batch", "create-source", "filter-facts", "路径/%2F?#"];
+  await repository.importDictionary({ id, entries: names.map(name => ({ id: name, lemma: name })) });
+  const base = `/api/dictionaries/${id}/entries`;
+  for (const name of names) {
+    const found = await request(port, `${base}/${encodeURIComponent(name)}`);
+    assert.equal(found.status, 200);
+    assert.equal(found.json.id, name);
+  }
+  const preview = await request(port, base + "/batch", {
+    method: "POST", contentType: "application/json", body: { operation: "generateIpa", mode: "all", dryRun: true },
+  });
+  assert.equal(preview.status, 200);
+  assert.deepEqual(preview.json, { operation: "generateIpa", targetCount: names.length, dryRun: true });
+  for (const suffix of ["/", "//batch", "/batch/", "/batch/unused"]) {
+    assert.equal((await request(port, base + suffix)).status, 404, suffix);
+  }
+}
+
 async function checkRequestBodies(port, repository) {
   const send = (method, path, body) => request(port, path, { method, contentType: "application/json", body });
   // An absent body still behaves like {}. JSON null is a different input.
@@ -436,6 +458,7 @@ async function main() {
       await checkHosts(port);
       await checkWrites(port);
       await checkStaticResources(port);
+      await checkEntryPaths(port, repository);
       const invalid = expectedErrors.length;
       await checkRequestBodies(port, repository);
       for (const error of expectedErrors.splice(invalid)) assert.equal(error.status, 400, error.stack || error);

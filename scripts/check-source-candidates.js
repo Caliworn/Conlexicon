@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const { Readable } = require("node:stream");
 
-const { createApiRouter } = require("../lib/api-routes");
+const { createApiRouter } = require("../lib/api-routes.mts");
 const { normalizeDictionary } = require("../lib/dictionary-model.mts");
 const { createTempSqliteRepository, requireSqliteRuntime } = require("./sqlite-check-utils");
 

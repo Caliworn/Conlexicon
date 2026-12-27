@@ -14,7 +14,7 @@ import {
   normalizeEntryFields, normalizeUiDensity, normalizeUiLanguage, normalizeUiSkin, normalizeUiTheme, uid,
   type CorpusItem, type DictionarySettings, type Entry, type EntryInput,
 } from "./dictionary-data-model.mts";
-import type { DictionaryFields, EntryDetail, Preferences, SavedDefinition } from "./api-contract.mts";
+import type { DictionaryFields, Preferences } from "./api-contract.mts";
 
 export interface DictionaryIndex extends Preferences {
   activeDictionaryId: string;
@@ -31,18 +31,6 @@ export interface DictionarySnapshot extends DictionaryFields {
   createdAt: string;
   updatedAt: string;
   entries: Entry[];
-}
-
-// The portable form carries each example's text once in corpus.items.
-// Settings and docs can be incomplete in a dictionary from an older release.
-type ExportDefinition = Omit<SavedDefinition, "examples"> & { examples: { itemId: string }[] };
-type ExportEntry = Omit<EntryDetail, "definitions"> & { definitions: ExportDefinition[] };
-type ExportCorpusItem = Omit<CorpusItem, "createdAt" | "updatedAt"> & { createdAt: string | null; updatedAt: string | null };
-export interface DictionaryExport extends Omit<DictionarySnapshot, "entries" | "corpus" | "settings" | "docs"> {
-  settings: Partial<DictionarySettings>;
-  docs: Partial<DictionarySnapshot["docs"]>;
-  corpus: { items: ExportCorpusItem[] };
-  entries: ExportEntry[];
 }
 
 type EntryFields = EntryInput & { etymology?: { description?: string; sources?: unknown } | null };

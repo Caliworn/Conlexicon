@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { Readable } = require("node:stream");
 
-const { createApiRouter } = require("../lib/api-routes");
+const { createApiRouter } = require("../lib/api-routes.mts");
 const {
   readRequestBody,
   REQUEST_BODY_LIMITS,

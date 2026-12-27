@@ -151,6 +151,7 @@ function axisIdMap(value: unknown, oldAxis: MorphologyAxisItem[], newAxis: Morph
 function planCoordinateMappings(previous: Index, next: Index, coordinateMappings: unknown) {
   if (!Array.isArray(coordinateMappings)) invalidInheritanceChange(undefined, "invalid_coordinate_mappings");
   const result = new Map<string, AxisMapping>();
+  let earliestWriteTime = 0;
   coordinateMappings.forEach((mapping: unknown) => {
     if (!isPlainRecord(mapping)) invalidInheritanceChange(undefined, "invalid_coordinate_mapping_table");
     const tableId = mapping.tableId;
@@ -162,6 +163,8 @@ function planCoordinateMappings(previous: Index, next: Index, coordinateMappings
     if (before.updatedAt !== mapping.expectedUpdatedAt) {
       throw apiError("Morphology coordinates already changed", 409, "morphology_coordinates_changed", { tableId });
     }
+    // Even a same-millisecond save must retire the version used to remap the axes.
+    earliestWriteTime = Math.max(earliestWriteTime, (Date.parse(mapping.expectedUpdatedAt) || 0) + 1);
     const source = previous.resolver.tableShape(tableId);
     const target = next.resolver.tableShape(tableId);
     result.set(tableId, {
@@ -169,7 +172,7 @@ function planCoordinateMappings(previous: Index, next: Index, coordinateMappings
       columnIds: axisIdMap(mapping.columnIdMap, source.columns, target.columns, tableId),
     });
   });
-  return result;
+  return { mappings: result, earliestWriteTime };
 }
 
 // Moving saved axes to a new root preserves the coordinates owned by their original family.
@@ -216,7 +219,7 @@ function planMorphologyWrite(
 ) {
   const previous = morphologyIndex(previousMorphology);
   const next = morphologyIndex(nextMorphology);
-  const mappings = planCoordinateMappings(previous, next, coordinateMappings);
+  const { mappings, earliestWriteTime } = planCoordinateMappings(previous, next, coordinateMappings);
   const rows = indexChanges(previous, next);
   // An override-only relocation still advances the table version so it cannot be applied twice.
   const upsertedTableIds = new Set(rows.tables.upsert.map(({ id }) => id));
@@ -228,6 +231,7 @@ function planMorphologyWrite(
   const functionNames = changedFunctionNames(previousMorphology.functions, nextMorphology.functions);
   return {
     previous: previousMorphology,
+    earliestWriteTime,
     next: nextMorphology,
     rows,
     projection: planProjection(

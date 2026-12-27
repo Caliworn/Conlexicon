@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { Readable } = require("node:stream");
 
 const { assertUniqueDictionaryEntityIds, normalizeDictionary } = require("../lib/dictionary-model.mts");
-const { createApiRouter } = require("../lib/api-routes");
+const { createApiRouter } = require("../lib/api-routes.mts");
 const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service.mts");
 const { migrateLegacyDictionary } = require("../lib/legacy-dictionary-migration.mts");
 const morphologyModel = require("../lib/morphology-model.mts");
