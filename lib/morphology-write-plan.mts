@@ -1,25 +1,38 @@
-const { apiError } = require("./api-error.mts");
-const {
-  createMorphologyResolver,
-  extractMorphologyFunctionCalls,
-  morphologyAssignmentKey,
-  morphologyCellKey,
-} = require("./morphology-model.mts");
+import { apiError } from "./api-error.mts";
+import { isPlainRecord } from "./plain-record.mts";
+import {
+  createMorphologyResolver, extractMorphologyFunctionCalls, morphologyAssignmentKey, morphologyCellKey,
+  type Morphology, type MorphologyAxisItem, type MorphologyFunctions, type MorphologyShape, type MorphologySlot,
+  type MorphologyTable, type MorphologyTemplateCell,
+} from "./morphology-model.mts";
 
-function jsonEqual(left, right) {
+type SlotRow = Omit<MorphologySlot, "tables"> & { position: number };
+type TableRow = Omit<MorphologyTable, "cells" | "rows" | "columns"> & { slotId: string; position: number };
+type AxisRow = MorphologyAxisItem & { tableId: string; position: number };
+type CellRow = MorphologyTemplateCell & { tableId: string };
+type Index = ReturnType<typeof morphologyIndex>;
+type AxisMapping = { rowIds: Map<string, string>; columnIds: Map<string, string> };
+interface ShapeChange {
+  beforeShape: MorphologyShape;
+  nextRowIds: Set<string>;
+  nextColumnIds: Set<string>;
+  axisMapping: AxisMapping | undefined;
+}
+
+function jsonEqual(left: unknown, right: unknown) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
-function sortedSet(values) {
+function sortedSet(values: readonly string[]) {
   return [...new Set(values)].sort();
 }
 
-function morphologyIndex(morphology) {
-  const slots = new Map();
-  const tables = new Map();
-  const rows = new Map();
-  const columns = new Map();
-  const cells = new Map();
+function morphologyIndex(morphology: Morphology) {
+  const slots = new Map<string, SlotRow>();
+  const tables = new Map<string, TableRow>();
+  const rows = new Map<string, AxisRow>();
+  const columns = new Map<string, AxisRow>();
+  const cells = new Map<string, CellRow>();
   morphology.slots.forEach(({ tables: slotTables, ...slot }, position) => {
     slots.set(slot.id, { ...slot, position });
     slotTables.forEach((table, tablePosition) => {
@@ -38,7 +51,7 @@ function morphologyIndex(morphology) {
   return { slots, tables, rows, columns, cells, resolver: createMorphologyResolver(morphology) };
 }
 
-function planRowChanges(previous, next) {
+function planRowChanges<Row>(previous: ReadonlyMap<string, Row>, next: ReadonlyMap<string, Row>) {
   return {
     upsert: [...next].filter(([id, row]) => !previous.has(id) || !jsonEqual(previous.get(id), row))
       .map(([, row]) => row),
@@ -46,18 +59,33 @@ function planRowChanges(previous, next) {
   };
 }
 
-function changedFunctionNames(previous, next) {
-  return new Set(Object.keys(next).filter((name) => !jsonEqual(sortedSet(previous[name]), sortedSet(next[name]))));
+function indexChanges(previous: Index, next: Index) {
+  return {
+    slots: planRowChanges(previous.slots, next.slots),
+    tables: planRowChanges(previous.tables, next.tables),
+    rows: planRowChanges(previous.rows, next.rows),
+    columns: planRowChanges(previous.columns, next.columns),
+    cells: planRowChanges(previous.cells, next.cells),
+  };
 }
 
-function shapeIds(shape) {
+function changedFunctionNames(previous: MorphologyFunctions, next: MorphologyFunctions) {
+  const names = ["leftV", "rightV"] as const;
+  return new Set<string>(names.filter(name => !jsonEqual(sortedSet(previous[name]), sortedSet(next[name]))));
+}
+
+function shapeIds(shape: MorphologyShape) {
   return [shape.rows.map(({ id }) => id), shape.columns.map(({ id }) => id)];
 }
 
-function planProjection(previous, next, rows, functionNames, mappedTableIds, assignmentChanged) {
-  const generationTableIds = new Set([
-    ...rows.cells.upsert, ...rows.cells.remove, ...rows.tables.remove,
-  ].map((row) => row.tableId || row.id));
+function planProjection(
+  previous: Index, next: Index, rows: ReturnType<typeof indexChanges>,
+  functionNames: ReadonlySet<string>, mappedTableIds: Iterable<string>, assignmentChanged: boolean,
+) {
+  const generationTableIds = new Set<string>();
+  for (const cell of rows.cells.upsert) generationTableIds.add(cell.tableId);
+  for (const cell of rows.cells.remove) generationTableIds.add(cell.tableId);
+  for (const table of rows.tables.remove) generationTableIds.add(table.id);
   for (const id of mappedTableIds) generationTableIds.add(id);
   if (functionNames.size) {
     next.cells.forEach((cell) => {
@@ -67,11 +95,14 @@ function planProjection(previous, next, rows, functionNames, mappedTableIds, ass
     });
   }
 
-  const axisOrderTableIds = new Set();
-  const childrenById = new Map();
+  const axisOrderTableIds = new Set<string>();
+  const childrenById = new Map<string, string[]>();
   next.tables.forEach((table, tableId) => {
-    if (!childrenById.has(table.inheritsFrom)) childrenById.set(table.inheritsFrom, []);
-    childrenById.get(table.inheritsFrom).push(tableId);
+    if (table.inheritsFrom) {
+      const siblings = childrenById.get(table.inheritsFrom);
+      if (siblings) siblings.push(tableId);
+      else childrenById.set(table.inheritsFrom, [tableId]);
+    }
     const before = previous.tables.get(tableId);
     if (!before || before.inheritsFrom !== table.inheritsFrom) generationTableIds.add(tableId);
     if (before && !table.inheritsFrom && !before.inheritsFrom) {
@@ -83,9 +114,10 @@ function planProjection(previous, next, rows, functionNames, mappedTableIds, ass
       }
     }
   });
-  const includeDescendants = (ids) => {
+  // Set iteration visits newly added children, including deeper descendants.
+  const includeDescendants = (ids: Set<string>) => {
     for (const tableId of ids) {
-      (childrenById.get(tableId) || []).forEach((childId) => ids.add(childId));
+      childrenById.get(tableId)?.forEach((childId) => ids.add(childId));
     }
   };
   includeDescendants(generationTableIds);
@@ -98,30 +130,31 @@ function planProjection(previous, next, rows, functionNames, mappedTableIds, ass
   };
 }
 
-function invalidInheritanceChange(tableId, reason) {
+function invalidInheritanceChange(tableId: unknown, reason: string): never {
   throw apiError("Invalid morphology inheritance change", 400, "invalid_morphology_inheritance", { tableId, reason });
 }
 
-function axisIdMap(value, oldAxis, newAxis, tableId) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) invalidInheritanceChange(tableId, "invalid_coordinate_map");
+function axisIdMap(value: unknown, oldAxis: MorphologyAxisItem[], newAxis: MorphologyAxisItem[], tableId: string) {
+  if (!isPlainRecord(value)) invalidInheritanceChange(tableId, "invalid_coordinate_map");
   const source = new Set(oldAxis.map(({ id }) => id));
-  const destinations = new Set(newAxis.map(({ id }) => id));
-  const used = new Set();
-  const pairs = Object.entries(value);
-  pairs.forEach(([oldId, newId]) => {
-    if (!source.has(oldId) || !destinations.has(newId) || used.has(newId)) {
+  const available = new Set(newAxis.map(({ id }) => id));
+  const pairs = new Map<string, string>();
+  for (const [oldId, newId] of Object.entries(value)) {
+    if (!source.has(oldId) || typeof newId !== "string" || !available.delete(newId)) {
       invalidInheritanceChange(tableId, "invalid_coordinate");
     }
-    used.add(newId);
-  });
-  return new Map(pairs);
+    pairs.set(oldId, newId);
+  }
+  return pairs;
 }
 
-function planCoordinateMappings(previous, next, coordinateMappings) {
+function planCoordinateMappings(previous: Index, next: Index, coordinateMappings: unknown) {
   if (!Array.isArray(coordinateMappings)) invalidInheritanceChange(undefined, "invalid_coordinate_mappings");
-  const result = new Map();
-  for (const mapping of coordinateMappings) {
-    const tableId = mapping?.tableId;
+  const result = new Map<string, AxisMapping>();
+  coordinateMappings.forEach((mapping: unknown) => {
+    if (!isPlainRecord(mapping)) invalidInheritanceChange(undefined, "invalid_coordinate_mapping_table");
+    const tableId = mapping.tableId;
+    if (typeof tableId !== "string") invalidInheritanceChange(tableId, "invalid_coordinate_mapping_table");
     const before = previous.tables.get(tableId);
     if (!before || !next.tables.has(tableId) || result.has(tableId) || typeof mapping.expectedUpdatedAt !== "string") {
       invalidInheritanceChange(tableId, "invalid_coordinate_mapping_table");
@@ -135,12 +168,12 @@ function planCoordinateMappings(previous, next, coordinateMappings) {
       rowIds: axisIdMap(mapping.rowIdMap, source.rows, target.rows, tableId),
       columnIds: axisIdMap(mapping.columnIdMap, source.columns, target.columns, tableId),
     });
-  }
+  });
   return result;
 }
 
 // Moving saved axes to a new root preserves the coordinates owned by their original family.
-function carriesPreviousAxes(previous, beforeShape, afterShape) {
+function carriesPreviousAxes(previous: Index, beforeShape: MorphologyShape, afterShape: MorphologyShape) {
   if (previous.tables.has(afterShape.id)) return false;
   const owners = new Set([
     ...afterShape.rows.map(({ id }) => previous.rows.get(id)?.tableId),
@@ -150,8 +183,10 @@ function carriesPreviousAxes(previous, beforeShape, afterShape) {
   return owners.size === 1 && owners.has(beforeShape.id);
 }
 
-function planReferenceChanges(previous, next, removedTables, coordinateMappings) {
-  const shapeChanges = new Map();
+function planReferenceChanges(
+  previous: Index, next: Index, removedTables: TableRow[], coordinateMappings: ReadonlyMap<string, AxisMapping>,
+) {
+  const shapeChanges = new Map<string, ShapeChange>();
   next.tables.forEach((table, tableId) => {
     const before = previous.tables.get(tableId);
     if (!before) return;
@@ -175,17 +210,19 @@ function planReferenceChanges(previous, next, removedTables, coordinateMappings)
   };
 }
 
-function planMorphologyWrite(previousMorphology, nextMorphology, { coordinateMappings = [] } = {}) {
+function planMorphologyWrite(
+  previousMorphology: Morphology, nextMorphology: Morphology,
+  { coordinateMappings = [] }: { coordinateMappings?: unknown } = {},
+) {
   const previous = morphologyIndex(previousMorphology);
   const next = morphologyIndex(nextMorphology);
   const mappings = planCoordinateMappings(previous, next, coordinateMappings);
-  const rows = Object.fromEntries(["slots", "tables", "rows", "columns", "cells"].map((name) => [
-    name, planRowChanges(previous[name], next[name]),
-  ]));
+  const rows = indexChanges(previous, next);
   // An override-only relocation still advances the table version so it cannot be applied twice.
   const upsertedTableIds = new Set(rows.tables.upsert.map(({ id }) => id));
   for (const id of mappings.keys()) {
-    if (!upsertedTableIds.has(id)) rows.tables.upsert.push(next.tables.get(id));
+    // planCoordinateMappings accepts only tables present in both versions.
+    if (!upsertedTableIds.has(id)) rows.tables.upsert.push(next.tables.get(id)!);
   }
   const blobChanged = !jsonEqual(previousMorphology.functions, nextMorphology.functions);
   const functionNames = changedFunctionNames(previousMorphology.functions, nextMorphology.functions);
@@ -203,4 +240,5 @@ function planMorphologyWrite(previousMorphology, nextMorphology, { coordinateMap
   };
 }
 
-module.exports = { planMorphologyWrite };
+export type MorphologyWritePlan = ReturnType<typeof planMorphologyWrite>;
+export { planMorphologyWrite };

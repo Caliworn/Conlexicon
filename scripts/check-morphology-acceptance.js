@@ -4,7 +4,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { importDictionaryFromJsonPayload } = require("../lib/dictionary-conversion-service");
-const { normalizeMorphologyInput } = require("../lib/morphology-validation");
+const { normalizeMorphologyInput } = require("../lib/morphology-validation.mts");
 const {
   applyMorphologyRuleSyntax,
   createMorphologyResolver,

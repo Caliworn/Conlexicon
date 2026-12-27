@@ -216,7 +216,7 @@ morphologyTables: [{ tableId, notes, overrides: [Override] }],   // Override 见
 ### 2.11 派生与写入
 
 - **搜索投影**：按合并后的生效表 → 格生成，只为"形式"生成记录；`sourceType: "morphology"`、`sourceId: <tableId>` 不变，`sourcePosition` 按显示顺序编号。
-- **写入计划**（`morphology-write-plan.js`）：
+- **写入计划**（`morphology-write-plan.mts`）：
   - **生成变化**按表判断（`generationTableIds`）：格的记录、行列的增删，或所用函数变化。一张表的格或行列变了，沿链向下的全部后代也算生成变化；改 `inheritsFrom` 或解除继承时，这张表及其后代都算生成变化。继承关系不算分配变化。
   - **分配变化**：任一表的 `matchRules` 变化、表在槽位之间移动、表的增删。比较规则时将每行的 `all`、`none` 转成排序后的结构化键集合，再整体排序所有规则行。规则顺序、行内标签顺序、首尾空白和重复的规则行不影响分配。修改标签大小写会触发重新分配。判断由共享模型的 `morphologyAssignmentKey(morphology)` 给出：按表 ID 排序的 `[tableId, slotId, 规则键]` 列表，规则键即上述去重排序后的规则行；两份规范化模块的键不同即为分配变化。写入计划与模板页的保存前影响（3.1）用同一个函数。前端只对 `morphologyForSave()` 转换后的草稿算键，也就是保存时实际提交的规则：编辑过的规则输入框先存为文本、提交时才拆分（3.1），直接对草稿算键会漏掉这类修改。
   - **只改顺序**（槽位顺序、槽位内顺序、行列顺序）不影响哪些表生效，也不改变格的值，只重写搜索投影的 `sourcePosition`。
