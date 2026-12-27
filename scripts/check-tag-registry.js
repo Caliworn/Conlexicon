@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 
 const { normalizeDictionary } = require("../lib/dictionary-model");
 const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service");
-const { buildQualityIssues } = require("../lib/quality-model");
+const { buildQualityIssues } = require("../lib/quality-model.mts");
 const { arrangeTags, effectiveEntryTags, tagMoveStep, tagMoveToIndex } = require("../lib/tag-model.mts");
 const { callApi } = require("./repository-contract");
 const { createTempSqliteRepository, requireSqliteRuntime } = require("./sqlite-check-utils");

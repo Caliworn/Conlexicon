@@ -1,55 +1,63 @@
-const { apiError } = require("./api-error.mts");
-const { FeatureResultSessionCache } = require("./feature-result-session-cache.mts");
-const {
-  CORPUS_QUALITY_CODES,
-  buildCorpusQualityIssuesAsync,
-  buildCorpusQualitySummary,
-} = require("./quality-model");
+import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
+import { apiError } from "./api-error.mts";
+import { FeatureResultSessionCache } from "./feature-result-session-cache.mts";
+import { isPlainRecord } from "./plain-record.mts";
+import { CORPUS_QUALITY_CODES, buildCorpusQualityIssuesAsync, buildCorpusQualitySummary } from "./quality-model.mts";
+import type { CorpusIssueCode, CorpusQualityIssue } from "./quality-model.mts";
+import type { CorpusQuality, CorpusReport, CorpusText, CorpusWindow } from "./api-contract.mts";
+import type { SessionCacheOptions } from "./session-cache.mts";
+import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.js";
 
-const CORPUS_QUALITY_SOURCE = Object.freeze({ type: "corpusQuality", version: 1, options: {} });
+type Repository = Pick<SqliteDictionaryRepository, "requireDictionary" | "querySessionGeneration" | "corpusQualityInput">;
+type CorpusRow = CorpusText & { id: string };
+type Selector = { group: "all" } | { group: "code"; value: CorpusIssueCode };
+type Query = { source: CorpusQuality } & (
+  { responseMode: "summary" }
+  | { responseMode: "items"; view: { itemKind: "corpusItem"; selector: Selector }; page: { offset: number; limit: number } }
+);
+type Results = {
+  summary: CorpusReport["summary"];
+  affectedItems: { item: CorpusRow; issues: CorpusQualityIssue[] }[];
+};
+type Cache = FeatureResultSessionCache<Results, never, { dictionaryId: string; generation: number; source: CorpusQuality }>;
+
+const CORPUS_QUALITY_SOURCE: CorpusQuality = Object.freeze({ type: "corpusQuality", version: 1, options: {} });
 const PAGE_LIMIT_DEFAULT = 100;
 const PAGE_LIMIT_MAX = 200;
 
-function nextEventLoopTurn() {
-  return new Promise((resolve) => setImmediate(resolve));
-}
-
-function invalid(message, code, details) {
+function invalid(message: string, code: string, details?: unknown) {
   return apiError(message, 400, code, details);
 }
 
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function normalizeSource(source) {
-  if (!isPlainObject(source) || source.type !== CORPUS_QUALITY_SOURCE.type) {
-    throw invalid("Unsupported quality source", "unsupported_quality_source", { type: source?.type });
+function normalizeSource(source: unknown) {
+  if (!isPlainRecord(source) || source.type !== CORPUS_QUALITY_SOURCE.type) {
+    throw invalid("Unsupported quality source", "unsupported_quality_source", { type: isPlainRecord(source) ? source.type : undefined });
   }
   if (Number(source.version) !== CORPUS_QUALITY_SOURCE.version) {
     throw invalid("Unsupported quality source version", "invalid_quality_source_version", { type: source.type, version: source.version });
   }
-  if (source.options !== undefined && (!isPlainObject(source.options) || Object.keys(source.options).length)) {
+  if (source.options !== undefined && (!isPlainRecord(source.options) || Object.keys(source.options).length)) {
     throw invalid("Unsupported quality source options", "invalid_quality_source_options");
   }
   return CORPUS_QUALITY_SOURCE;
 }
 
-function normalizeSelector(selector = { group: "all" }) {
-  if (!isPlainObject(selector)) {
+function normalizeSelector(selector: unknown = { group: "all" }): Selector {
+  if (!isPlainRecord(selector)) {
     throw invalid("Invalid quality selector", "invalid_quality_selector");
   }
   if ((selector.group ?? "all") === "all" && selector.value === undefined) {
     return { group: "all" };
   }
-  if (selector.group === "code" && CORPUS_QUALITY_CODES.includes(selector.value)) {
-    return { group: "code", value: selector.value };
+  if (selector.group === "code") {
+    const value = CORPUS_QUALITY_CODES.find(code => code === selector.value);
+    if (value) return { group: "code", value };
   }
   throw invalid("Unsupported quality selector", "invalid_quality_selector", { group: selector.group, value: selector.value });
 }
 
-function normalizePage(page = {}) {
-  if (!isPlainObject(page)) {
+function normalizePage(page: unknown = {}) {
+  if (!isPlainRecord(page)) {
     throw invalid("Invalid quality page", "invalid_entry_query_limit");
   }
   const limit = page.limit === undefined ? PAGE_LIMIT_DEFAULT : Number(page.limit);
@@ -63,8 +71,8 @@ function normalizePage(page = {}) {
   return { limit, offset };
 }
 
-function normalizeQuery(body) {
-  if (!isPlainObject(body)) {
+function normalizeQuery(body: unknown): Query {
+  if (!isPlainRecord(body)) {
     throw invalid("Invalid quality query payload", "invalid_quality_query_payload");
   }
   const source = normalizeSource(body.source);
@@ -78,7 +86,7 @@ function normalizeQuery(body) {
   if (responseMode !== "items") {
     throw invalid("Unsupported quality response mode", "invalid_quality_response_mode", { responseMode });
   }
-  const view = isPlainObject(body.view) ? body.view : {};
+  const view = isPlainRecord(body.view) ? body.view : {};
   if (view.itemKind !== "corpusItem") {
     throw invalid("Unsupported quality item kind", "invalid_quality_item_kind", { itemKind: view.itemKind });
   }
@@ -90,39 +98,41 @@ function normalizeQuery(body) {
   };
 }
 
-function selectorMatches(issue, selector) {
+function selectorMatches(issue: CorpusQualityIssue, selector: Selector) {
   return selector.group === "all" || issue.code === selector.value;
 }
 
 // Gloss checks over every corpus item, separate from the entry checks: one
 // rule run per dictionary generation, windows of affected items in list order.
 class CorpusQualityService {
-  constructor(options = {}) {
-    if (!options.repository) {
+  readonly repository: Repository;
+  readonly sessionCache: Cache;
+
+  constructor(options: { repository: Repository; sessionCache?: Cache; sessionCacheOptions?: SessionCacheOptions }) {
+    if (!options?.repository) {
       throw new TypeError("CorpusQualityService requires a repository.");
     }
     this.repository = options.repository;
     this.sessionCache = options.sessionCache || new FeatureResultSessionCache(options.sessionCacheOptions);
   }
 
-  async buildSession(id) {
-    const items = this.repository.corpusQualityInput(id);
+  async buildSession(id: string): Promise<Results> {
+    const items: CorpusRow[] = this.repository.corpusQualityInput(id);
     const issues = await buildCorpusQualityIssuesAsync(items, nextEventLoopTurn);
     const itemsById = new Map(items.map((item) => [item.id, item]));
-    const issuesByItemId = new Map();
-    issues.forEach((issue) => {
-      if (!issuesByItemId.has(issue.itemId)) {
-        issuesByItemId.set(issue.itemId, []);
-      }
-      issuesByItemId.get(issue.itemId).push(issue);
+    const issuesByItemId = new Map<string, CorpusQualityIssue[]>();
+    issues.forEach(issue => {
+      const current = issuesByItemId.get(issue.itemId);
+      if (current) current.push(issue);
+      else issuesByItemId.set(issue.itemId, [issue]);
     });
     return {
       summary: buildCorpusQualitySummary(issues, items.length),
-      affectedItems: [...issuesByItemId.keys()].map((itemId) => ({ item: itemsById.get(itemId), issues: issuesByItemId.get(itemId) })),
+      affectedItems: [...issuesByItemId].map(([itemId, issues]) => ({ item: itemsById.get(itemId)!, issues })),
     };
   }
 
-  async currentSession(id) {
+  async currentSession(id: string) {
     while (true) {
       const generation = this.repository.querySessionGeneration(id);
       const descriptor = { dictionaryId: id, generation, source: CORPUS_QUALITY_SOURCE };
@@ -137,11 +147,11 @@ class CorpusQualityService {
     }
   }
 
-  async query(id, body = {}) {
+  async query(id: string, body: unknown = {}) {
     const query = normalizeQuery(body);
     await this.repository.requireDictionary(id);
     const { session, cacheStatus } = await this.currentSession(id);
-    const base = {
+    const base: CorpusReport = {
       dictionaryId: id,
       generation: session.generation,
       source: query.source,
@@ -156,7 +166,7 @@ class CorpusQualityService {
       .filter(({ issues }) => issues.length);
     const { offset, limit } = query.page;
     const items = matching.slice(offset, offset + limit);
-    return {
+    const result = {
       ...base,
       view: query.view,
       items,
@@ -167,11 +177,12 @@ class CorpusQualityService {
         hasMore: offset + items.length < matching.length,
       },
       diagnostics: { cache: cacheStatus },
-    };
+    } satisfies CorpusWindow & { view: typeof query.view; diagnostics: { cache: string } };
+    return result;
   }
 }
 
-module.exports = {
+export {
   CORPUS_QUALITY_SOURCE,
   CorpusQualityService,
 };

@@ -2,13 +2,13 @@ const assert = require("node:assert/strict");
 const { Readable } = require("node:stream");
 const { createApiRouter } = require("../lib/api-routes");
 const { normalizeDictionary } = require("../lib/dictionary-model");
-const qualityModel = require("../lib/quality-model");
+const qualityModel = require("../lib/quality-model.mts");
 const {
   QualityQueryValidationError,
   normalizeQualityLocationQuery,
   normalizeQualityQuery,
-} = require("../lib/quality-query-model");
-const { QualityResultService } = require("../lib/quality-result-service");
+} = require("../lib/quality-query-model.mts");
+const { QualityResultService } = require("../lib/quality-result-service.mts");
 const {
   createTempSqliteRepository,
   requireSqliteRuntime,

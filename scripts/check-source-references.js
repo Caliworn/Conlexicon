@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { normalizeDictionary } = require("../lib/dictionary-model");
 const { parseLegacyJsonDictionary, exportDictionarySnapshot } = require("../lib/dictionary-conversion-service");
-const { buildQualityIssues } = require("../lib/quality-model");
+const { buildQualityIssues } = require("../lib/quality-model.mts");
 const { normalizeSourceReferences } = require("../lib/source-reference-model.mts");
 const { createTempSqliteRepository, requireSqliteRuntime } = require("./sqlite-check-utils");
 

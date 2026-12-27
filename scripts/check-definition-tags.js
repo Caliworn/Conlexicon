@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service");
 const { normalizeDictionary } = require("../lib/dictionary-model");
 const { morphologyMatchContexts, resolveAutomaticTables } = require("../lib/morphology-model.mts");
-const { buildQualityIssues } = require("../lib/quality-model");
+const { buildQualityIssues } = require("../lib/quality-model.mts");
 const { createTempSqliteRepository, morphologyTableFixture, requireSqliteRuntime } = require("./sqlite-check-utils");
 
 const NO_PART = "__conlexicon_no_part__";

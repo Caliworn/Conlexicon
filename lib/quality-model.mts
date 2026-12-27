@@ -1,8 +1,27 @@
-const etymologyGraph = require("./etymology-graph-model.mts");
-const { parseGloss } = require("./gloss-model.mts");
-const ipaModel = require("./ipa-model.mts");
-const { normalizeText } = require("./search-normalization-model.mts");
-const { buildDisplayIdentityIndex, definitionTagLayerStates } = require("./tag-model.mts");
+import { stronglyConnectedComponents } from "./etymology-graph-model.mts";
+import { parseGloss } from "./gloss-model.mts";
+import { countPrimaryStressMarks } from "./ipa-model.mts";
+import { normalizeText } from "./search-normalization-model.mts";
+import { buildDisplayIdentityIndex, definitionTagLayerStates, type TagRegistryEntry } from "./tag-model.mts";
+import type { QualityIssue } from "./api-contract.mts";
+
+export interface QualityEntry {
+  id: string;
+  lemma: string;
+  pronunciation: string;
+  tags: readonly string[];
+  definitions: readonly { id: string; meaning: string; tags: readonly string[] }[];
+  sources: readonly { entryId: string; text: string }[];
+}
+
+interface QualitySettings { tagRegistry?: readonly TagRegistryEntry[] }
+type YieldControl = () => void | Promise<void>;
+type CorpusInput = { id: string; content: string };
+type IssueCode = keyof typeof QUALITY_ISSUE_DEFINITIONS;
+export interface RuleIssue extends Omit<QualityIssue, "id"> {
+  code: IssueCode;
+  relatedEntryIds?: string[];
+}
 
 const QUALITY_SEVERITY_KEYS = Object.freeze(["high", "medium", "low"]);
 const QUALITY_MODULE_KEYS = Object.freeze(["lemma", "tags", "ipa", "network", "other"]);
@@ -25,11 +44,13 @@ const QUALITY_ISSUE_DEFINITIONS = Object.freeze({
 const QUALITY_TAG_LENGTH_LIMIT = 24;
 const QUALITY_BUILD_BATCH_SIZE = 256;
 
-function uniqueStrings(values = []) {
-  return [...new Set((values || []).map((value) => String(value || "")).filter(Boolean))];
+function uniqueStrings(values: readonly string[]) {
+  return [...new Set(values.filter(Boolean))];
 }
 
-function createQualityIssue(code, entryId, params = {}, relatedEntryIds = null) {
+function createQualityIssue(
+  code: IssueCode, entryId: string, params: QualityIssue["params"] = {}, relatedEntryIds: readonly string[] | null = null,
+): RuleIssue {
   const definition = QUALITY_ISSUE_DEFINITIONS[code];
   if (!definition) {
     throw new TypeError(`Unknown quality issue code: ${code}`);
@@ -44,12 +65,12 @@ function createQualityIssue(code, entryId, params = {}, relatedEntryIds = null) 
   };
 }
 
-function qualityIssueAffectedEntryIds(issue = {}) {
+function qualityIssueAffectedEntryIds(issue: Pick<RuleIssue, "entryId" | "relatedEntryIds">) {
   return uniqueStrings([issue.entryId, ...(issue.relatedEntryIds || [])]);
 }
 
-function buildQualitySummary(issues, inputEntryCount) {
-  const summaryRows = (keys, field) => keys.map((key) => {
+function buildQualitySummary(issues: readonly RuleIssue[], inputEntryCount: number) {
+  const summaryRows = (keys: readonly string[], field: "module" | "severity") => keys.map((key) => {
     const matchingIssues = issues.filter((issue) => issue[field] === key);
     return {
       key,
@@ -67,17 +88,19 @@ function buildQualitySummary(issues, inputEntryCount) {
   };
 }
 
-function mapPush(map, key, value) {
-  if (!map.has(key)) {
-    map.set(key, []);
-  }
-  map.get(key).push(value);
+function mapPush<T>(map: Map<string, T[]>, key: string, value: T) {
+  const items = map.get(key);
+  if (items) items.push(value);
+  else map.set(key, [value]);
 }
 
 // A cyclic component's witness starts at its smallest member ID and follows
 // sources in position order inside the component until an edge returns to
 // the start. Strong connectivity guarantees that edge exists.
-function componentCycleWitness(members, adjacency, componentOf, component, ids) {
+function componentCycleWitness(
+  members: readonly number[], adjacency: readonly (readonly number[])[], componentOf: Int32Array,
+  component: number, ids: readonly string[],
+) {
   const start = members.reduce((best, member) => (ids[member] < ids[best] ? member : best), members[0]);
   const visited = new Set([start]);
   const path = [start];
@@ -112,13 +135,14 @@ function componentCycleWitness(members, adjacency, componentOf, component, ids) 
 // Entries cannot cite themselves, so only multi-member components are cycles.
 // Every entry reaching the same cycle shares one params object; callers must
 // not mutate issue params.
-function sourceCycleParams(records, indexById) {
+function sourceCycleParams(records: readonly QualityEntry[], indexById: ReadonlyMap<string, number>) {
   const ids = records.map((record) => record.id);
   const adjacency = records.map((record) => record.sources
     .map((source) => indexById.get(source.entryId))
     .filter((target) => target !== undefined));
-  const { components, componentOf } = etymologyGraph.stronglyConnectedComponents(adjacency);
-  const witnessByComponent = new Array(components.length).fill(null);
+  const { components, componentOf } = stronglyConnectedComponents(adjacency);
+  type Witness = { cycleEntryIds: string[]; cycleLemmas: string[] };
+  const witnessByComponent = new Array<Witness | null>(components.length).fill(null);
   components.forEach((members, component) => {
     if (members.length > 1) {
       const witness = componentCycleWitness(members, adjacency, componentOf, component, ids);
@@ -140,14 +164,14 @@ function sourceCycleParams(records, indexById) {
 }
 
 // Records carry only id, lemma, pronunciation, ordered tags, definitions
-// (id, meaning, example, tags) and ordered sources (entryId, text); settings
+// (id, meaning, tags) and ordered sources (entryId, text); settings
 // carry only tagRegistry. Issue order follows record order and is the stable
 // server issue order.
-function* qualityIssueSteps(records, issues, settings) {
-  const duplicateLemmas = new Map();
-  const normalizedTagForms = new Map();
-  const entryIdsByTag = new Map();
-  const indexById = new Map();
+function* qualityIssueSteps(records: readonly QualityEntry[], issues: RuleIssue[], settings: QualitySettings) {
+  const duplicateLemmas = new Map<string, QualityEntry[]>();
+  const normalizedTagForms = new Map<string, { entryId: string; tag: string }[]>();
+  const entryIdsByTag = new Map<string, string[]>();
+  const indexById = new Map<string, number>();
 
   for (let index = 0; index < records.length; index += 1) {
     const entry = records[index];
@@ -235,7 +259,7 @@ function* qualityIssueSteps(records, issues, settings) {
     if (!entry.pronunciation.trim()) {
       issues.push(createQualityIssue("missing_ipa", entry.id));
     } else {
-      const primaryStressCount = ipaModel.countPrimaryStressMarks(entry.pronunciation);
+      const primaryStressCount = countPrimaryStressMarks(entry.pronunciation);
       if (primaryStressCount > 1) {
         issues.push(createQualityIssue("multiple_primary_stress", entry.id, { primaryStressCount }));
       }
@@ -261,17 +285,16 @@ function* qualityIssueSteps(records, issues, settings) {
         }));
       }
     });
-    if (cycleParams[index]) {
-      issues.push(createQualityIssue("source_cycle", entry.id, cycleParams[index]));
-    }
+    const cycle = cycleParams[index];
+    if (cycle) issues.push(createQualityIssue("source_cycle", entry.id, cycle));
     if (index % QUALITY_BUILD_BATCH_SIZE === QUALITY_BUILD_BATCH_SIZE - 1) {
       yield;
     }
   }
 }
 
-function buildQualityIssues(records, settings = {}) {
-  const issues = [];
+function buildQualityIssues(records: readonly QualityEntry[], settings: QualitySettings = {}) {
+  const issues: RuleIssue[] = [];
   const steps = qualityIssueSteps(records, issues, settings);
   while (!steps.next().done) {
     // Synchronous callers run every batch back to back.
@@ -279,8 +302,10 @@ function buildQualityIssues(records, settings = {}) {
   return issues;
 }
 
-async function buildQualityIssuesAsync(records, settings, yieldControl) {
-  const issues = [];
+async function buildQualityIssuesAsync(
+  records: readonly QualityEntry[], settings: QualitySettings, yieldControl: YieldControl,
+) {
+  const issues: RuleIssue[] = [];
   const steps = qualityIssueSteps(records, issues, settings);
   while (!steps.next().done) {
     await yieldControl();
@@ -297,7 +322,7 @@ const CORPUS_QUALITY_CODES = Object.freeze([
   "gloss_incomplete",
   "gloss_alignment_mismatch",
   "gloss_unknown_command",
-]);
+] as const);
 const CORPUS_QUALITY_SEVERITY = Object.freeze({
   gloss_unparsed: "medium",
   gloss_incomplete: "medium",
@@ -305,19 +330,22 @@ const CORPUS_QUALITY_SEVERITY = Object.freeze({
   gloss_unknown_command: "low",
 });
 
-function corpusIssue(code, itemId, params) {
+export type CorpusIssueCode = typeof CORPUS_QUALITY_CODES[number];
+export type CorpusQualityIssue = ReturnType<typeof corpusIssue>;
+
+function corpusIssue(code: CorpusIssueCode, itemId: string, params: QualityIssue["params"]) {
   return { code, severity: CORPUS_QUALITY_SEVERITY[code], itemId, params };
 }
 
-function corpusItemQualityIssues(item) {
+function corpusItemQualityIssues(item: CorpusInput) {
   const parsed = parseGloss(item.content);
-  const issues = [];
+  const issues: CorpusQualityIssue[] = [];
   if (parsed.issues.length) {
     issues.push(corpusIssue("gloss_unparsed", item.id, { problems: parsed.issues }));
   }
   if (parsed.kind === "gloss") {
     const { gloss } = parsed;
-    const missingFields = ["gla", "glb", "ft"].filter((key) => (key === "ft" ? !gloss.ft : !gloss[key].length));
+    const missingFields = (["gla", "glb", "ft"] as const).filter((key) => (key === "ft" ? !gloss.ft : !gloss[key].length));
     // \nogloss items on \gla have nothing below them, as in ExPex.
     const glaCount = gloss.gla.length - gloss.glaLayout.nogloss.length;
     if (missingFields.length) {
@@ -334,8 +362,8 @@ function corpusItemQualityIssues(item) {
   return issues;
 }
 
-async function buildCorpusQualityIssuesAsync(items, yieldControl) {
-  const issues = [];
+async function buildCorpusQualityIssuesAsync(items: readonly CorpusInput[], yieldControl: YieldControl) {
+  const issues: CorpusQualityIssue[] = [];
   for (let index = 0; index < items.length; index += 1) {
     issues.push(...corpusItemQualityIssues(items[index]));
     if (index % QUALITY_BUILD_BATCH_SIZE === QUALITY_BUILD_BATCH_SIZE - 1) {
@@ -345,7 +373,7 @@ async function buildCorpusQualityIssuesAsync(items, yieldControl) {
   return issues;
 }
 
-function buildCorpusQualitySummary(issues, inputItemCount) {
+function buildCorpusQualitySummary(issues: readonly CorpusQualityIssue[], inputItemCount: number) {
   return {
     inputItemCount,
     issueCount: issues.length,
@@ -357,7 +385,7 @@ function buildCorpusQualitySummary(issues, inputItemCount) {
   };
 }
 
-module.exports = {
+export {
   CORPUS_QUALITY_CODES,
   QUALITY_ISSUE_DEFINITIONS,
   QUALITY_MODULE_KEYS,

@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const qualityModel = require("../lib/quality-model");
+const qualityModel = require("../lib/quality-model.mts");
 
 function completeRecord(id, options = {}) {
   return {

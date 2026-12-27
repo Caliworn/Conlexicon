@@ -1128,7 +1128,7 @@ source、version、options、response mode、category、分布 value、page 与�
 
 #### Quality result query
 
-质量检查的基本单位是 **issue**，不是布尔筛选条件。规则 code、严重度、模块、详情参数和问题级汇总由质量模型（`lib/quality-model.js`，仅服务端，不由静态服务公开）和 `QualityResultService`（`lib/quality-result-service.js`）负责；repository 只提供最小事实，不拥有质量政策。质量结果保持独立 API，不并入 `/analysis/features/query`，内部复用 feature result 的会话缓存与 cursor 原语。
+质量检查的基本单位是 **issue**，不是布尔筛选条件。规则 code、严重度、模块、详情参数和问题级汇总由质量模型（`lib/quality-model.mts`，仅服务端，不由静态服务公开）和 `QualityResultService`（`lib/quality-result-service.mts`）负责；repository 只提供最小事实，不拥有质量政策。质量结果保持独立 API，不并入 `/analysis/features/query`，内部复用 feature result 的会话缓存与 cursor 原语。
 
 前端质量页打开时才请求 summary 与 issue 窗口，同一词典 ID 加 `updatedAt` 只请求一次，失败显示重试；问题列表每次取 200 条，“再显示”按 cursor 追加，cursor 过期时从第一页重取。词条列表的质量筛选以 `resultSource: { type: "dictionaryQuality" }` 加 selector（`category` 为 `all / severity / module`，`value` 为分组值）作为 feature-result 筛选的一种，请求本端点的 entry 视图。端点：
 
@@ -1195,7 +1195,7 @@ source、version、options、response mode、item kind、selector 与 issue 视�
 
 ##### 语料库质量
 
-`POST /quality/query` 的 source 为 `{ type: "corpusQuality", version: 1, options: {} }` 时读取语料库质量，由 `lib/corpus-quality-service.js` 处理，与词条质量互不读取对方的输入。会话以 `{ dictionaryId, generation, source }` 为身份，放在独立的 `FeatureResultSessionCache` 中，只在被请求时构建；规则输入是 `corpusQualityInput()` 读取的全部语料。
+`POST /quality/query` 的 source 为 `{ type: "corpusQuality", version: 1, options: {} }` 时读取语料库质量，由 `lib/corpus-quality-service.mts` 处理，与词条质量互不读取对方的输入。会话以 `{ dictionaryId, generation, source }` 为身份，放在独立的 `FeatureResultSessionCache` 中，只在被请求时构建；规则输入是 `corpusQualityInput()` 读取的全部语料。
 
 - **summary**：`{ inputItemCount, issueCount, itemCount, codes: [{ key, issueCount, itemCount }] }`。
 - **items**：`view` 为 `{ itemKind: "corpusItem", selector: { group: "all" } | { group: "code", value } }`，`page` 为 `{ offset, limit }`（limit 1–200，默认 100）；窗口项为 `{ item: { id, name, group, content }, issues }`，顺序与语料列表相同，`pageInfo` 为 `{ total, limit, windowOffset, hasMore }`。不支持 location；`/quality/location` 收到该 source 返回 `invalid_quality_item_kind`。

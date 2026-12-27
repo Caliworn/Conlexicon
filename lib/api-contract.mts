@@ -395,8 +395,8 @@ export interface CorpusQualitySummary {
 
 type Source<Name extends string> = { type: Name; version: 1; options: Record<string, never> };
 type FeatureSource = Source<keyof FeatureSummaries>;
-type DictionaryQuality = Source<"dictionaryQuality">;
-type CorpusQuality = Source<"corpusQuality">;
+export type DictionaryQuality = Source<"dictionaryQuality">;
+export type CorpusQuality = Source<"corpusQuality">;
 export type ResultSource = FeatureSource | DictionaryQuality;
 
 type SummaryQuery<S> = { source: S; responseMode: "summary"; view?: never; page?: never };
@@ -424,19 +424,19 @@ export type QualityReportQuery = SummaryQuery<DictionaryQuality | CorpusQuality>
 
 type Report<S, Summary> = { dictionaryId: string; generation: number; source: S; summary: Summary };
 type FeatureReport<S extends FeatureSource> = Report<S, FeatureSummaries[S["type"]]> & { resultKey: string };
-type DictionaryReport = Report<DictionaryQuality, QualitySummary & {
+export type DictionaryReport = Report<DictionaryQuality, QualitySummary & {
   issueCount: number; inputEntryCount: number; globalIssueCount: number;
   severities: (EntryCount<"key"> & { issueCount: number })[];
   modules: (EntryCount<"key"> & { issueCount: number })[];
 }> & { resultKey: string };
-type CorpusReport = Report<CorpusQuality, CorpusQualitySummary & {
+export type CorpusReport = Report<CorpusQuality, CorpusQualitySummary & {
   inputItemCount: number; issueCount: number;
   codes: { key: string; itemCount: number; issueCount: number }[];
 }>;
 type FeatureWindow<S extends FeatureSource = FeatureSource> = FeatureReport<S> & WindowResponse<{ entry: ListedEntry }>;
-type QualityWindow = DictionaryReport & WindowResponse<{ entry: ListedEntry; issues: QualityIssue[] }>;
-type IssueWindow = DictionaryReport & WindowResponse<{ entry: EntrySummary | null; issue: QualityIssue }>;
-type CorpusWindow = CorpusReport & {
+export type QualityWindow = DictionaryReport & WindowResponse<{ entry: ListedEntry; issues: QualityIssue[] }>;
+export type IssueWindow = DictionaryReport & WindowResponse<{ entry: EntrySummary | null; issue: QualityIssue }>;
+export type CorpusWindow = CorpusReport & {
   items: { item: CorpusText & { id: string }; issues: (Pick<QualityIssue, "code" | "severity" | "params"> & { itemId: string })[] }[];
   pageInfo: { total: number; limit: number; windowOffset: number; hasMore: boolean };
 };
