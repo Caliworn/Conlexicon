@@ -1,6 +1,10 @@
-const { apiError } = require("./api-error");
+import type { IncomingMessage } from "node:http";
+import { apiError } from "./api-error.mts";
 
-function assertHttpAccess(request, url, { port, lanAddresses }) {
+export function assertHttpAccess(
+  request: Pick<IncomingMessage, "headers" | "method">, url: URL,
+  { port, lanAddresses }: { port: number; lanAddresses: readonly string[] },
+) {
   const host = request.headers.host;
   const allowedHosts = ["localhost", "127.0.0.1", "[::1]", ...lanAddresses]
     .map((address) => `${address}:${port}`);
@@ -19,5 +23,3 @@ function assertHttpAccess(request, url, { port, lanAddresses }) {
     throw apiError("Unsupported media type", 415, "unsupported_media_type");
   }
 }
-
-module.exports = { assertHttpAccess };

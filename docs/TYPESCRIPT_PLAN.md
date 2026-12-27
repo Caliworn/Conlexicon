@@ -1,6 +1,6 @@
 # TypeScript 迁移计划
 
-状态：共享模型、浏览器业务、辅助页和 Worker 已使用严格 TypeScript，Vue 组件另有严格模板检查。F7d 已完成。`app/`、`ui/` 和 `workbench.ts` 的业务请求统一按端点推断类型。F7a–F7c 的服务端、F7e–F7g 的工具、测试和过渡代码清理尚未完成。行为边界见[前端重构计划](FRONTEND_REFACTOR_PLAN.md)。
+状态：共享模型、浏览器业务、辅助页和 Worker 已使用严格 TypeScript，Vue 组件另有严格模板检查。F7d 已完成。`app/`、`ui/` 和 `workbench.ts` 的业务请求统一按端点推断类型。F7a 已覆盖 HTTP 准入、请求体与响应工具、错误序列化。其余服务端代码和 F7e–F7g 的工具、测试与过渡清理仍在计划中。行为边界见[前端重构计划](FRONTEND_REFACTOR_PLAN.md)。
 
 ## 1. 问题
 

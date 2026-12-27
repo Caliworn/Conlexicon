@@ -1,11 +1,10 @@
 // The router matches and decodes each path and reads the bounded body. Infer
 // persisted fields from the actual repository, including its nullable lookups.
-import apiErrorModule from "./api-error.js";
+import { apiError } from "./api-error.mts";
 import { parseEntryWrite } from "./dictionary-write-input.mts";
 import type { ApiResponse, EntryWriteResponse } from "./api-contract.mts";
 import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.js";
 
-const { apiError } = apiErrorModule;
 type Repository = Pick<SqliteDictionaryRepository, "getEntry" | "saveEntry">;
 type Saved = Awaited<ReturnType<Repository["saveEntry"]>>;
 

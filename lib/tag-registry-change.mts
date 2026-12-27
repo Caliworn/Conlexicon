@@ -1,12 +1,9 @@
 // One change to a dictionary's tag registry (docs/API_CONTRACT.md, tag registry): the request
-// body is checked here, then applied to the registry. The error helper is still CommonJS, so it
-// is imported whole (docs/TYPESCRIPT_PLAN.md 2.4).
-import apiErrorModule from "./api-error.js";
+// body is checked here, then applied to the registry.
+import { apiError } from "./api-error.mts";
 import { TAG_COLORS, normalizeTagDisplayLabel, tagHasSeparator } from "./tag-model.mts";
 import type { TagRegistryEntry } from "./tag-model.mts";
 import type { TagRegistryChange } from "./api-contract.mts";
-
-const { apiError } = apiErrorModule;
 
 function invalidChange() {
   return apiError("Invalid tag registry change", 400, "invalid_tag_registry_change");

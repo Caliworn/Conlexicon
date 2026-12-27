@@ -1,11 +1,10 @@
 // Shared by ordinary saves and the page's combined /autosave. Keep the
 // existing transaction boundaries: a corpus error may follow a docs commit.
-import apiErrorModule from "./api-error.js";
+import { apiError } from "./api-error.mts";
 import { isPlainRecord } from "./plain-record.mts";
 import type { ApiResponse, CorpusText } from "./api-contract.mts";
 import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.js";
 
-const { apiError } = apiErrorModule;
 type Repository = Pick<SqliteDictionaryRepository, "saveDocs" | "saveCorpusItem" | "createCorpusItem">;
 
 function corpusText(item: unknown): CorpusText {

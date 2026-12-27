@@ -2,11 +2,10 @@
 // text. The HTTP routes use the error code for the whole request. Import
 // reports also need the position of the first invalid field in a large file.
 import { randomUUID } from "node:crypto";
-import apiErrorModule from "./api-error.js";
+import { apiError } from "./api-error.mts";
 import { isPlainRecord } from "./plain-record.mts";
 import type { EntryWriteFields, SourceBinding } from "./api-contract.mts";
 
-const { apiError } = apiErrorModule;
 type Row = Record<string, unknown>;
 
 export function invalidTextField(row: Row, fields: readonly string[]): string | undefined {

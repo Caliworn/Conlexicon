@@ -5,7 +5,7 @@ const { createApiRouter } = require("../lib/api-routes");
 const {
   readRequestBody,
   REQUEST_BODY_LIMITS,
-} = require("../lib/http-utils");
+} = require("../lib/http-utils.mts");
 
 function requestFrom(chunks, contentLength) {
   const request = Readable.from(chunks);

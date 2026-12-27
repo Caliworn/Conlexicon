@@ -3,7 +3,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 
-const { serializeApiError } = require("../lib/api-error");
+const { serializeApiError } = require("../lib/api-error.mts");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
 const { runRepositoryContractTests } = require("./repository-contract");
 const { createTempSqliteRepository, requireSqliteRuntime, sampleSqliteDictionary } = require("./sqlite-check-utils");
