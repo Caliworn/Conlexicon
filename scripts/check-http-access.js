@@ -4,7 +4,7 @@ const http = require("node:http");
 const { stripTypeScriptTypes } = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
-const { createHttpServer } = require("../lib/http-server");
+const { createHttpServer } = require("../lib/http-server.mts");
 const { createStaticFileServer, PUBLIC_STATIC_FILES, CLIENT_DIR, clientScripts } = require("../lib/static-server.mts");
 const { createTempSqliteRepository, requireSqliteRuntime } = require("./sqlite-check-utils");
 const { checkEntryApi } = require("./entry-api-contract");
@@ -255,6 +255,7 @@ async function checkStaticResources(port) {
   assert.equal((await request(port, "/")).text, await fs.readFile(resource("index.html"), "utf8"));
   for (const pathname of [
     "/.git/config", "/data/index.json", "/DATA/index.json", "/server.js",
+    "/lib/server.mts", "/lib/http-server.mts", "/lib/http-router.mts", "/lib/api-routes.mts", "/lib/static-server.mts",
     "/lib/sqlite-dictionary-repository.mts", "/APP.JS", "/%2e%2e/package.json", "/lib/../server.js",
     "/app.js", "/workbench.ts", "/ui/App.vue", "/ui/application.ts", "/ui/main.ts", "/client/not-built-12345678.js", "/client.json", "/dist/conlexicon/index.html",
     "/app/core/page-registry.ts", "/node_modules/vue/package.json", "/.env", "/%61pp.js", "/lib%2ftag-model.js", "/%", "/assets/liquid-glass-lab/not-public.jpg",

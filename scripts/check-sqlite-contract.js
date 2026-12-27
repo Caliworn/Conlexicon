@@ -3,7 +3,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 
-const { serializeApiError } = require("../lib/api-error.mts");
+const { apiErrorResponse } = require("../lib/api-error.mts");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository.mts");
 const { runRepositoryContractTests } = require("./repository-contract");
 const { createTempSqliteRepository, requireSqliteRuntime, sampleSqliteDictionary } = require("./sqlite-check-utils");
@@ -24,7 +24,7 @@ async function checkSqliteJsonReads() {
     const writeModule = (module, value) => repository.openDictionaryDatabase(dictionary.id)
       .prepare("UPDATE module_blobs SET value_json = ? WHERE module = ?")
       .run(value, module);
-    const isJsonParseError = (error) => serializeApiError(error).error.code === "system_json_parse";
+    const isJsonParseError = (error) => apiErrorResponse(error).body.error.code === "system_json_parse";
     const originalSettings = readModule("settings");
     const expectedRelations = await repository.getEntryRelations(dictionary.id, "entry-derived");
     const expectedRegistry = await repository.getTagRegistry(dictionary.id);

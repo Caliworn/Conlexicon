@@ -199,7 +199,7 @@ data-browser-state="expanded|drawer"
 - **语料列表**以所属实例、搜索条件和分组区分，窗口大小和预算见 `app/workspace/corpus-query.ts`。排序或正文改变后，重取受影响的顺序与结果。用户的下一次搜索可取消仍在等待服务器位置的例句跳转。
 - **偏好**用 `app/workspace/preferences.ts` 按选项记录当前值、在途动作及读取时的版本。索引刷新不覆盖更新的偏好。`ui/appearance.ts` 更新文档语言、主题、皮肤和密度，管理媒体查询、液态玻璃引擎和表面指令。切换外观不重开表单。`workbench.ts` 在实际密度变化时更新词条卡片估高和虚拟列表测量。
 - **标签与模板**由各自的写入会话核对实例、草稿、提交内容和确认结果。标签写入结果不明时先核对登记表或所改的设置。需要清除引用时，形态表格按服务端给出的引用集合另行确认。
-- **加载边界**。`app/` 下文件在无 DOM 的 Node 环境中也能导入，`app/package.json` 保持 ES 模块边界。根目录服务器仍是 CommonJS。正式代码使用可擦除的 TypeScript 语法。页面和部件所需的工作区操作从装配处传入。
+- **加载边界**。`app/` 下文件在无 DOM 的 Node 环境中也能导入，`app/package.json` 保持 ES 模块边界。根目录 `server.js` 以 CommonJS 加载服务端 ES 模块。正式代码使用可擦除的 TypeScript 语法。页面和部件所需的工作区操作从装配处传入。
 
 ### 5.2 core
 
@@ -326,7 +326,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 - 项目内导入写完整相对路径，包括扩展名与大小写。Vue 运行库仅由界面层导入。`ui/application.ts` 是连接 `workbench.ts` 的入口。壳层只从界面层引入类型，不在工作区导入组合式函数。类型引用单独用 `import type`。
 - `PageDescriptor` 的公共钩子用函数属性声明，严格检查参数方向。壳层通过工厂的具体返回值调用 `init` 和专属命令。页面之间不互相导入。
 - `lib/api-contract.mts` 声明请求和成功回执。`request()` 立即发送，`prepareRequest()` 保留编码后的路径、序列化正文与发送函数。报告页按请求区分摘要、问题、语料和词条列表。导出使用准备好的下载地址。接口函数在 HTTP 边界核对实际返回值。接收词典变更时仍要检查实例、版本、实体与提交快照，类型推断不能确认写入。
-- `server.js` 与 JavaScript 仓储保持原样。服务端和 Worker 只接受各自的运行环境类型。新增第三方包先说明用途和许可，发行目录不依赖在线资源。
+- `lib/server.mts`、HTTP 服务、路由和 SQLite 仓储在 `tsconfig.server.json` 下严格检查。服务端和 Worker 只接受各自的运行环境类型。新增第三方包先说明用途和许可，发行目录不依赖在线资源。
 
 ## 6. 设计取舍
 

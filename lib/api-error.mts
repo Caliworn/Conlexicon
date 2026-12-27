@@ -33,18 +33,19 @@ function systemErrorCode(error: unknown, code: unknown) {
   return "unknown_error";
 }
 
-export function serializeApiError(error: unknown) {
+export function apiErrorResponse(error: unknown) {
   const fields = isPlainRecord(error) ? error : {};
   const status = typeof fields.status === "number" && fields.status || 500;
   const raw = fields.code;
   const code = typeof raw === "string" && raw && (status < 500 || raw.startsWith("system_"))
     ? raw
     : status >= 500 ? systemErrorCode(error, raw) : "unknown_error";
-  return {
+  const body = {
     error: {
       code,
       message: typeof fields.message === "string" && fields.message || "Internal server error",
       ...(fields.details !== undefined ? { details: fields.details } : {}),
     },
   };
+  return { status, body };
 }

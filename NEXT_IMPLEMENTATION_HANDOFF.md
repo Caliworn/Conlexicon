@@ -12,7 +12,7 @@
 
 - **入口与视图**　Vite 从 `index.html` 构建。`ui/main.ts` 在 `#conlexicon` 挂载 `ui/App.vue`，11 个页面在 `ui/views/`。`styles.css` 和三套 `theme-*.css` 保持独立加载。
 - **业务与装配**　`workbench.ts` 连接 `app/pages/` 的页面会话、`app/workspace/` 的读取与写回、`app/core/` 和 `app/components/` 的共享能力。Vue 组件通过 `ui/application.ts` 接入。导航、离开检查与模块边界见[应用外壳规范](docs/APP_SHELL_SPEC.md)。
-- **服务与存储**　`server.js` 启动本地 HTTP 服务，`lib/static-server.mts` 按清单提供前端，`lib/api-routes.mts` 处理业务路由，共用类型在 `lib/api-contract.mts`。SQLite 是唯一运行期主存储，`data/index.json` 保存索引和界面偏好，每本词典对应 `data/dictionaries/` 内的一个 SQLite 文件。见 [API 契约](docs/API_CONTRACT.md)和[存储规范](docs/SQLITE_BACKEND_SPEC.md)。
+- **服务与存储**　`server.js` 通过 `lib/server.mts` 启动本地 HTTP 服务，`lib/static-server.mts` 按清单提供前端，`lib/api-routes.mts` 处理业务路由，共用类型在 `lib/api-contract.mts`。SQLite 是唯一运行期主存储，`data/index.json` 保存索引和界面偏好，每本词典对应 `data/dictionaries/` 内的一个 SQLite 文件。见 [API 契约](docs/API_CONTRACT.md)和[存储规范](docs/SQLITE_BACKEND_SPEC.md)。
 
 ## 3. 待决定与待确认
 
@@ -50,7 +50,7 @@
 
 ### TypeScript 迁移（当前功能线）
 
-- 按 [TS 计划 F7](docs/TYPESCRIPT_PLAN.md#f7-剩余批次)接续服务端、工具和测试的严格检查。分批进度见计划文首。
+- 按 [TS 计划 F7](docs/TYPESCRIPT_PLAN.md#f7-剩余批次)接续开发工具和测试的严格检查，清理过渡配置。分批进度见计划文首。
 - **分工**按开发者 2026-12-16 的安排，本线由 Codex 做设计复评和改动审查。受派实装时，在动工前复评，完成后逐项复查。Opus 5.6 发布前不默认安排 Claude 参与评价。开发者可另请审查，外部意见不作为开工或交付的前置条件。
 
 ### 其他路线
