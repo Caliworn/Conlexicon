@@ -240,7 +240,10 @@ function normalizeActivityDays(value: unknown): { field: string; day: string }[]
       const year = Number(dayMatch[1]);
       const month = Number(dayMatch[2]);
       const date = Number(dayMatch[3]);
-      const parsed = new Date(Date.UTC(year, month - 1, date));
+      // Date.UTC treats 0–99 as 1900–1999. SQL activity buckets use the
+      // four-digit ISO year literally, including leap day in year 0000.
+      const parsed = new Date(0);
+      parsed.setUTCFullYear(year, month - 1, date);
       return parsed.getUTCFullYear() === year
         && parsed.getUTCMonth() === month - 1
         && parsed.getUTCDate() === date;

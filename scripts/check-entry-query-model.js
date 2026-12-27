@@ -87,6 +87,10 @@ function checkCanonicalFilterNormalization() {
     normalizeEntryQuery({ filter: serializeEntryFilter(filter) }).filter,
     filter,
   );
+  for (const day of ["0000-02-29", "0001-01-01", "0099-12-31", "0100-01-01", "9999-12-31"]) {
+    const activityDays = [{ field: "created", day }];
+    assert.deepEqual(normalizeEntryFilter({ activityDays }).activityDays, activityDays);
+  }
 }
 
 function checkStableIdentity() {
@@ -175,10 +179,12 @@ function checkValidation() {
       && error.details?.maxLimit === 200
     ),
   );
-  assert.throws(
-    () => normalizeEntryFilter({ activityDay: { field: "created", day: "2026-02-31" } }),
-    (error) => error instanceof EntryQueryValidationError && error.code === "invalid_entry_filter_activity_day",
-  );
+  for (const day of ["2026-02-31", "0001-02-29", "0099-04-31", "0100-02-29", "99-12-31"]) {
+    assert.throws(
+      () => normalizeEntryFilter({ activityDay: { field: "created", day } }),
+      (error) => error instanceof EntryQueryValidationError && error.code === "invalid_entry_filter_activity_day",
+    );
+  }
   assert.throws(
     () => normalizeEntryQuery({ filter: "{not-json" }),
     (error) => error instanceof EntryQueryValidationError && error.code === "invalid_entry_filter_json",
