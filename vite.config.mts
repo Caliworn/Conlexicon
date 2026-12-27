@@ -16,15 +16,15 @@ export default defineConfig({
         this.addWatchFile("index.html");
       },
       generateBundle(_, bundle) {
-        const main = Object.values(bundle).find(chunk => chunk.type === "chunk" && chunk.isEntry);
+        const main = Object.values(bundle).filter(file => file.type === "chunk").find(chunk => chunk.isEntry);
         const html = readFileSync("index.html", "utf8");
         const src = 'src="' + entry + '"';
         if (!main || !html.includes(src)) this.error("Missing application entry");
         const files = validateClientFiles(Object.keys(bundle));
         // Fetch the eager dependencies in parallel. A future dynamic import
         // must not turn into a first-paint dependency.
-        const eager = new Set();
-        const visit = chunk => {
+        const eager = new Set<string>();
+        const visit = (chunk: { imports: readonly string[] }) => {
           for (const name of chunk.imports) {
             if (eager.has(name)) continue;
             const dependency = bundle[name];

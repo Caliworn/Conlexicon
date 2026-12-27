@@ -6,15 +6,14 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 
-const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const root = path.resolve(import.meta.dirname, "..");
 const scratch = path.join(root, ".tmp");
 fs.mkdirSync(scratch, { recursive: true });
 const folder = fs.mkdtempSync(path.join(scratch, "vue-check-"));
-const put = (name, source) => fs.writeFileSync(path.join(folder, name), source);
+const put = (name: string, source: string) => fs.writeFileSync(path.join(folder, name), source);
 const command = createRequire(import.meta.url).resolve("vue-tsc/bin/vue-tsc.js");
-const cases = {
+const cases: Record<string, [string, RegExp | null]> = {
   Template: ['{{ entry.missing }}', /Property 'missing' does not exist/],
   Prop: ['<Input :count="entry.lemma" />', /Type 'string' is not assignable to type 'number'/],
   Event: ['<Input :count="2" @pick="(id: number) => id" />', /Type .*not assignable to type .*string/],

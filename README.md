@@ -215,7 +215,7 @@ node scripts/migrate-json-data-to-sqlite.js --from /path/to/json-data --to /path
 index.html     Build input and first paint / 构建模板与首屏脚本顺序
 ui/            Vue entry, views and components / Vue 入口、页面与组件
 workbench.ts   Application composition and commands / 应用装配与命令
-vite.config.mjs  Local production build / 本地生产构建
+vite.config.mts  Local production build / 本地生产构建
 app/           Frontend core, workspace, components and pages / 前端基础设施、工作区、共用部件和页面
 styles.css     Base styles / 基础样式
 theme-*.css    Skins / 皮肤样式

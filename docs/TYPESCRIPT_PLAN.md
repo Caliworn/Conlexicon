@@ -1,6 +1,6 @@
 # TypeScript 迁移计划
 
-状态：F7a 至 F7d 已完成。共享模型、浏览器业务、辅助页、Worker 和服务端均使用严格 TypeScript，Vue 组件另有严格模板检查。业务端点在请求和响应两侧共用契约。根目录 `server.js` 只负责启用编译缓存和加载服务端入口。生产项目已关闭 `allowJs`。开发工具、测试与最终清理待处理。前端职责与行为边界见[应用外壳规范](APP_SHELL_SPEC.md#5-前端代码结构)。
+状态：F7a 至 F7d 已完成。共享模型、浏览器业务、辅助页、Worker 和服务端均使用严格 TypeScript，Vue 组件另有严格模板检查。业务端点在请求和响应两侧共用契约。根目录 `server.js` 只负责启用编译缓存和加载服务端入口。生产项目已关闭 `allowJs`。F7e 已覆盖类型检查器、Vue 模板反例和 Vite 配置。其余工具、测试与最终清理待处理。前端职责与行为边界见[应用外壳规范](APP_SHELL_SPEC.md#5-前端代码结构)。
 
 ## 1. 问题
 
@@ -22,7 +22,7 @@
 
 `tsconfig.base.json` 开启 `strict`、`noEmit`、`erasableSyntaxOnly`、`verbatimModuleSyntax`、`allowImportingTsExtensions` 和 `noUnusedLocals`，目标 ES2022。类型单独写 `import type`，不依赖需要转换的枚举、命名空间或构造参数属性。
 
-`npm run check:types` 依次运行 `scripts/check-types.mjs`、`vue-tsc -p tsconfig.vue.json --noEmit` 和 `scripts/check-vue.mjs`。根 `tsconfig.json` 引用 browser、server、worker。Vue 项目继承 browser，单独检查组件脚本、模板和绑定反例。
+`npm run check:types` 依次运行 `tsc --noEmit -p tsconfig.tools.json`、`scripts/check-types.mts`、`vue-tsc -p tsconfig.vue.json --noEmit` 和 `scripts/check-vue.mts`。根 `tsconfig.json` 引用 browser、server、worker 和 tools。Vue 项目继承 browser，单独检查组件脚本、模板和绑定反例。
 
 | 配置 | 环境与范围 |
 | --- | --- |
@@ -30,7 +30,7 @@
 | `tsconfig.vue.json` | 浏览器环境，含 `ui/**/*.ts` 和 `ui/**/*.vue`，要求 `strictTemplates` |
 | `tsconfig.server.json` | NodeNext，Node 类型，ES2023 与 ES2024 字符串方法，无 DOM。服务端入口、服务端模块和共享模型 |
 | `tsconfig.worker.json` | ESNext / bundler，WebWorker，无 DOM。贴图 Worker 和液态玻璃几何模块 |
-| tools（F7e） | NodeNext，Node 与脚本需要的浏览器类型。检查、基准、构建配置、迁移和辅助脚本 |
+| `tsconfig.tools.json` | NodeNext，Node 与脚本需要的浏览器类型。含 `vite.config.mts`、`scripts/` 内的 `.mts` 工具，排除浏览器和服务端类型用例 |
 | e2e（F7f） | ESNext / bundler，Node、DOM 与 Playwright。测试、夹具、辅助文件和 Playwright 配置 |
 
 生产项目关闭 `allowJs`，保留所有类型诊断。根目录的 CommonJS 启动行由 `scripts/check-default-repository.js` 实际运行。升级 TypeScript 时核对编译器 API、Vue 工具和全部正反例。测试或工具需要的全局类型不扩散到生产代码。
@@ -96,7 +96,7 @@
 
 | 批次 | 范围和完成条件 |
 | --- | --- |
-| F7e | 工具加入 tools 项目，迁移到 `.mts`。更新脚本调用和文档命令。业务检查保留独立入口，依赖 TypeScript 和 Vue 的开发检查另行运行 |
+| F7e | 将其余检查、基准、迁移和辅助脚本加入 tools 项目，迁移到 `.mts`。更新脚本调用和文档命令。业务检查保留独立入口，依赖 TypeScript 和 Vue 的开发检查另行运行 |
 | F7f | 浏览器测试、夹具、辅助文件和 Playwright 配置改用 `.ts`，在 e2e 项目中严格检查并由 Playwright 实际执行 |
 | F7g | 核对工具和测试的全部调用点，删除过渡入口与仅用于迁移的断言，整理规范与命令引用 |
 

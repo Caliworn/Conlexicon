@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["es2023", "es2024.string", "dom", "dom.iterable"],
+    "types": ["node"]
+  },
+  "files": ["vite.config.mts"],
+  "include": ["scripts/**/*.mts"],
+  "exclude": ["scripts/type-tests/browser", "scripts/type-tests/server"]
+}

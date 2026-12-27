@@ -3,7 +3,7 @@
   "private": true,
   "description": "Local-first dictionary editor for constructed languages, built with Vue 3, Node.js and SQLite",
   "scripts": {
-    "check:types": "node scripts/check-types.mjs && vue-tsc -p tsconfig.vue.json --noEmit && node scripts/check-vue.mjs",
+    "check:types": "tsc --noEmit -p tsconfig.tools.json && node scripts/check-types.mts && vue-tsc -p tsconfig.vue.json --noEmit && node scripts/check-vue.mts",
     "check:e2e": "npm run check:types && npm run build && playwright test",
     "build": "vite build",
     "dev": "vite build --watch",

@@ -70,7 +70,7 @@ assert(
 
 // The two Labs and the control gallery stay isolated from product data: neither their markup nor
 // their page modules may call the product API, the network or persistent browser storage. Which
-// modules they may import is checked by scripts/check-types.mjs.
+// modules they may import is checked by scripts/check-types.mts.
 const ISOLATION_PATTERN = /(?:fetch\s*\(|XMLHttpRequest|WebSocket|EventSource|navigator\.sendBeacon|localStorage|sessionStorage|indexedDB|caches\.|cookieStore|document\.cookie|\/api\/)/;
 for (const [source, label] of [
   ['await fetch("/api/dictionaries")', "a product API request"],
