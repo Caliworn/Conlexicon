@@ -66,7 +66,6 @@ import createTagsPage from "./app/pages/tags-page.ts";
 import { EntryLabels } from "./app/components/entry-labels.ts";
 import { QualityLabels } from "./app/components/quality-labels.ts";
 import { stableJson } from "./app/core/values.ts";
-import { createEngine as createLiquidGlassEngine } from "./lib/liquid-glass-engine.mts";
 import { EntryRowLayout } from "./app/components/entry-row-layout.ts";
 import * as glossModel from "./lib/gloss-model.mts";
 import * as ipaModel from "./lib/ipa-model.mts";
@@ -107,22 +106,11 @@ export function createWorkbench(
   ]);
 
   const { appearance, toolbar, shell, reading, measurements: { scheduleEdgeFade } } = views;
-  const preferences = appearance.current;
   const { mobile: mobileShellMode, close: closeMobileDrawers } = shell;
   const { hide: hideAppTooltip, sync: syncAppTooltipVisibility } = views.tooltips;
-  // The "auto" density is compact in desktop windows up to 920px tall.
-  const compactDensityMediaQuery = window.matchMedia("(min-width: 800px) and (max-height: 920px)");
-  const glassReducedTransparencyMediaQuery = window.matchMedia("(prefers-reduced-transparency: reduce)");
-  const glassForcedColorsMediaQuery = window.matchMedia("(forced-colors: active)");
   const NO_PART_FILTER_VALUE = "__conlexicon_no_part__";
 
   const queryPageCache = createListCache();
-  const liquidGlassOpticalEngine = createLiquidGlassEngine({
-    workerUrl: "lib/liquid-glass-map-worker.mts",
-    maxBytes: 32 * 1024 * 1024,
-    // The product keeps baked highlights only; refraction stays in the Lab.
-    refraction: false,
-  });
   let lastPointerPosition = "";
   let rootMode = false;
   // A filter was just opened or changed and its first result is to be selected.
@@ -232,19 +220,11 @@ export function createWorkbench(
   // "Compact density"); both keep the comfortable estimate's ~10% margin.
   const ENTRY_CARD_ESTIMATED_HEIGHT = { comfortable: 145, compact: 100 };
   // The viewer's density preference resolved to the body attribute's value.
-  function resolvedUiDensity() {
-    if (preferences.uiDensity === "auto") {
-      return compactDensityMediaQuery.matches ? "compact" : "comfortable";
-    }
-    return preferences.uiDensity;
-  }
   function entryCardEstimatedHeight() {
-    return ENTRY_CARD_ESTIMATED_HEIGHT[resolvedUiDensity()];
+    return ENTRY_CARD_ESTIMATED_HEIGHT[appearance.resolvedUiDensity()];
   }
-  // Sets body[data-density] (styles.css) and the matching card estimate;
-  // measured sizes were taken at the old density, so they are dropped.
-  function applyUiDensity() {
-    document.body.dataset.density = resolvedUiDensity();
+  // Existing measurements were taken at the previous density.
+  function updateCardEstimate() {
     const estimate = entryCardEstimatedHeight();
     if (entryVirtualList.estimatedItemHeight === estimate) {
       return false;
@@ -254,10 +234,8 @@ export function createWorkbench(
     rowLayout.reset();
     return true;
   }
-  function syncUiDensity() {
-    if (!applyUiDensity()) {
-      return;
-    }
+  function syncListDensity() {
+    if (!updateCardEstimate()) return;
     renderEntryListContent();
     sidebar.duringTransition();
   }
@@ -350,54 +328,33 @@ export function createWorkbench(
     });
   }
 
-  function render(options: RenderOptions = {}) {
+  function render(options: RenderOptions | "locale" = {}) {
     closeContextMenu();
-    ensureValidAppState();
-    if (state.activeView !== "editor") {
-      toolbar.close();
+    if (options !== "locale") {
+      ensureValidAppState();
+      if (state.activeView !== "editor") toolbar.close();
     }
-    applyLocale();
-    applyAppearance();
+    appearance.apply();
+    updateCardEstimate();
+    if (options === "locale") corpusPage.commands.refreshEditorLocale();
     hideAppTooltip();
     renderAvailability();
     shell.sync();
     renderHeader();
     renderToolNav();
-    renderActiveView(options);
+    const page = appPages.get(state.activeView);
+    if (options === "locale") page.renderLocale?.(activeDictionary());
+    else page.render(activeDictionary(), options);
     restoreProcessScroll();
     sidebar.schedule();
-    liquidGlassOpticalEngine.syncMappedSurfaces();
-  }
-
-  function renderLocaleChange() {
-    closeContextMenu();
-    applyLocale();
-    applyAppearance();
-    refreshEditableSurfaceLocale();
-    hideAppTooltip();
-    renderAvailability();
-    shell.sync();
-    renderHeader();
-    renderToolNav();
-    renderLocaleActiveView();
-    restoreProcessScroll();
-    sidebar.schedule();
-    liquidGlassOpticalEngine.syncMappedSurfaces();
+    appearance.syncGlassSurfaces();
   }
 
   function renderAppearanceChange() {
     hideAppTooltip();
-    applyAppearance();
-    applyLocale();
-    liquidGlassOpticalEngine.syncMappedSurfaces();
-  }
-
-  function renderActiveView(options: RenderOptions = {}) {
-    appPages.get(state.activeView).render(activeDictionary(), options);
-  }
-
-  function renderLocaleActiveView() {
-    appPages.get(state.activeView).renderLocale?.(activeDictionary());
+    appearance.apply();
+    updateCardEstimate();
+    appearance.syncGlassSurfaces();
   }
 
   // The page scrolls the window on desktop and the workspace in the mobile shell.
@@ -453,27 +410,6 @@ export function createWorkbench(
     if (!Object.hasOwn(labels, state.activeView)) {
       state.activeView = "editor";
     }
-  }
-
-  function applyLocale() {
-    document.documentElement.lang = currentLanguage === "zh" ? "zh-CN" : "en";
-    document.body.classList.toggle("english-locale", currentLanguage === "en");
-  }
-
-  function refreshEditableSurfaceLocale() {
-    corpusPage.commands.refreshEditorLocale();
-  }
-
-  function applyAppearance() {
-    const darkThemeActive = preferences.uiTheme === "dark";
-    document.body.classList.toggle("dark-theme", darkThemeActive);
-    if (preferences.uiSkin !== "classic") {
-      document.body.dataset.uiSkin = preferences.uiSkin;
-    } else {
-      delete document.body.dataset.uiSkin;
-    }
-    applyUiDensity();
-    liquidGlassOpticalEngine.setEnabled(preferences.uiSkin === "liquid-glass");
   }
 
   const entryLocation: ReturnType<typeof EntryLocation.create> = EntryLocation.create({
@@ -1466,7 +1402,7 @@ export function createWorkbench(
       },
       detailStatus: () => entryReads.selectedDetail()?.status,
       detailRequest: reading.detail,
-      syncGlassSurfaces: () => liquidGlassOpticalEngine.syncMappedSurfaces(),
+      syncGlassSurfaces: appearance.syncGlassSurfaces,
       renderPartFilter,
       renderEntries,
       refreshEntryList,
@@ -1517,12 +1453,6 @@ export function createWorkbench(
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) hideAppTooltip();
     }, { signal });
-    [
-      glassReducedTransparencyMediaQuery,
-      glassForcedColorsMediaQuery,
-    ].forEach((mediaQuery) => mediaQuery.addEventListener("change", () => {
-      liquidGlassOpticalEngine.setEnabled(preferences.uiSkin === "liquid-glass");
-    }, { signal }));
     // Runs after element handlers, so they can compare against the previous position.
     document.addEventListener("pointermove", (event) => {
       lastPointerPosition = `${event.clientX},${event.clientY}`;
@@ -1687,7 +1617,7 @@ export function createWorkbench(
         views.analysis.value = report;
         views.afterUpdate(() => {
           if (report !== views.analysis.value) return;
-          liquidGlassOpticalEngine.syncMappedSurfaces();
+          appearance.syncGlassSurfaces();
         });
       },
     });
@@ -1701,7 +1631,7 @@ export function createWorkbench(
         views.quality.value = report;
         views.afterUpdate(() => {
           if (report !== views.quality.value) return;
-          liquidGlassOpticalEngine.syncMappedSurfaces();
+          appearance.syncGlassSurfaces();
         });
       },
       QUALITY_SOURCE,
@@ -1810,24 +1740,19 @@ export function createWorkbench(
         entryLocation.flush();
       },
     }, lifetime.signal);
-    compactDensityMediaQuery.addEventListener("change", syncUiDensity, { signal });
     window.addEventListener("resize", () => {
-      syncUiDensity();
       sidebar.duringTransition(120);
       views.network.scheduleLayout();
     }, { signal });
     appearance.init({
       online: () => screen.online, appearance: renderAppearanceChange,
-      density: syncUiDensity, locale: renderLocaleChange, hideTooltip: hideAppTooltip,
-    });
-    applyLocale();
-    applyAppearance();
+      density: syncListDensity, locale: () => render("locale"), hideTooltip: hideAppTooltip,
+    }, signal);
   }
 
   function dispose() {
     lifetime.abort();
     dictionaries.dispose();
-    appearance.dispose();
     entryLocation.abandon();
     entryReads.dispose();
     entryQuery.dispose();
@@ -1844,13 +1769,10 @@ export function createWorkbench(
     forgetAnalysisQueries();
     toolbar.dispose();
     views.measurements.dispose();
-    liquidGlassOpticalEngine.setEnabled(false);
   }
 
   const actions = {
     showView, reconnect: loadState, retryList, retryDetail, toggleRoot, applyTagFilter, showEntryContextMenu,
-    registerSurface: (button: HTMLElement) => liquidGlassOpticalEngine.registerMappedSurface(button),
-    unregisterSurface: (button: HTMLElement) => liquidGlassOpticalEngine.unregisterMappedSurface(button),
     functions: morphologyFunctionsPage.commands,
     settings: settingsPage.commands,
     ipa: ipaPage.commands,

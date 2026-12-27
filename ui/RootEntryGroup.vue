@@ -1,15 +1,10 @@
 <script setup lang="ts">
-import type { ObjectDirective } from "vue";
 import type { RootCard } from "./list-rows.ts";
 import { useWorkbench } from "./application.ts";
 import EntryCard from "./EntryCard.vue";
 
 defineProps<{ row: RootCard }>();
-const { actions } = useWorkbench();
-const vGlass: ObjectDirective<HTMLButtonElement> = {
-  mounted: button => actions.registerSurface(button),
-  beforeUnmount: button => actions.unregisterSurface(button),
-};
+const { actions, views: { appearance: { vGlass } } } = useWorkbench();
 </script>
 
 <template>

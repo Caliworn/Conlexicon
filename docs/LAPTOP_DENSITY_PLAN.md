@@ -30,7 +30,7 @@
 ### 3.1 界面密度与触发
 
 - 全局偏好 `data/index.json` 的 `uiDensity`：`auto`／`compact`／`comfortable`，接口见 [API 契约](API_CONTRACT.md)。在导航底部的“外观”菜单里选择，菜单分“皮肤”和“界面密度”两组。
-- `workbench.ts` 中的 `resolvedUiDensity()` 把偏好解析成 `compact` 或 `comfortable`，由 `applyUiDensity()` 写入 `body[data-density]`。自动档在宽度不小于 800px、高度不超过 920px 时取紧凑（`compactDensityMediaQuery`）；手动选紧凑时，800px 以下的移动布局也套用页头、卡片和详情的紧凑规则。
+- `ui/appearance.ts` 中的 `resolvedUiDensity()` 把偏好解析成 `compact` 或 `comfortable`，由 `applyUiDensity()` 写入 `body[data-density]`。自动档在宽度不小于 800px、高度不超过 920px 时取紧凑（`compactDensityMediaQuery`）；手动选紧凑时，800px 以下的移动布局也套用页头、卡片和详情的紧凑规则。
 - 紧凑规则只按 `body[data-density]` 生效。样式里不写按窗口高度的紧凑规则，样式契约检查禁止重新出现。
 
 ### 3.2 密度 token

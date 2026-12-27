@@ -29,6 +29,32 @@ test("a delayed dictionary refresh cannot undo a later saved language and skin",
   expect(reads.count()).toBe(1);
 });
 
+test("automatic density follows both desktop boundaries without replacing an active input", async ({ page }) => {
+  const lemma = page.locator("#lemmaInput");
+  await page.locator("#editEntryButton").click();
+  await lemma.fill("sample");
+  await lemma.press("End");
+  await page.keyboard.insertText("s");
+  await lemma.evaluate(input => {
+    window.editingLemma = input;
+    input.setSelectionRange(1, 4, "backward");
+  });
+  const resize = async (width, height, density) => {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator("body")).toHaveAttribute("data-density", density);
+    await expect(lemma).toBeFocused();
+    expect(await lemma.evaluate(input => [
+      input === window.editingLemma, input.value, input.selectionStart, input.selectionEnd, input.selectionDirection,
+    ])).toEqual([true, "samples", 1, 4, "backward"]);
+  };
+  await resize(1280, 921, "comfortable");
+  await resize(1280, 920, "compact");
+  await resize(799, 610, "comfortable");
+  await resize(800, 610, "compact");
+  await page.keyboard.press("Control+z");
+  await expect(lemma).toHaveValue("sample");
+});
+
 test("opening appearance after a scroll ignores its late event, then closes on a new scroll", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 610 });
   const button = page.locator("#skinToggleButton");

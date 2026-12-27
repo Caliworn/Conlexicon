@@ -1,8 +1,9 @@
-import { computed, shallowReactive, ref, nextTick } from "vue";
+import { computed, shallowReactive, ref, nextTick, type ObjectDirective } from "vue";
 import { cachedAppearance, createPreferences, type Preferences } from "../app/workspace/preferences.ts";
 import { formatText, setCurrentLanguage, t } from "../app/core/i18n.ts";
 import { showApiErrorToast } from "../app/core/api.ts";
 import { appOverlays } from "../app/core/overlays.ts";
+import { createEngine } from "../lib/liquid-glass-engine.mts";
 
 type Field = keyof Preferences;
 export const skins = [
@@ -60,6 +61,57 @@ export function createAppearance() {
   const opened = ref<symbol | null>(null);
   const trigger = ref<HTMLButtonElement>();
   let effects: Effects;
+
+  const compactDensityMediaQuery = window.matchMedia("(min-width: 800px) and (max-height: 920px)");
+  const glass = createEngine({
+    workerUrl: "lib/liquid-glass-map-worker.mts",
+    maxBytes: 32 * 1024 * 1024,
+    // The product keeps baked highlights only. Refraction stays in the Lab.
+    refraction: false,
+  });
+  const vGlass: ObjectDirective<HTMLElement> = {
+    mounted: element => glass.registerMappedSurface(element),
+    beforeUnmount: element => glass.unregisterMappedSurface(element),
+  };
+
+  function resolvedUiDensity() {
+    return current.uiDensity === "auto"
+      ? compactDensityMediaQuery.matches ? "compact" : "comfortable"
+      : current.uiDensity;
+  }
+  function applyUiDensity() {
+    document.body.dataset.density = resolvedUiDensity();
+  }
+  function syncDensity() {
+    applyUiDensity();
+    effects.density();
+  }
+  function updateGlass() {
+    glass.setEnabled(current.uiSkin === "liquid-glass");
+  }
+  function apply() {
+    document.documentElement.lang = current.uiLanguage === "zh" ? "zh-CN" : "en";
+    document.body.classList.toggle("english-locale", current.uiLanguage === "en");
+    document.body.classList.toggle("dark-theme", current.uiTheme === "dark");
+    if (current.uiSkin === "classic") delete document.body.dataset.uiSkin;
+    else document.body.dataset.uiSkin = current.uiSkin;
+    applyUiDensity();
+    updateGlass();
+  }
+  function init(api: Effects, signal: AbortSignal) {
+    effects = api;
+    setCurrentLanguage(current.uiLanguage);
+    compactDensityMediaQuery.addEventListener("change", syncDensity, { signal });
+    for (const query of ["(prefers-reduced-transparency: reduce)", "(forced-colors: active)"]) {
+      window.matchMedia(query).addEventListener("change", updateGlass, { signal });
+    }
+    signal.addEventListener("abort", () => {
+      preferences.dispose();
+      glass.destroy();
+    }, { once: true });
+    apply();
+  }
+
   function accept(ticket: number, snapshot: Preferences) {
     preferences.accept(ticket, snapshot);
     setCurrentLanguage(current.uiLanguage);
@@ -69,7 +121,7 @@ export function createAppearance() {
       if (key === "uiLanguage") {
         setCurrentLanguage(current.uiLanguage);
         effects.locale();
-      } else if (key === "uiDensity") effects.density();
+      } else if (key === "uiDensity") syncDensity();
       else effects.appearance();
     };
     try {
@@ -94,8 +146,8 @@ export function createAppearance() {
   }
   return {
     current, busy, pickerBusy, opened, label, trigger, toggle, close, change,
-    startRead: preferences.startRead, accept, dispose: preferences.dispose,
-    init(api: Effects) { effects = api; },
+    startRead: preferences.startRead, accept, init, apply, resolvedUiDensity, vGlass,
+    syncGlassSurfaces: () => glass.syncMappedSurfaces(),
     language: () => change("uiLanguage", current.uiLanguage === "zh" ? "en" : "zh"),
     theme: () => change("uiTheme", current.uiTheme === "light" ? "dark" : "light"),
   };

@@ -131,7 +131,7 @@ lib/
 
 theme-liquid-glass.css         材质分层、表面角色和降级
 index.html                     隐藏 SVG defs 宿主
-workbench.ts                   创建引擎，接入皮肤启停及浮层生命周期
+ui/appearance.ts               管理引擎、辅助模式与表面指令，随 Vue 根实例启停
 ```
 
 概念接口保持为应用内部能力，不新增公共 API 或偏好字段：

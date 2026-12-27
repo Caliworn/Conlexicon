@@ -53,6 +53,22 @@ test("unmount releases the workspace, its global controls and the network overla
   expect(after).toEqual([]);
 });
 
+test("unmount releases the glass worker and media listeners while the skin is active", async ({ page }) => {
+  await page.locator("#skinToggleButton").click();
+  await page.locator('[data-skin-option="liquid-glass"]').click();
+  await expect(page.locator("#skinToggleButton")).toBeEnabled();
+  await expect(page.locator('[data-liquid-glass-optics="ready"]').first()).toBeAttached();
+  await expect.poll(() => page.workers().length).toBe(1);
+  await release(page);
+  await expect.poll(() => page.workers().length).toBe(0);
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.setViewportSize({ width: 799, height: 610 });
+  await page.emulateMedia({ forcedColors: "none" });
+  expect(await collect(page)).toEqual([]);
+  await expect(page.locator("body")).not.toHaveAttribute("data-liquid-glass-optics-quality");
+  expect(page.workers()).toHaveLength(0);
+});
+
 test("an entry already committed before unmount stays saved without reviving reads or views", async ({ page, app }) => {
   const id = await page.locator("#entryList .entry-card.active").getAttribute("data-entry-id");
   const writes = await holdRequests(page, "PUT", /\/entries\/[^/]+$/);

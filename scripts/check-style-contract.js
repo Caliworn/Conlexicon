@@ -1304,17 +1304,15 @@ for (const [name, source] of [["classic", classic], ["layered glass", layeredGla
   const declared = [...source.matchAll(densityTokenPattern)].map((match) => match[1]);
   assert.deepEqual(declared, [], `The ${name} skin must feed density through --skin-* inputs, not declare ${declared.join(", ")}`);
 }
-// The viewer can force either density, so compact rules key on the body
-// attribute workbench.ts sets; a rule keyed on the window height would ignore the
-// preference. "auto" resolves through workbench.ts's media query.
+// Explicit density overrides the viewport. Only auto uses the media query.
 assert(
   !/@media[^{]*max-height:\s*920px/.test(styles),
   "Compact density rules must key on body[data-density], not on the window height",
 );
 assert(
-  app.includes('window.matchMedia("(min-width: 800px) and (max-height: 920px)")')
-    && /document\.body\.dataset\.density = resolvedUiDensity\(\);/.test(app),
-  "workbench.ts must resolve the \"auto\" density with the compact media query and set body[data-density]",
+  ui("appearance.ts").includes('window.matchMedia("(min-width: 800px) and (max-height: 920px)")')
+    && /document\.body\.dataset\.density = resolvedUiDensity\(\);/.test(ui("appearance.ts")),
+  "Appearance must resolve automatic density with the compact media query and set body[data-density]",
 );
 // Navigation rows shrink with the window down to --nav-item-min-height, so a
 // coarse pointer must raise that floor at every size; the utility row is only
