@@ -4,7 +4,7 @@ const path = require("node:path");
 const { performance } = require("node:perf_hooks");
 
 const { ENTRY_SEARCH_FIELD_KEYS } = require("../lib/entry-search-model.mts");
-const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
+const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository.mts");
 
 const ENTRY_PAGE_SIZE = 200;
 const ROOT_GROUP_PAGE_SIZE = 100;

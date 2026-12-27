@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 
 const { normalizeDictionary } = require("../lib/dictionary-model.mts");
-const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
+const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository.mts");
 const { writeTransaction } = require("../lib/sqlite-transaction.mts");
 const {
   createTempSqliteRepository,

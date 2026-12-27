@@ -9,7 +9,7 @@ if (compileCache.status === nodeModule.constants.compileCacheStatus.FAILED) {
 }
 const path = require("node:path");
 const { createHttpServer } = require("./lib/http-server");
-const { SqliteDictionaryRepository } = require("./lib/sqlite-dictionary-repository");
+const { SqliteDictionaryRepository } = require("./lib/sqlite-dictionary-repository.mts");
 
 const rootDir = __dirname;
 const dataDir = process.env.CONLEXICON_DATA_DIR ? path.resolve(process.env.CONLEXICON_DATA_DIR) : path.join(rootDir, "data");

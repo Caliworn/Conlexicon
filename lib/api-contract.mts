@@ -482,7 +482,10 @@ export interface ApiEndpoints extends ReportEndpoints {
     response: Preferences;
   };
   "GET /api/dictionaries/:id": {
-    response: DictionaryWorkspace;
+    // The workspace loader normalizes fields omitted by earlier versions.
+    response: Omit<DictionaryWorkspace, "settings" | "docs"> & {
+      settings: Partial<DictionarySettings>; docs: Partial<LanguageDocs>;
+    };
   };
   "POST /api/dictionaries/:id/activate": {
     response: ApiEndpoints["GET /api/state"]["response"];

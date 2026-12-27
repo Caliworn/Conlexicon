@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ApiRequest, CorpusMove, CorpusText } from "./api-contract.mts";
+import type { ApiRequest, CorpusMove, CorpusText, EntryDetail } from "./api-contract.mts";
 import { apiError } from "./api-error.mts";
 import { normalizeCorpusItem, type CorpusItem, type DictionarySettings, type Entry } from "./dictionary-data-model.mts";
 import { searchSettingsQueryOptions, type SearchQueryOptions } from "./entry-search-model.mts";
@@ -43,7 +43,7 @@ export function corpusItemWriter(db: DatabaseSync, normalizeSearchText: Normaliz
   );
 }
 
-export function rebuildCorpusSearchText(db: DatabaseSync, settings: DictionarySettings) {
+export function rebuildCorpusSearchText(db: DatabaseSync, settings: Partial<DictionarySettings>) {
   const normalize = searchSettingsQueryOptions(settings.search).normalizeText;
   const update = db.prepare("UPDATE corpus_items SET normalized_text = ? WHERE id = ?");
   const items = select<CorpusText & { id: string }>(db, `
@@ -213,8 +213,8 @@ export function unlinkDefinitionExample(db: DatabaseSync, itemId: string, defini
 // Saved examples must point at existing items; new examples written in the
 // entry editor become ungrouped items inside the entry save.
 export function resolveDefinitionExamples(
-  db: DatabaseSync, entry: Entry, now: string, settings: DictionarySettings,
-) {
+  db: DatabaseSync, entry: Entry, now: string, settings: Partial<DictionarySettings>,
+): asserts entry is EntryDetail {
   const referencedIds = new Set<string>();
   for (const definition of entry.definitions) {
     for (const { itemId } of definition.examples) {

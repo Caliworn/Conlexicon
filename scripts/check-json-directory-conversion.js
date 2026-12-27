@@ -4,7 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const { DEFAULT_INDEX, normalizeDictionary } = require("../lib/dictionary-model.mts");
-const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
+const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository.mts");
 const { migrateJsonDataDirectoryToSqlite } = require("./migrate-json-data-to-sqlite");
 const { requireSqliteRuntime } = require("./sqlite-check-utils");
 

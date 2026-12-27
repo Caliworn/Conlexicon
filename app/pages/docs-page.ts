@@ -3,9 +3,8 @@
 import { t } from "../core/i18n.ts";
 import type { Dictionary, PageDescriptor } from "../core/page-registry.ts";
 import type { DictionaryInstance } from "../workspace/entry-writes.ts";
-import type { Dictionaries } from "../workspace/dictionaries.ts";
+import type { Dictionaries, WorkspaceModule } from "../workspace/dictionaries.ts";
 import type { createDraftSaves } from "../workspace/draft-saves.ts";
-import type { DocsSaveResponse } from "../../lib/api-contract.mts";
 import { showToast } from "../core/dialogs.ts";
 import { showApiErrorToast } from "../core/api.ts";
 
@@ -30,7 +29,7 @@ interface DocsShell {
   activeDictionaryInstance(): DictionaryInstance | undefined;
   isDictionaryLoaded: Dictionaries["loaded"];
   openDocsQueue: Open;
-  readSavedDocs(id: string): Promise<DocsSaveResponse>;
+  readSavedDocs(id: string): Promise<WorkspaceModule<"docs">>;
   dictionarySettings(dictionary?: Dictionary | null): Dictionary["settings"];
   moduleSaved: Dictionaries["moduleSaved"];
   reportDraftFailure(queue: Draft["queue"], key: string): void;

@@ -11,7 +11,7 @@ const {
 const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service.mts");
 const { isDictionaryId } = require("../lib/dictionary-conversion-input.mts");
 const { isPlainRecord } = require("../lib/plain-record.mts");
-const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
+const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository.mts");
 
 function usage() {
   return [

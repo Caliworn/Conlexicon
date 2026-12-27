@@ -1,7 +1,7 @@
 const { monitorEventLoopDelay, performance } = require("node:perf_hooks");
 const { normalizeDictionary } = require("../lib/dictionary-model.mts");
 const { QualityResultService } = require("../lib/quality-result-service.mts");
-const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
+const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository.mts");
 const {
   createTempSqliteRepository,
   sqliteRuntimeUnavailableMessage,

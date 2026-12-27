@@ -1,6 +1,5 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { createRequire } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
 import { apiError } from "./api-error.mts";
 import {
@@ -23,15 +22,15 @@ export const SQLITE_FUZZY_MATCH_FUNCTION = "conlexicon_fuzzy_match";
 const SQLITE_MMAP_SIZE = 0x7fff0000;
 export const SQLITE_ORTHOGRAPHY_MATCH_FUNCTION = "conlexicon_orthography_match";
 
-const require = createRequire(import.meta.url);
 let cachedSqliteModule: typeof import("node:sqlite") | undefined;
 let sqliteLoadAttempted = false;
 
 function loadSqliteModule() {
   if (cachedSqliteModule) return cachedSqliteModule;
   try {
-    // Defer loading so unsupported runtimes receive a structured error.
-    const sqlite: typeof import("node:sqlite") = require("node:sqlite");
+    // The built-in can be disabled at startup even on Node versions that ship it.
+    const sqlite = process.getBuiltinModule("node:sqlite");
+    if (!sqlite) throw Object.assign(new Error("Missing node:sqlite"), { code: "ERR_UNKNOWN_BUILTIN_MODULE" });
     cachedSqliteModule = sqlite;
     return sqlite;
   } catch (error) {

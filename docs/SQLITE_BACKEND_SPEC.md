@@ -35,7 +35,7 @@ data/dictionaries/<dictionary-id>.sqlite
 
 ### 索引写入与失败恢复
 
-- `lib/dictionary-files.mts` 集中管理数据目录、索引队列和按词典 ID 复用的连接。首次打开时按需加载 `node:sqlite`，注册搜索函数、启用外键并设置内存映射。先检查旧形态表的结构，再执行 `lib/sqlite-schema.mts` 中的建表语句。
+- `lib/dictionary-files.mts` 集中管理数据目录、索引队列和按词典 ID 复用的连接。运行环境检查和首次打开共用 `process.getBuiltinModule("node:sqlite")` 的加载结果，内置模块缺失或被禁用时报告 SQLite 不可用。连接打开时注册搜索函数、启用外键并设置内存映射。先检查旧形态表的结构，再执行 `lib/sqlite-schema.mts` 中的建表语句。
 - 同一服务进程的 repository 实例用一条 Promise 队列串行执行索引的全部读取与“读 → 判断 → 修改 → 写入”，覆盖默认索引创建、新建、导入、删除、激活、偏好更新与缺失词典剪除。某项操作失败仍向调用方抛出，后续排队任务继续执行。读取也排队，防止 Windows 上本进程的读取句柄阻止原子替换。
 - 公开读取通过 `readIndex()` 获取锁；`requireDictionary()`、`hasDictionary()` 与 `exportDictionary()` 通过它读索引。普通更新通过 `updateIndex(mutator)`，mutator 只做纯计算并返回完整索引。锁内只用 `readIndexFile()`、`writeIndexFile()` 和接收给定索引的 `requireDictionaryInIndex()`；不得调用 `readIndex()`、`requireDictionary()`、`updateIndex()` 等再次取锁的方法，以免自己等待自己。写入时不再回读旧文件补全字段，不添加重入检测或超时。
 - `writeIndexFile()` 先写同目录固定文件 `index.json.tmp`，对文件句柄 `sync()` 并关闭，再 `rename` 替换 `index.json`。发布前失败时旧索引保持完整，临时文件留待下次覆盖；不加重试，Windows 不做目录 fsync。其他进程占用导致的替换失败继续向调用方报错。
@@ -80,6 +80,7 @@ data/dictionaries/<dictionary-id>.sqlite
 - 服务端入口 `server.js` 在加载其他模块前开启 Node 的编译缓存（`module.enableCompileCache()`），缓存放在系统临时文件夹下的 `node-compile-cache`，按文件内容和 Node 版本区分。之后的启动不再为 `.mts` 剥离类型和编译，也不重新编译 JavaScript。开始监听后调用一次 `flushCompileCache()`：Node 只在正常退出时写缓存，而服务一般用 `Ctrl+C` 停止。缓存不可用时打印一行警告照常启动；`NODE_DISABLE_COMPILE_CACHE=1` 关闭它。启动时不再需要剥离类型，Node 的类型剥离器（首次调用约 20 ms）改在浏览器第一次请求 `.ts`／`.mts` 时初始化。
 - `lib/api-contract.mts` 中的 `ApiEndpoints` 按方法和路径描述客户端调用。`lib/analysis-contract.mts` 按组件类型描述统计结果。两者只导出类型，服务端和浏览器都用 `import type` 引用。HTTP 字段、领域对象和 SQLite 查询行分别建模。
 - `lib/http-access.mts` 检查请求来源及媒体类型，`lib/http-utils.mts` 按字节数读取请求，解析结果保留为 `unknown`。`lib/api-error.mts` 负责错误码和响应结构。`lib/api-routes.js` 匹配路径、解码参数并按请求上限读取。词条处理函数在 `lib/entry-http.mts`，由 `lib/dictionary-write-input.mts` 的 `parseEntryWrite()` 区分新建、更新和创建来源，校验包装、文本、标签、释义和例句。形态及来源引用仍由领域校验收窄。来源绑定先检查外层对象，在保存事务里写入新词条后再通过 `parseSourceBinding()` 检查字段，随后核对原词条版本和有序来源。任一步失败都回滚。
+- `lib/sqlite-dictionary-repository.mts` 负责协调读写、事务、缓存和响应组装。`lib/dictionary-model.mts` 区分导入规范化后的 `DictionarySnapshot` 与导出的 `DictionaryExport`。前者含完整模块，后者保留存储中的设置、文档和可空的语料时间戳，释义例句只存 `itemId`，原文在语料中。工作区读取也允许旧设置和文档缺字段，由前端接收时规范化。
 - `lib/sqlite-select.mts` 给每条读取语句标明列名、SQLite 标量和可空值，单行读取允许没有结果。列名与 SQL 是否匹配依靠真实数据库检查。元数据查询在这里共用，应用状态另外附加计数。`lib/sqlite-analysis-input.mts` 为发音、形态、词条质量和语料质量查询组装所需字段，按数据库顺序读取。
 - `lib/sqlite-transaction.mts` 的 `writeTransaction()` 用 `BEGIN IMMEDIATE` 包裹同步写入和提交。语句失败或提交时延迟外键检查失败，只在事务仍打开时回滚。SQLite 已自行回滚时直接上报原始异常，回滚本身也失败时保留两个异常。缓存失效和词根记录刷新在提交成功后执行。
 - `lib/sqlite-entry-reader.mts` 按 ID 分批读取摘要和详情。摘要或搜索命中请求中同一 ID 多次出现时，先按 ID 去重读取关联行，再按请求顺序组装所有出现位置。`lib/entry-details.mts` 的 `collectEntryDetails()` 将查询行组装成完整词条，释义和形态表先于各自的子项加入。单条读取、写入回读、导出和形态搜索索引共用此路径。列表、词根、分析和关系读取共用 `entrySummary()`，按批读取释义、释义标签与词条标签，从保存的位置生成释义预览。`entryRelations()` 按目标 ID 关联已绑定来源，保留来源顺序和未绑定文本，另附按词形排序的直接衍生词摘要。写入回执从仓储的实际返回类型取词条、计数和可选的标签登记表，仅创建来源时附带原词条。
@@ -98,7 +99,7 @@ data/dictionaries/<dictionary-id>.sqlite
 
 ### 共享数据规则
 
-- 前后端相同的纯数据规范化只有一份实现：`lib/dictionary-data-model.mts`（共享的 ES 模块，前端直接导入，服务端经 `require()` 加载）。它覆盖 settings（含 gloss 样式、工具导航顺序、词条区域顺序）、docs、corpus 与语料条目、definition、词条字段整形、全局界面偏好，以及缺失实体 ID 的补齐（`ensureEntityId`，不扫描已有 ID）；依赖已有的 tag、IPA、entry-search、morphology 共享模型，不复制它们。浏览器端的实体 ID 由 `lib/entity-id.mts` 用 `crypto.getRandomValues()` 生成 UUID v4，词典数据模型和形态草稿共用。`crypto.randomUUID()` 只在安全来源可用，局域网调试的普通 HTTP 来源没有它。
+- 前后端相同的纯数据规范化只有一份实现：`lib/dictionary-data-model.mts`（前后端直接导入的共享 ES 模块）。它覆盖 settings（含 gloss 样式、工具导航顺序、词条区域顺序）、docs、corpus 与语料条目、definition、词条字段整形、全局界面偏好，以及缺失实体 ID 的补齐（`ensureEntityId`，不扫描已有 ID）；依赖已有的 tag、IPA、entry-search、morphology 共享模型，不复制它们。浏览器端的实体 ID 由 `lib/entity-id.mts` 用 `crypto.getRandomValues()` 生成 UUID v4，词典数据模型和形态草稿共用。`crypto.randomUUID()` 只在安全来源可用，局域网调试的普通 HTTP 来源没有它。
 - 词条字段整形接收调用方处理好的来源。`dictionary-model.mts` 校验重复目标与自引用。前端编辑从单条详情建立基准，词典工作区不读取整本词条。
 - `dictionary-model.mts` 区分完成旧字段转换的 `ConvertedDictionary` 和完整的 `DictionarySnapshot`。导入校验模板与词条覆写、来源、全词典实体 ID 和例句连接。快照含词条与语料，不能用前端轻量工作区代替。SQLite 仓库直接引用共享的索引默认值、规范化与校验函数。构造参数只指定数据目录、查询缓存、词根拓扑缓存和进程标识。浏览器的 `app/workspace/dictionaries.ts` 保存索引和词典模块，保留计数并为空名称提供本地化显示名。
 - settings 保留未知字段，显式 `false`、空字符串与空集合不被默认值替换；`toolNavOrder` 与 `entrySectionOrder` 保留合法项的顺序，去掉重复与未知项并补齐缺项。导出的默认数组冻结，规范化结果总是新对象。

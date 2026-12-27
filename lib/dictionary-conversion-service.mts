@@ -1,5 +1,5 @@
 import { apiError } from "./api-error.mts";
-import { normalizeImportedDictionary, type DictionarySnapshot } from "./dictionary-model.mts";
+import { normalizeImportedDictionary, type DictionaryExport, type DictionarySnapshot } from "./dictionary-model.mts";
 import { migrateLegacyDictionaryPayload } from "./legacy-dictionary-migration.mts";
 
 const JSON_EXPORT_PROFILES = new Set(["legacy-json", "portable-json"]);
@@ -43,7 +43,7 @@ export function importDictionaryFromJsonPayload(payload: unknown, options: Impor
   return parseLegacyJsonDictionary(payload, options);
 }
 
-export function exportDictionarySnapshot(dictionary: DictionarySnapshot, options: ExportOptions = {}) {
+export function exportDictionarySnapshot<T extends DictionaryExport | DictionarySnapshot>(dictionary: T, options: ExportOptions = {}) {
   const format = normalizeExportFormat(options.format);
   if (format !== "json") {
     throw apiError("Unsupported export format", 400, "unsupported_export_format", { format });

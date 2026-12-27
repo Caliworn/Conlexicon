@@ -4,7 +4,7 @@
 import { createConfigSave } from "./config-save.ts";
 import { readDictionaryWorkspace } from "./dictionary-api.ts";
 import type { DictionaryInstance } from "./entry-writes.ts";
-import type { Dictionaries } from "./dictionaries.ts";
+import type { Dictionaries, WorkspaceModule } from "./dictionaries.ts";
 import type { ApiResponse, DictionaryWorkspace, MorphologySaveResponse, SettingsSaveResponse } from "../../lib/api-contract.mts";
 
 type Receipt = Pick<DictionaryWorkspace, "id" | "updatedAt">;
@@ -68,7 +68,7 @@ export function createConfigBindings(context: Context) {
   }
   function bindModuleForm(controls: FormControls, options: Module) {
     const { module, dirty, fill } = options;
-    function apply(saved: ModuleSave, source: "saved" | "reloaded") {
+    function apply(saved: ModuleSave | WorkspaceModule<"settings">, source: "saved" | "reloaded") {
       const owner = context.instance();
       const dictionary = owner && context.moduleSaved(owner, saved);
       if (!dictionary) throw new Error("Dictionary changed during configuration save");

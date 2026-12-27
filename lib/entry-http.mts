@@ -3,7 +3,7 @@
 import { apiError } from "./api-error.mts";
 import { parseEntryWrite } from "./dictionary-write-input.mts";
 import type { ApiResponse, EntryWriteResponse } from "./api-contract.mts";
-import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.js";
+import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.mts";
 
 type Repository = Pick<SqliteDictionaryRepository, "getEntry" | "saveEntry">;
 type Saved = Awaited<ReturnType<Repository["saveEntry"]>>;
@@ -19,7 +19,7 @@ export async function readEntry(
 function entryWriteResponse(result: Saved): EntryWriteResponse {
   // The repository reads the row it just wrote before yielding control.
   return {
-    entry: result.entry!,
+    entry: result.entry,
     summary: result.summary,
     ...(result.tagRegistry ? { tagRegistry: result.tagRegistry } : {}),
   };

@@ -3,7 +3,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const { normalizeDictionary } = require("../lib/dictionary-model.mts");
-const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
+const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository.mts");
 
 async function createTempSqliteRepository(prefix = "conlexicon-sqlite-check-") {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));

@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { TagUsageRow } from "./api-contract.mts";
-import type { DictionarySnapshot } from "./dictionary-model.mts";
+import type { DictionarySettings } from "./dictionary-data-model.mts";
 import { searchSettingsQueryOptions } from "./entry-search-model.mts";
 import { tagRegistryWithAmbiguity, type TagRegistryEntry } from "./tag-model.mts";
 import { select } from "./sqlite-select.mts";
@@ -104,7 +104,7 @@ export function tagEntryCount(db: DatabaseSync, tag: string) {
 // Display values share their locator with the tag's raw value, which is how
 // they are found: their own `raw_value` is the display text.
 export function rewriteTagDisplaySearchValues(
-  db: DatabaseSync, dictionary: Pick<DictionarySnapshot, "settings">, tag: string, displayLabel: string,
+  db: DatabaseSync, dictionary: { settings: Partial<DictionarySettings> }, tag: string, displayLabel: string,
 ) {
   db.prepare(`
     DELETE FROM entry_search_values

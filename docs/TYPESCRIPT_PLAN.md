@@ -1,10 +1,10 @@
 # TypeScript 迁移计划
 
-状态：共享模型、浏览器业务、辅助页和 Worker 已使用严格 TypeScript，Vue 组件另有严格模板检查。F7a、F7d 已完成。服务端的模型、工具、缓存和转换服务已纳入严格检查。`app/`、`ui/` 和 `workbench.ts` 的业务请求按端点推断类型。F7b 已覆盖 SQLite 文件与连接、建表语句、索引队列、同步写事务、查询参数与排序、分析与质量输入、词条批读与增量写入、筛选与搜索、标签用量、语料与例句、形态试算与模板读写。其余仓储代码、路由与启动入口、开发工具、测试和过渡清理待处理。前端职责与行为边界见[应用外壳规范](APP_SHELL_SPEC.md#5-前端代码结构)。
+状态：共享模型、浏览器业务、辅助页和 Worker 已使用严格 TypeScript，Vue 组件另有严格模板检查。F7a、F7b、F7d 已完成。服务端的模型、缓存、转换服务和 SQLite 仓储已纳入严格检查。`app/`、`ui/` 和 `workbench.ts` 的业务请求按端点推断类型。路由与启动入口、开发工具、测试和过渡清理待处理。前端职责与行为边界见[应用外壳规范](APP_SHELL_SPEC.md#5-前端代码结构)。
 
 ## 1. 问题
 
-前端能检查页面能力、组件绑定和业务端点调用。`lib/` 内的服务端 JavaScript 仍只检查语法、名称与导入等部分诊断。调用侧声明正确，服务端实际构造的响应仍可能缺字段。工具和浏览器测试也需要各自的检查环境。
+前端能检查页面能力、组件绑定和业务端点调用。路由、HTTP 服务、静态文件服务和启动入口仍只检查语法、名称与导入等部分诊断。调用侧声明正确，服务端实际构造的响应仍可能缺字段。工具和浏览器测试也需要各自的检查环境。
 
 ## 2. 方案
 
@@ -28,7 +28,7 @@
 | --- | --- |
 | `tsconfig.browser.json` | ESNext / bundler，DOM 与 DOM.Iterable，无 Node。`workbench.ts`、`app/`、共享模型、浏览器专用模块、首次绘制脚本和辅助页 |
 | `tsconfig.vue.json` | 浏览器环境，含 `ui/**/*.ts` 和 `ui/**/*.vue`，要求 `strictTemplates` |
-| `tsconfig.server.json` | NodeNext，Node 类型，无 DOM。服务端入口、服务端模块和共享模型 |
+| `tsconfig.server.json` | NodeNext，Node 类型，ES2023 与 ES2024 字符串方法，无 DOM。服务端入口、服务端模块和共享模型 |
 | `tsconfig.worker.json` | ESNext / bundler，WebWorker，无 DOM。贴图 Worker 和液态玻璃几何模块 |
 | tools（F7e） | NodeNext，Node 与脚本需要的浏览器类型。检查、基准、构建配置、迁移和辅助脚本 |
 | e2e（F7f） | ESNext / bundler，Node、DOM 与 Playwright。测试、夹具、辅助文件和 Playwright 配置 |
@@ -96,7 +96,6 @@
 
 | 批次 | 范围和完成条件 |
 | --- | --- |
-| F7b | SQLite 仓储。分别检查行、领域对象和响应，保留事务、约束、查询和缓存失效语义 |
 | F7c | 端点与服务端入口。按领域补齐共享接口表和服务端构造检查，迁移路由、HTTP 服务与启动代码。保留一行 `server.js` 加载服务端 ES 模块 |
 | F7e | 工具加入 tools 项目，迁移到 `.mts`。更新脚本调用和文档命令。业务检查保留独立入口，依赖 TypeScript 和 Vue 的开发检查另行运行 |
 | F7f | 浏览器测试、夹具、辅助文件和 Playwright 配置改用 `.ts`，在 e2e 项目中严格检查并由 Playwright 实际执行 |

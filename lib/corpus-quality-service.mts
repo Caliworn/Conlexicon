@@ -6,7 +6,7 @@ import { CORPUS_QUALITY_CODES, buildCorpusQualityIssuesAsync, buildCorpusQuality
 import type { CorpusIssueCode, CorpusQualityIssue } from "./quality-model.mts";
 import type { CorpusQuality, CorpusReport, CorpusText, CorpusWindow } from "./api-contract.mts";
 import type { SessionCacheOptions } from "./session-cache.mts";
-import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.js";
+import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.mts";
 
 type Repository = Pick<SqliteDictionaryRepository, "requireDictionary" | "querySessionGeneration" | "corpusQualityInput">;
 type CorpusRow = CorpusText & { id: string };

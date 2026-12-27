@@ -22,7 +22,7 @@ import {
 import { createSimpleIpaEngine, type PhonologyEngine } from "./phonology-engine.mts";
 import { isPlainRecord } from "./plain-record.mts";
 import type { CacheStatus, SessionCacheOptions } from "./session-cache.mts";
-import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.js";
+import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.mts";
 import type {
   FeatureSource, FeatureSummaries, FeatureReport, ListedEntry, SearchSummary, WindowResponse,
 } from "./api-contract.mts";
@@ -383,12 +383,7 @@ class AnalysisFeatureService {
     const result: Order = this.repository.orderedAnalysisFeatureEntryIds(
       dictionary.id,
       candidateIds,
-      {
-        filter: {},
-        search: query.view.search,
-        sort: query.view.sort,
-        page: query.page,
-      },
+      { search: query.view.search, sort: query.view.sort },
     );
     this.sessionCache.setView(session, key, result);
     return { ...result, cacheStatus: "miss" };
@@ -419,12 +414,7 @@ class AnalysisFeatureService {
     const entries: ListedEntry[] = this.repository.analysisFeatureEntrySummaries(
       dictionary.id,
       pageIds,
-      {
-        filter: {},
-        search: query.view.search,
-        sort: query.view.sort,
-        page: query.page,
-      },
+      { search: query.view.search, sort: query.view.sort },
       dictionary,
     );
     const adapter = this.sourceAdapter(query.source);

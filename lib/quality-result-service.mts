@@ -10,7 +10,7 @@ import {
 } from "./quality-query-model.mts";
 import { encodeResultWindowCursor, resultWindowOffset, type ResultWindowContext } from "./result-window-cursor.mts";
 import type { CacheStatus, SessionCacheOptions } from "./session-cache.mts";
-import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.js";
+import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.mts";
 import type {
   DictionaryQuality, DictionaryReport, IssueWindow, ListedEntry, QualityIssue, QualityWindow, SearchSummary,
 } from "./api-contract.mts";
@@ -44,7 +44,7 @@ type WindowResult<Items extends WindowItems = WindowItems> = DictionaryReport & 
 };
 
 const ISSUE_INDEX_BATCH_SIZE = 1024;
-const EMPTY_SEARCH_QUERY = { filter: {}, search: { text: "", fields: [], fuzzyFields: [] } };
+const EMPTY_SEARCH_QUERY = { search: { text: "", fields: [], fuzzyFields: [] } };
 
 function sha256(value: string) {
   return createHash("sha256").update(String(value)).digest("base64url");
@@ -63,7 +63,7 @@ function selectorMatches(issue: QualityIssue, selector: QualitySelector) {
 
 function entryQuery(query: QualityItemsQuery) {
   return query.view.itemKind === "entry"
-    ? { filter: {}, search: query.view.search, sort: query.view.sort, page: query.page }
+    ? { search: query.view.search, sort: query.view.sort }
     : EMPTY_SEARCH_QUERY;
 }
 

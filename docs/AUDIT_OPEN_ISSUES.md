@@ -61,7 +61,7 @@
 
 ### C13（P3）：SQLite 中只写不读或无消费者的列
 
-- **定位**　`lib/sqlite-schema.mts`、`lib/sqlite-entry-writer.mts` 和 `lib/sqlite-dictionary-repository.js` 的 `writeDictionaryToDatabase()`、`entriesFromRows()`。
+- **定位**　`lib/sqlite-schema.mts`、`lib/sqlite-entry-writer.mts` 和 `lib/sqlite-dictionary-repository.mts` 的 `writeDictionaryToDatabase()`、`entriesFromRows()`。
 - **只写不读的候选列**
   - `definitions.updated_at` 只在新增或调整释义位置、文字、备注时写入词条更新时间，没有查询读取，也不进入 DTO。
   - `module_blobs.updated_at`：读取只选 `module, value_json`；词典级时间已由 `dictionary_meta.updated_at` 表达。

@@ -1,5 +1,5 @@
 import { createCorpusItem, saveCorpusItem, saveDocs, saveModules } from "../../../lib/autosave-http.mts";
-import type { SqliteDictionaryRepository } from "../../../lib/sqlite-dictionary-repository.js";
+import type { SqliteDictionaryRepository } from "../../../lib/sqlite-dictionary-repository.mts";
 import type { AutosaveResponse, CorpusItemDetail, LanguageDocs } from "../../../lib/api-contract.mts";
 
 export async function checkSavedModules(repository: SqliteDictionaryRepository, id: string, body: unknown) {

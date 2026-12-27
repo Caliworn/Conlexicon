@@ -233,7 +233,7 @@ async function checkStaticResources(port) {
   assert.equal((await request(port, "/")).text, await fs.readFile(resource("index.html"), "utf8"));
   for (const pathname of [
     "/.git/config", "/data/index.json", "/DATA/index.json", "/server.js",
-    "/lib/sqlite-dictionary-repository.js", "/APP.JS", "/%2e%2e/package.json", "/lib/../server.js",
+    "/lib/sqlite-dictionary-repository.mts", "/APP.JS", "/%2e%2e/package.json", "/lib/../server.js",
     "/app.js", "/workbench.ts", "/ui/App.vue", "/ui/application.ts", "/ui/main.ts", "/client/not-built-12345678.js", "/client.json", "/dist/conlexicon/index.html",
     "/app/core/page-registry.ts", "/node_modules/vue/package.json", "/.env", "/%61pp.js", "/lib%2ftag-model.js", "/%", "/assets/liquid-glass-lab/not-public.jpg",
   ]) {

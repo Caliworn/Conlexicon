@@ -8,7 +8,7 @@ const { performance } = require("node:perf_hooks");
 const { CorpusQualityService } = require("../lib/corpus-quality-service.mts");
 const { ENTRY_SEARCH_FIELD_KEYS } = require("../lib/entry-search-model.mts");
 const { corpusItemWriter } = require("../lib/sqlite-corpus-writer.mts");
-const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
+const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository.mts");
 const { DICTIONARY_ID, generateStressDictionary } = require("./generate-stress-dictionary");
 const { requireSqliteRuntime } = require("./sqlite-check-utils");
 

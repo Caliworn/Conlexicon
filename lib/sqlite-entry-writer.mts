@@ -1,5 +1,7 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { EntryDetail, SavedDefinition } from "./api-contract.mts";
+import type { Entry } from "./dictionary-data-model.mts";
+import type { Definition } from "./definition-model.mts";
 import type { EntryMorphologyTable } from "./morphology-model.mts";
 import { sameOverrides, sameStrings } from "./entry-write-plan.mts";
 import { normalizeSearchText } from "./search-normalization-model.mts";
@@ -19,7 +21,7 @@ export function createEntryRowWriter(db: DatabaseSync) {
     return current;
   }
 
-  function writeMain(entry: EntryDetail, target: Target) {
+  function writeMain(entry: Entry, target: Target) {
     if ("position" in target) {
       statement(`INSERT INTO entries(
         id, position, lemma, pronunciation, notes, etymology_description, morphology_mode, created_at, updated_at, sort_key
@@ -47,7 +49,7 @@ export function createEntryRowWriter(db: DatabaseSync) {
     statement(`UPDATE entries SET ${columns.join(", ")} WHERE id = ?`).run(...values, entry.id);
   }
 
-  function writeDefinitionLinks(entryId: string, next: SavedDefinition, old?: SavedDefinition) {
+  function writeDefinitionLinks(entryId: string, next: Definition, old?: SavedDefinition) {
     if (!old || !sameStrings(old.tags, next.tags)) {
       if (old?.tags.length) statement("DELETE FROM definition_tags WHERE definition_id = ? AND entry_id = ?").run(next.id, entryId);
       for (const tag of next.tags) {
@@ -60,12 +62,14 @@ export function createEntryRowWriter(db: DatabaseSync) {
       statement("DELETE FROM definition_examples WHERE definition_id = ? AND entry_id = ?").run(next.id, entryId);
     }
     next.examples.forEach((example, i) => {
+      // Imports have checked every link against the corpus. On an entry
+      // save, resolveDefinitionExamples has created items for new examples.
       statement(`INSERT INTO definition_examples(definition_id, entry_id, position, item_id)
-        VALUES (?, ?, ?, ?)`).run(next.id, entryId, i, example.itemId);
+        VALUES (?, ?, ?, ?)`).run(next.id, entryId, i, example.itemId!);
     });
   }
 
-  function writeDefinitions(entry: EntryDetail, previous?: EntryDetail) {
+  function writeDefinitions(entry: Entry, previous?: EntryDetail) {
     const remaining = new Map(previous?.definitions.map((row, position) => [row.id, { row, position }]));
     entry.definitions.forEach((definition, position) => {
       const old = remaining.get(definition.id);
@@ -92,7 +96,7 @@ export function createEntryRowWriter(db: DatabaseSync) {
     }
   }
 
-  function writeSources(entry: EntryDetail, previous?: EntryDetail) {
+  function writeSources(entry: Entry, previous?: EntryDetail) {
     const sources = entry.etymology.sources;
     const old = previous?.etymology.sources;
     if (old && old.length === sources.length
@@ -113,7 +117,7 @@ export function createEntryRowWriter(db: DatabaseSync) {
     }
   }
 
-  function writeTables(entry: EntryDetail, previous?: EntryDetail) {
+  function writeTables(entry: Entry, previous?: EntryDetail) {
     const remaining = new Map(previous?.morphologyTables.map(row => [row.tableId, row]));
     // Removing a template can leave gaps in persisted positions. Reindex all
     // kept rows together on a list change, and leave positions alone otherwise.
@@ -152,7 +156,7 @@ export function createEntryRowWriter(db: DatabaseSync) {
     }
   }
 
-  return function writeEntryRows(entry: EntryDetail, target: Target) {
+  return function writeEntryRows(entry: Entry, target: Target) {
     const old = "previous" in target ? target.previous : undefined;
     writeMain(entry, target);
     if (old?.definitions !== entry.definitions) writeDefinitions(entry, old);

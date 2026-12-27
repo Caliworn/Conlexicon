@@ -1,9 +1,9 @@
 // Compile only. Exercise the real parsing, projection and response functions
-// and the types inferred from the JavaScript repository between them.
+// and the types inferred from the repository between them.
 import { parseEntryPatches, parseEntryWrite, parseSourceBinding } from "../../../lib/dictionary-write-input.mts";
 import { collectEntryDetails } from "../../../lib/entry-details.mts";
 import { createEntry, createSourceEntry, readEntry, updateEntry } from "../../../lib/entry-http.mts";
-import type { SqliteDictionaryRepository } from "../../../lib/sqlite-dictionary-repository.js";
+import type { SqliteDictionaryRepository } from "../../../lib/sqlite-dictionary-repository.mts";
 import type { CreateSourceResponse, EntryDetail, EntryRelations, EntryWriteResponse } from "../../../lib/api-contract.mts";
 
 export async function checkEntryEndpoints(repository: SqliteDictionaryRepository, id: string, entryId: string, body: unknown) {

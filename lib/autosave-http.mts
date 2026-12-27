@@ -3,7 +3,7 @@
 import { apiError } from "./api-error.mts";
 import { isPlainRecord } from "./plain-record.mts";
 import type { ApiResponse, CorpusText } from "./api-contract.mts";
-import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.js";
+import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.mts";
 
 type Repository = Pick<SqliteDictionaryRepository, "saveDocs" | "saveCorpusItem" | "createCorpusItem">;
 

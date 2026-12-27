@@ -3,7 +3,7 @@
   "compilerOptions": {
     "module": "nodenext",
     "moduleResolution": "nodenext",
-    "lib": ["es2023"],
+    "lib": ["es2023", "es2024.string"],
     "types": ["node"]
   },
   "files": ["server.js"],

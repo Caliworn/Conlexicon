@@ -1,8 +1,8 @@
 // The index and loaded modules share one ordered set of snapshots. A
 // replacement gets a new identity even when its ID and timestamp match.
 import type {
-  ApiResponse, CorpusSaveResponse, DictionaryIndexRow, DictionaryWorkspace, DocsSaveResponse,
-  MorphologySaveResponse, SettingsSaveResponse, TagRegistryChangeResponse, TagUsageRow,
+  ApiResponse, CorpusSaveResponse, DictionaryIndexRow, DictionaryWorkspace,
+  SettingsSaveResponse, TagRegistryChangeResponse, TagUsageRow,
 } from "../../lib/api-contract.mts";
 import { ensureEntityId, normalizeDictionarySettings, normalizeDocs } from "../../lib/dictionary-data-model.mts";
 import { normalizeMorphology } from "../../lib/morphology-model.mts";
@@ -16,7 +16,11 @@ import { createEntryWrites, type DictionaryInstance } from "./entry-writes.ts";
 type Slot =
   | { snapshot: DictionaryIndexRow; instance?: undefined }
   | { snapshot: DictionaryWorkspace; instance: DictionaryInstance };
-type ModuleSave = DocsSaveResponse | SettingsSaveResponse | MorphologySaveResponse;
+// A confirmed write contains complete fields. Recovery reads can come
+// from an older dictionary, so both pass through the same normalization.
+type Workspace = ApiResponse<"GET /api/dictionaries/:id">;
+export type WorkspaceModule<K extends "settings" | "docs" | "morphology"> = Pick<Workspace, "id" | "updatedAt" | K>;
+type ModuleSave = WorkspaceModule<"docs"> | WorkspaceModule<"settings"> | WorkspaceModule<"morphology">;
 type CorpusChange = CorpusSaveResponse
   | ApiResponse<"POST /api/dictionaries/:id/corpus/items/:itemId/move">
   | ApiResponse<"POST /api/dictionaries/:id/corpus/groups/rename">
@@ -48,7 +52,7 @@ function profile({ id, name, language, description, createdAt, updatedAt }: Prof
   return { id, name: name || t("unnamedDictionary"), language, description, createdAt, updatedAt };
 }
 
-function load(source: DictionaryWorkspace): Slot {
+function load(source: Workspace): Slot {
   const snapshot = {
     ...profile(source), summary: source.summary,
     settings: normalizeDictionarySettings(source.settings),

@@ -2,7 +2,7 @@ import type { CorpusReport, DictionaryReport, QualityWindow } from "../../../lib
 import { CorpusQualityService } from "../../../lib/corpus-quality-service.mts";
 import { normalizeQualityQuery } from "../../../lib/quality-query-model.mts";
 import { QualityResultService } from "../../../lib/quality-result-service.mts";
-import type { SqliteDictionaryRepository } from "../../../lib/sqlite-dictionary-repository.js";
+import type { SqliteDictionaryRepository } from "../../../lib/sqlite-dictionary-repository.mts";
 
 export async function checkQualityQueries(repository: SqliteDictionaryRepository, input: unknown) {
   const request = normalizeQualityQuery(input);

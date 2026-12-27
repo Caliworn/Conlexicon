@@ -1,143 +1,189 @@
-const fs = require("node:fs/promises");
-const crypto = require("node:crypto");
-const { apiError } = require("./api-error.mts");
-const { entryRelations, entrySummaryCounts } = require("./entry-details.mts");
-const {
+import type { DatabaseSync, StatementSync } from "node:sqlite";
+import type {
+  ApiRequest, ApiResponse, CorpusMove, CorpusText, DictionaryFields, DictionaryIndexRow,
+  EntryDetail, EntryPatch, IpaBatch, LanguageDocs, Preferences, RootGroupOverview, RootGroupWindow,
+  RootWindowMetric, SearchSummary,
+} from "./api-contract.mts";
+import type { AnalysisTasks } from "./analysis-query-model.mts";
+import type { EntryQuery, EntryQuerySort } from "./entry-query-model.mts";
+import type { CoordinateMapping } from "./morphology-draft-model.mts";
+import type { EntrySearchValueRecord } from "./entry-search-model.mts";
+import fs from "node:fs/promises";
+import crypto from "node:crypto";
+import { apiError } from "./api-error.mts";
+import { entryRelations, entrySummaryCounts, type EntryRow } from "./entry-details.mts";
+import {
   directDerivedRows, entryRowsByIds, entrySourcesFromDatabase, entrySummariesFromRows, readEntryDetails,
   ENTRY_DETAIL_COLUMNS,
-} = require("./sqlite-entry-reader.mts");
-const { definitionHasContent } = require("./definition-model.mts");
-const { changedSearchFields, entryFormsChanged, sameStrings } = require("./entry-write-plan.mts");
-const { createEntryRowWriter } = require("./sqlite-entry-writer.mts");
-const { parseEntryPatches, parseSourceBinding } = require("./dictionary-write-input.mts");
-const { assertUniqueDictionaryEntityIds, normalizeDictionary } = require("./dictionary-model.mts");
-const { DictionaryFiles, SQLITE_FUZZY_MATCH_FUNCTION } = require("./dictionary-files.mts");
-const { writeTransaction } = require("./sqlite-transaction.mts");
-const { SQLITE_SCHEMA } = require("./sqlite-schema.mts");
-const {
+} from "./sqlite-entry-reader.mts";
+import { definitionHasContent } from "./definition-model.mts";
+import { changedSearchFields, entryFormsChanged, sameStrings } from "./entry-write-plan.mts";
+import { createEntryRowWriter } from "./sqlite-entry-writer.mts";
+import { parseEntryPatches, parseSourceBinding } from "./dictionary-write-input.mts";
+import {
+  assertUniqueDictionaryEntityIds, normalizeDictionary, type ConvertedEntry,
+  type DictionaryExport, type DictionaryInput, type DictionarySnapshot,
+} from "./dictionary-model.mts";
+import { DictionaryFiles, SQLITE_FUZZY_MATCH_FUNCTION } from "./dictionary-files.mts";
+import { writeTransaction } from "./sqlite-transaction.mts";
+export { SQLITE_SCHEMA } from "./sqlite-schema.mts";
+import {
   createMorphologyMatcher,
-  createMorphologyResolver,
+  createMorphologyResolver, type Morphology,
   morphologySearchValueRecords,
   normalizeMorphology,
-} = require("./morphology-model.mts");
-const {
-  createEntryMorphologyValidator,
+} from "./morphology-model.mts";
+import {
+  createEntryMorphologyValidator, type EntryMorphologyValidator,
   morphologyReferenceSummaryKey,
   normalizeMorphologyAssignmentInput,
   normalizeMorphologyInput,
-} = require("./morphology-validation.mts");
-const { planMorphologyWrite } = require("./morphology-write-plan.mts");
-const {
+} from "./morphology-validation.mts";
+import { planMorphologyWrite } from "./morphology-write-plan.mts";
+import {
   arrangeTags,
   effectiveEntryTags,
-  tagRegistryWithAmbiguity,
-} = require("./tag-model.mts");
-const { planTagRegistryWrite, tagRegistryChangeResponse } = require("./tag-registry-update.mts");
-const {
+  tagRegistryWithAmbiguity, type TagRegistryEntry,
+} from "./tag-model.mts";
+import { planTagRegistryWrite, tagRegistryChangeResponse } from "./tag-registry-update.mts";
+import {
   canonicalTags, readTagEntryCounts,
   readTagRegistry, registerTags, rewriteTagDisplaySearchValues, tagEntryCount, tagRegistryRowsWithCounts, writeTagRegistry,
-} = require("./sqlite-tags.mts");
-const { readTagAnalysis } = require("./sqlite-tag-analysis.mts");
-const { generateIpaFromLemma } = require("./ipa-model.mts");
-const {
+} from "./sqlite-tags.mts";
+import { readTagAnalysis } from "./sqlite-tag-analysis.mts";
+import { generateIpaFromLemma } from "./ipa-model.mts";
+import {
   STATIC_ENTRY_SEARCH_FIELDS, entrySearchValueRecords,
   normalizeEntrySearchSettings,
   rankLemmaCandidates,
   searchSettingsQueryOptions,
-} = require("./entry-search-model.mts");
-const {
+} from "./entry-search-model.mts";
+import {
   entryQueryWhereClauses, entrySqlQueryLocation, filterAvailable, filteredEntryRows,
   filteredOverviewRows, searchOverviewRows,
-} = require("./sqlite-entry-filter.mts");
-const { entryResultSummaries, entrySearchProjectionMatches, entrySearchSummary } = require("./sqlite-entry-search.mts");
-const {
+} from "./sqlite-entry-filter.mts";
+import { entryResultSummaries, entrySearchProjectionMatches, entrySearchSummary } from "./sqlite-entry-search.mts";
+import {
   canUseSqlEntryQuery, compareEntryRecordsInSqlOrder, normalizeRepositoryAnalysisQuery,
   normalizeRepositoryEntryFilterFactsRequest, normalizeRepositoryEntryQuery,
   normalizeRootGroupEntriesQuery, normalizeRootGroupQuery, normalizeSourceCandidateQuery,
-  overviewTimeZone, querySearchText, sqlOrderClause,
-} = require("./repository-query.mts");
-const { buildAnalysisWidgets, planAnalysisQuery } = require("./analysis-query-model.mts");
-const {
-  QuerySessionCache,
+  overviewTimeZone, querySearchText, sqlOrderClause, type RootQuery, type RootSearch,
+} from "./repository-query.mts";
+import { buildAnalysisWidgets, planAnalysisQuery } from "./analysis-query-model.mts";
+import {
+  QuerySessionCache, type QuerySession, type QuerySessionRequest, type SessionQuery,
   createQueryDescriptor,
   queryDescriptorKey,
-} = require("./query-session-cache.mts");
-const { RootTopologyCache } = require("./root-topology-cache.mts");
-const { buildEntryOverview } = require("./entry-overview-model.mts");
-const { encodeResultWindowCursor, resultWindowOffset } = require("./result-window-cursor.mts");
-const {
+} from "./query-session-cache.mts";
+import { RootTopologyCache, type RootTopology, type TopologyEntry } from "./root-topology-cache.mts";
+import { buildEntryOverview } from "./entry-overview-model.mts";
+import { encodeResultWindowCursor, resultWindowOffset, type QueryWindowContext } from "./result-window-cursor.mts";
+import {
   corpusItemDto, corpusLocation, readCorpusGroups, readCorpusLinks, readCorpusWindow,
   readGroupExpex, requireCorpusItemRow, requireCorpusPosition,
-} = require("./sqlite-corpus-reader.mts");
-const {
+} from "./sqlite-corpus-reader.mts";
+import {
   corpusItemWriter, insertCorpusItem, moveCorpusItem, rebuildCorpusSearchText, renameCorpusGroup,
   resolveDefinitionExamples, unlinkDefinitionExample, updateCorpusItem,
-} = require("./sqlite-corpus-writer.mts");
-const { normalizeCorpusItem } = require("./dictionary-data-model.mts");
-const { buildEtymologyGraph } = require("./etymology-graph-model.mts");
-const {
-  chunkArray, dictionaryMetadata, hasTextSql, sqlPlaceholders, CORPUS_ITEM_ORDER_SQL, SQL_BATCH_SIZE,
-} = require("./sqlite-select.mts");
-const inputs = require("./sqlite-analysis-input.mts");
+} from "./sqlite-corpus-writer.mts";
+import { normalizeCorpusItem, type DictionarySettings, type Entry } from "./dictionary-data-model.mts";
+import { buildEtymologyGraph } from "./etymology-graph-model.mts";
+import {
+  chunkArray, dictionaryMetadata, hasTextSql, select, sqlPlaceholders, CORPUS_ITEM_ORDER_SQL, SQL_BATCH_SIZE,
+} from "./sqlite-select.mts";
+import * as inputs from "./sqlite-analysis-input.mts";
 
-const {
-  assignmentPreview, readAssignmentSlots, readMorphology, readMorphologyMatchGroups,
-} = require("./sqlite-morphology-reader.mts");
-const {
+import {
+  assignmentPreview, readAssignmentSlots, readMorphology, readMorphologyMatchGroups, type MorphologyMatchGroup,
+} from "./sqlite-morphology-reader.mts";
+import {
   morphologyModuleBlob, morphologyProjectionEntryChanges, morphologyReferenceChanges,
   removeMorphologyReferences, reorderEntryMorphologySearchProjections, restoreMorphologyReferences, writeMorphologyPlan,
-} = require("./sqlite-morphology-writer.mts");
-function withArrangedTags(entry, arrange) {
-  return {
-    ...entry,
-    tags: arrange(entry.tags),
-    definitions: entry.definitions.map((definition) => ({ ...definition, tags: arrange(definition.tags) })),
-  };
+} from "./sqlite-morphology-writer.mts";
+
+type Settings = Partial<DictionarySettings>;
+type Metadata = Omit<DictionaryIndexRow, "summary">;
+type DictionaryContext = Metadata & { settings: Settings; tagRegistry: TagRegistryEntry[]; entries: [] };
+type TemplateContext = DictionaryContext & { morphology: Morphology };
+type WithDocs = { docs: Partial<LanguageDocs> };
+type ProjectionContext = Pick<DictionaryContext, "settings" | "tagRegistry">;
+type FormContext = ProjectionContext & { morphology: Morphology };
+type ModuleBlobs = Pick<DictionaryContext, "settings"> & WithDocs & { morphology: Pick<Morphology, "functions"> };
+type QueryKind = QuerySessionRequest["kind"];
+type WithCursor = { cursorContext: QueryWindowContext };
+type EntryWindow = EntryQuery & WithCursor;
+type RootWindow = RootQuery & WithCursor;
+type RawQuery = Record<string, unknown>;
+type EntryTarget = { previous: EntryDetail; position?: never } | { previous?: never; position: number };
+type EntryOptions = { requireExisting?: boolean; createOnly?: boolean; sourceBinding?: unknown };
+type EditOptions = { settings?: Settings; includeEntries?: boolean };
+type TemplateOptions = {
+  confirmReferenceRemoval?: unknown;
+  confirmedReferences?: unknown;
+  coordinateMappings?: readonly CoordinateMapping[];
+};
+type CorpusQuery = { q?: string; group?: string; offset?: number; limit?: number };
+interface RepositoryOptions {
+  dataDir: string;
+  querySessionCache?: QuerySessionCache;
+  querySessionCacheOptions?: ConstructorParameters<typeof QuerySessionCache>[0];
+  rootTopologyCache?: RootTopologyCache;
+  rootTopologyCacheOptions?: ConstructorParameters<typeof RootTopologyCache>[0];
+  queryProcessEpoch?: string;
 }
 
-function searchNormalizationSettings(settings = {}) {
-  return searchSettingsQueryOptions(settings.search).normalization;
+function searchNormalizationSettingsKey(settings: Settings) {
+  return JSON.stringify(searchSettingsQueryOptions(settings.search).normalization);
 }
 
-function searchNormalizationSettingsKey(settings = {}) {
-  return JSON.stringify(searchNormalizationSettings(settings));
-}
-
-// Export reads every module. Other paths name only the blobs they consume.
-function readModuleBlobs(db, ...names) {
+// JSON belongs to this module's write contract. Older settings and docs can
+// omit fields. Parse exactly the requested modules, or all three for export.
+function readModuleBlobs(db: DatabaseSync, ...names: (keyof ModuleBlobs)[]): Partial<ModuleBlobs> {
   const filter = names.length ? `WHERE module IN (${sqlPlaceholders(names)})` : "";
-  const rows = db.prepare(`SELECT module, value_json AS valueJson FROM module_blobs ${filter}`).all(...names);
-  return new Map(rows.map(row => [row.module, JSON.parse(row.valueJson)]));
+  const rows = select<{ module: keyof ModuleBlobs; valueJson: string }>(db, `
+    SELECT module, value_json AS valueJson FROM module_blobs ${filter}
+  `).all(...names);
+  return Object.fromEntries(rows.map(row => [row.module, JSON.parse(row.valueJson)]));
 }
 
-function mergeOtherSettings(existingSettings = {}, settings = {}) {
-  const { ipa: _ignoredIpa, ...otherSettings } = settings || {};
-  return {
-    ...(existingSettings || {}),
-    ...otherSettings,
-    ipa: existingSettings?.ipa,
-  };
+function mergeOtherSettings(existingSettings: Settings, settings: Settings = {}): Settings {
+  const { ipa: _ignoredIpa, ...otherSettings } = settings;
+  return { ...existingSettings, ...otherSettings, ipa: existingSettings.ipa };
 }
 
-class SqliteDictionaryRepository extends DictionaryFiles {
+// Windows and overview segments use the same expansion counts.
+function rootMetrics(groups: QuerySession<"rootGroups">["groups"], start: number, count: number) {
+  const metric = { derivedCount: 0, derivedGroupCount: 0, matchedGroupCount: 0, matchedGroupDerivedCount: 0 };
+  for (let index = start; index < start + count; index += 1) {
+    const group = groups[index];
+    metric.derivedCount += group.derivedIds.length;
+    if (group.derivedIds.length) metric.derivedGroupCount += 1;
+    if (group.matchedDerivedIds.length) {
+      metric.matchedGroupCount += 1;
+      metric.matchedGroupDerivedCount += group.derivedIds.length;
+    }
+  }
+  return metric;
+}
+
+export class SqliteDictionaryRepository extends DictionaryFiles {
+  readonly querySessionCache: QuerySessionCache;
+  readonly rootTopologyCache: RootTopologyCache;
+  readonly queryProcessEpoch: string;
+  private readonly entryFilterFactsCache = new Map<string, { generation: number; facts: Map<string, boolean> }>();
+  private readonly tagCountCache = new Map<string, { generation: number; counts: Map<string, number> }>();
+  private readonly morphologyMatchGroupCache = new Map<string, MorphologyMatchGroup[]>();
+
   constructor({
-    dataDir,
-    querySessionCache,
-    querySessionCacheOptions,
-    rootTopologyCache,
-    rootTopologyCacheOptions,
-    queryProcessEpoch,
-  }) {
+    dataDir, querySessionCache, querySessionCacheOptions, rootTopologyCache, rootTopologyCacheOptions, queryProcessEpoch,
+  }: RepositoryOptions) {
     super(dataDir);
     this.querySessionCache = querySessionCache || new QuerySessionCache(querySessionCacheOptions);
     this.rootTopologyCache = rootTopologyCache || new RootTopologyCache(rootTopologyCacheOptions);
-    this.entryFilterFactsCache = new Map();
-    this.tagCountCache = new Map();
-    this.morphologyMatchGroupCache = new Map();
     this.queryProcessEpoch = String(queryProcessEpoch || crypto.randomUUID());
   }
 
-  async initializeDictionaryDatabase(id, metadata = {}) {
+  async initializeDictionaryDatabase(id: string, metadata: Partial<Metadata> = {}) {
     await this.ensureDataStore();
     const db = this.openDictionaryDatabase(id);
     const now = new Date().toISOString();
@@ -164,7 +210,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  async importDictionarySnapshot(dictionary, { overwrite = true } = {}) {
+  async importDictionarySnapshot(dictionary: DictionaryInput, { overwrite = true } = {}) {
     const normalized = normalizeDictionary(dictionary);
     assertUniqueDictionaryEntityIds(normalized);
     await this.ensureDataStore();
@@ -210,19 +256,19 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     return (await this.readState()).dictionaries;
   }
 
-  async getDictionaryMeta(id) {
+  async getDictionaryMeta(id: string) {
     await this.requireDictionary(id);
     return this.dictionaryMetadataFromDatabase(id);
   }
 
-  async getDictionarySnapshot(id) {
+  async getDictionarySnapshot(id: string) {
     await this.requireDictionary(id);
     return this.exportDictionarySnapshot(id);
   }
 
   // What the app keeps for the active dictionary: everything but the entries,
   // which it reads through the query endpoints.
-  async getDictionaryWorkspace(id) {
+  async getDictionaryWorkspace(id: string): Promise<ApiResponse<"GET /api/dictionaries/:id">> {
     await this.requireDictionary(id);
     const { entries: _entries, ...workspace } = this.baseDictionarySnapshot(id, ["docs", "morphology"]);
     return {
@@ -232,39 +278,39 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  dictionaryMetadataFromDatabase(id) {
+  dictionaryMetadataFromDatabase(id: string) {
     const db = this.openDictionaryDatabase(id);
     return { ...dictionaryMetadata(db, id), summary: this.dictionarySummaryFromDatabase(db) };
   }
 
-  dictionaryQueryContext(id) {
+  dictionaryQueryContext(id: string) {
     return this.baseDictionarySnapshot(id, []);
   }
 
-  invalidateQuerySessions(id) {
+  invalidateQuerySessions(id: string) {
     this.querySessionCache.invalidateDictionary(id);
     this.entryFilterFactsCache.delete(String(id || ""));
     this.tagCountCache.delete(String(id || ""));
     this.morphologyMatchGroupCache.delete(String(id || ""));
   }
 
-  invalidateRootTopology(id) {
+  invalidateRootTopology(id: string) {
     this.rootTopologyCache.invalidateDictionary(id);
   }
 
-  invalidateDictionaryCaches(id) {
+  invalidateDictionaryCaches(id: string) {
     this.invalidateQuerySessions(id);
     this.invalidateRootTopology(id);
   }
 
-  refreshRootTopologyEntryRecords(id, db, entryIds = []) {
+  refreshRootTopologyEntryRecords(id: string, db: DatabaseSync, entryIds: readonly string[]) {
     const uniqueIds = [...new Set(entryIds.filter(Boolean))];
     if (!uniqueIds.length) {
       return false;
     }
-    const records = [];
+    const records: TopologyEntry[] = [];
     chunkArray(uniqueIds).forEach((entryIdChunk) => {
-      records.push(...db.prepare(`
+      records.push(...select<TopologyEntry>(db, `
         SELECT id, lemma, sort_key AS sortKey, position,
           created_at AS createdAt, updated_at AS updatedAt
         FROM entries
@@ -281,42 +327,40 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  querySessionGeneration(id) {
+  querySessionGeneration(id: string) {
     return this.querySessionCache.generation(id);
   }
 
-  analysisFeatureEntryRecords(id) {
+  analysisFeatureEntryRecords(id: string) {
     return inputs.pronunciationRecords(this.openDictionaryDatabase(id));
   }
 
-  ipaDistributionFeatureInput(id) {
+  ipaDistributionFeatureInput(id: string) {
     const db = this.openDictionaryDatabase(id);
     return {
-      dictionaryEntryCount: Number(
-        db.prepare("SELECT COUNT(*) AS entryCount FROM entries").get()?.entryCount || 0,
-      ),
+      dictionaryEntryCount: select<{ entryCount: number }>(db, "SELECT COUNT(*) AS entryCount FROM entries").get()!.entryCount,
       records: inputs.pronunciationRecords(db),
     };
   }
 
-  morphologyAnalysisFeatureInput(id) {
+  morphologyAnalysisFeatureInput(id: string) {
     const db = this.openDictionaryDatabase(id);
     const slots = readAssignmentSlots(db);
     return inputs.morphologyAnalysisInput(db, id, slots);
   }
 
-  qualityInputRecords(id) {
+  qualityInputRecords(id: string) {
     return inputs.qualityInputRecords(this.openDictionaryDatabase(id));
   }
 
   // The only dictionary data quality rules read besides the records.
-  qualityInputSettings(id) {
+  qualityInputSettings(id: string) {
     return { tagRegistry: this.baseDictionarySnapshot(id, []).tagRegistry };
   }
 
-  orderedAnalysisFeatureEntryIds(id, candidateIds, query) {
+  orderedAnalysisFeatureEntryIds(id: string, candidateIds: Iterable<string>, query: SessionQuery) {
     const db = this.openDictionaryDatabase(id);
-    const candidates = candidateIds instanceof Set ? candidateIds : new Set(candidateIds || []);
+    const candidates: ReadonlySet<string> = candidateIds instanceof Set ? candidateIds : new Set(candidateIds);
     if (!candidates.size) {
       return {
         orderedIds: [],
@@ -332,12 +376,12 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     return { orderedIds, searchSummary: null };
   }
 
-  analysisFeatureEntrySummaries(id, entryIds, query, dictionary = this.dictionaryQueryContext(id)) {
+  analysisFeatureEntrySummaries(id: string, entryIds: readonly string[], query: SessionQuery, dictionary = this.dictionaryQueryContext(id)) {
     const db = this.openDictionaryDatabase(id);
     return entryResultSummaries(db, entryIds, query, dictionary);
   }
 
-  async currentQuerySession(options) {
+  async currentQuerySession<K extends QueryKind>(options: QuerySessionRequest<K>) {
     while (true) {
       const session = await this.querySessionCache.getOrCreate(options);
       if (session.cacheGeneration === this.querySessionCache.generation(options.dictionaryId)) {
@@ -346,39 +390,39 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     }
   }
 
-  prepareQueryCursor(kind, dictionaryId, query) {
+  prepareQueryCursor(dictionaryId: string, query: EntryQuery): EntryWindow;
+  prepareQueryCursor(dictionaryId: string, query: RootQuery): RootWindow;
+  prepareQueryCursor(dictionaryId: string, query: EntryQuery | RootQuery) {
+    const kind = "page" in query ? "entries" : "rootGroups";
     const cacheGeneration = this.querySessionCache.generation(dictionaryId);
     const descriptor = createQueryDescriptor({ kind, dictionaryId, cacheGeneration, query });
     const descriptorDigest = crypto.createHash("sha256")
       .update(queryDescriptorKey(descriptor))
       .digest("base64url");
-    const page = kind === "entries" ? query.page : query;
-    query.cursorContext = {
+    const page = "page" in query ? query.page : query;
+    const cursorContext = {
       processEpoch: this.queryProcessEpoch,
       cacheGeneration,
       descriptorDigest,
     };
-    page.offset = resultWindowOffset(page, query.cursorContext);
-    return query;
+    page.offset = resultWindowOffset(page, cursorContext);
+    return Object.assign(query, { cursorContext });
   }
 
-  encodeQueryCursor(query, offset) {
-    if (!query.cursorContext || !(offset >= 0)) {
-      return "";
-    }
+  encodeQueryCursor(query: WithCursor, offset: number) {
     return encodeResultWindowCursor(query.cursorContext, offset);
   }
 
-  dictionarySummaryFromDatabase(db) {
-    const row = db.prepare(`
+  dictionarySummaryFromDatabase(db: DatabaseSync) {
+    const row = select<{ entryCount: number; derivedCount: number }>(db, `
       SELECT
         (SELECT COUNT(*) FROM entries) AS entryCount,
         (SELECT COUNT(DISTINCT entry_id) FROM entry_sources) AS derivedCount
-    `).get();
+    `).get()!;
     return entrySummaryCounts(row);
   }
 
-  async updateMetadata(id, metadata) {
+  async updateMetadata(id: string, metadata: DictionaryFields) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const baseDictionary = this.baseDictionarySnapshot(id, []);
@@ -401,12 +445,12 @@ class SqliteDictionaryRepository extends DictionaryFiles {
       name: normalized.name,
       language: normalized.language,
       description: normalized.description,
-      createdAt: baseDictionary.createdAt || "",
+      createdAt: baseDictionary.createdAt,
       updatedAt: now,
     };
   }
 
-  async updateSettings(id, settings) {
+  async updateSettings(id: string, settings: Settings) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const baseDictionary = this.baseDictionarySnapshot(id, []);
@@ -421,7 +465,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     writeTransaction(db, () => {
       this.writeModuleBlob(db, "settings", normalized.settings, now);
       if (normalizationChanged) {
-        const blob = readModuleBlobs(db, "morphology").get("morphology") || {};
+        const blob = readModuleBlobs(db, "morphology").morphology;
         this.rebuildNormalizedSearch(db, {
           ...baseDictionary, settings: normalized.settings, morphology: readMorphology(db, blob),
         });
@@ -436,7 +480,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  async updateIpaSettings(id, ipa, ipaKeyboard) {
+  async updateIpaSettings(id: string, ipa: unknown, ipaKeyboard?: unknown) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const baseDictionary = this.baseDictionarySnapshot(id, []);
@@ -462,7 +506,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  async saveDocs(id, docs) {
+  async saveDocs(id: string, docs: Partial<LanguageDocs>) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const baseDictionary = this.baseDictionarySnapshot(id, []);
@@ -484,9 +528,9 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  async saveMorphology(id, morphology, {
+  async saveMorphology(id: string, morphology: unknown, {
     confirmReferenceRemoval = false, confirmedReferences, coordinateMappings = [],
-  } = {}) {
+  }: TemplateOptions = {}) {
     await this.requireDictionary(id);
     const confirmedSummaryKey = morphologyReferenceSummaryKey(confirmedReferences);
     if (typeof confirmReferenceRemoval !== "boolean" || (confirmReferenceRemoval
@@ -522,7 +566,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
       if (plan.blobChanged) this.writeModuleBlob(db, "morphology", morphologyModuleBlob(next), now);
       writeMorphologyPlan(db, plan, now);
       restoreMorphologyReferences(db, references).forEach((entryId) => {
-        this.writeEntrySearchProjection(db, this.getEntryFromDatabase(db, entryId), dictionary);
+        this.writeEntrySearchProjection(db, this.getEntryFromDatabase(db, entryId)!, dictionary);
       });
       this.writeEntryMorphologySearchProjections(db, projection.rebuild, dictionary);
       reorderEntryMorphologySearchProjections(db, projection.reorder, next);
@@ -538,7 +582,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
 
   // Read-only: how saving `assignment` (slots, table IDs and match rules) would change the
   // automatic tables of each automatic-mode entry, compared with the saved template.
-  async previewMorphologyAssignment(id, assignment) {
+  async previewMorphologyAssignment(id: string, assignment: unknown) {
     await this.requireDictionary(id);
     const draft = normalizeMorphologyAssignmentInput(assignment);
     const db = this.openDictionaryDatabase(id);
@@ -552,44 +596,44 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     return assignmentPreview(db, saved, draft.slots, groups);
   }
 
-  corpusSearchNormalizer(id) {
-    return searchSettingsQueryOptions(this.baseDictionarySnapshot(id, []).settings?.search).normalizeText;
+  corpusSearchNormalizer(id: string) {
+    return searchSettingsQueryOptions(this.baseDictionarySnapshot(id, []).settings.search).normalizeText;
   }
 
-  rebuildNormalizedSearch(db, dictionary) {
+  rebuildNormalizedSearch(db: DatabaseSync, dictionary: FormContext) {
     db.exec("DELETE FROM entry_search_values; DELETE FROM entry_morphology_search_values;");
     this.writeAllEntrySearchProjections(db, dictionary);
     rebuildCorpusSearchText(db, dictionary.settings);
   }
 
-  async queryCorpusItems(id, { q = "", group, offset = 0, limit = 100 } = {}) {
+  async queryCorpusItems(id: string, { q = "", group, offset = 0, limit = 100 }: CorpusQuery = {}) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const normalizedQuery = q ? this.corpusSearchNormalizer(id)(q) : "";
     return readCorpusWindow(db, normalizedQuery, group, offset, limit);
   }
 
-  async getCorpusGroups(id) {
+  async getCorpusGroups(id: string) {
     await this.requireDictionary(id);
     return readCorpusGroups(this.openDictionaryDatabase(id));
   }
 
   // Where an item sits in its group, so the list can open that window.
-  async getCorpusItem(id, itemId) {
+  async getCorpusItem(id: string, itemId: string) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const row = requireCorpusItemRow(db, itemId);
     return { item: corpusItemDto(row), location: corpusLocation(db, row) };
   }
 
-  async getCorpusItemLinks(id, itemId) {
+  async getCorpusItemLinks(id: string, itemId: string) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     requireCorpusPosition(db, itemId);
     return { links: readCorpusLinks(db, itemId) };
   }
 
-  async createCorpusItem(id, item = {}, { afterItemId = "" } = {}) {
+  async createCorpusItem(id: string, item: Partial<CorpusText> = {}, { afterItemId = "" } = {}) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const now = new Date().toISOString();
@@ -602,7 +646,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     return { id, updatedAt: now, item: corpusItemDto(requireCorpusItemRow(db, nextItem.id)) };
   }
 
-  async saveCorpusItem(id, itemId, item = {}) {
+  async saveCorpusItem(id: string, itemId: string, item: Partial<CorpusText> = {}) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const existing = requireCorpusItemRow(db, itemId);
@@ -616,7 +660,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     return { id, updatedAt: now, item: corpusItemDto(requireCorpusItemRow(db, itemId)) };
   }
 
-  async moveCorpusItem(id, itemId, move) {
+  async moveCorpusItem(id: string, itemId: string, move: CorpusMove) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const now = new Date().toISOString();
@@ -629,7 +673,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     return { id, updatedAt: now, location };
   }
 
-  async renameCorpusGroup(id, change) {
+  async renameCorpusGroup(id: string, change: ApiRequest<"POST /api/dictionaries/:id/corpus/groups/rename">["body"]) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const now = new Date().toISOString();
@@ -642,25 +686,25 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     return { id, updatedAt: now, ...result };
   }
 
-  async corpusGroupExpex(id, group) {
+  async corpusGroupExpex(id: string, group: string) {
     await this.requireDictionary(id);
     return readGroupExpex(this.openDictionaryDatabase(id), group);
   }
 
   // The definition stays even if it just lost its only content. Its context
   // no longer contributes any automatic tables, so the active forms can change.
-  refreshUnlinkedEntries(db, id, entryIds, now) {
+  refreshUnlinkedEntries(db: DatabaseSync, id: string, entryIds: string[], now: string) {
     if (!entryIds.length) return;
     const touch = db.prepare("UPDATE entries SET updated_at = ? WHERE id = ?");
     const dictionary = this.baseDictionarySnapshot(id, []);
-    let replaceForms;
+    let replaceForms: ((entry: EntryDetail) => void) | undefined;
     for (const entryId of entryIds) {
       touch.run(now, entryId);
-      const entry = this.getEntryFromDatabase(db, entryId);
+      const entry = this.getEntryFromDatabase(db, entryId)!;
       this.writeEntrySearchProjection(db, entry, dictionary);
       if (entry.morphologyMode === "auto" && entry.definitions.some(row => !definitionHasContent(row))) {
         if (!replaceForms) {
-          const blob = readModuleBlobs(db, "morphology").get("morphology");
+          const blob = readModuleBlobs(db, "morphology").morphology;
           replaceForms = this.morphologySearchRewriter(db, {
             ...dictionary, morphology: readMorphology(db, blob),
           });
@@ -672,7 +716,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
 
   // A linked item is only deleted with `unlink`, which removes the links from
   // the definitions first; the foreign key keeps links from dangling.
-  async deleteCorpusItem(id, itemId, { unlink = false } = {}) {
+  async deleteCorpusItem(id: string, itemId: string, { unlink = false } = {}) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     requireCorpusPosition(db, itemId);
@@ -697,7 +741,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
 
   // Removes one definition's link; the definition and the item stay. The entry
   // changes like on an entry save: its updatedAt and search values.
-  async unlinkCorpusItem(id, itemId, definitionId) {
+  async unlinkCorpusItem(id: string, itemId: string, definitionId: string) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const now = new Date().toISOString();
@@ -713,25 +757,25 @@ class SqliteDictionaryRepository extends DictionaryFiles {
   }
 
   // Every item, for the corpus quality rules.
-  corpusQualityInput(id) {
+  corpusQualityInput(id: string) {
     return inputs.corpusQualityInput(this.openDictionaryDatabase(id));
   }
 
-  async createDictionary(dictionary) {
+  async createDictionary(dictionary: DictionaryInput) {
     return this.importDictionarySnapshot({
       ...dictionary,
       id: reserveDictionaryId(dictionary.id),
     }, { overwrite: false });
   }
 
-  async importDictionary(dictionary, { overwrite = false, regenerateId = false } = {}) {
+  async importDictionary(dictionary: DictionaryInput, { overwrite = false, regenerateId = false } = {}) {
     return this.importDictionarySnapshot({
       ...dictionary,
       id: reserveDictionaryId(regenerateId ? "" : dictionary.id),
     }, { overwrite: !regenerateId && overwrite });
   }
 
-  async exportDictionary(id) {
+  async exportDictionary(id?: string | null) {
     const index = await this.readIndex();
     const dictionaryId = id || index.activeDictionaryId;
     if (!dictionaryId || !index.dictionaryIds.includes(dictionaryId)) {
@@ -740,15 +784,15 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     return this.exportDictionarySnapshot(dictionaryId);
   }
 
-  entriesFromRows(db, rows) {
+  entriesFromRows(db: DatabaseSync, rows: readonly EntryRow[]) {
     return readEntryDetails(db, rows);
   }
 
-  entryFromRow(db, row) {
-    return row ? this.entriesFromRows(db, [row])[0] || null : null;
+  entryFromRow(db: DatabaseSync, row: EntryRow | undefined) {
+    return row ? this.entriesFromRows(db, [row])[0] : null;
   }
 
-  queryEntriesSql(id, query, dictionary = this.dictionaryQueryContext(id), options = {}) {
+  queryEntriesSql(id: string, query: EntryWindow, dictionary: DictionaryContext, options: { total?: number } = {}) {
     const db = this.openDictionaryDatabase(id);
     const { rows, total } = filteredEntryRows(db, dictionary.tagRegistry, query, options.total);
     const page = entrySummariesFromRows(db, rows, dictionary);
@@ -766,7 +810,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  buildEntrySearchQuerySession(id, query, dictionary) {
+  buildEntrySearchQuerySession(id: string, query: EntryQuery, dictionary: DictionaryContext) {
     const db = this.openDictionaryDatabase(id);
     const structural = entryQueryWhereClauses(dictionary.tagRegistry, query.filter);
     const matches = entrySearchProjectionMatches(db, query, { structural });
@@ -778,7 +822,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  entrySearchQuerySession(id, query, dictionary) {
+  entrySearchQuerySession(id: string, query: EntryQuery, dictionary: DictionaryContext) {
     return this.currentQuerySession({
       kind: "entries",
       dictionaryId: id,
@@ -788,7 +832,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     });
   }
 
-  async queryEntriesSearchSession(id, query, dictionary = this.dictionaryQueryContext(id)) {
+  async queryEntriesSearchSession(id: string, query: EntryWindow, dictionary: DictionaryContext) {
     const db = this.openDictionaryDatabase(id);
     const session = await this.entrySearchQuerySession(id, query, dictionary);
     const pageIds = session.orderedIds.slice(query.page.offset, query.page.offset + query.page.limit);
@@ -808,18 +852,17 @@ class SqliteDictionaryRepository extends DictionaryFiles {
   }
 
   // The entry query with its search text normalized by the dictionary's rules.
-  dictionaryEntryQuery(query, dictionary) {
+  dictionaryEntryQuery(query: unknown, dictionary: DictionaryContext) {
     const normalizedQuery = normalizeRepositoryEntryQuery(query);
-    const searchRuntime = searchSettingsQueryOptions(dictionary.settings?.search);
+    const searchRuntime = searchSettingsQueryOptions(dictionary.settings.search);
     normalizedQuery.search.text = searchRuntime.normalizeText(normalizedQuery.search.text);
     return normalizedQuery;
   }
 
-  async queryEntries(id, query = {}) {
+  async queryEntries(id: string, query: RawQuery = {}) {
     await this.requireDictionary(id);
     const dictionary = this.dictionaryQueryContext(id);
-    const normalizedQuery = this.dictionaryEntryQuery(query, dictionary);
-    this.prepareQueryCursor("entries", id, normalizedQuery);
+    const normalizedQuery = this.prepareQueryCursor(id, this.dictionaryEntryQuery(query, dictionary));
     if (canUseSqlEntryQuery(normalizedQuery)) {
       return this.queryEntriesSql(id, normalizedQuery, dictionary);
     }
@@ -829,7 +872,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
   // Segments of the whole result set for the list navigator. Takes the same
   // query as queryEntries (cursor and paging are irrelevant) plus `tz`, the
   // viewer's IANA time zone for date segments.
-  async getEntryQueryOverview(id, query = {}) {
+  async getEntryQueryOverview(id: string, query: RawQuery = {}) {
     await this.requireDictionary(id);
     const { tz, ...entryQuery } = query;
     const timeZone = overviewTimeZone(tz);
@@ -843,7 +886,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     return buildEntryOverview(rows, { sort, timeZone });
   }
 
-  async getEntryFilterFacts(id, source = {}) {
+  async getEntryFilterFacts(id: string, source: unknown = {}) {
     const request = normalizeRepositoryEntryFilterFactsRequest(source);
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
@@ -853,11 +896,11 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     const existingCache = this.entryFilterFactsCache.get(normalizedId);
     const factsCache = existingCache?.generation === generation
       ? existingCache.facts
-      : new Map();
+      : new Map<string, boolean>();
     if (factsCache !== existingCache?.facts) {
       this.entryFilterFactsCache.set(normalizedId, { generation, facts: factsCache });
     }
-    const factEntries = [];
+    const factEntries: [string, { available: boolean }][] = [];
 
     request.filters.forEach((item) => {
       const identity = JSON.stringify(item.filter);
@@ -866,7 +909,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
         available = filterAvailable(db, dictionary.tagRegistry, item.filter);
         factsCache.set(identity, available);
         if (factsCache.size > 128) {
-          factsCache.delete(factsCache.keys().next().value);
+          factsCache.delete(factsCache.keys().next().value!);
         }
       }
       factEntries.push([item.id, { available }]);
@@ -879,10 +922,10 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  emptyEntryLocationResult(query, entryId, total, reason = "not_in_results", searchSummary = null) {
+  emptyEntryLocationResult(query: EntryWindow, entryId: string, total: number, reason: string, searchSummary: SearchSummary | null) {
     return {
       location: {
-        found: false,
+        found: false as const,
         reason,
         entryId,
       },
@@ -897,21 +940,21 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  async locateEntryQueryWindow(id, entryId, query = {}) {
+  async locateEntryQueryWindow(id: string, entryId: string, query: RawQuery = {}) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     if (!db.prepare("SELECT 1 FROM entries WHERE id = ?").get(entryId)) {
       throw apiError("Entry not found", 404, "entry_not_found");
     }
-    const normalizedQuery = normalizeRepositoryEntryQuery({
+    const parsed = normalizeRepositoryEntryQuery({
       ...query,
       cursor: "",
       windowOffset: "",
     });
     const dictionary = this.dictionaryQueryContext(id);
-    const searchRuntime = searchSettingsQueryOptions(dictionary.settings?.search);
-    normalizedQuery.search.text = searchRuntime.normalizeText(normalizedQuery.search.text);
-    this.prepareQueryCursor("entries", id, normalizedQuery);
+    const searchRuntime = searchSettingsQueryOptions(dictionary.settings.search);
+    parsed.search.text = searchRuntime.normalizeText(parsed.search.text);
+    const normalizedQuery = this.prepareQueryCursor(id, parsed);
 
     let resultIndex = -1;
     let total = 0;
@@ -947,7 +990,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     }
     return {
       location: {
-        found: true,
+        found: true as const,
         entryId,
         resultIndex,
         windowIndex: Math.floor(resultIndex / normalizedQuery.page.limit),
@@ -960,7 +1003,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
   // Rows in rank order, the shape imports and exports use.
   // Colors and display labels always come from the current registry.
   // Only the number of entries using each tag belongs in the usage cache.
-  tagCounts(db, id, completeSets) {
+  tagCounts(db: DatabaseSync, id: string, completeSets?: AnalysisTasks["tagSetStats"]["rows"]) {
     const generation = this.querySessionCache.generation(id);
     const cached = this.tagCountCache.get(id);
     if (cached?.generation === generation) return cached.counts;
@@ -969,7 +1012,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     return counts;
   }
 
-  async getTagRegistry(id) {
+  async getTagRegistry(id: string) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const dictionary = this.dictionaryQueryContext(id);
@@ -981,7 +1024,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
   }
 
   // The change and the response are computed in lib/tag-registry-update.mts; this writes it.
-  async changeTagRegistry(id, body) {
+  async changeTagRegistry(id: string, body: unknown) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const dictionary = this.dictionaryQueryContext(id);
@@ -1008,15 +1051,15 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     );
   }
 
-  analysisRootFamiliesFromTopology(id, db) {
+  analysisRootFamiliesFromTopology(id: string, db: DatabaseSync) {
     const topology = this.currentRootTopology(id, db);
     const families = topology.groups
       .filter((group) => group.derivedIds.length > 0)
       .sort((left, right) => (
         right.derivedIds.length - left.derivedIds.length
         || compareEntryRecordsInSqlOrder(
-          topology.entriesById.get(left.rootId),
-          topology.entriesById.get(right.rootId),
+          topology.entriesById.get(left.rootId)!,
+          topology.entriesById.get(right.rootId)!,
           "lemmaAsc",
         )
       ));
@@ -1024,13 +1067,13 @@ class SqliteDictionaryRepository extends DictionaryFiles {
       familyCount: families.length,
       rows: families.map((group) => ({
         rootId: group.rootId,
-        lemma: topology.entriesById.get(group.rootId)?.lemma || "",
+        lemma: topology.entriesById.get(group.rootId)!.lemma,
         derivedEntryCount: group.derivedIds.length,
       })),
     };
   }
 
-  async queryAnalysis(id, source = {}) {
+  async queryAnalysis(id: string, source: unknown = {}) {
     const query = normalizeRepositoryAnalysisQuery(source);
     await this.requireDictionary(id);
     const startedAt = Date.now();
@@ -1041,7 +1084,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     ))
       ? this.dictionaryQueryContext(id)
       : null;
-    const taskResults = dictionary
+    const taskResults: Partial<AnalysisTasks> = dictionary
       ? readTagAnalysis(db, plan.tasks, dictionary.tagRegistry, sets => this.tagCounts(db, id, sets))
       : {};
     plan.tasks.forEach((task) => {
@@ -1074,16 +1117,16 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  rootTopologyFromDatabase(db) {
-    const entries = db.prepare(`
+  rootTopologyFromDatabase(db: DatabaseSync): RootTopology {
+    const entries = select<TopologyEntry>(db, `
       SELECT id, lemma, sort_key AS sortKey, position,
         created_at AS createdAt, updated_at AS updatedAt
       FROM entries
       ORDER BY sort_key ASC, lemma ASC, id ASC
     `).all();
     const entriesById = new Map(entries.map((entry) => [entry.id, entry]));
-    const sourceIds = new Map();
-    db.prepare(`
+    const sourceIds = new Map<string, string[]>();
+    select<{ entryId: string; targetEntryId: string }>(db, `
       SELECT entry_id AS entryId, target_entry_id AS targetEntryId
       FROM entry_sources
       WHERE target_entry_id IS NOT NULL
@@ -1091,7 +1134,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
       if (!sourceIds.has(row.entryId)) {
         sourceIds.set(row.entryId, []);
       }
-      sourceIds.get(row.entryId).push(row.targetEntryId);
+      sourceIds.get(row.entryId)!.push(row.targetEntryId);
     });
     const graph = buildEtymologyGraph({ entryIds: entries.map((entry) => entry.id), sourceIds });
 
@@ -1110,21 +1153,21 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  currentRootTopology(id, db = this.openDictionaryDatabase(id)) {
+  currentRootTopology(id: string, db = this.openDictionaryDatabase(id)) {
     return this.rootTopologyCache.getOrCreate({
       dictionaryId: id,
       build: () => this.rootTopologyFromDatabase(db),
     });
   }
 
-  rootTopologyGroupsForSort(topology, sort = "lemmaAsc") {
+  rootTopologyGroupsForSort(topology: RootTopology, sort: EntryQuerySort = "lemmaAsc") {
     const cached = topology.groupsBySort.get(sort);
     if (cached) {
       return cached;
     }
-    const compareIds = (leftId, rightId) => compareEntryRecordsInSqlOrder(
-      topology.entriesById.get(leftId),
-      topology.entriesById.get(rightId),
+    const compareIds = (leftId: string, rightId: string) => compareEntryRecordsInSqlOrder(
+      topology.entriesById.get(leftId)!,
+      topology.entriesById.get(rightId)!,
       sort,
     );
     const groups = topology.groups
@@ -1137,7 +1180,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     return groups;
   }
 
-  rootGroupSessionRecordsFromTopology(db, topology, query) {
+  rootGroupSessionRecordsFromTopology(db: DatabaseSync, topology: RootTopology, query: RootSearch) {
     const groups = this.rootTopologyGroupsForSort(topology, query.sort);
     if (!query.q) {
       return {
@@ -1167,7 +1210,10 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  serializeRootGroupSessionPage(id, query, dictionary, session, options = {}) {
+  serializeRootGroupSessionPage(
+    id: string, query: RootWindow, dictionary: DictionaryContext,
+    session: QuerySession<"rootGroups">, options: { includeWindowMetrics?: boolean } = {},
+  ): RootGroupWindow {
     const db = this.openDictionaryDatabase(id);
     const page = session.groups.slice(query.offset, query.offset + query.limit);
     const entryIds = page.map((group) => group.rootId).filter(Boolean);
@@ -1176,37 +1222,25 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     const entriesById = new Map(entries.map((entry) => [entry.id, entry]));
     const nextOffset = query.offset + page.length;
     const hasMore = nextOffset < session.groups.length;
-    const windowMetrics = [];
+    const windowMetrics: RootWindowMetric[] = [];
     if (query.offset === 0 || options.includeWindowMetrics) {
       for (let offset = 0; offset < session.groups.length; offset += query.limit) {
         // The list estimates an unloaded window from these: which groups it
         // will show expanded depends on its expansion mode and on the search.
-        const metric = {
-          groupCount: 0,
-          derivedCount: 0,
-          derivedGroupCount: 0,
-          matchedGroupCount: 0,
-          matchedGroupDerivedCount: 0,
-        };
-        session.groups.slice(offset, offset + query.limit).forEach((group) => {
-          metric.groupCount += 1;
-          metric.derivedCount += group.derivedIds.length;
-          metric.derivedGroupCount += group.derivedIds.length ? 1 : 0;
-          if (group.matchedDerivedIds.length) {
-            metric.matchedGroupCount += 1;
-            metric.matchedGroupDerivedCount += group.derivedIds.length;
-          }
-        });
-        windowMetrics.push(metric);
+        const groupCount = Math.min(query.limit, session.groups.length - offset);
+        windowMetrics.push({ groupCount, ...rootMetrics(session.groups, offset, groupCount) });
       }
     }
     return {
-      items: page.map((group) => ({
-        root: entriesById.get(group.rootId),
-        derivedCount: group.derivedIds.length,
-        matchedDerivedCount: group.matchedDerivedIds.length,
-        rootMatches: Boolean(group.rootMatches),
-      })).filter((group) => group.root),
+      items: page.flatMap(group => {
+        const root = entriesById.get(group.rootId);
+        return root ? [{
+          root,
+          derivedCount: group.derivedIds.length,
+          matchedDerivedCount: group.matchedDerivedIds.length,
+          rootMatches: group.rootMatches,
+        }] : [];
+      }),
       searchSummary: session.searchSummary,
       pageInfo: {
         nextCursor: hasMore ? this.encodeQueryCursor(query, nextOffset) : "",
@@ -1218,7 +1252,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  serializeRootGroupEntries(id, rootId, query, dictionary, session) {
+  serializeRootGroupEntries(id: string, rootId: string, dictionary: DictionaryContext, session: QuerySession<"rootGroups">) {
     const groupIndex = session.groupIndexByRootId.get(rootId);
     const group = groupIndex === undefined ? null : session.groups[groupIndex];
     if (!group) {
@@ -1236,7 +1270,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  async rootGroupQuerySession(id, query, dictionary) {
+  async rootGroupQuerySession(id: string, query: RootSearch, dictionary: DictionaryContext) {
     const db = this.openDictionaryDatabase(id);
     return this.currentQuerySession({
       kind: "rootGroups",
@@ -1258,7 +1292,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     });
   }
 
-  async querySourceCandidates(id, body) {
+  async querySourceCandidates(id: string, body: unknown) {
     await this.requireDictionary(id);
     const query = normalizeSourceCandidateQuery(body);
     const db = this.openDictionaryDatabase(id);
@@ -1266,14 +1300,14 @@ class SqliteDictionaryRepository extends DictionaryFiles {
       throw apiError("Entry not found", 404, "entry_not_found");
     }
     const dictionary = this.dictionaryQueryContext(id);
-    const normalizedQuery = searchSettingsQueryOptions(dictionary.settings?.search).normalizeText(query.q);
+    const normalizedQuery = searchSettingsQueryOptions(dictionary.settings.search).normalizeText(query.q);
     if (!normalizedQuery) {
       return { items: [], total: 0, limit: query.limit };
     }
-    const fuzzy = normalizeEntrySearchSettings(dictionary.settings?.search).etymologyAutocomplete.fuzzy;
+    const fuzzy = normalizeEntrySearchSettings(dictionary.settings.search).etymologyAutocomplete.fuzzy;
     const excludedIds = [...new Set([query.ownerEntryId, ...query.excludeEntryIds].filter(Boolean))];
     // Same projection, normalizer and matcher as the strict/fuzzy lemma search in /entries.
-    const matches = db.prepare(`
+    const matches = select<{ entryId: string; lemma: string; normalizedLemma: string }>(db, `
       SELECT entry_id AS entryId, raw_value AS lemma, normalized_value AS normalizedLemma
       FROM entry_search_values
       WHERE field = 'lemma'
@@ -1289,7 +1323,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  async getEntryRelations(id, entryId) {
+  async getEntryRelations(id: string, entryId: string) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const dictionary = this.dictionaryQueryContext(id);
@@ -1299,7 +1333,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     const sources = entrySourcesFromDatabase(db, entryId);
     // Keep source positions (including repeated text), but read each bound
     // target once. Both sides of the network use the same summaries as lists.
-    const targets = new Set(sources.map(source => source.targetEntryId).filter(Boolean));
+    const targets = new Set(sources.map(source => source.targetEntryId).filter(id => id !== null));
     const matched = entryRowsByIds(db, [...targets]);
     const derived = directDerivedRows(db, entryId);
     return entryRelations(entryId, sources,
@@ -1307,16 +1341,16 @@ class SqliteDictionaryRepository extends DictionaryFiles {
       entrySummariesFromRows(db, derived, dictionary));
   }
 
-  rootQueryContext(id, query) {
+  rootQueryContext<Q extends RootSearch>(id: string, query: Q) {
     const dictionary = this.dictionaryQueryContext(id);
-    const runtime = searchSettingsQueryOptions(dictionary.settings?.search);
+    const runtime = searchSettingsQueryOptions(dictionary.settings.search);
     return { dictionary, normalizedQuery: { ...query, q: runtime.normalizeText(query.q) } };
   }
 
-  async queryRootGroups(id, query = {}) {
+  async queryRootGroups(id: string, query: RawQuery = {}) {
     await this.requireDictionary(id);
-    const { normalizedQuery, dictionary: dictionaryContext } = this.rootQueryContext(id, normalizeRootGroupQuery(query));
-    this.prepareQueryCursor("rootGroups", id, normalizedQuery);
+    const { normalizedQuery: parsed, dictionary: dictionaryContext } = this.rootQueryContext(id, normalizeRootGroupQuery(query));
+    const normalizedQuery = this.prepareQueryCursor(id, parsed);
     const session = await this.rootGroupQuerySession(id, normalizedQuery, dictionaryContext);
     return this.serializeRootGroupSessionPage(id, normalizedQuery, dictionaryContext, session);
   }
@@ -1325,7 +1359,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
   // cut by their roots' sort keys, each with its window-metric totals so the
   // list can place a segment under any expansion state. Takes the same query as
   // queryRootGroups (cursor and paging are irrelevant) plus `tz`.
-  async getRootGroupQueryOverview(id, query = {}) {
+  async getRootGroupQueryOverview(id: string, query: RawQuery = {}): Promise<RootGroupOverview> {
     await this.requireDictionary(id);
     const { tz, ...groupQuery } = query;
     const timeZone = overviewTimeZone(tz);
@@ -1333,41 +1367,27 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     const session = await this.rootGroupQuerySession(id, normalizedQuery, dictionaryContext);
     const db = this.openDictionaryDatabase(id);
     const { sort } = normalizedQuery;
-    const keyColumn = sort.startsWith("lemma") ? "sort_key" : sort.startsWith("updated") ? "updated_at" : "created_at";
-    const keyName = sort.startsWith("lemma") ? "sortKey" : "timestamp";
-    const keyById = new Map();
-    chunkArray(session.groups.map((group) => group.rootId), 5000).forEach((rootIds) => {
-      db.prepare(`SELECT id, ${keyColumn} AS ${keyName} FROM entries WHERE id IN (${sqlPlaceholders(rootIds)})`)
-        .all(...rootIds)
-        .forEach((row) => keyById.set(row.id, row));
-    });
-    const overview = buildEntryOverview(session.groups.map((group) => keyById.get(group.rootId)), { sort, timeZone });
-    overview.buckets.forEach((bucket) => {
-      Object.assign(bucket, { derivedCount: 0, derivedGroupCount: 0, matchedGroupCount: 0, matchedGroupDerivedCount: 0 });
-      for (let index = bucket.start; index < bucket.start + bucket.count; index += 1) {
-        const group = session.groups[index];
-        bucket.derivedCount += group.derivedIds.length;
-        bucket.derivedGroupCount += group.derivedIds.length ? 1 : 0;
-        if (group.matchedDerivedIds.length) {
-          bucket.matchedGroupCount += 1;
-          bucket.matchedGroupDerivedCount += group.derivedIds.length;
-        }
-      }
-    });
-    return overview;
+    const keys = searchOverviewRows(db, sort, session.groups.map(group => group.rootId));
+    const overview = buildEntryOverview(keys, { sort, timeZone });
+    return {
+      ...overview,
+      buckets: overview.buckets.map(bucket => ({
+        ...bucket, ...rootMetrics(session.groups, bucket.start, bucket.count),
+      })),
+    };
   }
 
-  async queryRootGroupEntries(id, rootId, query = {}) {
+  async queryRootGroupEntries(id: string, rootId: string, query: RawQuery = {}) {
     await this.requireDictionary(id);
     const { normalizedQuery, dictionary: dictionaryContext } = this.rootQueryContext(id, normalizeRootGroupEntriesQuery(query));
     const session = await this.rootGroupQuerySession(id, normalizedQuery, dictionaryContext);
-    return this.serializeRootGroupEntries(id, rootId, normalizedQuery, dictionaryContext, session);
+    return this.serializeRootGroupEntries(id, rootId, dictionaryContext, session);
   }
 
-  emptyRootGroupLocationResult(query, entryId, total, reason = "not_in_results", searchSummary = null) {
+  emptyRootGroupLocationResult(query: RootWindow, entryId: string, total: number, reason: string, searchSummary: SearchSummary | null) {
     return {
       location: {
-        found: false,
+        found: false as const,
         reason,
         entryId,
       },
@@ -1383,7 +1403,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  async locateRootGroupQueryWindow(id, entryId, query = {}) {
+  async locateRootGroupQueryWindow(id: string, entryId: string, query: RawQuery = {}) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     if (!db.prepare("SELECT 1 FROM entries WHERE id = ?").get(entryId)) {
@@ -1396,12 +1416,12 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     if (!Number.isSafeInteger(nearGroupIndex) || nearGroupIndex < 0) {
       throw apiError("Invalid near group index", 400, "invalid_near_group_index");
     }
-    const { normalizedQuery, dictionary } = this.rootQueryContext(id, normalizeRootGroupQuery({
+    const { normalizedQuery: parsed, dictionary } = this.rootQueryContext(id, normalizeRootGroupQuery({
       ...query,
       cursor: "",
       windowOffset: "",
     }));
-    this.prepareQueryCursor("rootGroups", id, normalizedQuery);
+    const normalizedQuery = this.prepareQueryCursor(id, parsed);
     const session = await this.rootGroupQuerySession(id, normalizedQuery, dictionary);
     const topology = this.currentRootTopology(id, db);
     const candidateRootIds = topology.rootIdsByEntryId.get(entryId) || [];
@@ -1410,15 +1430,12 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     }
 
     const rootIds = preferredRootId ? [preferredRootId] : candidateRootIds;
-    const candidates = rootIds.map((rootId) => {
+    const candidates = rootIds.flatMap(rootId => {
       const groupIndex = session.groupIndexByRootId.get(rootId);
-      const group = groupIndex === undefined ? null : session.groups[groupIndex];
-      const targetVisible = Boolean(
-        group
-        && (rootId === entryId || group.derivedIds.includes(entryId))
-      );
-      return targetVisible ? { rootId, groupIndex } : null;
-    }).filter(Boolean).sort((left, right) => (
+      if (groupIndex === undefined) return [];
+      const group = session.groups[groupIndex];
+      return rootId === entryId || group.derivedIds.includes(entryId) ? [{ rootId, groupIndex }] : [];
+    }).sort((left, right) => (
       Math.abs(left.groupIndex - nearGroupIndex) - Math.abs(right.groupIndex - nearGroupIndex)
       || left.groupIndex - right.groupIndex
     ));
@@ -1443,7 +1460,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     );
     return {
       location: {
-        found: true,
+        found: true as const,
         entryId,
         rootId: target.rootId,
         groupIndex: target.groupIndex,
@@ -1454,24 +1471,24 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  async getEntry(id, entryId) {
+  async getEntry(id: string, entryId: string) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     return this.getEntryFromDatabase(db, entryId);
   }
 
-  getEntryFromDatabase(db, entryId) {
-    const row = db.prepare(`SELECT ${ENTRY_DETAIL_COLUMNS} FROM entries e WHERE e.id = ?`).get(entryId);
+  getEntryFromDatabase(db: DatabaseSync, entryId: string) {
+    const row = select<EntryRow>(db, `SELECT ${ENTRY_DETAIL_COLUMNS} FROM entries e WHERE e.id = ?`).get(entryId);
     return this.entryFromRow(db, row);
   }
 
-  async saveEntry(id, entry, options = {}) {
+  async saveEntry(id: string, entry: ConvertedEntry, options: EntryOptions = {}) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const baseDictionary = this.baseDictionarySnapshot(id, ["morphology"]);
     const now = new Date().toISOString();
     const savedEntry = this.normalizeEntryForSave(baseDictionary, entry);
-    const existingRow = db.prepare(`SELECT ${ENTRY_DETAIL_COLUMNS} FROM entries e WHERE e.id = ?`).get(savedEntry.id);
+    const existingRow = select<EntryRow>(db, `SELECT ${ENTRY_DETAIL_COLUMNS} FROM entries e WHERE e.id = ?`).get(savedEntry.id);
     const previous = this.entryFromRow(db, existingRow);
     const nextEntry = {
       ...savedEntry,
@@ -1490,15 +1507,16 @@ class SqliteDictionaryRepository extends DictionaryFiles {
       previous.etymology.sources.map(source => source.entryId), nextEntry.etymology.sources.map(source => source.entryId),
     );
     const target = previous ? { previous } : {
-      position: db.prepare("SELECT COALESCE(MAX(position) + 1, 0) AS position FROM entries").get().position,
+      position: select<{ position: number }>(db, "SELECT COALESCE(MAX(position) + 1, 0) AS position FROM entries").get()!.position,
     };
 
-    const registeredTagCount = writeTransaction(db, () => {
+    const { registeredTagCount, ownerId } = writeTransaction(db, () => {
       resolveDefinitionExamples(db, nextEntry, now, baseDictionary.settings);
       const write = this.entryChangeWriter(db, baseDictionary);
       const { registered } = write(nextEntry, target);
+      let ownerId: string | undefined;
       if (options.sourceBinding) {
-        const binding = parseSourceBinding(options.sourceBinding, options.createOnly);
+        const binding = parseSourceBinding(options.sourceBinding, options.createOnly === true);
         const owner = this.getEntryFromDatabase(db, binding.ownerEntryId);
         const sources = owner?.etymology?.sources || [];
         const source = sources[binding.sourcePosition];
@@ -1519,9 +1537,10 @@ class SqliteDictionaryRepository extends DictionaryFiles {
           ] },
         });
         write(updatedOwner, { previous: owner });
+        ownerId = owner.id;
       }
       this.touchDictionary(db, id, now);
-      return registered;
+      return { registeredTagCount: registered, ownerId };
     });
     this.invalidateQuerySessions(id);
     if (topologyChanged) {
@@ -1532,14 +1551,14 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     return {
       id,
       updatedAt: now,
-      entry: this.getEntryFromDatabase(db, nextEntry.id),
-      ...(options.sourceBinding ? { ownerEntry: this.getEntryFromDatabase(db, options.sourceBinding.ownerEntryId) } : {}),
+      entry: this.getEntryFromDatabase(db, nextEntry.id)!,
+      ...(ownerId ? { ownerEntry: this.getEntryFromDatabase(db, ownerId)! } : {}),
       ...(registeredTagCount ? { tagRegistry: tagRegistryWithAmbiguity(readTagRegistry(db)) } : {}),
       summary: this.dictionarySummaryFromDatabase(db),
     };
   }
 
-  async deleteEntry(id, entryId) {
+  async deleteEntry(id: string, entryId: string) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const existingRow = db.prepare("SELECT id FROM entries WHERE id = ?").get(entryId);
@@ -1547,14 +1566,14 @@ class SqliteDictionaryRepository extends DictionaryFiles {
       throw apiError("Entry not found", 404, "entry_not_found");
     }
     const now = new Date().toISOString();
-    const referencingIds = db.prepare("SELECT DISTINCT entry_id AS id FROM entry_sources WHERE target_entry_id = ? AND entry_id <> ?").all(entryId, entryId);
+    const referencingIds = select<{ id: string }>(db, "SELECT DISTINCT entry_id AS id FROM entry_sources WHERE target_entry_id = ? AND entry_id <> ?").all(entryId, entryId);
     writeTransaction(db, () => {
       db.prepare("DELETE FROM definitions WHERE entry_id = ?").run(entryId);
       db.prepare("DELETE FROM entry_tags WHERE entry_id = ?").run(entryId);
       db.prepare("DELETE FROM entry_sources WHERE entry_id = ?").run(entryId);
       db.prepare("DELETE FROM entries WHERE id = ?").run(entryId);
       const context = this.baseDictionarySnapshot(id, []);
-      referencingIds.forEach(({ id: ownerId }) => this.writeEntrySearchProjection(db, this.getEntryFromDatabase(db, ownerId), context));
+      referencingIds.forEach(({ id: ownerId }) => this.writeEntrySearchProjection(db, this.getEntryFromDatabase(db, ownerId)!, context));
       this.touchDictionary(db, id, now);
     });
     this.invalidateDictionaryCaches(id);
@@ -1565,7 +1584,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  async patchEntries(id, updates = [], options = {}) {
+  async patchEntries(id: string, updates: readonly unknown[] = [], options: EditOptions = {}) {
     const edits = parseEntryPatches(updates);
     await this.requireDictionary(id);
     return this.writeEntryEdits(this.openDictionaryDatabase(id), id, edits, options);
@@ -1573,38 +1592,37 @@ class SqliteDictionaryRepository extends DictionaryFiles {
 
   // The caller has already checked the dictionary. No await between selecting
   // targets and committing a batch computed from their saved lemmas.
-  writeEntryEdits(db, id, edits, options = {}) {
+  writeEntryEdits(db: DatabaseSync, id: string, edits: Map<string, EntryPatch>, options: EditOptions = {}) {
     const baseDictionary = this.baseDictionarySnapshot(id, ["morphology"]);
     const now = new Date().toISOString();
-    const entries = [];
+    const entries: EntryDetail[] = [];
     const ids = [...edits.keys()];
-    const hasSettings = Object.hasOwn(options, "settings");
-    const nextSettings = hasSettings
+    const nextSettings = Object.hasOwn(options, "settings")
       ? mergeOtherSettings(baseDictionary.settings, options.settings)
-      : null;
+      : undefined;
     // Entries saved together with settings follow the settings being saved.
     const projectionDictionary = {
       ...baseDictionary,
       settings: nextSettings || baseDictionary.settings,
     };
 
-    const normalizationChanged = hasSettings
+    const normalizationChanged = nextSettings !== undefined
       && searchNormalizationSettingsKey(baseDictionary.settings) !== searchNormalizationSettingsKey(nextSettings);
-    if (!ids.length && !hasSettings) {
+    if (!ids.length && !nextSettings) {
       return {
         id,
-        updatedAt: baseDictionary.updatedAt || "",
+        updatedAt: baseDictionary.updatedAt,
         entries: [],
       };
     }
     const registeredTagCount = writeTransaction(db, () => {
       let registered = 0;
-      if (hasSettings) {
+      if (nextSettings) {
         this.writeModuleBlob(db, "settings", nextSettings, now);
       }
       const write = this.entryChangeWriter(db, projectionDictionary, { rebuildSearch: normalizationChanged });
       for (const group of chunkArray(ids)) {
-        const rows = db.prepare(`SELECT ${ENTRY_DETAIL_COLUMNS} FROM entries e WHERE e.id IN (${sqlPlaceholders(group)})`).all(...group);
+        const rows = select<EntryRow>(db, `SELECT ${ENTRY_DETAIL_COLUMNS} FROM entries e WHERE e.id IN (${sqlPlaceholders(group)})`).all(...group);
         const originals = new Map(this.entriesFromRows(db, rows).map(entry => [entry.id, entry]));
         for (const entryId of group) {
           const previous = originals.get(entryId);
@@ -1624,32 +1642,35 @@ class SqliteDictionaryRepository extends DictionaryFiles {
       id,
       updatedAt: now,
       entries,
-      ...(hasSettings ? { settings: nextSettings } : {}),
+      ...(nextSettings ? { settings: nextSettings } : {}),
       ...(registeredTagCount ? { tagRegistry: tagRegistryWithAmbiguity(readTagRegistry(db)) } : {}),
     };
   }
 
   // Whole-dictionary edits computed from saved settings, so the app never needs
   // every entry. A dry run only counts the entries the operation would write.
-  async batchUpdateEntries(id, { operation, mode, dryRun = false }) {
+  async batchUpdateEntries(id: string, { operation, mode, dryRun = false }: IpaBatch) {
     await this.requireDictionary(id);
     const db = this.openDictionaryDatabase(id);
     const where = mode === "missing" ? `WHERE NOT (${hasTextSql("pronunciation")})` : "";
-    const query = dryRun
-      ? `SELECT lemma FROM entries ${where}`
-      : `SELECT id, lemma FROM entries ${where} ORDER BY position ASC, id ASC`;
-    const ipa = dryRun ? undefined : this.baseDictionarySnapshot(id, []).settings.ipa;
-    const edits = new Map();
-    let targetCount = 0;
-    for (const row of db.prepare(query).iterate()) {
-      // Keep String.trim's Unicode whitespace semantics in both modes.
-      if (!row.lemma.trim()) continue;
-      targetCount++;
-      if (dryRun) continue;
-      const pronunciation = generateIpaFromLemma(row.lemma, ipa);
-      edits.set(row.id, { pronunciation });
+    // Keep String.trim's Unicode whitespace semantics in both modes.
+    if (dryRun) {
+      let targetCount = 0;
+      for (const { lemma } of select<{ lemma: string }>(db, `SELECT lemma FROM entries ${where}`).iterate()) {
+        if (lemma.trim()) targetCount++;
+      }
+      return { operation, targetCount, dryRun: true };
     }
-    if (!edits.size) return { operation, targetCount, dryRun };
+    const ipa = this.baseDictionarySnapshot(id, []).settings.ipa;
+    const edits = new Map<string, EntryPatch>();
+    const rows = select<{ id: string; lemma: string }>(db, `
+      SELECT id, lemma FROM entries ${where} ORDER BY position ASC, id ASC
+    `);
+    for (const { id: entryId, lemma } of rows.iterate()) {
+      if (lemma.trim()) edits.set(entryId, { pronunciation: generateIpaFromLemma(lemma, ipa) });
+    }
+    const targetCount = edits.size;
+    if (!targetCount) return { operation, targetCount: 0, dryRun: false };
     const saved = this.writeEntryEdits(db, id, edits, { includeEntries: false });
     return {
       id,
@@ -1661,7 +1682,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  async activateDictionary(id) {
+  async activateDictionary(id: string) {
     await this.withIndexLock(async () => {
       const index = await this.readIndexFile();
       await this.requireDictionaryInIndex(id, index);
@@ -1669,7 +1690,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     });
   }
 
-  async deleteDictionary(id) {
+  async deleteDictionary(id: string) {
     await this.withIndexLock(async () => {
       const index = await this.readIndexFile();
       await this.requireDictionaryInIndex(id, index);
@@ -1682,7 +1703,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     });
   }
 
-  async updatePreferences(preferences) {
+  async updatePreferences(preferences: Partial<Preferences>) {
     const nextIndex = await this.updateIndex((index) => ({
       ...index,
       ...(Object.hasOwn(preferences, "uiLanguage") ? { uiLanguage: preferences.uiLanguage } : {}),
@@ -1698,26 +1719,24 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  baseDictionarySnapshot(id, modules) {
+  baseDictionarySnapshot(id: string, modules: []): DictionaryContext;
+  baseDictionarySnapshot(id: string, modules: ["morphology"]): TemplateContext;
+  baseDictionarySnapshot(id: string, modules: ["docs", "morphology"]): TemplateContext & WithDocs;
+  baseDictionarySnapshot(id: string, modules: ("docs" | "morphology")[]) {
     const db = this.openDictionaryDatabase(id);
     const meta = dictionaryMetadata(db, id);
     const blobs = readModuleBlobs(db, "settings", ...modules);
     return {
-      id: meta.id,
-      name: meta.name,
-      language: meta.language,
-      description: meta.description,
-      settings: blobs.get("settings") || {},
+      ...meta,
+      settings: blobs.settings || {},
       tagRegistry: readTagRegistry(db),
-      ...(modules.includes("docs") ? { docs: blobs.get("docs") || {} } : {}),
-      ...(modules.includes("morphology") ? { morphology: readMorphology(db, blobs.get("morphology") || {}) } : {}),
-      createdAt: meta.createdAt,
-      updatedAt: meta.updatedAt,
+      ...(modules.includes("docs") ? { docs: blobs.docs || {} } : {}),
+      ...(modules.includes("morphology") ? { morphology: readMorphology(db, blobs.morphology) } : {}),
       entries: [],
     };
   }
 
-  normalizeDictionaryForRuntimeSave(dictionary) {
+  normalizeDictionaryForRuntimeSave(dictionary: DictionaryInput) {
     return normalizeDictionary({
       ...dictionary,
       entries: [],
@@ -1726,8 +1745,12 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     });
   }
 
-  normalizeEntryForSave(baseDictionary, entry) {
-    createEntryMorphologyValidator(baseDictionary.morphology)(entry);
+  // Re-normalizing a saved owner preserves the item IDs on its linked examples.
+  normalizeEntryForSave(baseDictionary: TemplateContext, entry: EntryDetail): EntryDetail;
+  normalizeEntryForSave(baseDictionary: TemplateContext, entry: ConvertedEntry): Entry;
+  normalizeEntryForSave(baseDictionary: TemplateContext, entry: ConvertedEntry) {
+    const validate: EntryMorphologyValidator = createEntryMorphologyValidator(baseDictionary.morphology);
+    validate(entry);
     const normalized = normalizeDictionary({
       ...baseDictionary,
       corpus: {},
@@ -1737,28 +1760,28 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     return normalized;
   }
 
-  touchDictionary(db, id, updatedAt) {
+  touchDictionary(db: DatabaseSync, id: string, updatedAt: string) {
     db.prepare("UPDATE dictionary_meta SET updated_at = ? WHERE id = ?").run(updatedAt, id);
   }
 
-  writeModuleBlob(db, module, value, updatedAt) {
+  writeModuleBlob<K extends keyof ModuleBlobs>(db: DatabaseSync, module: K, value: ModuleBlobs[K], updatedAt: string) {
     db.prepare(`
       INSERT INTO module_blobs(module, value_json, updated_at)
       VALUES (?, ?, ?)
       ON CONFLICT(module) DO UPDATE SET
         value_json = excluded.value_json,
         updated_at = excluded.updated_at
-    `).run(module, JSON.stringify(value || {}), updatedAt);
+    `).run(module, JSON.stringify(value), updatedAt);
   }
 
-  entrySearchWriter(db, dictionary) {
+  entrySearchWriter(db: DatabaseSync, dictionary: ProjectionContext) {
     const insert = db.prepare(`
       INSERT INTO entry_search_values(
         entry_id, field, source_type, source_id, source_position, value_type, raw_value, normalized_value
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const { normalizeText } = searchSettingsQueryOptions(dictionary.settings?.search);
-    return (entry, records = entrySearchValueRecords(entry, dictionary, { fields: STATIC_ENTRY_SEARCH_FIELDS })) => {
+    const { normalizeText } = searchSettingsQueryOptions(dictionary.settings.search);
+    return (entry: EntryDetail, records: EntrySearchValueRecord[] = entrySearchValueRecords(entry, dictionary, { fields: STATIC_ENTRY_SEARCH_FIELDS })) => {
       for (const record of records) {
         insert.run(
           entry.id, record.field, record.sourceType, record.sourceId, record.sourcePosition,
@@ -1768,39 +1791,39 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  writeEntrySearchProjection(db, entry, dictionary) {
+  writeEntrySearchProjection(db: DatabaseSync, entry: EntryDetail, dictionary: ProjectionContext) {
     db.prepare("DELETE FROM entry_search_values WHERE entry_id = ?").run(entry.id);
     this.entrySearchWriter(db, dictionary)(entry);
   }
 
-  morphologySearchWriter(db, dictionary) {
+  morphologySearchWriter(db: DatabaseSync, dictionary: FormContext) {
     const insert = db.prepare(`
       INSERT INTO entry_morphology_search_values(
         entry_id, position, template_table_id, row_id, column_id, raw_value, normalized_value
       ) VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
-    const { normalizeText } = searchSettingsQueryOptions(dictionary.settings?.search);
+    const { normalizeText } = searchSettingsQueryOptions(dictionary.settings.search);
     const resolver = createMorphologyResolver(dictionary.morphology);
-    return (entry) => morphologySearchValueRecords(entry, dictionary, resolver).forEach((record) => {
+    return (entry: EntryDetail) => morphologySearchValueRecords(entry, dictionary, resolver).forEach((record) => {
       insert.run(entry.id, record.sourcePosition, record.tableId, record.rowId, record.columnId, record.value, normalizeText(record.value));
     });
   }
 
-  morphologySearchRewriter(db, dictionary) {
+  morphologySearchRewriter(db: DatabaseSync, dictionary: FormContext) {
     const clear = db.prepare("DELETE FROM entry_morphology_search_values WHERE entry_id = ?");
     const write = this.morphologySearchWriter(db, dictionary);
-    return (entry) => {
+    return (entry: EntryDetail) => {
       clear.run(entry.id);
       write(entry);
     };
   }
 
-  writeEntryMorphologySearchProjections(db, entryIds, dictionary) {
+  writeEntryMorphologySearchProjections(db: DatabaseSync, entryIds: string[], dictionary: FormContext) {
     if (!entryIds.length) return;
     const write = this.morphologySearchWriter(db, dictionary);
     chunkArray(entryIds).forEach((ids) => {
       db.prepare(`DELETE FROM entry_morphology_search_values WHERE entry_id IN (${sqlPlaceholders(ids)})`).run(...ids);
-      const rows = db.prepare(`
+      const rows = select<EntryRow>(db, `
         SELECT ${ENTRY_DETAIL_COLUMNS}
         FROM entries e
         WHERE e.id IN (${sqlPlaceholders(ids)})
@@ -1813,10 +1836,10 @@ class SqliteDictionaryRepository extends DictionaryFiles {
   // Both projections are empty inside the caller's transaction. Read details
   // once, in database order, including canonical tags and linked example text.
   // Only projection tables change while the entries cursor is open.
-  writeAllEntrySearchProjections(db, dictionary) {
+  writeAllEntrySearchProjections(db: DatabaseSync, dictionary: FormContext) {
     const writeStatic = this.entrySearchWriter(db, dictionary);
     const writeForms = this.morphologySearchWriter(db, dictionary);
-    const rows = [];
+    const rows: EntryRow[] = [];
     const flush = () => {
       for (const entry of this.entriesFromRows(db, rows)) {
         writeStatic(entry);
@@ -1824,21 +1847,24 @@ class SqliteDictionaryRepository extends DictionaryFiles {
       }
       rows.length = 0;
     };
-    for (const row of db.prepare(`SELECT ${ENTRY_DETAIL_COLUMNS} FROM entries e ORDER BY e.position ASC`).iterate()) {
+    for (const row of select<EntryRow>(db, `SELECT ${ENTRY_DETAIL_COLUMNS} FROM entries e ORDER BY e.position ASC`).iterate()) {
       rows.push(row);
       if (rows.length === SQL_BATCH_SIZE) flush();
     }
     if (rows.length) flush();
   }
 
-
   // A transaction can update one entry, create a source and bind its owner,
   // or apply a batch. All three compare against the pre-write detail.
-  entryChangeWriter(db, dictionary, { rebuildSearch = false } = {}) {
+  entryChangeWriter(db: DatabaseSync, dictionary: FormContext, { rebuildSearch = false } = {}) {
     const writeRows = createEntryRowWriter(db);
-    let readTarget, writeFields, removeField, replaceForms, matcher;
+    let readTarget: ReturnType<typeof select<{ id: string; lemma: string }>> | undefined;
+    let writeFields: ReturnType<SqliteDictionaryRepository["entrySearchWriter"]> | undefined;
+    let removeField: StatementSync | undefined;
+    let replaceForms: ((entry: EntryDetail) => void) | undefined;
+    let matcher: ReturnType<typeof createMorphologyMatcher> | undefined;
     const getMatcher = () => matcher ??= createMorphologyMatcher(dictionary.morphology.slots);
-    return (entry, target) => {
+    return (entry: EntryDetail, target: EntryTarget) => {
       const previous = target.previous;
       // Register in input order. Field patches retain unchanged arrays by
       // reference, including the canonical tag order from the original read.
@@ -1850,7 +1876,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
       }
       const sources = previous?.etymology === entry.etymology ? entry.etymology.sources : entry.etymology.sources.map(source => {
         if (!source.entryId) return source;
-        readTarget ||= db.prepare("SELECT id, lemma FROM entries WHERE id = ?");
+        readTarget ||= select<{ id: string; lemma: string }>(db, "SELECT id, lemma FROM entries WHERE id = ?");
         const bound = readTarget.get(source.entryId);
         if (!bound) throw apiError("Source target not found", 400, "invalid_source_target", { entryId: source.entryId });
         return { entryId: source.entryId, text: bound.lemma || bound.id };
@@ -1892,7 +1918,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     };
   }
 
-  renameSourceReferences(db, entry, dictionary) {
+  renameSourceReferences(db: DatabaseSync, entry: EntryDetail, dictionary: ProjectionContext) {
     const text = entry.lemma || entry.id;
     const updated = db.prepare("UPDATE entry_sources SET source_text = ? WHERE target_entry_id = ?").run(text, entry.id);
     if (!updated.changes) return;
@@ -1906,26 +1932,26 @@ class SqliteDictionaryRepository extends DictionaryFiles {
     `).run(text, normalized, entry.id, entry.id);
   }
 
-  exportDictionarySnapshot(id) {
+  exportDictionarySnapshot(id: string): DictionaryExport {
     const db = this.openDictionaryDatabase(id);
     const meta = dictionaryMetadata(db, id);
     const blobs = readModuleBlobs(db);
-    const morphologyBlob = blobs.get("morphology") || {};
+    const morphologyBlob = blobs.morphology;
     const tagRegistry = readTagRegistry(db);
     const entries = this.entriesFromRows(
       db,
-      db.prepare(`SELECT ${ENTRY_DETAIL_COLUMNS} FROM entries e ORDER BY e.position ASC, e.lemma ASC, e.id ASC`).all(),
+      select<EntryRow>(db, `SELECT ${ENTRY_DETAIL_COLUMNS} FROM entries e ORDER BY e.position ASC, e.lemma ASC, e.id ASC`).all(),
     );
     return {
       id: meta.id,
       name: meta.name,
       language: meta.language,
       description: meta.description,
-      settings: blobs.get("settings") || {},
+      settings: blobs.settings || {},
       tagRegistry,
-      docs: blobs.get("docs") || {},
+      docs: blobs.docs || {},
       corpus: {
-        items: db.prepare(`
+        items: select<DictionaryExport["corpus"]["items"][number]>(db, `
           SELECT ci.id, ci.name, ci.group_name AS "group", ci.content, ci.created_at AS createdAt, ci.updated_at AS updatedAt
           FROM corpus_items ci
           ORDER BY ${CORPUS_ITEM_ORDER_SQL}
@@ -1934,19 +1960,21 @@ class SqliteDictionaryRepository extends DictionaryFiles {
       morphology: readMorphology(db, morphologyBlob),
       createdAt: meta.createdAt,
       updatedAt: meta.updatedAt,
-      entries: entries.map((entry) => withArrangedTags({
+      entries: entries.map(entry => ({
         ...entry,
-        definitions: entry.definitions.map((definition) => ({
+        tags: arrangeTags(entry.tags, tagRegistry),
+        definitions: entry.definitions.map(definition => ({
           ...definition,
-          examples: definition.examples.map((example) => ({ itemId: example.itemId })),
+          tags: arrangeTags(definition.tags, tagRegistry),
+          examples: definition.examples.map(({ itemId }) => ({ itemId })),
         })),
-      }, (tags) => arrangeTags(tags, tagRegistry))),
+      })),
     };
   }
 
-  writeDictionaryToDatabase(db, dictionary) {
-    const targets = new Map((dictionary.entries || []).map((entry) => [entry.id, entry]));
-    (dictionary.entries || []).forEach((entry) => {
+  writeDictionaryToDatabase(db: DatabaseSync, dictionary: DictionarySnapshot) {
+    const targets = new Map(dictionary.entries.map((entry) => [entry.id, entry]));
+    dictionary.entries.forEach((entry) => {
       entry.etymology.sources = entry.etymology.sources.map((source) => {
         if (!source.entryId) return source;
         const target = targets.get(source.entryId);
@@ -1990,11 +2018,11 @@ class SqliteDictionaryRepository extends DictionaryFiles {
         INSERT INTO module_blobs(module, value_json, updated_at)
         VALUES (?, ?, ?)
       `);
-      [
-        ["settings", dictionary.settings || {}],
-        ["docs", dictionary.docs || {}],
+      ([
+        ["settings", dictionary.settings],
+        ["docs", dictionary.docs],
         ["morphology", morphologyModuleBlob(dictionary.morphology)],
-      ].forEach(([module, value]) => {
+      ] as const).forEach(([module, value]) => {
         insertBlob.run(module, JSON.stringify(value), dictionary.updatedAt || now);
       });
       writeMorphologyPlan(
@@ -2004,10 +2032,10 @@ class SqliteDictionaryRepository extends DictionaryFiles {
         { preserveTimestamps: true },
       );
       writeTagRegistry(db, dictionary.tagRegistry);
-      const normalizeSearchText = searchSettingsQueryOptions(dictionary.settings?.search).normalizeText;
+      const normalizeSearchText = searchSettingsQueryOptions(dictionary.settings.search).normalizeText;
       // The table was cleared above. Interleaved groups each start at zero.
       const insertCorpus = corpusItemWriter(db, normalizeSearchText);
-      const positions = new Map();
+      const positions = new Map<string, number>();
       for (const item of dictionary.corpus.items) {
         // SQLite binds UTF-8. Lone surrogates and U+FFFD share a group.
         const group = item.group.toWellFormed();
@@ -2026,7 +2054,7 @@ class SqliteDictionaryRepository extends DictionaryFiles {
   async readState() {
     return this.withIndexLock(async () => {
       const index = await this.readIndexFile();
-      const dictionaries = [];
+      const dictionaries: DictionaryIndexRow[] = [];
       for (const id of index.dictionaryIds) {
         // Only a missing database file permits pruning. Metadata failures
         // must propagate without publishing a partial dictionary list.
@@ -2059,15 +2087,10 @@ class SqliteDictionaryRepository extends DictionaryFiles {
   }
 }
 
-function reserveDictionaryId(value) {
+function reserveDictionaryId(value: unknown) {
   if (value != null && typeof value !== "string") {
     throw apiError("Invalid dictionary id", 400, "invalid_dictionary_id");
   }
   const existing = value?.trim();
   return existing || `dict-${crypto.randomUUID()}`;
 }
-
-module.exports = {
-  SQLITE_SCHEMA,
-  SqliteDictionaryRepository,
-};
