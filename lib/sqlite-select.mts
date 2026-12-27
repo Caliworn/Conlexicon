@@ -23,6 +23,20 @@ const TRIM_CHARS = "char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197
 export const hasTextSql = (column: string) => `TRIM(COALESCE(${column}, ''), ${TRIM_CHARS}) <> ''`;
 export const CORPUS_ITEM_ORDER_SQL = "(ci.group_name = '') ASC, ci.group_name ASC, ci.position ASC, ci.id ASC";
 
+export const SQL_BATCH_SIZE = 500;
+
+export function chunkArray<T>(items: readonly T[], size = SQL_BATCH_SIZE) {
+  const chunks: T[][] = [];
+  for (let index = 0; index < items.length; index += size) {
+    chunks.push(items.slice(index, index + size));
+  }
+  return chunks;
+}
+
+export function sqlPlaceholders(values: readonly unknown[]) {
+  return values.map(() => "?").join(", ");
+}
+
 interface MetadataRow {
   id: string;
   name: string;

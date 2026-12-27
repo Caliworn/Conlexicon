@@ -254,6 +254,17 @@ async function checkBatchedRebuild(repository) {
     assert.deepEqual(initial.examples.map(row => row.raw_value), items.map(item => item.content));
     assert.deepEqual(initial.forms.map(row => row.raw_value), entries.map(entry => `${entry.lemma}-MorphToken`));
 
+    // Different report rows can request the same summary. Exercise both the
+    // detail and hit batch boundaries and keep the original request order.
+    const ids = Array.from({ length: 5001 }, (_, index) => entries[index % 2].id);
+    const repeated = repository.analysisFeatureEntrySummaries(id, ids, {
+      search: { text: "Example-", fields: ["examples"], fuzzyFields: [] },
+    });
+    assert.deepEqual(repeated.map(row => row.id), ids);
+    assert.deepEqual(repeated[0].tags, ["N"]);
+    assert.equal(repeated.at(-1).definitionPreviews.length, 1);
+    assert.deepEqual(repeated.at(-1).searchHits.map(row => row.value), ["Example-0"]);
+
     // The trigger fires in the last, partial batch. Earlier writes and the new
     // normalization settings must roll back together.
     const settings = { search: { normalization: { caseFolding: true } } };

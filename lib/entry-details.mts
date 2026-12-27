@@ -7,7 +7,7 @@ import { effectiveEntryTags, entryParts, type TagRegistryEntry } from "./tag-mod
 
 type Detail = ApiResponse<"GET /api/dictionaries/:id/entries/:entryId">;
 
-interface EntryRow {
+export interface EntryRow {
   id: string;
   lemma: string;
   pronunciation: string | null;
@@ -86,7 +86,7 @@ export function collectEntryDetails(rows: readonly EntryRow[]) {
 }
 
 // List and relation summaries both use saved definition positions.
-type SummaryInput = Pick<EntryRow, "id" | "lemma" | "pronunciation" | "createdAt" | "updatedAt"> & {
+export type SummaryInput = Pick<EntryRow, "id" | "lemma" | "pronunciation" | "createdAt" | "updatedAt"> & {
   tags: string[];
   definitions: (Pick<DefinitionRow, "id" | "meaning"> & { position: number; tags: string[] })[];
 };
