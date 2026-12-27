@@ -331,4 +331,22 @@ function createEntryMorphologyValidator(morphology: Morphology): EntryMorphology
   };
 }
 
+// Canonical form of a deletion summary, or "" when the confirmation is malformed.
+export function morphologyReferenceSummaryKey(summary: unknown) {
+  const count = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value > 0;
+  const optionalId = (value: unknown) => value === undefined || (typeof value === "string" && Boolean(value));
+  if (!isPlainRecord(summary) || !count(summary.referenceCount) || !Array.isArray(summary.targets)) {
+    return "";
+  }
+  const targets: string[] = [];
+  for (const target of summary.targets) {
+    if (!isPlainRecord(target) || typeof target.tableId !== "string" || !target.tableId
+      || !optionalId(target.rowId) || !optionalId(target.columnId) || !count(target.entryCount)) {
+      return "";
+    }
+    targets.push(JSON.stringify([target.tableId, target.rowId || "", target.columnId || "", target.entryCount]));
+  }
+  return JSON.stringify([summary.referenceCount, targets.sort()]);
+}
+
 export { createEntryMorphologyValidator, normalizeMorphologyAssignmentInput, normalizeMorphologyInput };

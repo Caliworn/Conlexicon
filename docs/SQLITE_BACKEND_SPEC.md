@@ -93,7 +93,7 @@ data/dictionaries/<dictionary-id>.sqlite
 - 词条关系、标签登记表读取，以及轻量分析的 `partStats`／`tagStats`／`tagSetStats` 只依赖词典 ID 与 settings，通过 `dictionaryQueryContext()` 获取配置；docs 或形态模块损坏不影响这些只读结果。完整快照与导出读取全部模块，损坏时显式失败。
 - 普通保存只读取 settings 与实际用到的模块。词条保存、批量 patch 和形态保存需要形态配置。其他设置只在搜索规范化规则改变时读取形态配置，在同一事务内重建词条静态搜索、形态搜索和语料搜索投影。保存普通开关或界面选项不读取模板。metadata、IPA、docs、语料文本保存和删除词条只读 settings。解除例句连接时，只有自动分配的词条存在完全空白的释义，才读取模板并更新词形投影。docs 损坏不影响词条保存。
 - 普通保存不扫描无关实体类型，只在数据库无法拒绝的提交范围内检查重复：词条保存不做 ID 检查，释义 ID 重复由主键约束失败并整体回滚；形态保存在生成写入计划之前拒绝提交内重复的组／表 ID（写入计划按 ID 建索引，重复会被静默合并）；语料逐条保存，没有提交内重复。重复返回 `duplicate_entity_ids_scoped`。全局唯一由服务端生成 ID（新建词条只走 `POST`，`PUT` 只更新已有词条）、导入边界的完整检查和数据库主键共同保证。
-- `NOT NULL` 列、主键和 `COUNT` 结果按写入值直接读取，不在读取处补默认值；可空列（如 `pronunciation`、`notes`、释义字段、`target_entry_id`、时间戳）保留 `NULL` → `""` 的转换。形态子表的 `row_count`／`column_count` 由写入前的形态规范化保证不小于 1（保存与导入都经过它），读取和写入计划都不再兜底。
+- `NOT NULL` 列、主键和 `COUNT` 结果按写入值直接读取，不在读取处补默认值；可空列（如 `pronunciation`、`notes`、释义字段、`target_entry_id`、时间戳）保留 `NULL` → `""` 的转换。链顶表的行数和列数由其行列记录决定，保存和导入时校验两者均不为空。子表沿用链顶表的行列。
 
 ### 共享数据规则
 
@@ -107,7 +107,7 @@ data/dictionaries/<dictionary-id>.sqlite
 
 ## 5. 当前 SQLite schema
 
-本节记录当前 `SqliteDictionaryRepository` 实际创建的 schema：词条核心、释义、标签、来源、形态槽位、表、行列、格与逐词覆写 已经关系化；低频或尚未定型的模块继续放在 `module_blobs` 中。schema 变更只更新当前规范，不保存 schema 版本、不建 migration 表，也不在启动时升级旧库；开发中的旧数据库经 JSON 在新结构数据库中重新导入。正式发布前的旧库兼容方案见[审计清单](AUDIT_OPEN_ISSUES.md) R04。
+本节记录当前 `SqliteDictionaryRepository` 实际创建的 schema：词条核心、释义、标签、来源、形态槽位、表、行列、格与逐词覆写都存放在关系表中；低频或尚未定型的模块继续放在 `module_blobs` 中。schema 变更只更新当前规范，不保存 schema 版本、不建 migration 表，也不在启动时升级旧库；开发中的旧数据库经 JSON 在新结构数据库中重新导入。正式发布前的旧库兼容方案见[审计清单](AUDIT_OPEN_ISSUES.md) R04。
 
 ### 5.1 词典 metadata 与模块 blob
 
@@ -251,6 +251,8 @@ SQL 列名沿用表语义：`entries.notes` 映射词条对象的 `entry.notes`�
 ### 5.4 形态学结构化 schema
 
 槽位、模板表、行列、模板格与逐词覆写是结构化主数据。匹配规则以 JSON 数组存入表，规则源码保留在格中。形态函数的识别对象保存在 `module_blobs("morphology")`，生成形式由搜索投影承载。
+
+`lib/sqlite-morphology-reader.mts` 分别读取分配规则与完整模板。试算按匹配上下文分组统计，只取前 20 个受影响词条的词头。`lib/sqlite-morphology-writer.mts` 在旧表形上统计受影响的引用，在同一事务内按写入计划移除或换算覆写、应用模板变更并确定需要重建或重新排序的搜索记录。
 
 ```sql
 CREATE TABLE morphology_slots (
