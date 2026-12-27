@@ -85,6 +85,21 @@ async function checkSqliteJsonReads() {
     }
 
     writeModule("settings", originalSettings);
+    const originalMorphology = readModule("morphology");
+    writeModule("morphology", '{"functions":');
+    reopenRepository();
+    const settings = await repository.updateSettings(dictionary.id, { docsAutoSave: false });
+    assert.equal(settings.settings.docsAutoSave, false, "ordinary preferences do not need template data");
+    const beforeNormalization = readModule("settings");
+    await assert.rejects(() => repository.updateSettings(dictionary.id, {
+      search: {
+        ...settings.settings.search,
+        normalization: { ...settings.settings.search.normalization, customRules: [{ canonical: "o", variants: ["ó"] }] },
+      },
+    }), isJsonParseError, "search normalization needs the morphology module to rebuild generated forms");
+    assert.equal(readModule("settings"), beforeNormalization, "a failed rebuild rolls back the setting");
+    writeModule("morphology", originalMorphology);
+    writeModule("settings", originalSettings);
     writeModule("docs", '{"markdown":');
     reopenRepository();
     assert.deepEqual(

@@ -88,7 +88,7 @@ data/dictionaries/<dictionary-id>.sqlite
 - SQLite 中已存在的模块 blob 和形态模板标签列直接用 `JSON.parse` 读取；无效 JSON（包括空字符串）向调用方抛错，HTTP 层沿用 `system_json_parse`，不以默认值掩盖损坏。依赖该数据的保存会在写入前失败，保留原值。
 - 模块记录缺失时保留当前默认值；合法的 `{}` 仍可读取与保存。不对合法 JSON 新增顶层类型校验，也不缓存模块解析结果。
 - 词条关系、标签登记表读取，以及轻量分析的 `partStats`／`tagStats`／`tagSetStats` 只依赖词典 ID 与 settings，通过 `dictionaryQueryContext()` 获取配置；docs 或形态模块损坏不影响这些只读结果。完整快照与导出读取全部模块，损坏时显式失败。
-- 普通保存只读取 settings 与实际用到的模块：词条保存、批量 patch 和 settings 保存读取形态配置（用于形态校验与形态搜索 projection），形态保存读取形态配置；metadata、IPA、docs、语料保存和删除词条只读 settings。docs 损坏不影响词条保存。
+- 普通保存只读取 settings 与实际用到的模块。词条保存、批量 patch 和形态保存需要形态配置。其他设置只在搜索规范化规则改变时读取形态配置，在同一事务内重建词条静态搜索、形态搜索和语料搜索投影。保存普通开关或界面选项不读取模板。metadata、IPA、docs、语料保存和删除词条只读 settings。docs 损坏不影响词条保存。
 - 普通保存不扫描无关实体类型，只在数据库无法拒绝的提交范围内检查重复：词条保存不做 ID 检查，释义 ID 重复由主键约束失败并整体回滚；形态保存在生成写入计划之前拒绝提交内重复的组／表 ID（写入计划按 ID 建索引，重复会被静默合并）；语料逐条保存，没有提交内重复。重复返回 `duplicate_entity_ids_scoped`。全局唯一由服务端生成 ID（新建词条只走 `POST`，`PUT` 只更新已有词条）、导入边界的完整检查和数据库主键共同保证。
 - `NOT NULL` 列、主键和 `COUNT` 结果按写入值直接读取，不在读取处补默认值；可空列（如 `pronunciation`、`notes`、释义字段、`target_entry_id`、时间戳）保留 `NULL` → `""` 的转换。形态子表的 `row_count`／`column_count` 由写入前的形态规范化保证不小于 1（保存与导入都经过它），读取和写入计划都不再兜底。
 
