@@ -231,7 +231,7 @@ PATCH 是把指定字段合并到数据库的最新状态上，不会把整条�
    写入行数用临时触发器（`CREATE TEMP TRIGGER`）记录，不改动生产代码。测量脚本放在 scratchpad，不提交；数字写进 CHANGELOG。
 2. **A20 仓库改动**：按 §3 实施，并新增 `scripts/check-entry-incremental-save.js`，同时加入 `check-all` 清单。验收内容：
    - **DTO 一致**：同一组编辑序列分别用新写入器和全量重建执行，保存后的 DTO 完全一致；
-   - **投影一致**：每步编辑后，增量投影与 `rebuildEntrySearchProjection()`、`rebuildEntryMorphologySearchProjection()` 的全量结果逐行一致。编辑序列至少覆盖：单字段、释义增删和排序、标签增删和换序、自动与手动模式切换、override、lemma 改名及引用方同步、来源增删；
+   - **投影一致**：每步编辑后，增量投影与 `rebuildNormalizedSearch()` 全量重建的静态和形态搜索记录逐行一致。编辑序列至少覆盖：单字段、释义增删和排序、标签增删和换序、自动与手动模式切换、override、lemma 改名及引用方同步、来源增删；
    - **没有多余写入**：用临时触发器断言单改 `pronunciation` 时不写 definitions、tags、sources、形态表和形态投影，调整标签顺序时不重新生成形态；
    - **约束和回滚**：撞上其他词条的释义 ID 仍然整体回滚；`created_at` 不被请求覆盖；事务失败时全部回滚；
    - **批处理**：结果与原实现一致。

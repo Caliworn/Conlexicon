@@ -87,7 +87,7 @@ function addCorpusItems(repository, total) {
     ].join("\n");
   };
   const bigGroupSize = Math.round(total * BIG_GROUP_SHARE);
-  const normalizeSearchText = repository.corpusSearchNormalizer(DICTIONARY_ID);
+  const insertItem = repository.corpusItemWriter(db, repository.corpusSearchNormalizer(DICTIONARY_ID));
   const now = new Date().toISOString();
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -95,14 +95,14 @@ function addCorpusItems(repository, total) {
       const group = added < bigGroupSize
         ? BIG_GROUP
         : `Text ${String(Math.floor((added - bigGroupSize) / ITEMS_PER_GROUP) + 1).padStart(3, "0")}`;
-      repository.insertCorpusItem(db, {
+      insertItem({
         id: `corpus-item-${crypto.randomUUID()}`,
         name: random() < 0.15 ? `Sentence ${added + 1}` : "",
         group,
         content: content(),
         createdAt: now,
         updatedAt: now,
-      }, normalizeSearchText);
+      });
     }
     db.exec("COMMIT");
   } catch (error) {

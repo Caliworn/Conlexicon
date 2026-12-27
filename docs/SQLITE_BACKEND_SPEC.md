@@ -221,6 +221,8 @@ SQL 列名沿用表语义：`entries.notes` 映射词条对象的 `entry.notes`�
 
 语料库存于 `corpus_items`，例句连接为 `definition_examples`。语料条目在所属分组内按 `position` 有显式顺序；分组只是条目上的 `group_name`，不是独立实体，没有自己的表。语料不一定是例句，没有连接是正常状态。连接随词条保存与 `definition_tags` 一样整体重写，删除释义时级联删除；语料一侧用 RESTRICT 外键，删除被连接的语料须先解除连接。所有从数据库重建词条的路径（质量输入除外）都读取连接，否则保存会清空连接。`normalized_text` 是可重建的派生列：保存语料时更新，搜索规范化设置变化时与搜索投影一同全量重建。
 
+整库导入先清空目标表，再按输入顺序给各组分别从 0 编号。分组键按写入 SQLite 的 UTF-8 文本比较。普通新增在组尾追加或插入锚点之后。
+
 解除单个连接和删除语料时一并解除连接，都在事务内更新关联词条时间与静态投影。释义行仍保留。`lib/definition-model.mts` 的 `definitionHasContent()` 按非空白的释义文字、备注、标签和例句判断是否参与形态匹配。分配预览和形态分析在 SQL 里按同一条件筛选，只读取 ID 和标签。自动分配受到影响时，词形投影也在同一事务内重写。
 
 ### 5.3 暂缓 SQL 化的模块
@@ -487,6 +489,7 @@ CREATE TABLE entry_search_values (
 写入与失效边界：
 
 - 导入和整库覆盖同步写入；`saveEntry()` / `patchEntries()` 只重建目标词条的 records，删除词条通过外键级联删除。
+- 整库导入、覆盖或搜索规范化规则变化时，静态和形态两类投影共用一次按位置排序的词条读取。每批最多组装 500 条详情，包含按数据库顺序排列的标签、来源、例句正文和形态覆写。所有批次仍在同一事务内完成。
 - 登记表修改显示名时，同一事务内更新该标签的 display records：它们的 `raw_value` 是显示文本，通过同一定位（`entry_id`、`source_type`、`source_id`、`source_position`）上的 raw record 找到。其他 records 不动。
 - NFC、case folding 或自定义等价规则变化时，在同一事务内重建全部静态 `normalized_value`。
 - 搜索字段启用状态和 fuzzy 开关只影响查询，不影响 projection 内容，切换它们不需要重建。

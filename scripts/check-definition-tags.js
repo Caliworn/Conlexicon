@@ -244,8 +244,13 @@ async function checkSearch(repository) {
     ORDER BY entry_id, field, source_type, source_id, source_position, value_type
   `).all().map((row) => ({ ...row }));
   const incremental = projection();
-  repository.rebuildEntrySearchProjection(db, repository.dictionaryQueryContext(dictionaryId));
-  assert.deepEqual(projection(), incremental, "incremental search projection matches a full rebuild");
+  db.exec("BEGIN");
+  try {
+    repository.rebuildNormalizedSearch(db, repository.baseDictionarySnapshot(dictionaryId, ["morphology"]));
+    assert.deepEqual(projection(), incremental, "incremental search projection matches a full rebuild");
+  } finally {
+    db.exec("ROLLBACK");
+  }
 }
 
 async function checkMorphologyInput(repository) {

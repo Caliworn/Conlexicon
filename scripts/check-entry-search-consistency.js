@@ -217,6 +217,65 @@ function searchConsistencyDictionary() {
   });
 }
 
+async function checkBatchedRebuild(repository) {
+  const id = "dict-rebuild-windows";
+  const length = 1031;
+  const items = Array.from({ length }, (_, i) => ({
+    id: `item-${i}`, group: ["a", i % 2 ? "\ud800" : "\ufffd", ""][i % 3], content: `Example-${i}`,
+  }));
+  const entries = items.map((item, i) => ({
+    id: `entry-${i}`, lemma: `Token-${i}`, tags: ["N"],
+    definitions: [{ id: `def-${i}`, examples: [{ itemId: item.id }] }],
+  }));
+  const source = { id, entries, corpus: { items }, morphology: searchConsistencyDictionary().morphology };
+  const batches = [];
+  const original = repository.entriesFromRows;
+  repository.entriesFromRows = function (db, rows) {
+    batches.push(rows.length);
+    return original.call(this, db, rows);
+  };
+  function checkReads() {
+    assert.equal(batches.reduce((a, b) => a + b, 0), length, "static and generated search share one detail read");
+    assert.ok(Math.max(...batches) <= 500, "a rebuild must release earlier detail batches on large dictionaries");
+    batches.length = 0;
+  }
+  try {
+    await repository.importDictionarySnapshot(source);
+    checkReads();
+    const db = repository.openDictionaryDatabase(id);
+    // The second group has two JS spellings that bind to the same UTF-8 text.
+    const positions = db.prepare("SELECT position FROM corpus_items ORDER BY rowid").all();
+    assert.deepEqual(positions.map(row => row.position), items.map((_, i) => Math.floor(i / 3)));
+    const values = () => ({
+      examples: db.prepare("SELECT raw_value, normalized_value FROM entry_search_values WHERE field = 'examples' ORDER BY rowid").all(),
+      forms: db.prepare("SELECT raw_value, normalized_value FROM entry_morphology_search_values ORDER BY rowid").all(),
+    });
+    const initial = values();
+    assert.deepEqual(initial.examples.map(row => row.raw_value), items.map(item => item.content));
+    assert.deepEqual(initial.forms.map(row => row.raw_value), entries.map(entry => `${entry.lemma}-MorphToken`));
+
+    // The trigger fires in the last, partial batch. Earlier writes and the new
+    // normalization settings must roll back together.
+    const settings = { search: { normalization: { caseFolding: true } } };
+    db.exec(`CREATE TEMP TRIGGER fail_last_batch BEFORE INSERT ON entry_morphology_search_values
+      WHEN NEW.entry_id = 'entry-1030' BEGIN SELECT RAISE(ABORT, 'late failure'); END`);
+    try {
+      await assert.rejects(repository.updateSettings(id, settings), /late failure/);
+    } finally {
+      db.exec("DROP TRIGGER fail_last_batch");
+    }
+    assert.deepEqual(values(), initial);
+    batches.length = 0;
+    await repository.updateSettings(id, settings);
+    checkReads();
+    const after = values();
+    assert.deepEqual(after.examples.map(row => row.normalized_value), initial.examples.map(row => row.raw_value.toLowerCase()));
+    assert.deepEqual(after.forms.map(row => row.normalized_value), initial.forms.map(row => row.raw_value.toLowerCase()));
+  } finally {
+    repository.entriesFromRows = original;
+  }
+}
+
 async function main() {
   requireSqliteRuntime("entry-search consistency check");
   const context = await createTempSqliteRepository("conlexicon-entry-search-consistency-");
@@ -562,6 +621,7 @@ async function main() {
     assert.ok(orderedProjectionSearchCalls > 0, "entry searches must use ordered projection SQL");
     assert.ok(unorderedProjectionSearchCalls > 0, "root searches must use unordered projection SQL");
 
+    await checkBatchedRebuild(repository);
     console.log("Entry-search S4 strict and fuzzy static/morphology projection checks passed.");
   } finally {
     await context.cleanup();
