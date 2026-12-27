@@ -65,7 +65,9 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 
 请求 URL 使用固定可信基准解析，不使用未经校验的 Host。URL 无法解析时，在进入路由前返回 HTTP 400 和纯文本 `Invalid request URL`；服务继续处理后续请求。畸形 Host 按上述白名单返回 403，不再参与 URL 解析。
 
-### 请求体大小限制
+### 请求体格式与大小限制
+
+读取 JSON 请求体的端点要求顶层为对象。没有请求体时按 `{}` 处理，必填字段仍由各端点检查。JSON 语法错误返回 400 `invalid_json_body`。合法 JSON 中的 `null`、数组和标量返回 400，沿用各端点的请求格式错误码。全局偏好、新建词典和词典资料使用 `invalid_request_body`。
 
 - 普通单对象与设置端点最多接受 5 MiB 请求体，包括全局偏好、新建词典、词典 metadata、普通设置、IPA 设置以及单词条新建/保存。
 - 模块级或批量保存端点最多接受 32 MiB，包括 `autosave`、语言文档、形态学、形态分配预览和批量词条 patch。
@@ -89,7 +91,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | --- | --- | --- | --- | --- |
 | `GET` | `/api/export?dictionaryId=&format=&profile=` | 导出数据 | 当前支持 JSON 完整词典 payload | 默认 `format=json&profile=legacy-json`；`profile=portable-json` 当前只是同结构兼容别名，不代表已有独立 portable 格式。原生 SQLite 与 XLSX 导出尚未实装。 |
 | `POST` | `/api/import?overwrite=&regenerateId=&profile=` | 导入 JSON | 应用状态 | 默认 `profile=legacy-json`。`portable-json` 共用同一[导入流程](IMPORT_EXPORT_SPEC.md#5-导入流程)。转换服务先选定一本词典，在转换旧字段、过滤空行或规范化前检查原始词条、例句、语料和 IPA 字段。通过引用、规则和实体 ID 等校验后才写入。`regenerateId=true` 生成新的词典 UUID，按非覆盖方式新建，忽略 `overwrite`。 |
-| `POST` | `/api/dictionaries` | 新建词典 | 完整词典 JSON | 后端生成词典 UUID，并使用非覆盖式创建；ID 已存在时返回 `dictionary_id_exists`。创建成功后设为当前词典。 |
+| `POST` | `/api/dictionaries` | 新建词典 | 完整词典 JSON | 后端生成词典 UUID，并使用非覆盖式创建；ID 已存在时返回 `dictionary_id_exists`。创建成功后设为当前词典。名称、语言和描述的类型要求与保存词典资料相同。 |
 | `GET` | `/api/dictionaries/:id` | 读取当前词典工作区 | `{ id, name, language, description, settings, tagRegistry, docs, morphology, createdAt, updatedAt, summary }`，不含 `entries` 和语料 | 前端启动或切换当前词典时加载；模块为存储中的原样，前端在进入状态时规范化。词条只经 `/entries`、单词条、关系和各查询端点读取，前端不保存整本词条。完整词典（含词条）只经 `/api/export` 导出。 |
 | `POST` | `/api/dictionaries/:id/activate` | 切换当前词典 | 应用状态 | 只改 `index.json` 中的当前词典。 |
 | `DELETE` | `/api/dictionaries/:id` | 删除词典 | 应用状态 | 删除词典文件并更新索引。 |
@@ -98,9 +100,9 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 
 | 方法 | 路径 | 用途 | 响应 | 校验范围 |
 | --- | --- | --- | --- | --- |
-| `PUT` | `/api/dictionaries/:id/meta` | 保存词典名称、语言、描述 | 词典 metadata payload | 不做实体 ID 检查；响应包含 `id/name/language/description/createdAt/updatedAt`。 |
+| `PUT` | `/api/dictionaries/:id/meta` | 保存词典名称、语言、描述 | 词典 metadata payload | `name`、`language` 和 `description` 提供时必须为字符串，否则返回 400 `invalid_request_body`。省略字段按空字符串提交。响应包含 `id/name/language/description/createdAt/updatedAt`。 |
 | `PUT` | `/api/dictionaries/:id/settings` | 保存其他设置 | `{ id, updatedAt, settings }` | 不做实体 ID 检查；会保留既有 IPA 设置。`settings.search` 含字段级 `enabled/fuzzy`、`etymologyAutocomplete.fuzzy`，以及 `normalization: { unicodeNormalization: "none" | "nfc", caseFolding: boolean, customRules: { canonical, variants[] }[] }`。规范化默认严格关闭；自定义规则按最长变体优先且单次应用。前端据此生成读取 API 参数，并同步用于词根模式、搜索摘要/高亮、字段命中计数和词源自动补全。`settings.tagListSeparatorStyle` 支持 `commaSpace`、`fullwidthComma`、`ideographicComma`，只控制标签列表输入框重新显示时的分隔符。`settings.search.normalization.customRules` 必须是数组，每条规则须有非空的 `canonical` 和非空的 `variants`，同一变体不能对应不同的标准形式；任何一条不合规都整次拒绝，返回 400 `invalid_search_normalization_rule`（规则无效时运行期会忽略全部自定义规则，所以不接受部分保存）。`settings.toolNavOrder` 与 `settings.entrySectionOrder` 由服务端保留合法项顺序、去掉重复与未知项并补齐缺项；未知 settings 字段原样保留。 |
-| `PUT` | `/api/dictionaries/:id/docs` | 保存语言文档 | `{ id, updatedAt, docs }` | 不做实体 ID 检查。 |
+| `PUT` | `/api/dictionaries/:id/docs` | 保存语言文档 | `{ id, updatedAt, docs }` | 接受文档对象或 `{ docs: { … } }`。`markdown` 提供时必须为字符串，省略时保存为空串。自动保存中的文档对象遵循同一规则。格式错误返回 400 `invalid_docs_payload`。 |
 | `PUT` | `/api/dictionaries/:id/morphology` | 完整替换形态模块 | `{ id, updatedAt, morphology }` | 保存形态函数、槽位、表、行列及格。可带删除确认和按表的行列映射。请求、校验及投影更新见[形态分配与保存](#形态分配与保存)。 |
 | `POST` | `/api/dictionaries/:id/morphology/assignment-preview` | 预览保存一份分配草稿后自动分配的变化（只读） | `{ changedEntryCount, gainedByTable, lostByTable, sampleEntries }` | 请求体只含槽位、表 ID 和匹配规则，校验与错误码同 `PUT /morphology` 中的相应部分，另要求槽位和表都带 ID。见[分配预览](#分配预览)。 |
 | `PUT` | `/api/dictionaries/:id/settings/ipa` | 保存自动 IPA 设置 | `{ id, updatedAt, settings }` | 请求体是 `settings.ipa` 的字段，可另带 `ipaKeyboard`，两者在同一事务里写入 `settings`；不带时保留已有键盘。IPA 映射是按顺序保存的纯文本规则 `{ from, to, before, after }`，没有实体 ID，也不参与实体 ID 防撞。`syllable.vowels`、`onsetClusters`、`codaClusters`、`complexPhonemes` 都是字符串数组；写入字符串或含分隔符的数组项时，按空白、逗号、顿号拆开。 |
@@ -108,7 +110,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 
 客户端按[退出保护规则](APP_SHELL_SPEC.md#文档和语料的退出保护)合并片段，并对照回执分别确认。若服务端在事务提交后读取新记录或生成响应时失败，5xx 不能证明写入已回滚。客户端保留待核对状态，尤其不能自动重复创建语料。同一页面带 `keepalive` 的请求共用 64 KiB 在途请求体额度。超限时使用普通的文档和语料保存接口，各端点的服务端大小限制仍然适用。
 
-`PUT /settings` 按顶层字段与服务端当前设置合并。“其他设置”只提交 `app/core/setting-fields.ts` 定义的表单快照。标签页只提交改动的显示选项。IPA 规则和键盘由专用表单保存。两个设置端点的成功响应都返回完整的规范化设置。客户端在 HTTP 边界核对字段与容器类型，少字段或类型不符时保留草稿，按保存结果未确认处理。旧工作区的读取仍按下文补齐可省略的字段。
+`PUT /settings` 接受设置对象或 `{ settings: { … } }`，按顶层字段与服务端当前设置合并。显式提供的 `settings` 必须是对象，否则返回 400 `invalid_settings_payload`。“其他设置”只提交 `app/core/setting-fields.ts` 定义的表单快照。标签页只提交改动的显示选项。IPA 规则和键盘由专用表单保存。两个设置端点的成功响应都返回完整的规范化设置。客户端在 HTTP 边界核对字段与容器类型，少字段或类型不符时保留草稿，按保存结果未确认处理。旧工作区的读取仍按下文补齐可省略的字段。
 
 `settings.glossStyles` 按 `preamble`、`gla`、`glb`、`glc` 和 `ft` 保存字体、字号、粗体与斜体。每项字段为 `fontFamily`（`serif`、`sans`、`mono`）、`fontSize`（`small`、`medium`、`large`）及布尔值 `bold`、`italic`。旧工作区读出的设置可以缺少 `preamble` 或其部分字段。共享模型在前端载入、导入和保存设置时补齐这项，缺省字体和字号取 `gla` 的对应值，缺省粗体和斜体均为 `false`。保存后各项独立。前言的适用范围见 [语料库规范](CORPUS_SPEC.md#3-渲染)。
 
@@ -274,6 +276,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `forbidden_origin` | 写请求的 Origin 与已校验 Host 不同源，HTTP 403。 |
 | `unsupported_media_type` | 写请求未携带 `application/json` 媒体类型，HTTP 415。 |
 | `invalid_json_body` | 请求体不是合法 JSON。 |
+| `invalid_request_body` | 请求体顶层类型或词典资料字段类型错误。 |
 | `invalid_ui_language` | 全局界面语言值无效。 |
 | `invalid_ui_theme` | 全局主题值无效。 |
 | `invalid_ui_skin` | 全局皮肤值无效。 |

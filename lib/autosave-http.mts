@@ -21,6 +21,9 @@ function corpusText(item: unknown): CorpusText {
 export async function saveDocs(
   repository: Repository, id: string, docs: unknown,
 ): Promise<ApiResponse<"PUT /api/dictionaries/:id/docs">> {
+  if (!isPlainRecord(docs) || (docs.markdown !== undefined && typeof docs.markdown !== "string")) {
+    throw apiError("Invalid docs payload", 400, "invalid_docs_payload");
+  }
   const saved = await repository.saveDocs(id, docs);
   return { id: saved.id, updatedAt: saved.updatedAt || "", docs: saved.docs };
 }

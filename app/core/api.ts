@@ -115,6 +115,7 @@ export const { apiErrorToastMessage, showApiErrorToast } = (() => {
   const API_ERROR_TOAST_KEYS: Record<string, string> = {
     request_body_too_large: "apiErrorRequestBodyTooLarge",
     invalid_json_body: "apiErrorInvalidJsonBody",
+    invalid_request_body: "apiErrorInvalidRequestBody",
     invalid_ui_language: "apiErrorInvalidUiLanguage",
     invalid_ui_theme: "apiErrorInvalidUiTheme",
     invalid_ui_skin: "apiErrorInvalidUiSkin",

@@ -138,6 +138,73 @@ async function checkWrites(port) {
   assert.equal((await request(port, "/api/state", { origin: "http://evil.example", contentType: "text/plain" })).status, 200);
 }
 
+async function checkRequestBodies(port, repository) {
+  const send = (method, path, body) => request(port, path, { method, contentType: "application/json", body });
+  // An absent body still behaves like {}. JSON null is a different input.
+  const empty = await send("POST", "/api/dictionaries");
+  assert.equal(empty.status, 201);
+  const { id } = empty.json;
+  const base = `/api/dictionaries/${id}`;
+  assert.equal((await send("PUT", base + "/meta", {
+    name: "Keep title", language: "Keep language", description: "Keep description",
+  })).status, 200);
+  assert.equal((await send("PUT", base + "/docs", { markdown: "Keep document" })).status, 200);
+
+  const snapshot = async () => [await repository.readState(), await repository.exportDictionary(id)];
+  const before = await snapshot();
+  assertError(await send("POST", "/api/dictionaries", "{"), 400, "invalid_json_body");
+  for (const [method, path, code] of [
+    ["PUT", "/api/preferences", "invalid_request_body"],
+    ["POST", "/api/dictionaries", "invalid_request_body"],
+    ["POST", "/api/import", "invalid_import_payload"],
+    ["PUT", base + "/meta", "invalid_request_body"],
+    ["POST", base + "/autosave", "invalid_autosave_payload"],
+    ["PUT", base + "/settings", "invalid_settings_payload"],
+    ["PUT", base + "/docs", "invalid_docs_payload"],
+    ["PUT", base + "/morphology", "invalid_morphology_payload"],
+    ["PUT", base + "/settings/ipa", "invalid_ipa_settings_payload"],
+    ["POST", base + "/morphology/assignment-preview", "invalid_morphology_payload"],
+    ["POST", base + "/entries/batch", "invalid_entry_batch_payload"],
+    ["POST", base + "/entries/create-source", "invalid_entry_payload"],
+    ["POST", base + "/entries", "invalid_entry_payload"],
+    ["PATCH", base + "/entries", "invalid_entry_updates_payload"],
+    ["PUT", base + "/entries/entry1", "invalid_entry_payload"],
+    ["POST", base + "/entries/filter-facts", "invalid_entry_filter_facts_payload"],
+    ["POST", base + "/source-candidates/query", "invalid_source_candidate_query"],
+    ["POST", base + "/tag-registry/changes", "invalid_tag_registry_change"],
+    ["POST", base + "/analysis/query", "invalid_analysis_query_payload"],
+    ["POST", base + "/analysis/features/query", "invalid_feature_result_query_payload"],
+    ["POST", base + "/analysis/features/location", "invalid_feature_result_location_payload"],
+    ["POST", base + "/corpus/items", "invalid_corpus_payload"],
+    ["PUT", base + "/corpus/items/item1", "invalid_corpus_payload"],
+    ["POST", base + "/corpus/groups/rename", "invalid_corpus_group_rename"],
+    ["POST", base + "/corpus/items/item1/move", "invalid_corpus_move"],
+    ["POST", base + "/quality/query", "invalid_quality_query_payload"],
+    ["POST", base + "/quality/location", "invalid_quality_location_payload"],
+  ]) {
+    for (const value of [null, [], true, 42, "text"]) {
+      const body = JSON.stringify(value);
+      const response = await send(method, path, body);
+      assert.deepEqual([response.status, response.json?.error?.code], [400, code], `${method} ${path} with ${body}`);
+    }
+  }
+  // A malformed wrapper must not become an empty replacement.
+  for (const [method, path, body, code] of [
+    ["PUT", "/meta", { name: null }, "invalid_request_body"],
+    ["PUT", "/meta", { description: {} }, "invalid_request_body"],
+    ["PUT", "/settings", { settings: [] }, "invalid_settings_payload"],
+    ["PUT", "/morphology", { morphology: null }, "invalid_morphology_payload"],
+    ["PUT", "/docs", { docs: null }, "invalid_docs_payload"],
+    ["PUT", "/docs", { docs: { markdown: false } }, "invalid_docs_payload"],
+    ["PUT", "/docs", { markdown: [] }, "invalid_docs_payload"],
+    ["POST", "/autosave", { docs: { markdown: {} } }, "invalid_docs_payload"],
+  ]) {
+    assertError(await send(method, base + path, body), 400, code);
+  }
+  assertError(await send("POST", "/api/dictionaries", { language: [] }), 400, "invalid_request_body");
+  assert.deepEqual(await snapshot(), before);
+}
+
 const resource = file => path.join(ROOT_DIR, file === "index.html" || file.startsWith("client/") ? CLIENT_DIR : "", file);
 
 async function checkStaticResources(port) {
@@ -364,11 +431,14 @@ async function main() {
     await checkPublicResourceContract();
     await checkTypeScriptStripping();
     await checkClientRefresh();
-    await withServer(undefined, async ({ port, server }) => {
+    await withServer(undefined, async ({ port, server, repository }) => {
       assert.equal(server.address().address, "127.0.0.1");
       await checkHosts(port);
       await checkWrites(port);
       await checkStaticResources(port);
+      const invalid = expectedErrors.length;
+      await checkRequestBodies(port, repository);
+      for (const error of expectedErrors.splice(invalid)) assert.equal(error.status, 400, error.stack || error);
       const start = expectedErrors.length;
       await checkEntryApi(port);
       await checkAutosaveApi(port);
@@ -388,7 +458,7 @@ async function main() {
   } finally {
     console.error = originalConsoleError;
   }
-  console.log("HTTP Host, Origin, media type, static allowlist, TypeScript stripping and LAN debug checks passed.");
+  console.log("HTTP Host, Origin, media type, JSON payload, static allowlist, TypeScript stripping and LAN debug checks passed.");
 }
 
 main().catch((error) => {
