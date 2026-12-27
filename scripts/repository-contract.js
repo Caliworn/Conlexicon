@@ -761,6 +761,64 @@ async function checkAnalysisQueryContract(repository) {
   }
 }
 
+async function checkAnalysisFilters(repository) {
+  const links = ["line-a", "line-b", "line-c"].map(itemId => ({ itemId }));
+  const blank = (id, value) => ({ id, lemma: id, pronunciation: value, notes: value,
+    definitions: [{ id: "def-" + id, meaning: value, tags: ["keep"] }] });
+  const dictionary = await repository.createDictionary({
+    id: "dict-report-filters", name: "Report filters",
+    corpus: { items: links.map(({ itemId }) => ({ id: itemId, content: itemId })) },
+    entries: [
+      {
+        id: "alpha", lemma: "alpha", pronunciation: "a", notes: "note",
+        definitions: [
+          { id: "def-a", meaning: "first", examples: links },
+          { id: "def-b", meaning: "second", examples: [links[0]] },
+        ],
+        createdAt: "2026-07-02T00:30:00+02:00", updatedAt: "2026-07-02T02:00:00.000Z",
+      },
+      {
+        ...blank("beta", "   "),
+        createdAt: "2026-07-02T02:00:00.000Z", updatedAt: "2026-07-02T23:30:00-03:00",
+      },
+      {
+        ...blank("gamma", "\t\n\u00a0\u3000"),
+        createdAt: "2026-07-01T22:15:00-05:00", updatedAt: "2026-07-03T00:30:00+02:00",
+      },
+    ],
+  });
+  const { id } = dictionary;
+  try {
+    const { widgets } = await repository.queryAnalysis(id, { widgets: [
+      { id: "coverage", type: "coverageBreakdown" },
+      { id: "activity", type: "activityDistribution" },
+    ] });
+    const checkAction = async (action, expected) => {
+      assert.equal(action.resultCount, expected.length, JSON.stringify(action.filter));
+      await assertStructuredEntryFilter(repository, id, action.filter, expected);
+    };
+    const byField = Object.fromEntries(widgets.coverage.rows.map(row => [row.field, row]));
+    assert.equal(byField.example.itemCount, 4, "count each example link, including a sentence used in two definitions");
+    assert.equal(byField.definition.itemCount, 2);
+    for (const row of widgets.coverage.rows) {
+      assert.equal(row.coveredEntryCount, 1, row.field);
+      assert.equal(row.missingEntryCount, 2, row.field);
+      await checkAction(row.action, ["alpha"]);
+      await checkAction(row.missingAction, ["beta", "gamma"]);
+    }
+    assert.deepEqual((await repository.getEntry(id, "gamma")).definitions[0].tags, ["keep"]);
+    const { created, updated } = widgets.activity;
+    assert.deepEqual(created.map(row => row.day), ["2026-07-01", "2026-07-02"]);
+    assert.deepEqual(updated.map(row => row.day), ["2026-07-02", "2026-07-03"]);
+    await checkAction(created[0].action, ["alpha"]);
+    await checkAction(created[1].action, ["beta", "gamma"]);
+    await checkAction(updated[0].action, ["alpha", "gamma"]);
+    await checkAction(updated[1].action, ["beta"]);
+  } finally {
+    await repository.deleteDictionary(id);
+  }
+}
+
 async function checkTagSetAnalysisContract(repository) {
   const dictionary = await repository.createDictionary(normalizeDictionary({
     id: "dict-tag-set-analysis-contract",
@@ -2630,6 +2688,7 @@ async function runRepositoryContractTests({ createRepository, stopAfter = "all" 
     await checkWorkspaceAndEntryBatchContract(repository);
     await checkEntryFilterFactsContract(repository);
     await checkAnalysisQueryContract(repository);
+    await checkAnalysisFilters(repository);
     await checkTagSetAnalysisContract(repository);
 
     const preferences = await repository.updatePreferences({
