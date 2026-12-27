@@ -251,7 +251,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 }
 ```
 
-结构条件使用 SQL `EXISTS`，不建立排序结果、搜索会话、命中详情或摘要 DTO。规范化后相同的 filter 在请求内及当前 dictionary generation 的轻量事实缓存中只执行一次；任何成功写入都会随查询 generation 一并失效。验证错误使用 `invalid_entry_filter_facts_payload`、`invalid_entry_filter_facts`、`invalid_entry_filter_fact`、`invalid_entry_filter_fact_id` 或 `duplicate_entry_filter_fact_id`。
+结构条件使用 SQL `EXISTS`，不建立排序结果、搜索会话、命中详情或摘要 DTO。规范化后相同的 filter 在请求内及当前 dictionary generation 的轻量事实缓存中只执行一次；generation 前进时事实缓存随之失效。验证错误使用 `invalid_entry_filter_facts_payload`、`invalid_entry_filter_facts`、`invalid_entry_filter_fact`、`invalid_entry_filter_fact_id` 或 `duplicate_entry_filter_fact_id`。
 
 ## 实体 ID 校验约定
 
@@ -407,7 +407,7 @@ GET /api/dictionaries/:id/entries?filter=&q=&fields=&fuzzyFields=&part=&tags=&ta
 
 编辑器选择状态不通过完整词典 snapshot 预检目标 ID。没有当前选择时，普通列表首窗的第一项可作为初始选择；搜索或筛选排除当前词条时仍保留既有详情。显式导航直接读取 `/entries/:entryId`，`entry_not_found` 时恢复导航前选择并提示。删除当前词条只从虚拟列表已加载顺序选择下一项或上一项，没有已加载候选时等待刷新后的普通首窗；删除未选中词条不改变选择。词汇网络内部导航只消费已加载节点 DTO，不为选择目标扫描完整词典。
 
-当前搜索输入采用 250ms debounce，连续输入会重置计时；前端只采用与当前条件一致的响应。普通词条和词根组的首窗请求各自一次只发一个：上一个首窗尚未返回时，新查询的状态照常切换，但请求等它返回后才发出，其间被更新的查询替换掉的不再发送（`app/workspace/query-windows.ts` 的 `createLatestRequestGate()`）。服务端同步执行、无法丢弃已收到的查询，这样慢查询期间连续输入最多多算一次。后续窗口、定位和概览请求不经过这道闸门。后端所有排序以词条 ID 作为最终稳定键，避免同词形或同时间记录跨窗口边界漂移。`nextCursor` 表示顺序下一页，最后一页为空；`windowCursor` 始终绑定同一结果集合的起点，即使当前响应来自最后一页也可继续用于任意 `windowOffset`。两类 cursor 都绑定当前服务进程 epoch、词典查询缓存 generation 和规范化查询 descriptor；会话被 TTL/LRU 淘汰时后端可重建查询并继续读取，服务重启、成功写入或查询条件变化则返回 `query_cursor_stale`。前端收到 stale cursor 后从首窗重建查询。
+当前搜索输入采用 250ms debounce，连续输入会重置计时；前端只采用与当前条件一致的响应。普通词条和词根组的首窗请求各自一次只发一个：上一个首窗尚未返回时，新查询的状态照常切换，但请求等它返回后才发出，其间被更新的查询替换掉的不再发送（`app/workspace/query-windows.ts` 的 `createLatestRequestGate()`）。服务端同步执行、无法丢弃已收到的查询，这样慢查询期间连续输入最多多算一次。后续窗口、定位和概览请求不经过这道闸门。后端所有排序以词条 ID 作为最终稳定键，避免同词形或同时间记录跨窗口边界漂移。`nextCursor` 表示顺序下一页，最后一页为空；`windowCursor` 始终绑定同一结果集合的起点，即使当前响应来自最后一页也可继续用于任意 `windowOffset`。两类 cursor 都绑定当前服务进程 epoch、词典查询缓存 generation 和规范化查询 descriptor；会话被 TTL/LRU 淘汰时后端可重建查询并继续读取，服务重启、generation 变化或查询条件变化则返回 `query_cursor_stale`。前端收到 stale cursor 后从首窗重建查询。
 
 目标词条位于尚未加载的窗口时，当前前端不会根据完整词典 snapshot 猜测页号，而会请求：
 
@@ -620,7 +620,7 @@ tagRegistry: [{ tag, partOfSpeech, displayLabel, color, displayAmbiguous }]
 | `tag_registry_anchor_not_found` | 404 | `before` 不在目标区 |
 | `tag_registry_tag_in_use` | 409 | 删除在用标签，`details.entryCount` 为使用词条数 |
 
-每次修改都推进词典 `updatedAt`，不改写任何词条。添加、删除、移动和修改显示名使查询会话失效；只改颜色不失效，因为颜色只影响前端显示。修改显示名时，同一事务内更新用到该标签的词条的搜索记录，不重建整个投影。
+每次修改都推进词典 `updatedAt`，不改写任何词条。添加、删除、移动和修改显示名使查询会话失效；只改颜色时保留服务端查询会话，普通词条、搜索和词根组都能用原游标续页。修改显示名时，同一事务内更新用到该标签的词条的搜索记录，不重建整个投影。
 
 #### 其他端点
 

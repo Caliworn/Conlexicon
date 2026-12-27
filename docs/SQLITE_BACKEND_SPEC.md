@@ -394,14 +394,14 @@ SqliteDictionaryRepository
 
 ### 7.4 失效
 
-- 服务端为每个词典维护纯运行时 `cacheGeneration`。词条、模块、metadata、批处理、完整导入/覆盖和词典删除成功写入后，先递增 generation，再清除该词典会话；no-op 保存不写入、不失效，失败或回滚的事务不得使仍然有效的会话失效。基准证明必要之前不按模块收窄失效范围。
-- `cacheGeneration` 只保证本进程内缓存与 cursor 的正确性：不写入 SQLite、不随导出、不参与保存冲突判断，也不是业务 revision。`updatedAt` 用于前端页面 key 和诊断；两次写入落在同一毫秒时，generation 仍能区分。
+- 服务端为每个词典维护纯运行时 `cacheGeneration`。词条、模块、metadata、批处理、完整导入/覆盖和词典删除成功写入后，先递增 generation，再清除该词典会话。只改标签颜色时更新词典 `updatedAt`，保留 generation、会话和游标。no-op 保存不写入、不失效，失败或回滚的事务不得使仍然有效的会话失效。基准证明必要之前不按模块收窄失效范围。
+- `cacheGeneration` 只保证本进程内缓存与 cursor 的正确性：不写入 SQLite、不随导出、不参与保存冲突判断，也不是业务 revision。`updatedAt` 用于前端页面 key 和诊断，不计入服务端查询身份。两次写入落在同一毫秒时，generation 仍能区分。
 - 词根拓扑使用独立 relation generation：只有词条增删、来源目标变化、完整导入覆盖和词典删除使其失效（拓扑不依赖 lemma）。lemma 改名等普通保存和 `patchEntries()` 只同步缓存中的排序字段并清除排序视图，metadata、settings、IPA、docs、形态和语料保存不触碰拓扑。
 - 外部进程直接改写 `.sqlite` 不属于支持场景；服务重启自然清空全部运行时会话。
 
 ### 7.5 cursor 与重建
 
-cursor 由 `lib/result-window-cursor.js` 编码，绑定 process epoch、`cacheGeneration`、descriptor（或 feature 视图）digest 和 offset，客户端不得解析。缓存只是加速器，不是 cursor 正确性的必要状态：会话被 TTL/LRU 淘汰，或单项因超过容量从未缓存时，只要 epoch、generation 和 descriptor 仍匹配，就按 descriptor 重算并从 offset 继续。只有服务重启、成功写入或 descriptor 不匹配才返回 `query_cursor_stale`，前端从首窗重建查询并按列表锚点恢复位置。
+cursor 由 `lib/result-window-cursor.js` 编码，绑定 process epoch、`cacheGeneration`、descriptor（或 feature 视图）digest 和 offset，客户端不得解析。缓存只是加速器，不是 cursor 正确性的必要状态：会话被 TTL/LRU 淘汰，或单项因超过容量从未缓存时，只要 epoch、generation 和 descriptor 仍匹配，就按 descriptor 重算并从 offset 继续。服务重启、generation 变更或 descriptor 不匹配时返回 `query_cursor_stale`，前端从首窗重建查询并按列表锚点恢复位置。
 
 ### 7.6 容量与并发
 

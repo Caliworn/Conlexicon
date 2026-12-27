@@ -18,7 +18,6 @@ function checkDescriptorIdentity() {
   const first = createQueryDescriptor({
     kind: "entries",
     dictionaryId: "dict-a",
-    dictionaryUpdatedAt: "2026-07-16T00:00:00.000Z",
     cacheGeneration: 3,
     query: {
       q: "root",
@@ -35,7 +34,6 @@ function checkDescriptorIdentity() {
   const second = createQueryDescriptor({
     kind: "entries",
     dictionaryId: "dict-a",
-    dictionaryUpdatedAt: "2026-07-16T00:00:00.000Z",
     cacheGeneration: 3,
     query: {
       q: "root",
@@ -66,7 +64,6 @@ function checkDescriptorIdentity() {
     queryDescriptorKey(createQueryDescriptor({
       kind: "entries",
       dictionaryId: "dict-a",
-      dictionaryUpdatedAt: "2026-07-16T00:00:00.000Z",
       cacheGeneration: 3,
       query: {
         q: "root",

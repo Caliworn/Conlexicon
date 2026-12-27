@@ -270,6 +270,46 @@ async function checkDownstreamEffects(repository) {
   });
 }
 
+async function checkColorPaging(repository) {
+  const id = "dict-color-paging";
+  const dictionary = registryDictionary(id);
+  dictionary.updatedAt = "2024-01-01T00:00:00.000Z";
+  dictionary.entries[1].lemma = "stoneware";
+  await repository.importDictionarySnapshot(dictionary);
+  try {
+    const read = [
+      cursor => repository.queryEntries(id, { limit: 1, cursor }),
+      cursor => repository.queryEntries(id, { q: "stone", fields: "lemma", limit: 1, cursor }),
+      cursor => repository.queryRootGroups(id, { limit: 1, cursor }),
+    ];
+    const change = fields => callApi(repository, "POST", `/api/dictionaries/${id}/tag-registry/changes`,
+      { op: "update", tag: "n", ...fields });
+    const first = await Promise.all(read.map(query => query()));
+    const next = first.map(page => page.pageInfo.nextCursor);
+    assert.ok(next.every(Boolean));
+    const builds = repository.querySessionCache.stats().builds;
+    const before = repository.dictionaryQueryContext(id).updatedAt;
+    await change({ color: "red" });
+    assert.notEqual(repository.dictionaryQueryContext(id).updatedAt, before);
+    for (const [index, query] of read.entries()) {
+      const second = await query(next[index]);
+      assert.equal(second.items.length, 1);
+      const item = second.items[0];
+      assert.equal((item.root ?? item).id, "entry-verb");
+      assert.equal(second.pageInfo.hasMore, false);
+    }
+    assert.equal(repository.querySessionCache.stats().builds, builds, "color alone preserves cached orderings");
+
+    await change({ displayLabel: "Substantive" });
+    for (const [index, query] of read.entries()) {
+      await assert.rejects(() => query(next[index]), error => error.code === "query_cursor_stale"
+        && error.details.reason === "cache_generation", "a label change still invalidates all three queries");
+    }
+  } finally {
+    await repository.deleteDictionary(id);
+  }
+}
+
 async function checkSchemaConstraints(repository) {
   await withDictionary(repository, "dict-constraints", async () => {
     const db = repository.openDictionaryDatabase("dict-constraints");
@@ -438,6 +478,7 @@ async function main() {
     await checkRegistrationOnWrite(repository);
     await checkChanges(repository);
     await checkDownstreamEffects(repository);
+    await checkColorPaging(repository);
     await checkSchemaConstraints(repository);
     await checkExportAndImport(repository);
   } finally {
