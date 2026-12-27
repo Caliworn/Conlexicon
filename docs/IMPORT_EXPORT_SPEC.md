@@ -62,7 +62,7 @@ importDictionaryFromJsonPayload(payload, options)
 exportDictionarySnapshot(dictionary, options)
 ```
 
-`lib/legacy-dictionary-migration.mts` 负责转换旧字段并记录修复和警告。词典模型在所有记录就位后核对来源、例句连接和形态单元格。`SqliteDictionaryRepository.importDictionarySnapshot()` 将规范化后的词典写入 SQLite。目录迁移由 `scripts/migrate-json-data-to-sqlite.js` 调用同一转换服务。
+`lib/legacy-dictionary-migration.mts` 负责转换旧字段并记录修复和警告。词典模型在所有记录就位后核对来源、例句连接和形态单元格。`SqliteDictionaryRepository.importDictionarySnapshot()` 将规范化后的词典写入 SQLite。目录迁移由 `scripts/migrate-json-data-to-sqlite.mts` 调用同一转换服务。
 
 ## 5. 导入流程
 
@@ -127,7 +127,7 @@ Legacy JSON 导入应分为几个明确阶段：
 
 在词典管理页选择文件后，先处理词典资料的未保存修改，再读取文件。相同词典 ID 必须单独确认“导入并覆盖 / 取消”。读取文件、等待确认、提交和刷新期间，本窗口允许切页，暂时锁定旧工作区的编辑入口。取消或明确拒绝时恢复原词典与查询。覆盖已提交或结果未确认时，即使 ID 和时间戳未变也重新加载。若刷新失败，保留锁定，点击导航重试读取。
 
-**覆盖导入**前先导出备份，等所有窗口都保存完毕，导入期间暂停编辑。前端可以忽略旧工作区的回执，但现有写入接口只按实体 ID 选择目标。已经发出、在覆盖提交之后才到服务器的旧请求仍可能更新刚导入的同 ID 数据。若发生交错，重新打开并核对磁盘内容。两种写入顺序的复现用例见 `scripts/experiment/ordering.js`。
+**覆盖导入**前先导出备份，等所有窗口都保存完毕，导入期间暂停编辑。前端可以忽略旧工作区的回执，但现有写入接口只按实体 ID 选择目标。已经发出、在覆盖提交之后才到服务器的旧请求仍可能更新刚导入的同 ID 数据。若发生交错，重新打开并核对磁盘内容。两种写入顺序的复现用例见 `scripts/experiment/ordering.mts`。
 
 ## 6. 正式迁移流程
 
@@ -136,7 +136,7 @@ Legacy JSON 导入应分为几个明确阶段：
 目录级迁移由脚本执行，不提供启动时自动迁移 UI（产品内入口见第 12 节）：
 
 ```bash
-node scripts/migrate-json-data-to-sqlite.js --from <json-data-dir> --to <sqlite-data-dir>
+node scripts/migrate-json-data-to-sqlite.mts --from <json-data-dir> --to <sqlite-data-dir>
 ```
 
 脚本只写入不存在或为空的目标目录。源和目标不能相同或互相嵌套。检查同时使用传入路径与解析目录联接、符号链接后的实际路径。目标不存在时，先解析最近的已有父目录，再拼回待创建的路径段。源文件保持原样，标准输出给出 JSON 迁移报告。任一词典失败时脚本仍处理其余词典，结束时以非零状态退出。
@@ -247,7 +247,7 @@ JSON 导出顶层带 `tagRegistry`（含未使用的行，不含 `displayAmbiguo
 1. `server.js` 运行期只使用 SQLite repository；没有 JSON runtime repository 或存储后端 feature flag。
 2. 运行时 Node 必须支持 `node:sqlite`；不支持时启动给出明确错误，不引入其他存储后端兜底。
 3. 启动时不扫描、不自动迁移旧 JSON data，也不静默原地改写真实 `data/`。
-4. 旧 JSON 词典通过词典管理界面的 JSON 导入功能手动迁入 SQLite；批量迁移使用 `scripts/migrate-json-data-to-sqlite.js`，它直接只读旧数据目录，也是将来迁移向导的基础设施。
+4. 旧 JSON 词典通过词典管理界面的 JSON 导入功能手动迁入 SQLite；批量迁移使用 `scripts/migrate-json-data-to-sqlite.mts`，它直接只读旧数据目录，也是将来迁移向导的基础设施。
 5. JSON 导入/导出返回完整 dictionary-shaped JSON；这是交换和备份路径，不代表存储层使用 JSON。
 
 ### 10.2 回滚步骤

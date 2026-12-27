@@ -39,7 +39,7 @@
 - `offsets`：虚拟列表各行的像素位置（实测与估算高度的前缀和）。
 - `total`：全部权重之和。
 
-“`scrollTop` → 布局位置”在行内按像素比例插值；“布局位置 → `scrollTop`”是它的反函数。**不变量：在同一份布局上两者互为反函数**，权重可以是非整数。所以只要拖动期间布局不变，松手时从列表读出的位置就是指针给出的位置，抓手不会回跳。这条不变量由 `scripts/check-list-navigator.js` 测试。
+“`scrollTop` → 布局位置”在行内按像素比例插值；“布局位置 → `scrollTop`”是它的反函数。**不变量：在同一份布局上两者互为反函数**，权重可以是非整数。所以只要拖动期间布局不变，松手时从列表读出的位置就是指针给出的位置，抓手不会回跳。这条不变量由 `scripts/check-list-navigator.mts` 测试。
 
 拖动期间抓手只跟指针走，不读 `scrollTop`；松手后只把抓手同步到列表的实际位置，不移动列表。点轨道空白处只按比例跳转，不做精确对准；点刻度是离散跳转，先滚到估算位置，等所在窗加载完成，再用 `scrollVirtualListItemIntoViewStable` 对准该段第一行。
 
@@ -138,9 +138,9 @@
   - `minThumb`、`loadDelay`、`tickThreshold`、`tickGap`（默认 32、50、100、20）。
 
   概览为 `{ size, buckets: [{ start, count, full, short }] }`：分段按结果顺序排列，`start`、`count` 用布局单位，`full` 和 `short` 是气泡和刻度的标签。`size` 达到门槛才显示刻度。布局单位和 `size` 代表什么由调用方决定，位置和数量的文字也由调用方生成。
-- `lib/query-window-heights.mts`：两种模式各窗口的实测高度、占位高度与缩放系数，由 `scripts/check-query-window-heights.js` 测试。
-- `lib/root-group-layout.mts`：词根模式的行权重、窗口权重公式、展开记录修正和分段起点换算（`segmentStarts()`），由 `scripts/check-root-group-layout.js` 测试。
-- `lib/entry-overview-model.mts`：分段切分、时间粒度、时区边界和排序单位，由 `scripts/check-entry-overview.js` 测试。
+- `lib/query-window-heights.mts`：两种模式各窗口的实测高度、占位高度与缩放系数，由 `scripts/check-query-window-heights.mts` 测试。
+- `lib/root-group-layout.mts`：词根模式的行权重、窗口权重公式、展开记录修正和分段起点换算（`segmentStarts()`），由 `scripts/check-root-group-layout.mts` 测试。
+- `lib/entry-overview-model.mts`：分段切分、时间粒度、时区边界和排序单位，由 `scripts/check-entry-overview.mts` 测试。
 - `app/components/entry-navigator.ts` 管理布局、气泡和跳到刻度后的对齐，`app/workspace/list-overview.ts` 按本次查询管理概览请求和缓存，`app/components/list-segments.ts` 换算刻度。选词定位由 `app/components/entry-location.ts` 单独管理。用户滚轮、触摸、滚动键或新定位会使旧操作失去后续对齐权限，数据仍可进入当前查询的窗口。
 - 以后接入语料列表或质量页列表时，按第二个数据来源的需要调整控制器的接口，现在不预先适配。
 
@@ -156,6 +156,6 @@
 
 ## 9. 测试与验收
 
-- Node 检查（都在 `node scripts/check-all.js` 中）：`check-list-navigator.js`（换算的互逆不变量、抓手几何、刻度合并与分块）、`check-root-group-layout.js`（权重公式、展开记录修正、分段起点）、`check-query-window-heights.js`（淘汰、重载、换查询时的窗口高度）、`check-entry-overview.js`（排序单位、时间粒度、时区边界、按排序顺序切段与无日期段、仓库与路由的概览、两种模式的分段一致、非法时区）。
+- Node 检查（都在 `node scripts/check-all.mts` 中）：`check-list-navigator.mts`（换算的互逆不变量、抓手几何、刻度合并与分块）、`check-root-group-layout.mts`（权重公式、展开记录修正、分段起点）、`check-query-window-heights.mts`（淘汰、重载、换查询时的窗口高度）、`check-entry-overview.mts`（排序单位、时间粒度、时区边界、按排序顺序切段与无日期段、仓库与路由的概览、两种模式的分段一致、非法时区）。
 - 浏览器面板驱动不了原生滚动条，但导航条可以用模拟指针事件测拖动、点轨道和点刻度；落点误差用 1 万条压力词典测。
 - 按 `AGENTS.md` 的 UI 验收检查项：中英文、明暗、三套皮肤、320／480／768／1024／1440px、长词形和大词典。真实鼠标滚轮、触控板惯性、触屏和读屏须人工确认，未完成的项记在交接文档。

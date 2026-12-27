@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2023", "es2024.string", "es2024.promise", "dom", "dom.iterable"],
+    "types": ["node"]
+  },
+  "files": ["playwright.config.ts", "scripts/browser-globals.d.ts"],
+  "include": ["e2e/**/*.ts"]
+}

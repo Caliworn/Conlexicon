@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Check production TypeScript under its actual browser, server and worker
-// options. tsc checks the tools and vue-tsc checks templates separately.
+// options. tsc checks tools and Playwright, vue-tsc checks templates separately.
 // Each project has explicit roots. Production imports also follow the layer and cycle rules.
 // Counter-examples exercise both accepted and rejected inputs.
 // See docs/APP_SHELL_SPEC.md 5.8 and scripts/browser-globals.d.ts.
@@ -17,6 +17,7 @@ const VUE_CONFIG = "tsconfig.vue.json";
 const WORKER_CONFIG = "tsconfig.worker.json";
 const SERVER_CONFIG = "tsconfig.server.json";
 const TOOLS_CONFIG = "tsconfig.tools.json";
+const E2E_CONFIG = "tsconfig.e2e.json";
 const PAGES = ["index.html", "liquid-glass-lab.html", "control-gallery.html", "layered-acrylic-lab.html"];
 
 // The declaration files of the compiler and of Node, parsed once for all the programs: each case is
@@ -26,6 +27,7 @@ const librarySources = new Map<string, ts.SourceFile | undefined>();
 interface Project { files: string[]; options: ts.CompilerOptions }
 type Roots = Pick<Project, "files">;
 type Production = { browser: Roots; worker: Roots; server: Roots };
+type Development = { tools: Roots; e2e: Roots };
 const LISTED_LAYERS = ["classic", "helper", "shared", "browser", "geometry", "worker"] as const;
 type ListedLayer = typeof LISTED_LAYERS[number];
 type Layers = Record<ListedLayer, ReadonlySet<string>>;
@@ -66,8 +68,9 @@ function viewProject() {
     [{ extension: ".vue", isMixedContent: true, scriptKind: ts.ScriptKind.Deferred }]);
   if (parsed.errors.length) throw new Error(ts.flattenDiagnosticMessageText(parsed.errors[0].messageText, " "));
   const files = parsed.fileNames.map(file => path.relative(ROOT_DIR, file).split(path.sep).join("/")).filter(file => file.startsWith("ui/"));
-  const templates = config.config.vueCompilerOptions;
-  if (!parsed.options.strict || !parsed.options.noEmit || !templates?.strictTemplates
+  const templates: Record<string, unknown> | undefined = config.config.vueCompilerOptions;
+  checkOptions(VUE_CONFIG, parsed.options);
+  if (!templates?.strictTemplates
     || ["checkUnknownProps", "checkUnknownEvents", "checkUnknownDirectives", "checkUnknownComponents", "strictVModel"]
       .some(option => templates[option] === false)) {
     throw new Error("Vue scripts and templates must use strict checks");
@@ -92,29 +95,36 @@ function readView(file: string, source: string, problems: string[]) {
   return descriptor.scriptSetup?.content ?? "";
 }
 
-// Discover roots independently. A missing file in the project cannot be
-// masked by an import resolving to it or by excluding it everywhere.
-function sourceFiles() {
-  const dirs = ["app", "lib", "scripts", "e2e", "ui"];
-  const files = ts.sys.readDirectory(ROOT_DIR, [".ts", ".mts", ".cts", ".tsx", ".vue"],
-    ["lib/vendor", "**/node_modules", "**/.tmp", "**/test-results"],
-    ["*", ...dirs.map((dir) => `${dir}/**/*`)]);
-  for (const dir of ["app", "ui", "lib"]) {
-    files.push(...ts.sys.readDirectory(path.join(ROOT_DIR, dir), [".js", ".jsx", ".mjs", ".cjs"], ["vendor"]));
-  }
-  return files.map((file) => path.relative(ROOT_DIR, file).split(path.sep).join("/"));
+// Discover roots independently. The compiler's include globs skip *.min.js
+// and hidden files. Walk source directories without following directory links
+// or entering local data, dependencies, generated output or private tools.
+const excludedDirectories = new Set(["data", "dist/conlexicon", "electron-shell", "lib/vendor"]);
+function sourceFiles(directory = ""): string[] {
+  return fs.readdirSync(path.join(ROOT_DIR, directory), { withFileTypes: true }).flatMap(entry => {
+    const file = path.posix.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.name === "test-results"
+        || excludedDirectories.has(file)) return [];
+      return sourceFiles(file);
+    }
+    return /\.(?:[cm]?[jt]s|[jt]sx|vue)$/i.test(file) ? [file] : [];
+  });
 }
 
 function checkCoverage(
-  sources: string[], { browser, worker, server }: Production, pageScripts: string[], ui: string[], tools: Roots,
+  sources: string[], { browser, worker, server }: Production, pageScripts: string[], ui: string[], { tools, e2e }: Development,
 ) {
   const problems: string[] = [];
   const browserFiles = new Set([...browser.files, ...ui]);
   const serverFiles = new Set(server.files);
   const toolFiles = new Set(tools.files);
-  const listed = new Set([...browserFiles, ...worker.files, ...serverFiles, ...toolFiles]);
+  // The E2E project shares the classic scripts' declarations with the browser.
+  const testFiles = new Set(e2e.files.filter(file => file !== "scripts/browser-globals.d.ts"));
+  const listed = new Set([...browserFiles, ...worker.files, ...serverFiles, ...toolFiles, ...testFiles]);
   const frontEnd = new Set(pageScripts);
   for (const file of sources) {
+    if (file === "server.js") continue; // One-line CommonJS bootstrap, exercised by check-default-repository.
+    if (/\.(?:[cm]?js|jsx)$/i.test(file)) problems.push(`${file}: use TypeScript for project code`);
     if (!listed.has(file)) problems.push(`${file}: not listed or included in any TypeScript project`);
     if (file.startsWith("app/") && !file.endsWith(".ts")) problems.push(`${file}: app modules must use TypeScript`);
     if (file.startsWith("lib/") && !file.endsWith(".mts") && !file.endsWith(".ts")) problems.push(`${file}: lib modules must use TypeScript`);
@@ -126,6 +136,9 @@ function checkCoverage(
     if (tool && !toolFiles.has(file)) {
       problems.push(`${file}: missing from ${TOOLS_CONFIG}`);
     }
+    if (file === "playwright.config.ts" || file.startsWith("e2e/")) {
+      if (!file.endsWith(".ts") || !testFiles.has(file)) problems.push(`${file}: missing TypeScript root in ${E2E_CONFIG}`);
+    }
   }
   for (const file of frontEnd) {
     if (!browserFiles.has(file)) problems.push(`${file}: missing from ${BROWSER_CONFIG}`);
@@ -134,12 +147,25 @@ function checkCoverage(
   for (const file of worker.files) {
     if (serverFiles.has(file)) problems.push(`${file}: ${SERVER_CONFIG} must exclude it; it runs in the browser and the worker only`);
   }
-  for (const file of toolFiles) {
+  for (const file of [...toolFiles, ...testFiles]) {
+    if (toolFiles.has(file) && testFiles.has(file)) problems.push(`${file}: duplicate tools and Playwright roots`);
     if (serverFiles.has(file) || browserFiles.has(file) || worker.files.includes(file)) {
-      problems.push(`${file}: tools must not be production roots`);
+      problems.push(`${file}: tools and browser tests must not be production roots`);
     }
   }
   return problems;
+}
+
+function checkOptions(config: string, options: ts.CompilerOptions) {
+  const strictFlags = [
+    "alwaysStrict", "noImplicitAny", "noImplicitThis", "strictBindCallApply", "strictBuiltinIteratorReturn",
+    "strictFunctionTypes", "strictNullChecks", "strictPropertyInitialization", "useUnknownInCatchVariables",
+  ] as const;
+  if (!options.strict || !options.noEmit || !options.erasableSyntaxOnly || !options.verbatimModuleSyntax
+    || !options.allowImportingTsExtensions || !options.noUnusedLocals || options.allowJs || options.noCheck
+    || options.skipLibCheck || strictFlags.some(flag => options[flag] === false)) {
+    throw new Error(`${config}: inherit the strict TypeScript options from tsconfig.base.json`);
+  }
 }
 
 // A config's options and the files it lists or includes, relative to root.
@@ -154,6 +180,7 @@ function readConfig(config: string): Project {
   if (parsed.errors.length) {
     throw new Error(parsed.errors.map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")).join("\n"));
   }
+  checkOptions(config, parsed.options);
   const relative = (fileName: string) => path.relative(ROOT_DIR, fileName).split(path.sep).join("/");
   return { options: parsed.options, files: parsed.fileNames.map(relative) };
 }
@@ -210,7 +237,7 @@ function checkTypes({ root, files, readFile, exists, layers, options, ui = [] }:
   host.fileExists = name => isOwn(name) ? readFile(relative(name)) !== undefined : fileExists(name);
   // Module resolution asks whether a folder exists before it looks for a file in it.
   const ownDirs = new Set([...ownFiles].flatMap((fileName) => {
-    const dirs = [];
+    const dirs: string[] = [];
     for (let dir = path.dirname(fileName); dir.length >= root.length; dir = path.dirname(dir)) dirs.push(dir);
     return dirs;
   }));
@@ -540,7 +567,7 @@ const ACCEPTED: Example[] = [
 ];
 
 function checkCounterExamples(options: ts.CompilerOptions, counterExamples: CounterExample[], accepted: Example[]) {
-  const failures = [];
+  const failures: string[] = [];
   const root = path.join(ROOT_DIR, ".counter-examples");
   const run = (files: Fixture) => checkTypes({
     root,
@@ -582,11 +609,43 @@ function existsExactly(file: string) {
   return fs.statSync(entry).isFile();
 }
 
+// tsc checks these projects separately. Enforce the same source rules here,
+// inspecting actual comments so strings containing negative examples are safe.
+function checkDevelopmentSource(file: string, source: string) {
+  const problems: string[] = [];
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+  const directives = source.includes("@ts-") || source.includes("@vue-");
+  function checkPath(specifier: ts.Node | undefined) {
+    if (!specifier || !ts.isStringLiteralLike(specifier) || !specifier.text.startsWith(".")) return;
+    const target = path.posix.join(path.posix.dirname(file), specifier.text);
+    if (!existsExactly(target)) problems.push(`${file}: check extension and case of ${specifier.text}`);
+  }
+  function visit(node: ts.Node) {
+    if (node.kind === ts.SyntaxKind.AnyKeyword) problems.push(`${file}: explicit any in development code`);
+    if (directives) {
+      for (const { pos, end } of ts.getLeadingCommentRanges(source, node.pos) ?? []) {
+        checkSuppression(file, source.slice(pos, end), problems);
+      }
+    }
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      checkPath(node.moduleSpecifier);
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+      checkPath(node.argument.literal);
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      checkPath(node.arguments[0]);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return problems;
+}
+
 const browser = readConfig(BROWSER_CONFIG);
 const worker = readConfig(WORKER_CONFIG);
 const server = readConfig(SERVER_CONFIG);
 const production = { browser, worker, server };
 const tools = readConfig(TOOLS_CONFIG);
+const e2e = readConfig(E2E_CONFIG);
 const layers = readLayers(production);
 const ui = viewProject();
 const coverageCases: [string, RegExp][] = [
@@ -599,14 +658,36 @@ const coverageCases: [string, RegExp][] = [
   ["first.ts", /missing from tsconfig.browser/],
   ["scripts/example.mts", /missing from tsconfig.tools/],
   ["vite.config.mts", /missing from tsconfig.tools/],
+  ["playwright.config.ts", /missing TypeScript root in tsconfig.e2e/],
+  ["e2e/support/helper.ts", /missing TypeScript root in tsconfig.e2e/],
+  ["e2e/nested/example.spec.ts", /missing TypeScript root in tsconfig.e2e/],
+  ["scripts/nested/tool.cjs", /use TypeScript/],
+  ["e2e/example.spec.js", /use TypeScript/],
+  ["external/nested/helper.mjs", /use TypeScript/],
+  ["scripts/nested/tool.min.js", /use TypeScript/],
+  ["e2e/shared.ts", /duplicate tools and Playwright roots/],
   ["scripts/type-tests/tools/case.mts", /must not be production roots/],
 ];
 const empty = { files: [] };
 const toolTest = "scripts/type-tests/tools/case.mts";
 const missing = checkCoverage(coverageCases.map(([file]) => file), {
   browser: empty, worker: empty, server: { files: ["first.ts", "vite.config.mts", "scripts/example.mts", toolTest] },
-}, ["first.ts"], [], { files: [toolTest] });
+}, ["first.ts"], [], { tools: { files: [toolTest, "e2e/shared.ts"] }, e2e: { files: ["e2e/shared.ts"] } });
+const developmentCases: [string, string, RegExp | null][] = [
+  ["e2e/example.spec.ts", "const value: any = 0;", /explicit any/],
+  ["scripts/example.mts", "// @ts-nocheck\nexport const value = 0;", /type suppression/],
+  ["e2e/example.spec.ts", 'import "./support/app";', /extension and case/],
+  ["e2e/example.spec.ts", 'type API = typeof import("./support/App.ts");', /extension and case/],
+  ["scripts/example.mts", 'const run = () => import("./demo.js");', /extension and case/],
+  ["e2e/example.spec.ts", 'import "./support/app.ts";', null],
+  ["scripts/example.mts", 'const example = "// @ts-ignore";', null],
+];
 const selfCheck = [
+  ...developmentCases.flatMap(([file, source, expected]) => {
+    const errors = checkDevelopmentSource(file, source);
+    const passed = expected ? errors.some(error => expected.test(error)) : !errors.length;
+    return passed ? [] : [`unexpected source check for ${file}: ${source}`];
+  }),
   ...coverageCases.filter(([file, message]) => !missing.some((problem) => problem.startsWith(file + ":") && message.test(problem)))
     .map(([file]) => `coverage check did not report ${file}`),
   ...checkCounterExamples(browser.options, COUNTER_EXAMPLES, ACCEPTED),
@@ -625,8 +706,10 @@ const readFile = (file: string) => {
     throw error;
   }
 };
-const coverage = checkCoverage(sourceFiles(), production, ["workbench.ts", "ui/main.ts", ...layers.classic, ...layers.helper], ui, tools);
-const problems = [...coverage, ...[browser, worker, server].flatMap(({ options, files }) => checkTypes({
+const coverage = checkCoverage(sourceFiles(), production, ["workbench.ts", "ui/main.ts", ...layers.classic, ...layers.helper], ui, { tools, e2e });
+const development = [...tools.files, ...e2e.files].flatMap(file =>
+  checkDevelopmentSource(file, fs.readFileSync(path.join(ROOT_DIR, file), "utf8")));
+const problems = [...coverage, ...development, ...[browser, worker, server].flatMap(({ options, files }) => checkTypes({
   root: ROOT_DIR, files, readFile, exists: existsExactly, layers, options, ui: files === browser.files ? ui : [],
 }))];
 if (problems.length) {
@@ -635,7 +718,7 @@ if (problems.length) {
   process.exit(1);
 }
 const modules = ({ files }: Roots) => files.filter(file => !file.endsWith(".d.ts")).length;
-const cases = [coverageCases, COUNTER_EXAMPLES, ACCEPTED, WORKER_COUNTER_EXAMPLES, WORKER_ACCEPTED, SERVER_COUNTER_EXAMPLES, SERVER_ACCEPTED]
+const cases = [coverageCases, developmentCases, COUNTER_EXAMPLES, ACCEPTED, WORKER_COUNTER_EXAMPLES, WORKER_ACCEPTED, SERVER_COUNTER_EXAMPLES, SERVER_ACCEPTED]
   .reduce((total, list) => total + list.length, 0);
 console.log(`Type checks passed (${modules(browser)} browser, ${ui.length} Vue project files, ${modules(worker)} worker, `
-  + `${modules(server)} server modules, ${modules(tools)} tools, ${cases} cases).`);
+  + `${modules(server)} server modules, ${modules(tools)} tools, ${modules(e2e)} Playwright files, ${cases} cases).`);

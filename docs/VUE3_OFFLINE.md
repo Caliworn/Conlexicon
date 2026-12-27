@@ -12,7 +12,7 @@
 
 ```bash
 node -v
-node scripts/demo.js --entries 60
+node scripts/demo.mts --entries 60
 ```
 
 用浏览器打开终端打印的 `http://localhost:...`。每次演示都会在系统临时目录创建新的 SQLite 词典。端口由系统分配。也可以改为 `--entries 3000` 或 `--entries 10000` 体验大列表。
@@ -26,7 +26,7 @@ node scripts/demo.js --entries 60
 单独运行离线版不依赖 Git。若另有构典的完整 Git 克隆，可在**克隆根目录**执行下列命令，假定离线目录和克隆目录并排放置。
 
 ```bash
-node ../offline/scripts/demo.js --pair --entries 60
+node ../offline/scripts/demo.mts --pair --entries 60
 ```
 
 这时需要 Git 和 tar，无需安装 npm 依赖。命令仅读取本地历史中的 `5d49d83`，将原版程序导出到临时目录。分别打开终端列出的两个本机地址。两边使用不同端口和独立 SQLite 目录，同一批生成数据可直接对照。停止前分别导出需要的修改，Ctrl+C 正常退出会清理两份词典及导出的原版程序。

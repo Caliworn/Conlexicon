@@ -3,7 +3,7 @@
   "compilerOptions": {
     "module": "nodenext",
     "moduleResolution": "nodenext",
-    "lib": ["es2023", "es2024.string", "dom", "dom.iterable"],
+    "lib": ["es2023", "es2024.string", "es2024.promise", "dom", "dom.iterable"],
     "types": ["node"]
   },
   "files": ["vite.config.mts"],

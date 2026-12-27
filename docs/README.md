@@ -2,7 +2,7 @@
 
 本目录收纳 Conlexicon 的长期技术契约、当前架构说明和活跃专题计划。项目介绍、运行方式和用户可见功能见仓库根目录的 [README](../README.md)；长期协作规则与当前阶段交接分别见 [AGENTS.md](../AGENTS.md) 和 [NEXT_IMPLEMENTATION_HANDOFF.md](../NEXT_IMPLEMENTATION_HANDOFF.md)。
 
-前端使用 Vue 3 和 TypeScript。安装和构建见[本地运行](../README.md#run-locally--本地运行)。排查页面行为时，可从[外壳规范第 5 节](APP_SHELL_SPEC.md#5-前端代码结构)找到组件、业务会话和写回入口。
+前端使用 Vue 3。应用、服务端、开发工具和浏览器测试的类型边界见[TypeScript 规范](APP_SHELL_SPEC.md#58-typescript)。安装和构建见[本地运行](../README.md#run-locally--本地运行)。排查页面行为时，可从[外壳规范第 5 节](APP_SHELL_SPEC.md#5-前端代码结构)找到组件、业务会话和写回入口。
 
 ## 文档索引
 
@@ -15,14 +15,13 @@
 | [Audit Open Issues](AUDIT_OPEN_ISSUES.md) | 长期清单 | 审计、安全审计与技术债复查中所有未解决问题的唯一清单：保存一致性、规则执行与算法、无关全量工作、代码质量与待测风险，含处理顺序；不含皮肤与视觉问题。 |
 | [SQLite Backend Specification](SQLITE_BACKEND_SPEC.md) | 现行规范 | SQLite 存储形态、索引串行与原子写入、repository 分层与能力边界、schema、搜索 projection、查询会话与结果缓存（身份、失效、cursor 重建、容量），以及基准前暂缓的优化。 |
 | [Import and Export Specification](IMPORT_EXPORT_SPEC.md) | 现行规范 | 旧 JSON 导入与转换服务、目录迁移脚本、导出 profile、备份与回滚；未实装的 SQLite／XLSX 交换与产品内迁移入口。 |
-| [TypeScript Plan](TYPESCRIPT_PLAN.md) | 迁移计划 | 前端、共享模型和服务端的类型边界，剩余迁移范围及严格检查的验收条件。 |
 | [词条版本条件保存计划](ENTRY_INCREMENTAL_SAVE_PLAN.md) | 设计草案 | 审计 A05，`PUT` 基于 `updatedAt` 的条件保存与多窗口冲突确认。 |
 | [Search Optimization Plan](SEARCH_OPTIMIZATION_PLAN.md) | 设计草案 | 词条搜索：匹配程度优先排序、以编辑距离取代子序列的模糊语义、命中显示与搜索性能，附基准与原型数据。 |
 | [Definition Tag Specification](DEFINITION_TAG_SPEC.md) | 现行规范 | 释义标签与多词性词条的数据原则、编辑、显示、质量规则、词性统计及逐释义的自动形态输入。 |
 | [Tag Manager Specification](TAG_MANAGER_SPEC.md) | 现行规范 | 标签管理页的布局、行内控件、搜索与添加、显示面板、压缩视图、键盘、窄屏、跳转和验收。数据语义见 API Contract 的标签登记表一节。 |
 | [Morphology Specification](MORPHOLOGY_SPEC.md) | 现行规范 | 自动形态的模型（槽位与 elsewhere、逐释义匹配、行列 ID、格的状态、表继承、syncretism）、“形态表格”页的结构与表格视图、试算和保存前影响、词条侧的详情与编辑器，以及设计取舍和与规则引擎的边界。数据形状与端点见 API Contract。 |
 | [List Navigator Specification](LIST_NAVIGATOR_SPEC.md) | 现行规范 | 词条列表普通模式与词根模式的自定义导航条：外观与交互、按结果下标与估算高度定位、窗口加载与缩放、拖动时的加载与立即测高、分段与排序单位、隐藏原生滚动条与滚轮转发、模块接口与设计取舍；概览接口见 API 契约“列表概览”。 |
-| [App Shell Specification](APP_SHELL_SPEC.md) | 现行规范 | 响应式布局、未保存检查、导航与浮层。`ui/` 组件、`workbench.ts` 装配、`app/` 业务会话与工作区之间的分工和测试入口。 |
+| [App Shell Specification](APP_SHELL_SPEC.md) | 现行规范 | 响应式布局、未保存检查、导航与浮层。`ui/` 组件、`workbench.ts` 装配、`app/` 业务会话与工作区之间的分工、测试入口和 TypeScript 项目边界。 |
 | [Offline Use](VUE3_OFFLINE.md) | 运行说明 | 随离线目录分发的启动、试用、数据保留和旧版对照说明。 |
 | [Touch, Focus and Accessibility Plan](TOUCH_FOCUS_A11Y_PLAN.md) | 计划 | 触摸替代交互、输入能力判定、命中区域、焦点管理与无障碍验收。 |
 | [Corpus Specification](CORPUS_SPEC.md) | 现行规范 | 语料库的范围、Gloss 格式与渲染、ExPex 复制、语料页（保存、分组、排序、在当前句后新建）、释义例句区、语料库质量、文本框快捷键与设计取舍。 |
@@ -43,7 +42,7 @@
 4. 处理查询窗口、cursor、筛选或功能结果时，读 API Contract 的“读取 API”与“分析、功能结果与质量查询”两节。
 5. 修改主题、材质或组件视觉时先读 [Style Skin Plan](STYLE_SKIN_PLAN.md)；实现层叠玻璃或液态玻璃时再读各自的皮肤规范。
 6. 修改语料库、Gloss 解析或例句前读 [Corpus Specification](CORPUS_SPEC.md)。
-7. 修改前端导航和编辑流程时，先读[未保存检查](APP_SHELL_SPEC.md#未保存检查)和[前端代码结构](APP_SHELL_SPEC.md#5-前端代码结构)。类型迁移范围和验收见 [TS 迁移计划](TYPESCRIPT_PLAN.md)。
+7. 修改前端导航和编辑流程时，先读[未保存检查](APP_SHELL_SPEC.md#未保存检查)和[前端代码结构](APP_SHELL_SPEC.md#5-前端代码结构)。类型项目、文件覆盖和依赖边界见[TypeScript 规范](APP_SHELL_SPEC.md#58-typescript)。
 8. 开始阶段 A+ 或其他计划前，先读对应计划文档并按 `AGENTS.md` 做独立复评。追溯历史决策背景时再查 [Handoff History](archive/HANDOFF_HISTORY.md)。
 
 文档中以反引号标出的源码和脚本路径默认相对于仓库根目录；Markdown 链接则相对于当前文档解析。

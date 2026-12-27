@@ -101,7 +101,7 @@ Gloss 有什么就渲染什么：前言、按项对齐的 `\gla`／`\glb`／`\gl
 - 解析器把层内的 `//` 当文字，ExPex 却在第一个 `//` 处结束这一层，所以层内的 `//` 输出为 `/{}/`，印出来相同。
 - 单条复制时，有解析提示（`issues`）的条目复制原文并提示用户；内容为空（含只有注释）时不复制，只提示。
 - 整组复制时，有解析提示的条目整条注释掉，空语料跳过，格式见 [API 契约](API_CONTRACT.md#语料与例句连接)的 `/corpus/expex`。层内的其他命令仍原样输出，能否编译还取决于目标文档是否定义了它们。
-- `scripts/latex-expex-probe.js` 用 pdflatex 编译几组覆盖上述规则的输出（含整组）。它需要装有 ExPex 的 TeX，所以不在 `check-all` 里；PATH 上没有 pdflatex 时，在 Windows 上改用 WSL 里的。改动复制规则后运行它。
+- `scripts/latex-expex-probe.mts` 用 pdflatex 编译几组覆盖上述规则的输出（含整组）。它需要装有 ExPex 的 TeX，所以不在 `check-all` 里；PATH 上没有 pdflatex 时，在 Windows 上改用 WSL 里的。改动复制规则后运行它。
 
 ## 5. 语料页
 
@@ -222,7 +222,7 @@ Gloss 有什么就渲染什么：前言、按项对齐的 `\gla`／`\glb`／`\gl
 
 ## 10. 验收
 
-- 契约与模型：`scripts/check-corpus.js`（导入、连接、搜索、分组操作、整组复制、质量）、`scripts/check-gloss-model.js`（解析、行内标记、复制）、`scripts/check-quality-model.js`。
-- 草稿、保存队列、自动保存与退出：`e2e/saves.spec.js`、`e2e/autosave.spec.js`、`e2e/corpus.spec.js`。
-- ExPex：`scripts/latex-expex-probe.js`。
-- 规模：`scripts/benchmark-corpus.js --corpus 10000,100000`，列表只加载和渲染可见窗口；已知代价与候选优化见交接文档“语料大数据量”。
+- 契约与模型：`scripts/check-corpus.mts`（导入、连接、搜索、分组操作、整组复制、质量）、`scripts/check-gloss-model.mts`（解析、行内标记、复制）、`scripts/check-quality-model.mts`。
+- 草稿、保存队列、自动保存与退出：`e2e/saves.spec.ts`、`e2e/autosave.spec.ts`、`e2e/corpus.spec.ts`。
+- ExPex：`scripts/latex-expex-probe.mts`。
+- 规模：`scripts/benchmark-corpus.mts --corpus 10000,100000`，列表只加载和渲染可见窗口；已知代价与候选优化见交接文档“语料大数据量”。

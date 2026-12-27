@@ -111,4 +111,4 @@
 - 显示名编辑中登记表被改动时，已输入内容不丢失；
 - 导航展开和收起时，560px 容器宽度两侧的行布局。
 
-数据行为由 `scripts/check-tag-registry.js` 覆盖。
+数据行为由 `scripts/check-tag-registry.mts` 覆盖。

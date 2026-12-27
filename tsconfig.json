@@ -4,6 +4,7 @@
     { "path": "./tsconfig.browser.json" },
     { "path": "./tsconfig.server.json" },
     { "path": "./tsconfig.worker.json" },
-    { "path": "./tsconfig.tools.json" }
+    { "path": "./tsconfig.tools.json" },
+    { "path": "./tsconfig.e2e.json" }
   ]
 }

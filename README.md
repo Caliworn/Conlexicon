@@ -143,23 +143,27 @@ After `npm ci`, choose the check you need. Browser tests run the type checks and
 
 | Check / 检查 | Command / 命令 |
 | --- | --- |
-| Types and templates / 类型与模板 | `npm run check:types` |
-| All Node checks after building / 构建后的全部 Node 检查 | `node scripts/check-all.js` |
+| Application, tools, Playwright and Vue template types / 应用、工具、Playwright 与 Vue 模板类型 | `npm run check:types` |
+| All Node checks after building / 构建后的全部 Node 检查 | `node scripts/check-all.mts` |
 | Model, SQLite and API checks in a built source copy / 已构建源码副本的模型、SQLite 与 API 检查 | `node scripts/business-checks.mts` |
-| One browser suite / 单个浏览器测试文件 | `npm run check:e2e -- e2e/editor.spec.js` |
+| One browser suite / 单个浏览器测试文件 | `npm run check:e2e -- e2e/editor.spec.ts` |
 | All browser suites / 全部浏览器用例 | `npm run check:e2e -- --workers=2` |
 
-The full Node suite includes the business checks. In a source copy with `dist/conlexicon/` and no `node_modules/`, run only `business-checks.mts`. The smaller offline distribution omits the test suite.
+The full Node suite includes the business checks. In a source copy with `dist/conlexicon/` and no `node_modules/`, run only `node scripts/business-checks.mts`. The smaller offline distribution omits the test suite.
 
-完整 Node 检查已经包含业务检查。保留了 `dist/conlexicon/`、未安装开发依赖的源码副本可单独运行 `business-checks.mts`。离线运行包不包含这套检查。
+完整 Node 检查已经包含业务检查。保留了 `dist/conlexicon/`、未安装开发依赖的源码副本可单独运行 `node scripts/business-checks.mts`。离线运行包不包含这套检查。
 
-In a complete Git clone, `node scripts/check-demo.js --pair` additionally checks identical starting data, independent updates, port conflicts and cleanup for the live comparison.
+In a complete Git clone, `node scripts/check-demo.mts --pair` additionally checks identical starting data, independent updates, port conflicts and cleanup for the live comparison.
 
-完整 Git 克隆还可执行 `node scripts/check-demo.js --pair`，核对两版初始数据相同、后续修改隔离、端口冲突和退出清理。
+完整 Git 克隆还可执行 `node scripts/check-demo.mts --pair`，核对两版初始数据相同、后续修改隔离、端口冲突和退出清理。
 
-Each browser case uses a real Node process and a fresh temporary database. The [archived comparison](docs/archive/VUE3_EXPERIMENT.md) describes the original Vue migration. When using the demo, replace 4173 in the tool addresses below with the printed port.
+Each browser case uses a real Node process and a fresh temporary database. After building, `npm run compare` measures startup and writes results under `.tmp/experiment/`. To compare with the pre-Vue version, add `-- --base <directory>` with a separate export of `5d49d83`. See `npm run compare -- --help` for other suites and the [archived comparison](docs/archive/VUE3_EXPERIMENT.md) for the original measurements.
 
-浏览器测试每例创建独立的临时数据库和 Node 进程。Vue 迁移时的对照方法和原始测量见[历史报告](docs/archive/VUE3_EXPERIMENT.md)。使用演示服务访问以下辅助页时，把 4173 换成终端打印的端口。
+浏览器测试每例创建独立的临时数据库和 Node 进程。构建后运行 `npm run compare` 可测量启动耗时，结果写入 `.tmp/experiment/`。要与 Vue 迁移前的版本对照，先将 `5d49d83` 导出到独立目录，再加上 `-- --base <目录>`。其他测量项目见 `npm run compare -- --help`，Vue 迁移时的原始测量见[历史报告](docs/archive/VUE3_EXPERIMENT.md)。
+
+When using the demo, replace 4173 in the tool addresses below with the printed port.
+
+使用演示服务访问以下辅助页时，把 4173 换成终端打印的端口。
 
 ### Liquid Glass Lab / 液态玻璃实验页
 
@@ -211,7 +215,7 @@ Startup leaves legacy JSON dictionaries untouched. Import individual files from 
 启动时不会自动迁移旧 JSON 词典。单个文件可从词典管理页导入。批量迁移脚本读取源目录的 `index.json`，只写入独立的新目录或空目录。解析符号链接和目录联接后，源和目标也不能相同或互相嵌套。多个文件声明同一词典 ID 时，保留第一本成功导入的词典，并报告后续冲突。
 
 ```bash
-node scripts/migrate-json-data-to-sqlite.js --from /path/to/json-data --to /path/to/sqlite-data
+node scripts/migrate-json-data-to-sqlite.mts --from /path/to/json-data --to /path/to/sqlite-data
 ```
 
 ## Repository Contents / 仓库内容
@@ -225,9 +229,9 @@ app/           Frontend core, workspace, components and pages / 前端基础设�
 styles.css     Base styles / 基础样式
 theme-*.css    Skins / 皮肤样式
 lib/           Models shared by frontend and backend, SQLite repository, API routes / 前后端共享模型、SQLite 仓储与 API 路由
-server.js      Local HTTP server / 本地 HTTP 服务
-scripts/       Checks, benchmarks, and migration tools / 检查、基准与迁移工具
-e2e/           Browser checks (Playwright) / 浏览器检查（Playwright）
+server.js      CommonJS bootstrap for lib/server.mts / 本地 HTTP 服务启动入口
+scripts/       TypeScript checks, benchmarks and migration tools / TypeScript 检查、基准与迁移工具
+e2e/           Playwright tests and fixtures / 浏览器测试与夹具
 docs/          Technical documentation / 技术文档
 ```
 

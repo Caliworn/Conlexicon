@@ -104,7 +104,7 @@ data/dictionaries/<dictionary-id>.sqlite
 - 词条字段整形接收调用方处理好的来源。`dictionary-model.mts` 校验重复目标与自引用。前端编辑从单条详情建立基准，词典工作区不读取整本词条。
 - `dictionary-model.mts` 区分完成旧字段转换的 `ConvertedDictionary` 和完整的 `DictionarySnapshot`。导入校验模板与词条覆写、来源、全词典实体 ID 和例句连接。快照含词条与语料，不能用前端轻量工作区代替。SQLite 仓库直接引用共享的索引默认值、规范化与校验函数。构造参数只指定数据目录、查询缓存、词根拓扑缓存和进程标识。浏览器的 `app/workspace/dictionaries.ts` 保存索引和词典模块，保留计数并为空名称提供本地化显示名。
 - settings 保留未知字段，显式 `false`、空字符串与空集合不被默认值替换；`toolNavOrder` 与 `entrySectionOrder` 保留合法项的顺序，去掉重复与未知项并补齐缺项。导出的默认数组冻结，规范化结果总是新对象。
-- 契约检查为 `scripts/check-dictionary-data-model.js`。它在子进程里先把 `globalThis.crypto` 换成只提供 `getRandomValues()` 的对象，模拟普通 HTTP 来源，再加载模块，确认词典数据模型和形态草稿都能生成 ID。它还确认格式不对的设置、文档、语料、释义和 IPA 规则不抛错：不是对象的值按空对象处理，列表里不是对象的元素丢弃。
+- 契约检查为 `scripts/check-dictionary-data-model.mts`。它在子进程里先把 `globalThis.crypto` 换成只提供 `getRandomValues()` 的对象，模拟普通 HTTP 来源，再加载模块，确认词典数据模型和形态草稿都能生成 ID。它还确认格式不对的设置、文档、语料、释义和 IPA 规则不抛错：不是对象的值按空对象处理，列表里不是对象的元素丢弃。
 - 前端加载工作区或接管新词典时规范化设置、文档和形态。模块写回时只规范化返回的模块。词条保存、删除和 IPA 批量写入只归并回执中的时间戳、计数和可用的标签，详情存入独立缓存。读取配置用 `dictionarySettings(dictionary = activeDictionary())`，避免重复规范化。具体失效范围见[壳层接口](APP_SHELL_SPEC.md#56-跨层接口)。
 - 没有活动词典、或词典只是 metadata 占位（未加载，没有 `settings`）时，`dictionarySettings` 返回一份深度冻结的默认设置，只供读取；表单收集和排序逻辑需要修改时先复制。表单从 DOM 收集的原始输入（如 `ipaSettingsFromForm`）仍在边界规范化。
 
@@ -474,7 +474,7 @@ SqliteDictionaryRepository
 | `queryRootGroups()` | 词根拓扑按 relation generation 稳定缓存，查询只生成排序/匹配视图，搜索命中直接读取两张 projection | 否 | 极大单个家族的响应体积见审计 R03 |
 | 数据分析 / 功能结果 / 质量检查 | `/analysis/query` 直接查询 SQLite 聚合与稳定拓扑；IPA 与形态 feature result、质量结果分别由服务从最小事实读取（如 `qualityInputRecords()`）构建会话 | 否 | 30k 质量冷构建的同步读取约阻塞 380 ms，复评门槛见 API Contract |
 | 契约测试 | SQLite repository 跑完整当前 repository contract；模型、旧 JSON 转换和目录迁移分别运行定向检查 | 否 | — |
-| 主服务接入 | 运行期只使用 SQLite repository，无 JSON runtime repository 或存储后端 feature flag；`scripts/check-default-repository.js` 覆盖 SQLite 服务启动 | 否 | — |
+| 主服务接入 | 运行期只使用 SQLite repository，无 JSON runtime repository 或存储后端 feature flag；`scripts/check-default-repository.mts` 覆盖 SQLite 服务启动 | 否 | — |
 
 ## 9. 静态逐值检索 projection
 

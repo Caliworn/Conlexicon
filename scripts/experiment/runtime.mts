@@ -19,7 +19,7 @@ export function runtimeDependencies(name: string, source: string) {
 
 async function serverFiles() {
   const sources = new Set([
-    "server.js", "scripts/demo.js", "e2e/support/server.js", "scripts/generate-stress-dictionary.js",
+    "server.js", "scripts/demo.mts", "scripts/test-server.mts", "scripts/generate-stress-dictionary.mts",
     "scripts/data-directories.mts",
   ]);
   for (const name of sources) {
@@ -30,7 +30,7 @@ async function serverFiles() {
       if (isBuiltin(fileName)) continue;
       if (!fileName.startsWith(".")) throw new Error("Non-local runtime dependency " + fileName);
       const relative = path.relative(root, resolve(fileName)).split(path.sep).join("/");
-      if (!sources.has(relative) && !/^lib\/[\w-]+\.(?:js|mts)$/.test(relative)) {
+      if (!sources.has(relative) && !/^lib\/[\w-]+\.mts$/.test(relative)) {
         throw new Error("Unexpected runtime import " + relative);
       }
       sources.add(relative);
@@ -87,7 +87,7 @@ if (import.meta.main) {
   prepareRuntime(path.join(root, ".tmp")).then(directory => {
     console.log("Prepared local Conlexicon runtime");
     console.log(directory);
-  }).catch(error => {
+  }).catch((error: unknown) => {
     console.error(error);
     process.exitCode = 1;
   });

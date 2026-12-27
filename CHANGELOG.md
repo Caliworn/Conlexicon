@@ -57,6 +57,8 @@
 - SQLite 自动回滚后保留原始写入错误，避免重复回滚遮住失败原因。显式写事务统一处理语句错误和提交时的延迟约束错误，成功提交后再更新缓存。
 - 批量更新词条时，标签含非字符串、更新项缺少有效的 ID 或 `patch` 对象、随附设置不是对象都会整批返回 400。避免无效标签被清空或写成 `[object Object]`，以及只保存请求中的部分修改。
 - 离线打包按已复制的构建清单选取分块，并复用服务器的入口检查。入口与清单不一致、预加载引用缺失或脚本为空时，打包失败并清理本次临时目录。服务端依赖在剥离类型后收集，避免把只供类型检查的文件打入离线目录。
+- 功能结果和质量报告基准在 SQLite 不可用时以非零状态退出。形态验收先检查运行环境再加载 SQLite，缺少内置模块时明确报告原因。
+- 对照 Playwright 清单时，按测试文件主名和完整标题匹配 `.spec.js` 与 `.spec.ts`。核对执行日志仍要求实际文件名和行号一致，拒绝重复记录和缺项。Vue 重构的 14 项历史调整只在与重构前的用例对照时标注。
 
 ### 性能
 
@@ -74,6 +76,8 @@
 - 标签登记表和标签频率只读取用量，词性覆盖率由分析任务按需计算。一起请求标签频率、词性分布和两类组合时，用完整组合计算各项计数，再截取各排行。在一万条临时词典上，四项合查首次准备的 SQL 从 12 条降到 8 条。
 - 保存语料时只更新关联例句的搜索值。正文、名称和分组仍在同一事务内保存。临时词典中一条语料被 900 个词条的 1,200 条释义使用，修改检索文本的行变更数从 20,402 降到 1,202，仅改粗体时降到 2。
 - 构建时处理两个首次绘制脚本，离线包一并携带。服务器只在源码和预处理结果都匹配时复用。Windows、Edge 和 1,000 条临时词条上，两个版本交替测量 15 组，首次导航到首张词卡的中位数从 191.3 ms 降到 174.0 ms。逐组做差后，首次导航中位数快 16.5 ms，进程启动到监听慢 4.0 ms，两段合计快 11.4 ms。同一进程再次打开没有明显变化。
+- 在 Linux、Node 26.15.1、Edge 159 和 1,000 条测试词条上，对照全面迁移前的 `fb41aa4` 交替测量 15 轮。临时目录可写时，启动到监听、首次导航到首卡、同进程新上下文重开的配对差值中位数分别为 −9.8、−46.5、+28.9 ms，四分位区间均跨过零。缓存目录不可写时监听慢 171.5 ms，分段测量将差异定位到服务模块加载。冷启动基准按版本提示编译缓存初始化失败，`npm run compare` 在启动样本中记录 `cacheWarning`。
+- 与本批次起点 `ecda36c` 相比，生产前端、服务代码、千词词典的 SQLite 文件和索引逐字节相同。三组各 15 轮的首次导航配对差值中位数为 +62.0、+19.7、+1.2 ms，后两组的四分位区间跨过零。
 
 ### 改进
 
@@ -105,12 +109,17 @@
 - Vite 配置和两个类型检查脚本迁入独立的 `tsconfig.tools.json`。`npm run check:types` 先检查工具本身，再检查各运行环境的模块和 Vue 组件。工具的环境类型不进入生产项目。
 - 整理 Node 检查清单，继续用 `node scripts/check-all.js` 运行全部检查。已构建源码副本可用 `node scripts/business-checks.mts` 独立检查模型、SQLite 和 API。检查清单也会报告漏列的 TypeScript 脚本。
 - HTTP 检查按测试服务收集错误，避免 Node 22.18 的 SQLite 提示被当成应用异常。运行时警告仍由 Node 输出。
+- 目录转换、压力和形态词典生成器、SQLite 辅助模块、服务夹具、契约与模型检查、基准和实验脚本改用严格 TypeScript。HTTP 测试按方法和路径段从共享端点表推断成功响应，保留非法输入、损坏回执和原始路由检查。生成器增加重复生成一致性检查。
+- `tsconfig.e2e.json` 单独检查 Playwright 配置、夹具、辅助模块和测试，接入 `npm run check:types`。60 个测试文件改用 `.spec.ts`，保留原有用例名称和断言，新增必需属性和回执归属检查。660 项用例在 Edge 上全部通过。定时器句柄类型兼容 DOM 与 Node 环境，运行逻辑不变。
+- 冷启动基准复用临时服务和各版本自己的生成器，支持 `CONLEXICON_BROWSER_BIN`，拒绝非正整数的轮数和词条数。执行 `node scripts/liquid-glass-tint-probe.mts` 可输出供浏览器控制台粘贴的诊断脚本。
 
 ### 安全与兼容性
 
 - 旧 JSON 形态表在展开行列前统一检查尺寸。每张表最多 4,096 行、4,096 列，所选词典各表的行数与列数合计最多 65,536。超限返回 `invalid_morphology_shape`，保留覆盖目标。目录迁移继续处理其他词典。现行槽位格式照常导入。
 - 旧 JSON 目录迁移在写入前核对实际路径，避免经目录联接或符号链接写进只读源目录。压力词典和形态测试词典生成器共用项目数据目录保护。压力词典生成器先校验已有索引再创建目录，形态测试词典生成器先写词典再写索引，两份文件都只允许新建。
 - 导入前只读核对已有数据库中唯一的词典 ID，阻止只差大小写的 ID 在 Windows 上覆盖同一文件。文件内词典 ID 缺失、不唯一或不匹配时返回 409 `dictionary_file_conflict`，索引和库文件保持原样。管理页区分本地 JSON 读取失败和服务器拒绝导入，按界面语言提示原因。
+- 类型检查独立扫描自有源码、声明和测试，检查项目归属、严格选项、相对路径大小写和扩展名，拒绝漏列文件、显式 `any` 和跳过检查的指令。除 `server.js` 和第三方原件外，自有可执行代码均使用 TypeScript。
+- 完整 Node 检查统一使用 `node scripts/check-all.mts`，移除旧的 `.js` 入口。无开发依赖的已构建源码副本仍可运行 58 项业务检查。Playwright 与演示共用原生 `.mts` 服务夹具，`npm run demo -- --pair` 仍从 `5d49d83` 加载旧版 JavaScript 生成器。离线运行包无需安装 npm 依赖。
 
 ### 文档
 
@@ -121,6 +130,7 @@
 - 将前端重构计划中的编辑会话、查询与导航边界、组字和交错写入验收归入应用外壳规范。后续规则编辑器的设计条件留在交接路线图。删除已完成的计划，历史记录链接到对应提交。
 - 统一分析接口中标签与词性统计的说明。组合行传原始字符串数组，显示名与同名消歧由前端查登记表。补全标签统计页的词性组合请求。
 - 修正筛选、释义标签和质量检查的词性来源说明。当前规则从 `tagRegistry` 识别词性和显示名，旧词性列表只用于格式转换。
+- 将类型项目、依赖边界、测试和交付验收归入[外壳规范](docs/APP_SHELL_SPEC.md#58-typescript)，同步项目说明、协作规则和命令路径。移除已完成的 TypeScript 计划、索引和交接条目，历史链接指向各自提交中的计划。
 
 ## 2026-12-26
 
@@ -468,14 +478,14 @@ F4a 使用临时生成的千词词典、无依赖副本和无头 Edge，与两�
 ### 文档
 
 - 更正 `d063ce9` 未完整说明的[外壳设计取舍](docs/APP_SHELL_SPEC.md#6-设计取舍)。补回开发者关于列表与筛选归属、不迁移到前端框架、先 ES modules 后 TypeScript 的决定和来源，以及 React 标签页试点的比较数据。拆分入口后，列表和筛选仍由应用外壳统一协调。
-- [前端重构计划](https://github.com/Caliworn/Conlexicon/blob/70f0ad44e5fe2de9f79ed3487fd0ca67db98573c/docs/FRONTEND_REFACTOR_PLAN.md)及[交接路线图](NEXT_IMPLEMENTATION_HANDOFF.md#6-路线图)将 A59 与回归测试提前到 F0。词条手动保存期间锁定当前表单，快速录入、文档和语料保留持续输入。文档和语料的隐藏补发复用保存队列。F5 拆为五步，[TS 计划](docs/TYPESCRIPT_PLAN.md)的 F7d 按四组验收并补上基线行数。
+- [前端重构计划](https://github.com/Caliworn/Conlexicon/blob/70f0ad44e5fe2de9f79ed3487fd0ca67db98573c/docs/FRONTEND_REFACTOR_PLAN.md)及[交接路线图](NEXT_IMPLEMENTATION_HANDOFF.md#6-路线图)将 A59 与回归测试提前到 F0。词条手动保存期间锁定当前表单，快速录入、文档和语料保留持续输入。文档和语料的隐藏补发复用保存队列。F5 拆为五步，[TS 计划](https://github.com/Caliworn/Conlexicon/blob/70f0ad44e5fe2de9f79ed3487fd0ca67db98573c/docs/TYPESCRIPT_PLAN.md)的 F7d 按四组验收并补上基线行数。
 - [词条增量保存计划](docs/ENTRY_INCREMENTAL_SAVE_PLAN.md)明确 A05 与 F2、F3 的先后，保留已定版本参数和冲突选项，补充时钟同毫秒及回拨时的验收要求。[审计清单](docs/AUDIT_OPEN_ISSUES.md)补充表单锁定、补发顺序、前进后退缓存和在途请求容量的核查结果。以上仅调整文档，尚未改变运行行为或 HTTP 契约。
 
 ## 2026-12-16
 
 ### 文档
 
-- 新增[前端重构计划](https://github.com/Caliworn/Conlexicon/blob/d063ce9e79dfa8684c5ff665f5f62f7c45b26fa9/docs/FRONTEND_REFACTOR_PLAN.md)，明确编辑会话、保存与离开、词典写入结果、查询、导航和视图的职责，按用户操作安排实施和时序验收。[TS 迁移计划](docs/TYPESCRIPT_PLAN.md)保留全仓严格类型目标，提前词条接口和编辑流程，其余服务端、页面、入口和工具测试分批收尾。
+- 新增[前端重构计划](https://github.com/Caliworn/Conlexicon/blob/d063ce9e79dfa8684c5ff665f5f62f7c45b26fa9/docs/FRONTEND_REFACTOR_PLAN.md)，明确编辑会话、保存与离开、词典写入结果、查询、导航和视图的职责，按用户操作安排实施和时序验收。[TS 迁移计划](https://github.com/Caliworn/Conlexicon/blob/d063ce9e79dfa8684c5ff665f5f62f7c45b26fa9/docs/TYPESCRIPT_PLAN.md)保留全仓严格类型目标，提前词条接口和编辑流程，其余服务端、页面、入口和工具测试分批收尾。
 - [交接文档](NEXT_IMPLEMENTATION_HANDOFF.md)更新下一项工作与本线分工，协作规则明确开发者指定分工时仍要做设计复评和改动复查。同步文档索引，修正应用外壳规范中经典脚本、模块 Worker 与辅助页加载方式的过时说明。[审计清单](docs/AUDIT_OPEN_ISSUES.md)补充 A58–A61、C20 及 A56 的撤销问题。本次只调整文档，相关修复尚未实施。
 
 ## 2026-12-13
@@ -501,12 +511,12 @@ F4a 使用临时生成的千词词典、无依赖副本和无头 Edge，与两�
 ### 文档
 
 - 新增[搜索优化计划](docs/SEARCH_OPTIMIZATION_PLAN.md)：交接文档“搜索优化”一条的内容（命中显示问题、模糊搜索现状、性能基准、已定案的匹配程度优先和模糊语义提案）连同 11 月 20 日模糊算法原型的对比表移入计划，交接文档只留一句指向；审计 A28 和文档索引改为指向计划。
-- [TypeScript 计划](docs/TYPESCRIPT_PLAN.md)记下开发者验收第一次试点；交接文档同步。[标签管理规范](docs/TAG_MANAGER_SPEC.md)第 1 节和[应用外壳规范](docs/APP_SHELL_SPEC.md)的未保存检查写明离开标签页时等保存返回；审计清单删除 A50。
-- [TypeScript 计划](docs/TYPESCRIPT_PLAN.md)写上第二次试点的结果。[后端规范](docs/SQLITE_BACKEND_SPEC.md)第 4 节新增服务端模块格式、接口类型模块和标签修改的调用链，[接口契约](docs/API_CONTRACT.md)写明接口类型的位置和同步改动的要求，[应用外壳规范](docs/APP_SHELL_SPEC.md) 5.7、5.8 写上服务端检查程序、分层和共用的请求与响应类型；README 的检查说明和交接文档同步。
-- [TypeScript 计划](docs/TYPESCRIPT_PLAN.md)新增 2.10 全面迁移（开发者决定全部迁移、不长期共存）：终点（仓库自有的 JavaScript 只剩一行的 `server.js`，首次绘制前的两个经典脚本也写成 TypeScript，页面内联脚本移进文件）、`lib/` 模块按两份配置分为共享、浏览器专用和服务端专用三类、按方法和路径定义的接口表与带类型的 `request()` 客户端、13 个批次和每批的规则；2.1 加上“不长期共存”，2.4 删去原来留作经典脚本的例外，设计取舍和验收同步。交接文档同步。
-- 共享模型转为 `.mts` 后同步各文档：[应用外壳规范](docs/APP_SHELL_SPEC.md) 5.1、5.7、5.8 和设计取舍（加载方式、`check-dictionary-data-model.js` 的做法、已转换的文件、规范化函数收窄 `unknown` 输入的写法），[后端规范](docs/SQLITE_BACKEND_SPEC.md)第 4 节的共享数据模型和实体 ID，[接口契约](docs/API_CONTRACT.md)写明词源图模块只在服务端；各文档和审计清单中这些模型的路径改为 `.mts`。[TypeScript 计划](docs/TYPESCRIPT_PLAN.md)更新状态、2.4 的 CommonJS 导入示例和第 1 批的分组说明，交接文档同步。
-- [TypeScript 计划](docs/TYPESCRIPT_PLAN.md)明确共享模型的转换分组、五种检查环境和源码覆盖检查。第 6 批分客户端和服务端两步，默认保留现有路由。调用点随各文件转成 TS 时迁移。补充下载、退出保存、页面命令、贴图 Worker 和测试迁移的验收条件。索引和交接路线图同步。
-- 第 2 批完成后同步各文档：[应用外壳规范](docs/APP_SHELL_SPEC.md) 5.1、5.7、5.8 改写加载顺序、首次绘制脚本、模块分层和三个程序的检查；README 写明三个辅助页只经本地服务打开并更新 `check:types` 的说明；[液态玻璃规范](docs/LIQUID_GLASS_SKIN_SPEC.md) 8.3 和 8.13、[层叠玻璃规范](docs/LAYERED_GLASS_SKIN_SPEC.md)、[样式皮肤计划](docs/STYLE_SKIN_PLAN.md) 4.1、[列表导航条规范](docs/LIST_NAVIGATOR_SPEC.md)和 [API 契约](docs/API_CONTRACT.md)的公开清单说明换成新的文件名和加载方式；[TypeScript 计划](docs/TYPESCRIPT_PLAN.md)的状态和交接文档的路线图更新。
+- [TypeScript 计划](https://github.com/Caliworn/Conlexicon/blob/1e15a14ee6197d8484d028c00274147bdd954abf/docs/TYPESCRIPT_PLAN.md)记下开发者验收第一次试点；交接文档同步。[标签管理规范](docs/TAG_MANAGER_SPEC.md)第 1 节和[应用外壳规范](docs/APP_SHELL_SPEC.md)的未保存检查写明离开标签页时等保存返回；审计清单删除 A50。
+- [TypeScript 计划](https://github.com/Caliworn/Conlexicon/blob/d657aa466d8501f5aab523deada1927cd2e6fab1/docs/TYPESCRIPT_PLAN.md)写上第二次试点的结果。[后端规范](docs/SQLITE_BACKEND_SPEC.md)第 4 节新增服务端模块格式、接口类型模块和标签修改的调用链，[接口契约](docs/API_CONTRACT.md)写明接口类型的位置和同步改动的要求，[应用外壳规范](docs/APP_SHELL_SPEC.md) 5.7、5.8 写上服务端检查程序、分层和共用的请求与响应类型；README 的检查说明和交接文档同步。
+- [TypeScript 计划](https://github.com/Caliworn/Conlexicon/blob/6c59e86fe56994c319b0c4323e0492b942b3b15a/docs/TYPESCRIPT_PLAN.md)新增 2.10 全面迁移（开发者决定全部迁移、不长期共存）：终点（仓库自有的 JavaScript 只剩一行的 `server.js`，首次绘制前的两个经典脚本也写成 TypeScript，页面内联脚本移进文件）、`lib/` 模块按两份配置分为共享、浏览器专用和服务端专用三类、按方法和路径定义的接口表与带类型的 `request()` 客户端、13 个批次和每批的规则；2.1 加上“不长期共存”，2.4 删去原来留作经典脚本的例外，设计取舍和验收同步。交接文档同步。
+- 共享模型转为 `.mts` 后同步各文档：[应用外壳规范](docs/APP_SHELL_SPEC.md) 5.1、5.7、5.8 和设计取舍（加载方式、`check-dictionary-data-model.js` 的做法、已转换的文件、规范化函数收窄 `unknown` 输入的写法），[后端规范](docs/SQLITE_BACKEND_SPEC.md)第 4 节的共享数据模型和实体 ID，[接口契约](docs/API_CONTRACT.md)写明词源图模块只在服务端；各文档和审计清单中这些模型的路径改为 `.mts`。[TypeScript 计划](https://github.com/Caliworn/Conlexicon/blob/36a51aa02dc347c946a6629eecf6a49ef87d1bc5/docs/TYPESCRIPT_PLAN.md)更新状态、2.4 的 CommonJS 导入示例和第 1 批的分组说明，交接文档同步。
+- [TypeScript 计划](https://github.com/Caliworn/Conlexicon/blob/fb41aa4ecd310b487e03e7c2df7c5e64b8c22f7a/docs/TYPESCRIPT_PLAN.md)明确共享模型的转换分组、五种检查环境和源码覆盖检查。第 6 批分客户端和服务端两步，默认保留现有路由。调用点随各文件转成 TS 时迁移。补充下载、退出保存、页面命令、贴图 Worker 和测试迁移的验收条件。索引和交接路线图同步。
+- 第 2 批完成后同步各文档：[应用外壳规范](docs/APP_SHELL_SPEC.md) 5.1、5.7、5.8 改写加载顺序、首次绘制脚本、模块分层和三个程序的检查；README 写明三个辅助页只经本地服务打开并更新 `check:types` 的说明；[液态玻璃规范](docs/LIQUID_GLASS_SKIN_SPEC.md) 8.3 和 8.13、[层叠玻璃规范](docs/LAYERED_GLASS_SKIN_SPEC.md)、[样式皮肤计划](docs/STYLE_SKIN_PLAN.md) 4.1、[列表导航条规范](docs/LIST_NAVIGATOR_SPEC.md)和 [API 契约](docs/API_CONTRACT.md)的公开清单说明换成新的文件名和加载方式；[TypeScript 计划](https://github.com/Caliworn/Conlexicon/blob/a1f6e8778a2d064d3eedca26ec630159bf500469/docs/TYPESCRIPT_PLAN.md)的状态和交接文档的路线图更新。
 
 ## 2026-12-12
 
@@ -534,7 +544,7 @@ F4a 使用临时生成的千词词典、无依赖副本和无头 Edge，与两�
 
 - [应用外壳规范](docs/APP_SHELL_SPEC.md)第 5、6 节按 ES modules 改写：加载方式与导入方向、各层的导出形态、`setCurrentLanguage`、页面登记、检查的职责，以及 `lib/` 仍为经典脚本、保留 IIFE、数组登记和用 TypeScript 编译器做名字检查的取舍；删去“不改用 ES modules”。ES modules 计划完成后删除；README 的检查说明加上 `npm run check:names`；交接文档的前端概述和路线图同步。
 - ES modules 计划按复评修订：第 1 批以现有断言为清单、写明“只发一次”指哪两种情况和退出事件的测试做法；第 2 批的依赖方向与循环依赖改由 TypeScript 编译器的语法树检查，测试桩只替换浏览器环境，页面由 `app.js` 的页面数组登记并对照目录检查，冷启动报告中位数、四分位区间和配对差值。
-- [TypeScript 计划](docs/TYPESCRIPT_PLAN.md)覆盖前端、共享模型和服务端。明确无构建运行、两套类型检查配置和共享模块清单，先试点五个文件，再用标签修改接口验证前后端共用的请求与响应类型，保留现有路由和仓储事务边界。
+- [TypeScript 计划](https://github.com/Caliworn/Conlexicon/blob/9256c56cb2528e1c9a90a7fa8fc4f3b092e76e5d/docs/TYPESCRIPT_PLAN.md)覆盖前端、共享模型和服务端。明确无构建运行、两套类型检查配置和共享模块清单，先试点五个文件，再用标签修改接口验证前后端共用的请求与响应类型，保留现有路由和仓储事务边界。
 - [应用外壳规范](docs/APP_SHELL_SPEC.md)新增 5.8 TypeScript：运行方式、语法限制、扩展名、配置，以及第一次试点定下的写法（DOM 引用、事件目标、`init(shell)` 的形状、钩子写成函数类型的属性、API 响应标注在变量上、允许 `as` 和 `!` 的地方）；5.1、5.2、5.4、5.5、5.7 和设计取舍同步。[接口契约](docs/API_CONTRACT.md)写明 TypeScript 静态文件返回剥离后的内容；README 写上运行要求和 `check:types`；`AGENTS.md` 写明 `.ts`／`.mts` 的语法由 `check:types` 检查；后端规范的文件名和交接文档同步。TypeScript 计划写上第一次试点的结果，补上类型剥离 API 变化时的后备做法，并写明试点里给 API 响应标注变量类型只是第一步，全面引入时重新评估带类型参数的 API 客户端。
 
 ## 2026-12-11

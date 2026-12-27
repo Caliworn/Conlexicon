@@ -59,7 +59,7 @@
 
 层叠玻璃的外观调试入口为 `/layered-acrylic-lab.html`。
 
-`scripts/check-http-access.js` 扫描公开的 HTML、JS 和 CSS，双向核对清单与引用。页面脚本按站点根目录解析路径，worker 按自己的位置解析。除入口页外，清单中的文件都要由公开文件引用。GET 返回文件，HEAD 仅返回头部，类型和长度与 GET 一致。单列的非构建资源读取失败时照常抛出错误。
+`scripts/check-http-access.mts` 扫描公开的 HTML、JS 和 CSS，双向核对清单与引用。页面脚本按站点根目录解析路径，worker 按自己的位置解析。除入口页外，清单中的文件都要由公开文件引用。GET 返回文件，HEAD 仅返回头部，类型和长度与 GET 一致。单列的非构建资源读取失败时照常抛出错误。
 
 LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印本机可用的局域网地址与警告：局域网内任何设备均可读写该数据目录，建议使用临时数据目录。
 
@@ -774,7 +774,7 @@ GET /api/dictionaries/:id/entry-relations/:entryId
 
 无外部祖先的循环选择“每个成员各自为根”：它对称，不需要任意挑选代表，与多来源词条出现在多个组中的语义一致，循环后代因此会在多个组中重复出现。按 ID 选唯一代表对用户没有语言学意义，按 lemma 选代表会让改名触发拓扑重建；让循环成员不出现在词根模式中则会使词条从列表消失。循环本身是数据错误，由质量检查的 `source_cycle` 报告。
 
-`etymology-graph-model` 是无 I/O 的服务端模块，浏览器不加载：`stronglyConnectedComponents` 用迭代版 Tarjan，不做递归，长来源链不会栈溢出；`buildEtymologyGraph` 按分量拓扑序传播词根集合。消费方为 repository 的词根拓扑（`rootTopologyFromDatabase`）、`scripts/root-groups-reference.js` 的 `rootModeGroups`（repository contract 中 `/root-groups` 的期望值，应用本身不加载）和质量模型的来源循环规则。模块不产出质量 code、见证路径或本地化文本，也不反向依赖质量模型。算法正确性由 `scripts/check-etymology-graph.js` 的固定用例、顺序无关、暴力可达性对照和 5 万节点深链覆盖。
+`etymology-graph-model` 是无 I/O 的服务端模块，浏览器不加载：`stronglyConnectedComponents` 用迭代版 Tarjan，不做递归，长来源链不会栈溢出；`buildEtymologyGraph` 按分量拓扑序传播词根集合。消费方为 repository 的词根拓扑（`rootTopologyFromDatabase`）、`scripts/root-groups-reference.mts` 的 `rootModeGroups`（repository contract 中 `/root-groups` 的期望值，应用本身不加载）和质量模型的来源循环规则。模块不产出质量 code、见证路径或本地化文本，也不反向依赖质量模型。算法正确性由 `scripts/check-etymology-graph.mts` 的固定用例、顺序无关、暴力可达性对照和 5 万节点深链覆盖。
 
 词根模式读取端点：
 
@@ -1141,7 +1141,7 @@ assignment 的两个计数互斥且和为 `inputEntryCount`。每个 mode 行的
 - 引擎 ID 与版本进入 source 的基础会话身份；provenance 只随运行时结果存在，不写入词条。以后若批量写入自动 IPA，需另行定义人工值、生成值、引擎版本和 stale 状态。
 - 构建每 128 项让出一次事件循环。
 
-feature result 与质量结果都在请求内同步构建。只有满足任一条件时，才独立复评进程内 deferred execution（只增加 `deferred / running / failed` 状态、取消/去重和轮询或推送，进程重启后由 descriptor 重提）：代表性 10k 数据冷构建 p95 持续超过 500 ms；event-loop delay 持续超过 100 ms 并影响同进程保存或查询；外部音系引擎只能以长时 Promise、子进程或远程调用工作；用户导航或取消后仍须等待无用计算结束。`scripts/benchmark-feature-result-session.js` 测量 10k/30k 冷热耗时。
+feature result 与质量结果都在请求内同步构建。只有满足任一条件时，才独立复评进程内 deferred execution（只增加 `deferred / running / failed` 状态、取消/去重和轮询或推送，进程重启后由 descriptor 重提）：代表性 10k 数据冷构建 p95 持续超过 500 ms；event-loop delay 持续超过 100 ms 并影响同进程保存或查询；外部音系引擎只能以长时 Promise、子进程或远程调用工作；用户导航或取消后仍须等待无用计算结束。`scripts/benchmark-feature-result-session.mts` 测量 10k/30k 冷热耗时。
 
 不做：自动生成 IPA 的持久化列、派生表或历史版本；通用后台任务框架、持久化 job queue 与跨重启恢复；通用分析 DSL 或任意布尔 feature expression；会话的单词条增量维护（写入后按 generation 整体失效，重建成本成为真实瓶颈后再设计）。Gloss 不作为 feature source：只由语料库质量读取。
 
@@ -1256,7 +1256,7 @@ source、version、options、response mode、item kind、selector 与 issue 视�
 
 页面未打开时不建立质量会话；首次请求不调用 snapshot/export 路径。会话结果可丢弃，近期不新增 SQLite 派生表、持久化 job 或单词条增量维护，当前沿用较宽的 generation 失效。
 
-`node scripts/benchmark-quality-result.js` 在合成词典上测冷构建与窗口请求。冷构建期间最长的 event-loop 阻塞来自 `qualityInputRecords()` 的同步读取；该读取刻意保持为一个同步块，以读到同一个数据库状态。只有 10k 冷构建 p95 持续超过 500 ms 或 event-loop 阻塞持续超过 100 ms，或真实大词典上的阻塞影响交互时，才评估进程内 deferred execution 或缩小读取列。
+`node scripts/benchmark-quality-result.mts` 在合成词典上测冷构建与窗口请求。冷构建期间最长的 event-loop 阻塞来自 `qualityInputRecords()` 的同步读取；该读取刻意保持为一个同步块，以读到同一个数据库状态。只有 10k 冷构建 p95 持续超过 500 ms 或 event-loop 阻塞持续超过 100 ms，或真实大词典上的阻塞影响交互时，才评估进程内 deferred execution 或缩小读取列。
 
 #### Light / full 任务边界
 

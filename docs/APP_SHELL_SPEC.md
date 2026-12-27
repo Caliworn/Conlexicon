@@ -305,28 +305,43 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 ### 5.7 测试与文件形态检查
 
-- `scripts/check-entry-edit.js` 直接驱动手动编辑、快速录入和词典写回，检查重开、替换、交错回执和未确认状态。浏览器中检查词条保存和离开见 `e2e/editor.spec.js`、`e2e/unsaved-changes.spec.js`，覆盖导入和交错写入见 `e2e/manager.spec.js`、`e2e/quick-entry.spec.js`。`e2e/support/app.js` 的 `holdRequests()` 可在写入前暂停，也可通过 `route.fetch()` 完成写入后暂缓或丢弃回执。模拟明确拒绝用 `refuse()`（400），`fail()` 返回 500，写入结果按未确认处理。检查请求次数、落库内容、跳转目标和失败后的草稿。
-- `scripts/check-dictionaries.js` 检查索引切换、加载失败、同 ID 替换、各类写入的失效范围和交错写入后回读的字段。
-- `scripts/check-entry-reads.js` 联合检查词典写回、选中详情与关系缓存，覆盖请求复用、失败、淘汰、版本变化和同 ID 重导。`e2e/entry-reads.spec.js` 控制响应顺序，核对旧内容过渡、取消新建、目标不存在、写回、来源补全和词汇网络焦点。
-- `scripts/check-entry-query.js` 暂存每个响应，直接驱动列表条件、筛选、普通列表查询和词典写回，检查乱序与迟到的响应、补载和淘汰、过期游标重建、定位及其失效、别处改动词典后的定位、筛选事实、失败后不自动重试，以及同 ID 同时间戳替换词典。`scripts/check-root-group-query.js` 用同样的方式检查词根模式，另查衍生词的单次读取、收起后的旧响应、失败后重新展开和随窗口淘汰。`scripts/list-query-api-contract.js` 由 `check-http-access.js` 运行，用两种模式的读取函数核对服务端的真实响应。`e2e/entry-list.spec.js` 控制响应顺序，核对重复绘制、排队的搜索、返回词条页、写回后的续载与详情恢复，定位期间改选词条（含新词条的详情尚未返回时），以及词根组的展开、收起和多词根定位，两种模式的查询在显示中或切走后过期。
-- `e2e/writebacks.spec.js` 分别延迟写入和回执，覆盖删除后切页、切换词典、交错写入、标签页等待期间追加保存，以及同 ID 覆盖导入后词条、语料和形态表格的草稿保护。删除后切页还检查用量失败与重试、显示名失焦保存、词典卡片、语料连接、试算和报告。
-- `scripts/check-config-save.js` 检查锁定引发的同步失焦、重复提交、表单替换和未确认状态。`e2e/config-saves.spec.js` 对四个配置表单分别挂起写入和回执，检查焦点、撤销、重试与跳转。词典切换、创建、导入、删除和 IPA 批量操作另核对刷新顺序和实际写入次数。
+- `scripts/check-entry-edit.mts` 直接驱动手动编辑、快速录入和词典写回，检查重开、替换、交错回执和未确认状态。浏览器中检查词条保存和离开见 `e2e/editor.spec.ts`、`e2e/unsaved-changes.spec.ts`，覆盖导入和交错写入见 `e2e/manager.spec.ts`、`e2e/quick-entry.spec.ts`。`e2e/support/app.ts` 的 `holdRequests()` 可在写入前暂停，也可通过 `route.fetch()` 完成写入后暂缓或丢弃回执。模拟明确拒绝用 `refuse()`（400），`fail()` 返回 500，写入结果按未确认处理。检查请求次数、落库内容、跳转目标和失败后的草稿。
+- `scripts/check-dictionaries.mts` 检查索引切换、加载失败、同 ID 替换、各类写入的失效范围和交错写入后回读的字段。
+- `scripts/check-entry-reads.mts` 联合检查词典写回、选中详情与关系缓存，覆盖请求复用、失败、淘汰、版本变化和同 ID 重导。`e2e/entry-reads.spec.ts` 控制响应顺序，核对旧内容过渡、取消新建、目标不存在、写回、来源补全和词汇网络焦点。
+- `scripts/check-entry-query.mts` 暂存每个响应，直接驱动列表条件、筛选、普通列表查询和词典写回，检查乱序与迟到的响应、补载和淘汰、过期游标重建、定位及其失效、别处改动词典后的定位、筛选事实、失败后不自动重试，以及同 ID 同时间戳替换词典。`scripts/check-root-group-query.mts` 用同样的方式检查词根模式，另查衍生词的单次读取、收起后的旧响应、失败后重新展开和随窗口淘汰。`scripts/list-query-api-contract.mts` 由 `check-http-access.mts` 运行，用两种模式的读取函数核对服务端的真实响应。`e2e/entry-list.spec.ts` 控制响应顺序，核对重复绘制、排队的搜索、返回词条页、写回后的续载与详情恢复，定位期间改选词条（含新词条的详情尚未返回时），以及词根组的展开、收起和多词根定位，两种模式的查询在显示中或切走后过期。
+- `e2e/writebacks.spec.ts` 分别延迟写入和回执，覆盖删除后切页、切换词典、交错写入、标签页等待期间追加保存，以及同 ID 覆盖导入后词条、语料和形态表格的草稿保护。删除后切页还检查用量失败与重试、显示名失焦保存、词典卡片、语料连接、试算和报告。
+- `scripts/check-config-save.mts` 检查锁定引发的同步失焦、重复提交、表单替换和未确认状态。`e2e/config-saves.spec.ts` 对四个配置表单分别挂起写入和回执，检查焦点、撤销、重试与跳转。词典切换、创建、导入、删除和 IPA 批量操作另核对刷新顺序和实际写入次数。
 - 交错保存和查询时，用 `npm run compare -- --suite writes --repeat 1` 在万词临时词典上对照空闲保存、发起搜索后保存和保存后立即切页。核对请求是否实际重叠、写入次数、最终选择、改动字段与其余内容。
-- 在浏览器中检查相邻行变化、排序、切换布局、成功和拒绝回执前后的输入节点、文本、选区、Tab 顺序、撤销、组字和失焦次数。`e2e/vue-composition.spec.js` 通过浏览器输入协议检查未确认文字和最终输入。系统输入法的候选窗口和按键行为仍需在实际使用中确认。
-- 页面行为由浏览器检查覆盖，不在 VM 中拼接页面源码或从 `workbench.ts` 切函数运行。`e2e/saves.spec.js` 在实际写入前后挂起请求，检查恢复、撤销、丢失回执和重开草稿。通过不同顺序派发隐藏、退出及恢复事件，记录真实请求和可取消的 `beforeunload` 结果，并从测试词典读回最终内容。正常切页先保存，难以同时留下两个待存片段。`scripts/check-exit-autosave.js` 在 Node 中调用实际队列，检查片段合并、共享字节上限、拒收和部分确认。
-- `scripts/check-app-modules.js` 对照入口脚本顺序，加载全部 `app/` 模块，验证页面工厂生成相互独立的对象、每个目标有且仅有一个注册实例、销毁后无法再次分派。检查本身使用漏注册和重复注册反例。
-- `scripts/check-types.mts` 从 TypeScript 和 SFC 的脚本语法树构造导入图。生产项目关闭 `allowJs`。检查器扫描 `app/`、`ui/` 和 `lib/` 的自有代码，报告未纳入项目的文件、跳过类型检查的指令和显式 `any`。每个模块都要进入正确的项目，检查本地文件名、导入方向、循环和 Vue 入口可达性。首屏脚本还需按去除类型后的经典脚本解析。服务器、Worker 与浏览器分别使用各自的环境类型。
+- 在浏览器中检查相邻行变化、排序、切换布局、成功和拒绝回执前后的输入节点、文本、选区、Tab 顺序、撤销、组字和失焦次数。`e2e/vue-composition.spec.ts` 通过浏览器输入协议检查未确认文字和最终输入。系统输入法的候选窗口和按键行为仍需在实际使用中确认。
+- 页面行为由浏览器检查覆盖，不在 VM 中拼接页面源码或从 `workbench.ts` 切函数运行。`e2e/saves.spec.ts` 在实际写入前后挂起请求，检查恢复、撤销、丢失回执和重开草稿。通过不同顺序派发隐藏、退出及恢复事件，记录真实请求和可取消的 `beforeunload` 结果，并从测试词典读回最终内容。正常切页先保存，难以同时留下两个待存片段。`scripts/check-exit-autosave.mts` 在 Node 中调用实际队列，检查片段合并、共享字节上限、拒收和部分确认。
+- `scripts/check-app-modules.mts` 对照入口脚本顺序，加载全部 `app/` 模块，验证页面工厂生成相互独立的对象、每个目标有且仅有一个注册实例、销毁后无法再次分派。检查本身使用漏注册和重复注册反例。
+- `scripts/check-types.mts` 独立扫描自有源码和声明文件。每个文件都要由对应项目的 `files` 或 `include` 列为根文件，仅由其他模块间接导入会报错。检查器核对本地导入的大小写和扩展名，拒绝自有模块中的显式 `any` 和跳过检查的指令。对生产代码还从 TypeScript 和 SFC 脚本语法树构造导入图，检查依赖方向、循环和 Vue 入口可达性。首屏脚本按去除类型后的经典脚本解析。
 - `vue-tsc` 检查真实 SFC、指令、模板表达式、props 和 emits。额外用 `scripts/check-vue.mts` 运行错误字段、属性类型、事件参数、未知属性、可空值五类反例及正确组件。禁止在模板直接解释原始 HTML。操作系统和 Node 内置模块不得进入应用。
-- `scripts/check-style-contract.js` 扫描入口、组件、控制器和三份主题文件，检查语义角色、色彩、尺寸与键盘规则。主题和语言按钮按 Vue 渲染结果检查类名、图标、标签和按下状态。`scripts/check-http-access.js` 以本地 HTTP 核对构建入口、清单、所有资源及访问控制。`node scripts/check-all.js` 覆盖全部 Node 检查，需要开发依赖和生产构建。`node scripts/business-checks.mts` 仅运行其中不依赖 npm 包的业务检查，仍需构建产物。
+- `scripts/check-style-contract.mts` 扫描入口、组件、控制器和三份主题文件，检查语义角色、色彩、尺寸与键盘规则。主题和语言按钮按 Vue 渲染结果检查类名、图标、标签和按下状态。`scripts/check-http-access.mts` 以本地 HTTP 核对构建入口、清单、所有资源及访问控制。`node scripts/check-all.mts` 覆盖全部 Node 检查，需要开发依赖和生产构建。`node scripts/business-checks.mts` 仅运行其中不依赖 npm 包的业务检查，仍需构建产物。两者共用清单，分别检查模型、SQLite 与 API，完整检查另含模块、样式、演示和离线装配。缺少 SQLite 时依赖它的检查必须失败。
 - `npm run check:e2e` 先检查类型和构建，再用 Playwright 驱动 Edge。每例单独创建临时数据库和服务器。真实窗口、页面状态、布局和浏览器事件作为断言对象，不在应用里添加测试模式。
 
 ### 5.8 TypeScript
 
-- 浏览器业务与界面在 `tsconfig.browser.json` 和 `tsconfig.vue.json` 下严格检查。模板使用 `strictTemplates`，主站组件使用本地 `<script setup lang="ts">`。共享模型仍用 `.mts`。首屏脚本、Worker、独立辅助页的加载方式不变。
+除根目录 `server.js` 的单行 CommonJS 启动代码和 `lib/vendor/` 的第三方原件外，自有可执行代码使用 TypeScript。各项目继承 `tsconfig.base.json`，目标 ES2022，启用 `strict`、`noEmit`、`erasableSyntaxOnly`、`verbatimModuleSyntax`、`allowImportingTsExtensions` 和 `noUnusedLocals`，关闭 `allowJs`。Node.js 22.18 及以上版本可直接运行服务端和命令行工具。主站由 Vite 构建，首次绘制的经典脚本、辅助页和 Worker 依照[静态服务契约](API_CONTRACT.md)加载。
+
+| 项目 | 环境和根文件 |
+| --- | --- |
+| `tsconfig.browser.json` | ESNext 与 bundler，DOM，无 Node。应用装配、`app/`、共享模型、浏览器模块、首屏脚本、辅助页与浏览器类型用例 |
+| `tsconfig.vue.json` | 继承浏览器环境，覆盖 `ui/` 中的 TS 与 Vue 组件。使用本地 `<script setup lang="ts">` 和 `strictTemplates` |
+| `tsconfig.server.json` | NodeNext，无 DOM。服务端、SQLite、共享模型与服务端类型用例 |
+| `tsconfig.worker.json` | ESNext 与 bundler，WebWorker，无 DOM。贴图 Worker 和与浏览器共用的几何模块 |
+| `tsconfig.tools.json` | NodeNext，含 Node 和工具需要的 DOM 类型。`vite.config.mts` 和 `scripts/` 内的 `.mts`，排除浏览器与服务端的专用类型用例 |
+| `tsconfig.e2e.json` | ESNext 与 bundler，Node、DOM 和 Playwright。`playwright.config.ts`、`e2e/` 的测试和夹具，共用 `scripts/browser-globals.d.ts` |
+
+`npm run check:types` 用 `tsc` 分别检查工具和 Playwright，再执行生产项目与依赖边界检查、`vue-tsc` 和模板反例。`scripts/type-tests/` 中的用例只参与对应项目的编译检查。升级编译器时同步核对编译器 API、Vue 工具和正反例。
+
 - 项目内导入写完整相对路径，包括扩展名与大小写。Vue 运行库仅由界面层导入。`ui/application.ts` 是连接 `workbench.ts` 的入口。壳层只从界面层引入类型，不在工作区导入组合式函数。类型引用单独用 `import type`。
 - `PageDescriptor` 的公共钩子用函数属性声明，严格检查参数方向。壳层通过工厂的具体返回值调用 `init` 和专属命令。页面之间不互相导入。
 - `lib/api-contract.mts` 声明请求和成功回执。`request()` 立即发送，`prepareRequest()` 保留编码后的路径、序列化正文与发送函数。报告页按请求区分摘要、问题、语料和词条列表。导出使用准备好的下载地址。接口函数在 HTTP 边界核对实际返回值。接收词典变更时仍要检查实例、版本、实体与提交快照，类型推断不能确认写入。
-- `lib/server.mts`、HTTP 服务、路由和 SQLite 仓储在 `tsconfig.server.json` 下严格检查。服务端和 Worker 只接受各自的运行环境类型。新增第三方包先说明用途和许可，发行目录不依赖在线资源。
+- 测试中的 HTTP 读写通过 `scripts/test-api.mts` 或 `scripts/router-contract.mts` 复用端点类型。按方法、路径段和查询串前的路径匹配，单个路径参数只对应一段。验证错误输入时保留原始报文，测试损坏回执时从真实提交结果中改写指定字段。随后的断言仍要验证错误、落库内容和页面行为。
+- `e2e/package.json` 声明测试的 ES 模块边界。Playwright 转换 `.ts`，共用的 `.mts` 工具交给 Node 加载。`scripts/test-server.mts` 在被测版本中选取词典生成器，为每例新建并回收临时目录和进程。与 `5d49d83` 对照时使用该历史版本的 CommonJS 生成器。
+- 新增第三方包先说明用途和许可，发行目录不依赖在线资源。`scripts/experiment/runtime.mts` 按去除类型后的运行依赖和资源清单组装离线目录。涉及启动和分发的改动，核对无开发依赖时的首屏、保存、重启、导出、两个 Lab、控件对照页、贴图 Worker 和主线程回退。
+- 冷启动对照用 `scripts/benchmark-cold-start.mts`，以各版本的交付方式准备相同规模词典，交替测量各 15 轮，比较监听、首卡和同进程新浏览器上下文重开的中位数、四分位区间及配对差值。服务报告编译缓存初始化失败时，基准按版本提示一次，`npm run compare` 在启动样本中记录 `cacheWarning`。比较监听耗时前，核对临时目录可写以及各次测量的编译缓存条件。
 
 ## 6. 设计取舍
 
@@ -345,4 +360,4 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 - **语言文档不改用代码编辑器组件（如 CodeMirror）**：它能直接给出行位置，还有语法高亮，但输入法、撤销、选区和自动保存草稿的接入都要重做，只为行位置不值得，镜像元素足够。需要编辑器级功能时再单独评估。
 - **语言文档的同步不设开关**：默认开启，日常使用中觉得干扰再加设置。
 - **窄屏不保留上下叠放的分栏**（2026-12-11 开发者决定）：两个半屏窗口在手机上都太小，编辑和查看两种模式已经够用。
-- **不拆 `styles.css`**：`scripts/check-style-contract.js` 直接读取它，样式分文件另做。
+- **不拆 `styles.css`**：`scripts/check-style-contract.mts` 直接读取它，样式分文件另做。

@@ -36,7 +36,7 @@ interface State<T, V> {
   viewportObserver: ResizeObserver | null;
   scrollHandler: (() => void) | null;
   lastRenderAt: number;
-  renderThrottleTimer: number;
+  renderThrottleTimer: ReturnType<typeof setTimeout> | 0;
   sizeCacheKeys: Map<string, string>;
   heightCache: Map<string, number>;
   onRangeChange: ((range: RangeOf<T>) => void) | null;

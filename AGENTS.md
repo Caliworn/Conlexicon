@@ -92,9 +92,10 @@
 
 ### 检查
 
-- 改动的每个 `.js`、`.mjs` 文件（含服务入口 `server.js`）执行 `node --check`。改动 `.ts`、`.mts` 或 `.vue` 文件时执行 `npm run check:types`，覆盖严格类型、组件模板与依赖边界。前端入口是 `ui/main.ts` 和 `ui/App.vue`，壳层装配在 `workbench.ts`。
+- 自有代码使用严格 TypeScript。保留根目录 `server.js` 单行 CommonJS 入口和第三方库的原始格式。改动 JavaScript 时逐文件执行 `node --check`。改动 `.ts`、`.mts` 或 `.vue` 文件时执行 `npm run check:types`，覆盖生产代码、开发工具、浏览器测试、组件模板与依赖边界。前端入口是 `ui/main.ts` 和 `ui/App.vue`，壳层装配在 `workbench.ts`。
+- Node 工具写成 `scripts/**/*.mts`，Playwright 配置和 `e2e/` 使用 `.ts`。新增文件必须直接纳入对应类型项目，导入写完整相对路径、实际大小写和扩展名。新增 Node 检查在 `scripts/business-checks.mts` 按依赖分组，业务检查可在有构建产物、无 `node_modules` 的源码副本运行。类型项目和运行边界见[外壳规范 5.8](docs/APP_SHELL_SPEC.md#58-typescript)。
 - 首次检出或锁文件变更后运行 `npm ci`。手动启动、离线打包检查和直接运行 Playwright 前，先用 `npm run build` 生成当前源码的 `dist/conlexicon/`。开发时可用 `npm run dev` 持续构建。构建产物不提交。
-- 跨模块、SQLite/API、查询缓存、导入转换或测试基础设施的改动，运行 `node scripts/check-all.js`。依赖 SQLite 的检查在 SQLite 不可用时必须失败，不打印 `skipped` 后成功退出。
+- 跨模块、SQLite/API、查询缓存、导入转换或测试基础设施的改动，运行 `node scripts/check-all.mts`。依赖 SQLite 的检查在 SQLite 不可用时必须失败，不打印 `skipped` 后成功退出。
 - 改动前端交互、导航与未保存检查、自动保存、浮层按键或列表渲染时，运行 `npm run check:e2e`。命令自带类型检查和生产构建，默认使用本机 Microsoft Edge。每例自建和回收临时服务（系统分配端口、临时数据目录），无需探测开发端口。改了界面文案或结构使测试定位不到元素时，同步更新 `e2e/`。
 - 所有文本改动完成后执行 `git diff --check`。
 - 测试断言当前行为、公开契约或明确记录的架构不变量。不为证明已删除的路由、表、字段或旧实现“仍然不存在”而写墓碑断言；确需断言某项不存在时，在断言信息或契约里写明它防止的当前风险（如 summary DTO 不携带 items）。
