@@ -125,6 +125,21 @@ async function checkPlacementIndependence(repository) {
   });
   assert.deepEqual(facts.facts, { multi: { available: true }, none: { available: false } });
 
+  // The detailed view can get tag usage from the complete combinations.
+  // Limiting a widget must not truncate counts for other widgets or the registry.
+  const combined = (await repository.queryAnalysis("dict-split", {
+    widgets: [
+      { id: "parts", type: "partDistribution" }, { id: "frequencies", type: "tagFrequency" },
+      { id: "partSets", type: "partSetDistribution", limit: 1 }, { id: "tagSets", type: "tagSetDistribution", limit: 1 },
+    ],
+  })).widgets;
+  assert.equal(combined.tagSets.rows.length, 1);
+  assert.equal(combined.partSets.rows.length, 1);
+  for (const [id, type] of [["parts", "partDistribution"], ["frequencies", "tagFrequency"]]) {
+    const separate = await repository.queryAnalysis("dict-flat", { widgets: [{ id, type }] });
+    assert.deepEqual(combined[id], separate.widgets[id], `${type} agrees with the standalone query`);
+  }
+
   const usage = async (dictionaryId) => (await repository.getTagRegistry(dictionaryId)).tags
     .map(({ tag, entryCount }) => [tag, entryCount])
     .sort();

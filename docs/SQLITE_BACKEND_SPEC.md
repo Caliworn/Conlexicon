@@ -84,13 +84,13 @@ data/dictionaries/<dictionary-id>.sqlite
 - `lib/sqlite-entry-reader.mts` 按 ID 分批读取摘要和详情。摘要或搜索命中请求中同一 ID 多次出现时，先按 ID 去重读取关联行，再按请求顺序组装所有出现位置。`lib/entry-details.mts` 的 `collectEntryDetails()` 将查询行组装成完整词条，释义和形态表先于各自的子项加入。单条读取、写入回读、导出和形态搜索索引共用此路径。列表、词根、分析和关系读取共用 `entrySummary()`，按批读取释义、释义标签与词条标签，从保存的位置生成释义预览。`entryRelations()` 按目标 ID 关联已绑定来源，保留来源顺序和未绑定文本，另附按词形排序的直接衍生词摘要。写入回执从仓储的实际返回类型取词条、计数和可选的标签登记表，仅创建来源时附带原词条。
 - 文档和语料的写入响应在 `lib/autosave-http.mts` 按共享接口类型检查。普通保存和 `/autosave` 共用文档正文及语料文本字段校验。联合请求先保存文档，再校验和保存语料，两次提交保持独立。语料失败时文档可能已经写入。
 - 标签修改由 `lib/tag-registry-change.mts` 的 `parseTagRegistryChange()` 检查形状，`applyTagRegistryChange()` 按类型做业务判断。
-- 标签修改的调用链：路由把请求体交给 repository 的 `changeTagRegistry()`，它在写事务外调用 `lib/tag-registry-update.mts` 的 `planTagRegistryWrite()` 得到新登记表、要改写搜索记录的显示名和是否使查询会话失效，写库后用 `tagRegistryChangeResponse()` 按接口类型构造响应。读取词典、标签使用次数、写事务、搜索记录改写和查询缓存失效仍在 repository。
+- 标签修改的调用链：路由把请求体交给 repository 的 `changeTagRegistry()`，它在写事务外调用 `lib/tag-registry-update.mts` 的 `planTagRegistryWrite()` 得到新登记表、要改写搜索记录的显示名和是否使查询会话失效，写库后用 `tagRegistryChangeResponse()` 按接口类型构造响应。`lib/sqlite-tags.mts` 负责登记表、用量和标签显示名的搜索记录。仓储控制写事务和查询缓存失效。
 
 ### 模块读取与 JSON 错误
 
 - SQLite 中已存在的模块 blob 和形态模板标签列直接用 `JSON.parse` 读取；无效 JSON（包括空字符串）向调用方抛错，HTTP 层沿用 `system_json_parse`，不以默认值掩盖损坏。依赖该数据的保存会在写入前失败，保留原值。
 - 模块记录缺失时保留当前默认值；合法的 `{}` 仍可读取与保存。不对合法 JSON 新增顶层类型校验，也不缓存模块解析结果。
-- 词条关系、标签登记表读取，以及轻量分析的 `partStats`／`tagStats`／`tagSetStats` 只依赖词典 ID 与 settings，通过 `dictionaryQueryContext()` 获取配置；docs 或形态模块损坏不影响这些只读结果。完整快照与导出读取全部模块，损坏时显式失败。
+- 词条关系、标签登记表读取，以及轻量分析的 `partStats`、`partSetStats`、`tagStats` 和 `tagSetStats` 通过 `dictionaryQueryContext()` 获取词典元数据、设置和登记表。docs 或形态模块损坏不影响这些只读结果。完整快照与导出读取全部模块，损坏时显式失败。
 - 普通保存只读取 settings 与实际用到的模块。词条保存、批量 patch 和形态保存需要形态配置。其他设置只在搜索规范化规则改变时读取形态配置，在同一事务内重建词条静态搜索、形态搜索和语料搜索投影。保存普通开关或界面选项不读取模板。metadata、IPA、docs、语料文本保存和删除词条只读 settings。解除例句连接时，只有自动分配的词条存在完全空白的释义，才读取模板并更新词形投影。docs 损坏不影响词条保存。
 - 普通保存不扫描无关实体类型，只在数据库无法拒绝的提交范围内检查重复：词条保存不做 ID 检查，释义 ID 重复由主键约束失败并整体回滚；形态保存在生成写入计划之前拒绝提交内重复的组／表 ID（写入计划按 ID 建索引，重复会被静默合并）；语料逐条保存，没有提交内重复。重复返回 `duplicate_entity_ids_scoped`。全局唯一由服务端生成 ID（新建词条只走 `POST`，`PUT` 只更新已有词条）、导入边界的完整检查和数据库主键共同保证。
 - `NOT NULL` 列、主键和 `COUNT` 结果按写入值直接读取，不在读取处补默认值；可空列（如 `pronunciation`、`notes`、释义字段、`target_entry_id`、时间戳）保留 `NULL` → `""` 的转换。链顶表的行数和列数由其行列记录决定，保存和导入时校验两者均不为空。子表沿用链顶表的行列。
@@ -216,7 +216,9 @@ schema 不含 `entries.entry_json`：SQLite 不保存完整词条 JSON 副本，
 
 `definition_tags` 冗余存一份 `entry_id`，让有效标签（词条标签 ∪ 释义标签，语义见 [API Contract](API_CONTRACT.md#释义标签与有效标签)）的查询不必连接 `definitions`，索引形状也与 `entry_tags` 一致；复合外键保证它与释义的实际归属一致，前提是释义不在词条之间移动（当前没有这种功能）。删除释义或词条时经级联删除。
 
-有效标签只在读取时计算，不存储。repository 用两段不相交的行表示它：`entry_tags` 的行，加上释义上有、词条自身没有的 `(entry_id, tag)`（每个词条一行）。词条标签在词条内已去重，所以两段合起来每个 `(entry_id, tag)` 恰好一行，计数与"恰好等于"判断不需要 `UNION` 去重，常用路径仍走 `entry_tags` 原有的覆盖索引，释义标签只作小量修正；标签身份快照和标签集合统计由两次读取在 JavaScript 中合并。顺序由共享的 `tagModel.effectiveEntryTags()` 计算，SQL 只回答集合与计数。不建持久化 VIEW：VIEW 定义变化时 `CREATE VIEW IF NOT EXISTS` 不会更新它。
+有效标签在读取时计算。仓储把 `entry_tags` 与只在释义中出现的 `(entry_id, tag)` 合并，后者先按词条与标签去重。两组互不重叠，每对词条与标签只出现一次。筛选与计数可复用 `entry_tags` 的覆盖索引。组合按原始标签分组，展示顺序由登记表决定。SQL 使用查询片段，避免持久化 VIEW 的定义与代码不一致。
+
+`lib/sqlite-tag-analysis.mts` 按请求计算统计。总览按词条聚合词性数。请求词性组合时，遍历组合的同时统计有词性和多词性的词条数。请求完整标签组合时，可按每组的词条数加总各标签用量，再按各组件的上限截取排行。仓储按查询代次缓存用量，颜色、显示名和歧义始终取自当前登记表。
 
 SQL 列名沿用表语义：`entries.notes` 映射词条对象的 `entry.notes`，`definitions.notes` 映射单条释义对象的 `definition.note`。运行期对象只使用 `note`，不接受旧 `definition.notes` 别名；旧字段转换仅由 legacy migration 处理。
 
