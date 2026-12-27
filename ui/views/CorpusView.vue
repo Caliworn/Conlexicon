@@ -43,7 +43,7 @@ const { actions, tr, state, screen, views: { measurements: { vEdgeFade }, corpus
             <button v-if="corpus.view.failed" type="button" class="secondary-button" data-control-tone="neutral" @click="actions.corpus.retry">
               {{ tr("corpusRetry") }}
             </button>
-            <div class="corpus-item-list" id="corpusItemList" :ref="corpus.itemList" v-edge-fade data-edge-fade
+            <div class="corpus-item-list" id="corpusItemList" :ref="corpus.itemList" v-edge-fade data-edge-fade data-glass-manual
                 @dragstart="actions.corpus.dragStart" @dragover="actions.corpus.dragOver"
                 @dragleave="actions.corpus.dragLeave" @drop="actions.corpus.drop">
               <CorpusRows />

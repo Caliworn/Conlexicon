@@ -58,6 +58,35 @@ const {
     false, "Text changes do not schedule registry scans");
 }
 
+// A virtual list registers individual controls on mount. Its neighbours
+// need automatic registration, including overlays appended to the body.
+{
+  const watched = new Map();
+  class MutationObserver {
+    constructor(callback) { this.notify = callback; }
+    observe(element, options) { watched.set(element, options); }
+  }
+  const body = {};
+  const workspace = { parentElement: body };
+  const editor = { parentElement: workspace };
+  const list = { parentElement: workspace };
+  body.children = [workspace];
+  workspace.children = [list, editor];
+  const engine = new LiquidGlassEngine({
+    window: { MutationObserver },
+    document: { body, querySelectorAll: selector => selector === "[data-glass-manual]" ? [list] : [] },
+  });
+  engine.observeMappings();
+  for (const ancestor of [body, workspace]) {
+    assert.equal(watched.get(ancestor).subtree, false, "Windowing the list must not schedule optical scans");
+  }
+  assert.equal(watched.has(list), false, "The virtual list owns its transient buttons");
+  assert.equal(watched.get(editor).subtree, true);
+  const overlay = { matches: () => false, querySelectorAll: () => [], isConnected: true };
+  engine.mappingObserver.notify([{ type: "childList", target: body, addedNodes: [overlay], removedNodes: [] }]);
+  assert.equal(watched.get(overlay).subtree, true, "Later changes inside the new sibling must remain observable");
+}
+
 function almostEqual(actual, expected, epsilon, message) {
   assert(
     Math.abs(actual - expected) <= epsilon,
@@ -707,6 +736,13 @@ async function checkAsyncSurfaceLifecycle() {
     engine.queueReconcile(ancestor);
     frames.shift()();
     assert.equal(engine.cache.stats().retained, 0, "Visibility loss without resize must release ownership");
+    const button = new SurfaceElement(30, 30);
+    button.parentElement = ancestor;
+    button.visibility = "hidden";
+    engine.register(button, "relationship");
+    engine.unregister(button);
+    assert.deepEqual(observations.map(({ node }) => node), [element, ancestor, button],
+      "Recycling a row must not resubscribe every remaining control and its ancestors");
     engine.unregister(element);
   }
 

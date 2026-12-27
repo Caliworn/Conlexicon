@@ -44,7 +44,7 @@ const listRequest = reading.list.view, detailRequest = reading.detail.view;
                patch here would erase the rail's reserved width. -->
           <div class="content-update-frame entry-list-update-frame" id="entryListUpdateFrame" :inert="screen.changing" :ref="shell.listFrame"
             :data-updating="listRequest.showing || undefined" :aria-busy="listRequest.pending">
-            <div class="entry-list" id="entryList" :ref="shell.entryList" v-edge-fade data-edge-fade @pointerover="actions.onEntryListPointerover" @scroll.passive="actions.onEntryListScroll"><EntryRows /></div>
+            <div class="entry-list" id="entryList" :ref="shell.entryList" v-edge-fade data-edge-fade data-glass-manual @pointerover="actions.onEntryListPointerover" @scroll.passive="actions.onEntryListScroll"><EntryRows /></div>
             <div class="content-update-overlay entry-list-update-overlay" id="entryListUpdateOverlay" role="status" aria-live="polite" :hidden="!listRequest.showing">
               <span class="content-update-indicator">{{ tr('contentUpdating') }}</span>
             </div>

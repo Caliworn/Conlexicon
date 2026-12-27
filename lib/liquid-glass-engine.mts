@@ -634,7 +634,7 @@ class LiquidGlassEngine {
   reconcileTargets: Set<Node>;
   reconcileFrame: number | null;
   visibilityObserver: MutationObserver | null;
-  visibilityTargets: Set<Node>;
+  visibilityTargets: WeakSet<Node>;
   mappingObserver: MutationObserver | null;
   mappingFrame: number | null;
   onGeometryTransition: (event: TransitionEvent) => void;
@@ -663,7 +663,7 @@ class LiquidGlassEngine {
     this.reconcileTargets = new Set();
     this.reconcileFrame = null;
     this.visibilityObserver = null;
-    this.visibilityTargets = new Set();
+    this.visibilityTargets = new WeakSet();
     this.mappingObserver = null;
     this.mappingFrame = null;
     this.onGeometryTransition = (event) => {
@@ -827,18 +827,42 @@ class LiquidGlassEngine {
       });
     }
     this.syncMappedSurfaces();
-    if (typeof this.window.MutationObserver === "function") {
-      this.mappingObserver = new this.window.MutationObserver((mutations) => {
-        if (this.mappingFrame !== null || !this.mappingChanged(mutations)) return;
-        this.mappingFrame = this.window.requestAnimationFrame(() => {
-          this.mappingFrame = null;
-          this.syncMappedSurfaces();
-        });
-      });
-      this.mappingObserver.observe(this.document.body, {
-        subtree: true, childList: true, attributes: true, attributeFilter: ["class", "data-control-tone", "data-control-emphasis"],
-      });
+    if (typeof this.window.MutationObserver === "function") this.observeMappings();
+  }
+
+  observeMappings() {
+    // The app keeps the list hosts mounted. Their transient controls register
+    // directly. On the way down to a host, watch each level's own changes
+    // and only use subtree observation for its other branches.
+    const manual = new Set(this.document.querySelectorAll("[data-glass-manual]"));
+    const ancestors = new Set<Node>();
+    for (const host of manual) {
+      for (let node = host.parentElement; node; node = node.parentElement) ancestors.add(node);
     }
+    const observe = (node: Element) => {
+      if (manual.has(node)) return;
+      const subtree = !ancestors.has(node);
+      observer.observe(node, {
+        subtree, childList: true, attributes: true, attributeFilter: ["class", "data-control-tone", "data-control-emphasis"],
+      });
+      if (!subtree) for (const child of node.children) observe(child);
+    };
+    const observer = new this.window.MutationObserver((mutations) => {
+      // New siblings include floating controls teleported directly to body.
+      for (const mutation of mutations) {
+        if (mutation.type !== "childList" || !ancestors.has(mutation.target)) continue;
+        for (const child of mutation.addedNodes) {
+          if (isElementNode(child) && child.isConnected) observe(child);
+        }
+      }
+      if (this.mappingFrame !== null || !this.mappingChanged(mutations)) return;
+      this.mappingFrame = this.window.requestAnimationFrame(() => {
+        this.mappingFrame = null;
+        this.syncMappedSurfaces();
+      });
+    });
+    this.mappingObserver = observer;
+    observe(this.document.body);
   }
 
   deactivate() {
@@ -852,7 +876,7 @@ class LiquidGlassEngine {
     this.resizeObserver = null;
     this.visibilityObserver?.disconnect();
     this.visibilityObserver = null;
-    this.visibilityTargets.clear();
+    this.visibilityTargets = new WeakSet();
     this.mappingObserver?.disconnect();
     this.mappingObserver = null;
     if (this.mappingFrame !== null) this.window.cancelAnimationFrame(this.mappingFrame);
@@ -1037,9 +1061,9 @@ class LiquidGlassEngine {
     element.removeAttribute("data-liquid-glass-optics");
     element.removeAttribute("data-liquid-glass-role");
     this.surfaces.delete(element);
-    this.visibilityObserver?.disconnect();
-    this.visibilityTargets.clear();
-    this.surfaces.forEach((record) => this.observeSurfaceAncestors(record.element));
+    // The observer and its deduplication set hold nodes weakly. Rebuilding
+    // them on every removal would discard pending visibility changes on
+    // surviving surfaces. queueReconcile ignores targets with no live surface.
     return true;
   }
 

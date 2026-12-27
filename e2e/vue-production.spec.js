@@ -2,7 +2,7 @@
 // and actual worker URLs on this test's server. No dev server or app hooks.
 const path = require("node:path");
 const { test, expect } = require("./support/fixtures");
-const { expectAppearance, holdRequests, putPreferences, reloadApp } = require("./support/app");
+const { expectAppearance, holdRequests, putPreferences, reloadApp, replaceFixture } = require("./support/app");
 const { clientScripts } = require("../lib/static-server");
 
 const root = path.resolve(__dirname, "..");
@@ -69,6 +69,45 @@ test("liquid glass uses a local map worker and falls back under forced colors", 
   await expect(body).toHaveAttribute("data-liquid-glass-optics-quality", /q[23]/);
   await expect(page.locator('[data-liquid-glass-optics="ready"]').first()).toBeAttached();
   await expect(page.locator("#lemmaInput")).toBeFocused();
+});
+
+test.describe("liquid glass inside the virtual list", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 500 GET .*\/root-groups$|^Error: Test failure\b/] });
+
+  test("retry and root controls follow the current skin and release their roles on removal", async ({ app, page }) => {
+    await putPreferences(app, { uiSkin: "liquid-glass" });
+    await replaceFixture(page, app, {
+      id: app.dictionaryId, name: "One family",
+      entries: [
+        { id: "parent", lemma: "alpha" },
+        { id: "child", lemma: "beta", etymology: { sources: [{ entryId: "parent", text: "alpha" }] } },
+      ],
+    });
+    const roots = await holdRequests(page, "GET", /\/root-groups$/);
+    await page.locator("#rootModeToggleButton").click();
+    await roots.reach(1);
+    await roots.fail(0);
+    const retry = page.getByRole("button", { name: "重新读取列表" });
+    await expect(retry).toHaveAttribute("data-liquid-glass-role", "relationship");
+    const retired = await retry.elementHandle();
+    await retry.click();
+    await roots.reach(2);
+    await roots.pass(1);
+    const toggle = page.locator("#entryList .root-toggle-button").first();
+    await expect(toggle).toHaveAttribute("data-liquid-glass-role", "relationship");
+    expect(await retired.evaluate(node => [node.isConnected, node.dataset.liquidGlassRole ?? null])).toEqual([false, null]);
+
+    for (const skin of ["classic", "liquid-glass"]) {
+      await page.locator("#skinToggleButton").click();
+      await page.locator(`[data-skin-option="${skin}"]`).click();
+      await expect(page.locator("#skinToggleButton")).toBeEnabled();
+      if (skin === "classic") await expect(toggle).not.toHaveAttribute("data-liquid-glass-role");
+      else await expect(toggle).toHaveAttribute("data-liquid-glass-role", "relationship");
+    }
+    await page.locator("#rootModeToggleButton").click();
+    await expect(page.locator("#entryList .entry-card").first()).toBeVisible();
+    await expect(page.locator("#entryList [data-liquid-glass-role]")).toHaveCount(0);
+  });
 });
 
 const helpers = {

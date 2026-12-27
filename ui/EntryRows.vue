@@ -4,12 +4,12 @@ import EntryCard from "./EntryCard.vue";
 import RootEntryGroup from "./RootEntryGroup.vue";
 import VirtualWindow from "./VirtualWindow.vue";
 
-const { actions, local, views: { entries, toolbar } } = useWorkbench();
+const { actions, local, views: { entries, toolbar, appearance: { vGlass } } } = useWorkbench();
 </script>
 <template>
   <VirtualWindow :view="entries.view">
     <template #recovery>
-      <button v-if="toolbar.control.status === 'error'" type="button" class="secondary-button" data-control-tone="neutral" @click="actions.retryList">
+      <button v-if="toolbar.control.status === 'error'" v-glass type="button" class="secondary-button" data-control-tone="neutral" @click="actions.retryList">
         {{ local("重新读取列表", "Retry list") }}
       </button>
     </template>
