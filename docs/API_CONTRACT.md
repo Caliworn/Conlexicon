@@ -284,7 +284,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `invalid_ui_theme` | 全局主题值无效。 |
 | `invalid_ui_skin` | 全局皮肤值无效。 |
 | `invalid_ui_density` | 全局界面密度不是 `auto`、`compact` 或 `comfortable`。 |
-| `invalid_import_payload` | 400。无法识别词典，或词典资料、`docs`、`docs.markdown`、词条、释义、例句、语料、IPA 等字段格式错误。字段错误会在消息中指出位置。无效来源、例句指向缺失语料和重复实体 ID 沿用各自的错误码。 |
+| `invalid_import_payload` | 400。无法识别词典，或词典资料、`docs`、`docs.markdown`、词条、释义、例句、语料、IPA 等字段格式错误。字段错误会在消息中指出位置。旧语料块和层的 `unitIds` 提供时须为字符串数组。无效来源、例句指向缺失语料和重复实体 ID 沿用各自的错误码。 |
 | `unsupported_import_profile` | 导入 profile 暂不支持。 |
 | `unsupported_export_format` | 导出格式暂不支持。 |
 | `unsupported_export_profile` | 导出 profile 暂不支持。 |

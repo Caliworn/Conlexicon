@@ -12,7 +12,7 @@ export function invalidTextField(row: Row, fields: readonly string[]): string | 
   return fields.find((field) => row[field] !== undefined && typeof row[field] !== "string");
 }
 
-function invalidTextList(value: unknown, key: string): string | undefined {
+export function invalidTextList(value: unknown, key: string): string | undefined {
   if (value === undefined) return;
   if (!Array.isArray(value)) return key;
   const items: readonly unknown[] = value;

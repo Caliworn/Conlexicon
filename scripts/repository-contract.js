@@ -273,6 +273,13 @@ async function checkImportWriteContract(repository) {
     await rejects({ corpus: { items: [{ content: {} }] } });
     await rejects({ corpus: { blocks: [{ layers: [null] }] } });
     await rejects({ corpus: { units: [{ text: {} }] } });
+    await rejects({ corpus: { blocks: [{ unitIds: "unit" }] } });
+    await rejects({ corpus: { blocks: [{ layers: [{ unitIds: [["unit"]] }] }] } });
+    for (const unitIds of [[], ["unit"]]) {
+      await rejects({ corpus: {
+        blocks: [{ unitIds }], units: [{ id: "unit", content: "first" }, { id: " unit ", content: "second" }],
+      } }, "duplicate_entity_ids", 409);
+    }
     await rejects({ entries: [{ etymology: { sources: [null], source: "legacy" } }] }, "invalid_source_reference");
     await rejects({ entries: [{ etymology: { sources: "text" } }] }, "invalid_source_reference");
     await rejects({ entries: [{ definitions: [{ examples: [{ itemId: "missing" }] }] }] }, "invalid_example_reference");
@@ -321,6 +328,19 @@ async function checkImportWriteContract(repository) {
     const cleared = await repository.getDictionarySnapshot(newId);
     assert.deepEqual(cleared.entries, []);
     assert.deepEqual(cleared.settings.ipa.mappings, []);
+    await repository.deleteDictionary(newId);
+
+    const units = [
+      { text: "First" }, { id: "", content: "Second" }, { id: "  ", text: "Third" }, { id: "unit", content: "Bound" },
+    ];
+    const blocks = [{ title: "Known", unitIds: ["", "unit", "unit"] }];
+    await post({ id: newId, corpus: { units, blocks } });
+    const retained = (await repository.exportDictionary(newId)).corpus.items;
+    assert.deepEqual(retained.map(item => [item.content, item.group]), [
+      ["Bound", "Known"], ["First", ""], ["Second", ""], ["Third", ""],
+    ]);
+    assert.equal(retained[0].id, "unit");
+    assert.equal(new Set(retained.map(item => item.id)).size, 4);
     await repository.deleteDictionary(newId);
 
     // Without an active ID, a later ID-less dictionary is not a match.
