@@ -25,7 +25,7 @@
 - **影响**：两个窗口从同一版本开始编辑，后保存的旧草稿会静默覆盖先保存的修改。SQLite 事务只保证单次写入完整，不能识别草稿是否过期。
 - **证据级别**：普通 PUT 和 `saveEntry()` 都已确认没有条件更新。“新建来源并绑定”的专用路径有 `expectedUpdatedAt`，但不保护普通编辑，不能视为已解决。
 - **定位**见 `lib/api-routes.js` 的普通词条 PUT 和仓储的 `saveEntry()`。
-- **计划**与 A20 合并设计，见[增量保存计划第 4 节](ENTRY_INCREMENTAL_SAVE_PLAN.md#4-a05-设计基于-updatedat-的条件保存)。PUT 强制提供基准和冲突时的“覆盖保存 / 取消”已定，实施仍搁置。F3 只记录打开时的编辑基准。
+- **计划**　见[版本条件保存设计](ENTRY_INCREMENTAL_SAVE_PLAN.md#4-a05-设计基于-updatedat-的条件保存)。PUT 强制提供基准和冲突时的“覆盖保存 / 取消”已定，实施仍搁置。编辑会话只记录打开时的基准。
 - **版本风险**。用临时 SQLite 词典连续保存 60 次，正常时钟下时间戳互不相同。仅将测试进程的时钟固定在同一毫秒，第一次保存后读回基准，第二次写入了不同内容，读回的 `updatedAt` 仍相同。A05 启用前须验证相同毫秒、时钟回拨时旧基准也会失效。
 - **覆盖导入**时也要验证词典、词条 ID 与时间戳全部相同的情况。先完成覆盖，再送达此前的旧 PUT，可能重写刚导入的条目。相反顺序下，迟到的旧回执由前端丢弃。仅加当前窗口的交互锁无法阻止在途写入，复现见 `scripts/experiment/ordering.js`。
 
@@ -53,18 +53,7 @@
 - 先单独修无效正则的处理再改语法，会让用户规则迁移两次。
 - 改动会改变已有规则的生成结果，需在 CHANGELOG 说明；如果改为受限语法，还需要设计已有规则的转换或提示。
 
-## 3. 无关的全量工作
-
-### A20（P2）：词条局部提交仍整条重建子记录与搜索投影
-
-- **定位**：`lib/sqlite-dictionary-repository.js` 的 `patchEntries()`、`batchUpdateEntries()`、`writeEntryProjection()`、`writeEntrySearchProjection()` 与 `writeEntryMorphologySearchProjection()`。
-- **现状**：保存已收窄到词条／模块级，但词条内部还没有按修改范围写入。`patchEntries()` 即使只接收 `pronunciation` 或 `tags`，仍先读取完整词条并合并，再调用通用 `writeEntryProjection()`。后者无条件删除并重插当前词条的 definitions、tags、sources、形态表和覆写，重写全部核心字段，并重建该词条的静态搜索投影及形态搜索投影。普通完整 PUT 也走同一路径；批量生成 IPA／整理标签对每个目标词条重复这套流程。
-- **影响与边界**：单字段修改的工作量受该词条全部子记录和生成词形数量影响，产生无关写入与形态计算。范围是当前词条，不是每次重建整本词典；词形改名时更新引用方显示文本及其搜索投影属于必要的关联更新，不能一并取消。当前没有确认本项导致数据丢失；例句连接对释义是级联外键，现随词条保存整体写回，改成局部写入时不能丢失。
-- **证据级别**：上述调用和无条件 DELETE／INSERT 已由代码确认，未做 SQL 计数、计时或端到端压测，不把额外工作直接表述为已复现的交互卡顿。
-- **处理方向与验收**：先按字段依赖明确主表、子表和两类搜索投影的更新范围；局部 patch 只写受影响部分，完整 PUT 可按旧新值比较，保留未变子记录并按稳定身份增删改。无需先增加子对象 HTTP 端点或改变 schema。验收应同时检查保存后的 DTO／搜索结果，以及无关子表不执行写入、无依赖变化时不重新生成形态；覆盖单字段修改、释义排序与删除、词形改名的引用同步、批处理和事务失败回滚。与例句连接的级联外键协调。
-- **计划**：与 A05 合并设计，见 [Entry Incremental Save Plan](ENTRY_INCREMENTAL_SAVE_PLAN.md)（草案，未实施）。
-
-## 4. 代码质量与清理
+## 3. 代码质量与清理
 
 ### C09：剩余未逐个检查的读取兜底
 
@@ -72,16 +61,14 @@
 
 ### C13（P3）：SQLite 中只写不读或无消费者的列
 
-- **定位**　`lib/sqlite-dictionary-repository.js` 的 `SQLITE_SCHEMA`、`writeEntryProjection()`、`writeDictionaryToDatabase()`、`entriesFromRows()` 与 `ui/list-rows.ts` 的 `snippets()`。
+- **定位**　`lib/sqlite-dictionary-repository.js` 的 `SQLITE_SCHEMA`、`writeDictionaryToDatabase()` 与 `entriesFromRows()`，以及 `lib/sqlite-entry-writer.mts`。
 - **只写不读的候选列**
-  - `definitions.updated_at`：写入值恒为所属词条的 `updatedAt`，没有任何查询读取，也不进入 DTO。
+  - `definitions.updated_at` 只在新增或调整释义位置、文字、备注时写入词条更新时间，没有查询读取，也不进入 DTO。
   - `module_blobs.updated_at`：读取只选 `module, value_json`；词典级时间已由 `dictionary_meta.updated_at` 表达。
 - **只是数据往返，没有实际意义**：
-  - `entry_morphology_tables.created_at / updated_at` 随词条 DTO 往返，用词条时间补空，目前没有显示和排序用途。
-- **有契约、暂无消费者**：
-  - `entry_search_values.source_id`：作为 `searchHits[].sourceId` 返回，契约写明用于定位原始对象，但 `ui/list-rows.ts` 只用 `sourceType` 和 `sourcePosition`。保留与否取决于是否打算用它定位，先不删。
+  - `entry_morphology_tables.created_at / updated_at` 随词条 DTO 往返。插入时用词条时间补空，更新保留原创建时间。目前没有显示和排序用途。
   - `morphology_slots` 和 `morphology_template_tables` 的时间戳随模板行写入，单独修改格或行列时保留上次模板行的时间。若有对象级历史需求，需要先规定哪些子对象变化更新时间。
-- **处理方向**　一起核对当前建表语句、写入列名和导入导出。移除不用的时间戳时先明确涉及哪些 DTO 和契约。旧库的可空列可原样保留。若要重建旧表，按 R04 显式处理。`source_id` 等定位需求明确后再定。若需要对象级历史，应先规定槽位、表、轴和格的变化如何更新时间并增加契约测试。
+- **处理方向**　一起核对当前建表语句、写入列名和导入导出。移除不用的时间戳时先明确涉及哪些 DTO 和契约。旧库的可空列可原样保留。若要重建旧表，按 R04 显式处理。若需要对象级历史，应先规定槽位、表、轴和格的变化如何更新时间并增加契约测试。
 
 ### C14（P3） 词形单列索引的实际收益
 
@@ -89,7 +76,7 @@
 - **证据**　在 2,000 条临时记录上用 `EXPLAIN QUERY PLAN` 检查无筛选的六种排序和词条总数查询，均未选用该索引。其余查询、索引本身的写入和空间开销还需单独评估。
 - **处理方向**　与 R09 一起评估是否在新库中省去它。现有库保留原索引，启动时不执行 `DROP INDEX`。
 
-## 5. 待测量或待决定的风险
+## 4. 待测量或待决定的风险
 
 以下保留为后续评估，不标成已复现的数据丢失，也不作为必须立即重写的架构缺陷。
 
@@ -104,23 +91,22 @@
 | R09：默认排序缺少复合索引 | 默认排序为 `sort_key, lemma, position, id`（`sqlOrderClause()`），但 `sort_key` 没有索引，不带筛选的词条列表每翻一页都要全表排序后再 `LIMIT/OFFSET`。按时间排序为 `created_at／updated_at, sort_key, lemma, position, id`，现有单列时间索引只覆盖首列。2026-11-09 用 `generate-stress-dictionary.js` 生成的临时词典在仓库层实测（不含 HTTP）：1 万条时任意位置的 200 条窗口约 15ms；10 万条时第一个窗口约 40ms，随偏移量增长，偏移 1 万约 70ms、5 万约 740ms、末尾约 980ms。带搜索的查询走会话缓存的有序 ID，同规模下任意位置约 11–30ms。 | 低优先级（2026-11-09 开发者判断）：现实中的造语词典到不了 10 万条，1 万条以内耗时可以接受；真出现这种规模时再补索引修复。届时先测 `EXPLAIN QUERY PLAN`，再决定是否新增 `entries(sort_key, lemma, position, id)`，并把时间单列索引换成同序复合索引（活动日区间筛选仍可使用）。新库和旧库的索引处理按 R04 分开决定。深分页的 OFFSET 线性成本需改 keyset 游标才能消除，属于 API 改动，另行评估。 |
 | R10：约束与空值约定收紧 | `pronunciation`、`notes`、`created_at` 等列允许 NULL，常规写入用字符串，查询中有多处 `COALESCE(x, '')`。复合主键子表可评估 `WITHOUT ROWID`，也可评估 `STRICT`。连接启用外键，使用默认回滚日志。 | 表定义变更与 R04 一起评估，重建旧库前须取得开发者确认。单进程同步访问下，先测量高频小事务的同步写入成本，再决定是否调整日志模式。 |
 
-## 6. 已评估、不处理
+## 5. 已评估、不处理
 
 - 列表概览的时间分段按 15 分钟 UTC 时段缓存当地日期（`lib/entry-overview-model.mts` 的 `timeKeyFormatter()`），假设当地午夜总落在时段边界上。1972 年以后所有时区偏移都是整刻钟，成立；更早的时间戳在当时偏移不是整刻钟的时区（如利比里亚 UTC−0:44:30），跨当地午夜的两条记录可能被归入同一天。逐条换算或检查对齐会让所有时间排序的概览慢约 60%，2026-11-10 开发者决定不为此兜底。
 - `RootTopologyCache` 的类型与参数检查：成本很低，且能明确报告调用错误。
-- `entries.position`：只记录导入／创建顺序，不进入 DTO，但用作所有排序的平局键、完整导出顺序，以及分析和质量 issue 的稳定顺序。旧 JSON 导入的 `createdAt` 可能为空或重复，不能替代它。隐式 rowid 目前与它几乎等价：新建取 max+1，导入按插入顺序分配，upsert 保存不改 rowid。但 SQLite 对没有 `INTEGER PRIMARY KEY` 的表不保证 VACUUM 后 rowid 不变。代码目前不执行 VACUUM，风险来自两处：外部工具对词典文件执行压缩，以及将来重建表（如 R10）时没有按 `position` 保序复制。改用 rowid 会让导出和质量 issue 顺序隐式依赖一个 SQLite 不承诺的值。保留。
+- `entries.position`：只记录导入／创建顺序，不进入 DTO，但用作所有排序的平局键、完整导出顺序，以及分析和质量 issue 的稳定顺序。旧 JSON 导入的 `createdAt` 可能为空或重复，不能替代它。隐式 rowid 目前与它几乎等价：新建取 max+1，导入按插入顺序分配，更新不改 rowid。但 SQLite 对没有 `INTEGER PRIMARY KEY` 的表不保证 VACUUM 后 rowid 不变。代码目前不执行 VACUUM，风险来自两处：外部工具对词典文件执行压缩，以及将来重建表（如 R10）时没有按 `position` 保序复制。改用 rowid 会让导出和质量 issue 顺序隐式依赖一个 SQLite 不承诺的值。保留。
 - `morphology_template_tables.row_count / column_count`：可以由 labels 数组长度推出，但写入时已保证一致，删除收益很小。保留。
 - 普通词条与词根组的分窗加载分别由 `app/workspace/entry-query.ts` 和 `app/workspace/root-group-query.ts` 管理。共享窗口操作，保留各自的定位与展开逻辑。
 
-## 7. 建议处理顺序
+## 6. 建议处理顺序
 
 - **执行边界**　A10 的可终止规则执行方案仍待决定。未维护 Electron 壳的安全限制继续按交接入口处理。
 
-1. **A20** 单独处理词条内部的增量持久化。例句连接随词条保存整体重写，按 ID 比较释义时要同样保留连接。先测量代表性单字段保存与批处理，再决定实施顺序。
-2. **C09** 剩余部分随相关工作清理。**C13、C14** 与 R04、R09 一起评估列、索引和旧库处理。
-3. **A10** 仍由第 3 阶段规则引擎处理。**A04** 先明确联合保存契约。**A05** 按已定的冲突处理和版本条件另行安排。R 类按测量结果或发布目标决定。
+1. **C09** 剩余部分随相关工作清理。**C13、C14** 与 R04、R09 一起评估列、索引和旧库处理。
+2. **A10** 仍由第 3 阶段规则引擎处理。**A04** 先明确联合保存契约。**A05** 按已定的冲突处理和版本条件另行安排。R 类按测量结果或发布目标决定。
 
-## 8. 维护规则
+## 7. 维护规则
 
 - 新的审计、复查或技术债发现写入本文，交接文档只保留入口。
 - 条目解决后，依据代码和相称验证删除；只完成了计划、规则或文档更新时，条目保留，并注明对应计划。

@@ -217,9 +217,14 @@ schema 不含 `entries.entry_json`：SQLite 不保存完整词条 JSON 副本，
 
 SQL 列名沿用表语义：`entries.notes` 映射词条对象的 `entry.notes`，`definitions.notes` 映射单条释义对象的 `definition.note`。运行期对象只使用 `note`，不接受旧 `definition.notes` 别名；旧字段转换仅由 legacy migration 处理。
 
-普通词条编辑走单词条 `POST` / `PUT` / `DELETE`；删除在同一事务中级联删除释义、释义标签、标签、来源、词条形态表与覆写。词条写入目前仍整条重建子记录与搜索投影，按变化范围写入的设计见审计 A20 与 [Entry Incremental Save Plan](ENTRY_INCREMENTAL_SAVE_PLAN.md)。JSON 导入写入这些 SQL 表，JSON 导出从 SQL 表重新组装完整词典对象。子对象需要独立编辑或更强一致性时，继续在 SQL 主结构上扩展，不恢复完整词条 JSON 存储。
+词条写入由 `lib/sqlite-entry-writer.mts` 按 ID 保存主表和子记录。单条保存、创建来源并绑定、批量 patch 和生成 IPA 共用同一写入路径。新建时写入位置和创建时间。更新时保留这两列，写服务端更新时间和变化的列，词形变化时同步更新 `sort_key`。删除词条时在同一事务内级联删除所属记录。整库导入使用相同的新增逻辑，导出从数据库组装完整词典。
 
-语料库存于 `corpus_items`，例句连接为 `definition_examples`。语料条目在所属分组内按 `position` 有显式顺序；分组只是条目上的 `group_name`，不是独立实体，没有自己的表。语料不一定是例句，没有连接是正常状态。连接随词条保存与 `definition_tags` 一样整体重写，删除释义时级联删除；语料一侧用 RESTRICT 外键，删除被连接的语料须先解除连接。所有从数据库重建词条的路径（质量输入除外）都读取连接，否则保存会清空连接。`normalized_text` 是可重建的派生列：保存语料时更新，搜索规范化设置变化时与搜索投影一同全量重建。
+- 释义按 ID 比较位置、文字和备注，单独处理每条释义的标签和例句列表。保留的释义原地更新。删除释义时级联删除连接。新增或本次已使用过的 ID 只执行插入，跨词条或同次写入的重复 ID 由主键约束拒绝并回滚。
+- 词条标签与释义标签按数据库规范序比较，首次登记仍按输入顺序。来源按绑定目标、文本和位置比较，服务端从目标词条读取绑定文本。改名时更新引用方的绑定文本和对应搜索记录。
+- 词条形态表按模板表 ID 比较，顺序变化时调整位置，兼容删除模板留下的位置空缺。按坐标比较覆写类型和值，只有覆写变化的表才重写覆写记录。已有表保留创建时间，单独调整顺序不改表的时间。
+- 批量 patch 按请求顺序合并同一 ID 的字段，每批最多读 500 条详情，所有批次写在一个事务里。整词典发音生成从读取目标到完成写入之间没有异步等待，也不收集供单条返回的详情列表。词条保存和索引更新成功提交后再使查询会话失效，来源目标序列未变时只刷新已有词根拓扑的排序记录。
+
+语料库存于 `corpus_items`，例句连接为 `definition_examples`。语料条目在所属分组内按 `position` 有显式顺序；分组只是条目上的 `group_name`，不是独立实体，没有自己的表。语料不一定是例句，没有连接是正常状态。同一释义的例句项或顺序变化时重写该释义的连接，删除释义时级联删除；语料一侧用 RESTRICT 外键，删除被连接的语料须先解除连接。所有从数据库重建词条的路径（质量输入除外）都读取连接，否则保存会清空连接。`normalized_text` 是可重建的派生列：保存语料时更新，搜索规范化设置变化时与搜索投影一同全量重建。
 
 整库导入先清空目标表，再按输入顺序给各组分别从 0 编号。分组键按写入 SQLite 的 UTF-8 文本比较。普通新增在组尾追加或插入锚点之后。
 
@@ -445,7 +450,7 @@ cursor 由 `lib/result-window-cursor.mts` 编码，绑定 process epoch、`cache
 | `queryCorpusItems()` / `getCorpusGroups()` / `getCorpusItem()` / `getCorpusItemLinks()` / `corpusGroupExpex()` / `corpusQualityInput()` | 直接 SQL 读取语料窗口、分组概览、单条及组内位置、连接的释义（带各释义自己的词性）、整组 ExPex 和语料库质量输入 | 否 | — |
 | `createCorpusItem()` / `saveCorpusItem()` / `deleteCorpusItem()` / `unlinkCorpusItem()` | 单条写入 `corpus_items` 或删除一个连接；内容变化或解除连接时重写受影响词条的搜索投影；有连接时删除须 `unlink` | 否；返回形状见 [API Contract](API_CONTRACT.md#语料与例句连接) | — |
 | `moveCorpusItem()` / `renameCorpusGroup()` | 移动只改写被跨过的行的 `position`；重命名或合并分组重算这些语料的 `normalized_text`，不触碰词条 | 否；返回形状同上 | — |
-| `saveEntry()` / `deleteEntry()` / `patchEntries()` | 按词条写入目标 entry、definitions、释义标签、tags、sources、词条形态表与覆写 和两张搜索 projection，删除经外键级联；`patchEntries()` 只接受词条级字段，可附带 settings；整词典批处理经内部的 `writeEntryEdits()` 写入，可改写释义标签；返回 `{ id, updatedAt, entry }`、`{ id, updatedAt }` 或 `{ id, updatedAt, entries, settings? }` | 否 | 词条内部仍整条重建子记录与搜索投影（审计 A20） |
+| `saveEntry()` / `deleteEntry()` / `patchEntries()` | 按差异写入主表、子记录与搜索投影，删除经外键级联。`patchEntries()` 只接受词条标签和发音，可附带设置。整词典发音生成与 patch 共用 `writeEntryEdits()` | 否，响应见 [API 契约](API_CONTRACT.md) | — |
 | `getEntry()` | 按 `entries.id` 读取 SQL 表并组装完整 entry | 否 | — |
 | `queryEntries()` | 始终返回摘要 DTO 分页对象。无搜索时完全下推到 SQL，标签条件都按有效标签：词性与标签 `any/all` 由两张标签表 `(tag, entry_id)` 索引驱动的候选集合实现，无词性反向查询复用标签候选集；词性只由词典显式配置的词性标签决定，不读取标签位置；活动日期使用 UTC 半开范围，来源数量上下界共享一次计数 | 否；完整词条只通过 `getEntry()` 按需读取 | 按真实基准继续优化查询形状；默认排序索引见审计 R09 |
 | `getEntryQueryOverview()` | 列表概览：与 `queryEntries()` 同一查询的全部结果按排序切段（API 契约“列表概览”）。无搜索时在 SQL 中只读排序键列，有搜索时复用查询会话的有序命中 ID | 否 | 不缓存；10 万条时无搜索路径同样受 R09 的排序成本影响 |
@@ -488,7 +493,7 @@ CREATE TABLE entry_search_values (
 
 写入与失效边界：
 
-- 导入和整库覆盖同步写入；`saveEntry()` / `patchEntries()` 只重建目标词条的 records，删除词条通过外键级联删除。
+- 词条更新由 `lib/entry-write-plan.mts` 使用共享搜索模型生成前后两份静态记录。按字段比较文本、来源类型、ID、位置和值类型，替换变化的字段。例句按连接到的语料正文比较。改名时按 `source_id` 定位引用方的绑定记录。删除词条时投影通过外键级联删除。
 - 整库导入、覆盖或搜索规范化规则变化时，静态和形态两类投影共用一次按位置排序的词条读取。每批最多组装 500 条详情，包含按数据库顺序排列的标签、来源、例句正文和形态覆写。所有批次仍在同一事务内完成。
 - 登记表修改显示名时，同一事务内更新该标签的 display records：它们的 `raw_value` 是显示文本，通过同一定位（`entry_id`、`source_type`、`source_id`、`source_position`）上的 raw record 找到。其他 records 不动。
 - NFC、case folding 或自定义等价规则变化时，在同一事务内重建全部静态 `normalized_value`。
@@ -515,7 +520,7 @@ CREATE TABLE entry_morphology_search_values (
 行以词条、表、行和列的 ID 标识。共享 `morphologySearchValueRecords()` 解析生效表的格，给非空形式保存原值、搜索规范化值和源位置。位置沿显示顺序跨表计算，包含每个空白或不存在格的编号。JSON 导出取形态主数据。
 
 - 导入、整库覆盖与搜索规范化设置变化时全量生成。
-- `saveEntry()` 与 `patchEntries()` 随词条重建，`deleteEntry()` 通过外键级联。
+- 词条更新比较词形、按当前模式和逐释义标签选中的有序表 ID，以及生效表上的覆写。任何一项变化时重新生成该词条的词形投影。仅调整标签顺序、表备注或非生效表的覆写不触发重新生成。`deleteEntry()` 通过外键级联删除投影。
 - `saveMorphology()` 按稳定 ID 增量写入模板。格、父表、轴的增删和所用函数变化向后代传播生成失效。匹配规则、表的增删或槽位归属改变时，共享模型用轻量词条标签和逐释义标签比较前后分配，只重建实际受影响的词条。
 - 调整槽位、表或行列顺序时只重写所需的 `position`。标题、备注和行列标签变化只更新主数据。相同的规范化内容保留已有的词典版本。
 - 删除引用、解除继承或重定位覆写与模板保存、投影更新同事务提交。未确认的引用删除与仍被继承的父表删除返回 API 契约中的 409。
@@ -528,4 +533,4 @@ CREATE TABLE entry_morphology_search_values (
 
 - **候选索引**（FTS、ngram 等）：严格与 fuzzy 都线性扫描所选 projection records，只有真实词典基准确认它成为主要瓶颈后再选型。扫描依赖连接的内存映射读取（`openDictionaryDatabase()` 设置 `PRAGMA mmap_size`，2026-11-16）：SQLite 默认页缓存只有 2MB，不映射时每次搜索都要重读整张 projection。基准显示数据在内存中时 `idx_entry_search_values_field` 对少数字段的搜索有利、对全字段搜索无害，不要为搜索禁用它；加大 `cache_size` 不如映射，因为它按连接占用且必须大于 projection 才有效。
 - 高级形态分析或自动 gloss 系统。
-- 面向多窗口实时协同的 revision 机制；单词条条件保存见审计 A05 与 [Entry Incremental Save Plan](ENTRY_INCREMENTAL_SAVE_PLAN.md)。
+- 面向多窗口实时协同的 revision 机制；单词条条件保存见审计 A05 与[词条版本条件保存计划](ENTRY_INCREMENTAL_SAVE_PLAN.md)。

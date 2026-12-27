@@ -206,14 +206,11 @@ async function main() {
       createOnly: true, sourceBinding: { ...freshBinding, ownerEntryId: "missing-owner" },
     }), (error) => error.code === "source_binding_conflict");
     assert.equal(await repository.getEntry(id, "missing-owner-create"), null);
-    const writeProjection = repository.writeEntryProjection;
-    repository.writeEntryProjection = function (...args) {
-      if (args[1].id === owner.id) throw new Error("simulated binding write failure");
-      return writeProjection.apply(this, args);
-    };
+    db.exec(`CREATE TEMP TRIGGER fail_binding BEFORE INSERT ON entry_sources
+      WHEN NEW.entry_id = 'binding-owner' BEGIN SELECT RAISE(ABORT, 'simulated binding write failure'); END`);
     try {
       await assert.rejects(() => repository.saveEntry(id, { id: "failed-create", lemma: "rollback" }, { createOnly: true, sourceBinding: freshBinding }), /simulated binding write failure/);
-    } finally { repository.writeEntryProjection = writeProjection; }
+    } finally { db.exec("DROP TRIGGER fail_binding"); }
     assert.equal(await repository.getEntry(id, "failed-create"), null);
     assert.deepEqual(await repository.getEntry(id, owner.id), sourceResult.ownerEntry);
     await repository.saveEntry(id, { id: "derived-created", lemma: "derived", etymology: { sources: [{ entryId: "same-b", text: "same" }] } }, { createOnly: true });

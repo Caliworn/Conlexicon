@@ -69,6 +69,7 @@ async function checkEntryAndIpaWriteContract(repository) {
     corpus: { items: [{ id: "sentence", content: "Original example" }] },
     entries: [{
       id: "owner",
+      createdAt: "2021-06-07T08:09:10.000Z",
       lemma: "original",
       definitions: [{ id: "sense", meaning: "Original meaning", examples: [{ itemId: "sentence" }] }],
       etymology: { sources: [{ entryId: "", text: "pending" }] },
@@ -172,6 +173,7 @@ async function checkEntryAndIpaWriteContract(repository) {
     const saved = await request("PUT", "/entries/owner", { entry: {
       ...created.body.ownerEntry,
       id: "ignored-body-id",
+      createdAt: "2026-01-01T00:00:00.000Z",
       definitions: [
         { meaning: "  ", note: "", examples: [] },
         { tags: [" kept ", "kept"] },
@@ -180,12 +182,14 @@ async function checkEntryAndIpaWriteContract(repository) {
     } });
     assert.equal(saved.statusCode, 200);
     assert.equal(saved.body.entry.id, "owner", "the PUT path selects the entry even with a different body ID");
+    assert.equal(saved.body.entry.createdAt, before.entry.createdAt, "PUT keeps the original creation time");
     const definitions = (await owner()).definitions;
     assert.equal(definitions.length, 2);
     assert.deepEqual(definitions[0].tags, ["kept"]);
     assert.deepEqual(definitions[1].examples.map((example) => example.content), ["Original example", "New example"]);
     await request("PUT", "/entries/owner", { lemma: "cleared", definitions: [] });
     assert.deepEqual((await owner()).definitions, []);
+    assert.equal((await owner()).createdAt, before.entry.createdAt, "a missing date must not reset creation time");
     assert.deepEqual((await links()).links, []);
 
     const ipa = await request("PUT", "/settings/ipa", {

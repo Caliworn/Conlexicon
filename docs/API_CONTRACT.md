@@ -140,7 +140,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `POST` | `/api/dictionaries/:id/corpus/groups/rename` | 分组重命名或合并 | `{ id, updatedAt, group: { name, count }, movedCount }` | 请求体 `{ from, to, merge }`：`from`、`to` 为字符串并去掉首尾空白，`merge` 为布尔值，表示用户确认的是并入已有分组还是改成没人用的名称。`from` 为空（未分组不能重命名）、`to` 与 `from` 相同或类型不对时返回 400 `invalid_corpus_group_rename`；`from` 没有语料时返回 404 `corpus_group_not_found`。事务内查 `to` 当前是否有语料，与 `merge` 不符时不写入，返回 409 `corpus_group_rename_conflict`，`details` 为 `{ merge, count }`（实际情况）。`to` 没有语料时只改名，组内位置不变；有语料时（含 `to` 为空，即并入未分组）这组语料按原顺序接在 `to` 的末尾。这些语料的 `normalized_text`（含分组名）重算，`updatedAt` 更新；连接它们的词条不受影响。`group.count` 是 `to` 改后的条数。 |
 | `GET` | `/api/dictionaries/:id/corpus/expex` | 整组 ExPex | `{ text, count, verbatimCount, emptyCount }` | 参数 `group` 必填，空串表示未分组；缺少时 `invalid_corpus_query`，该组没有语料时 404 `corpus_group_not_found`。按组内顺序逐条调用 `glossToExpex()`，各条之间空一行，由 `glossGroupToExpex()`（`lib/gloss-model.mts`）拼接。空语料（含只有注释）跳过并计入 `emptyCount`；有解析提示的语料把原文逐行加 `% ` 注释掉，前面一行标题：ID 符合 ExPex 标签规则时为 `% <ID>: not parsed, copied as comments`，否则为 `% Corpus item not parsed, copied as comments`（导入的 ID 可以含换行），计入 `verbatimCount`。`count` 是写进 `text` 的条数（含注释掉的）。整组都是空语料时 `text` 为空串。 |
 
-解除连接保留释义 ID，也保留变为空白的释义行。完全空白的行不参与自动形态匹配，保存词条或导入时去掉。删除语料时一并解除连接遵循相同规则。
+解除连接保留释义 ID，也保留变为空白的释义行。完全空白的行不参与自动形态匹配，完整保存词条或导入时去掉。局部字段 PATCH 和批量生成 IPA 保留这些行。删除语料时一并解除连接遵循相同规则。
 
 语料 DTO 为 `{ id, name, group, content, linkCount, createdAt, updatedAt }`。语料写入都使查询会话 generation 前进，语料库质量会话随之失效。
 
@@ -174,6 +174,8 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 - `definitions` 为对象数组，每项的 `id`、`meaning`、`note` 为字符串。词条和释义的 `tags` 均为字符串数组。缺少释义 ID 时自动生成。[空释义和标签](#释义标签与有效标签)按内容处理。
 - `examples` 为对象数组。已有例句必须给出非空字符串 `itemId`，附带的 `content` 必须是字符串，显示文本以语料为准。新例句省略 `itemId`，`content` 必须是去掉首尾空白后仍有内容的字符串。无效的 `itemId` 不会按新例句处理。
 - PUT 替换完整词条。省略 `definitions`、`examples` 或 `tags` 与提供空数组一样会清空相应列表。显式的 `null`、非数组和错误类型的列表项都会被拒绝。
+- 新建沿用提交的非空 `createdAt`，省略或空串时使用服务端时间。更新已有词条时保留原创建时间，传入另一个字符串或省略都不会改写它。词条 `updatedAt` 由服务端生成。
+- PATCH 只修改指定字段。同一请求多次指定同一词条时合并各字段，同一字段以后一次为准，按首次出现顺序返回每条词条一次。所有词条与附带设置在同一事务内写入。
 
 ### 读取侧查询
 

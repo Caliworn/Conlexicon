@@ -72,6 +72,7 @@ const CHECK_GROUPS = [
       "check-feature-result-session.js",
       "check-quality-result-session.js",
       "check-entry-search-consistency.js",
+      "check-entry-incremental-save.js",
       "check-json-directory-conversion.js",
       "check-morphology-acceptance.js",
       "check-generated-dictionaries.js",
