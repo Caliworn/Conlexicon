@@ -122,7 +122,7 @@
 **桌面外壳（Electron）搁置清单**（2026-10-10 检查，外壳目前不维护；`electron-shell/` 被 `.gitignore` 排除，不在仓库内）。恢复维护时按顺序处理：
 
 1. 纳入版本控制，否则打包配置的变化无法审查。
-2. 升级内置 Node 缺少 `node:sqlite` 的 Electron 31.7.7。选用支持当前 SQLite 和 TypeScript 运行要求的版本，在打包目录验证。按 `scripts/experiment/runtime.js` 核对构建清单、脚本、主题、字体和辅助资源。
+2. 升级内置 Node 缺少 `node:sqlite` 的 Electron 31.7.7。选用支持当前 SQLite 和 TypeScript 运行要求的版本，在打包目录验证。按 `scripts/experiment/runtime.mts` 核对构建清单、脚本、主题、字体和辅助资源。
 3. 核对服务停止与窗口关闭的先后，避免退出补发被中断。验证手动草稿的保存、放弃与取消，防止两个进程同时写入同一数据目录（R08）。服务退出时需检查 `preload.js` 的通知如何接入现行界面。
 4. 安全：`setWindowOpenHandler` 把任意 URL 交给 `shell.openExternal`，未限制 `http`／`https`，也未限制窗口内导航；服务已默认只监听本机，LAN 调试需显式环境变量开启；但外壳以 `...process.env` 启动服务，会继承当前环境中的 `CONLEXICON_LAN_DEBUG`，恢复维护时应在启动环境中剔除该变量。
 5. 体验与发布：每次启动随机端口导致 `localStorage` 按来源隔离，主题与皮肤的启动缓存每次失效；窗口 `minHeight: 800` 超过 768px 高的屏幕；无代码签名与自动更新；桌面数据目录在 Electron `userData` 下，与开发用 `data/` 分离，缺备份与迁移入口。

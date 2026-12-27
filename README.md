@@ -123,9 +123,9 @@ In a full Git clone, `npm run demo -- --pair --entries 60` also runs the pre-Vue
 
 ### Offline use / 离线运行
 
-Run `npm run package:local` to create a self-contained directory under `.tmp/`. Copy the whole directory and follow the [offline instructions](docs/VUE3_OFFLINE.md). Use Node.js 22.18 or newer with built-in SQLite and TypeScript support. The package includes the compiled frontend, server, fonts and third-party notices. It contains no dictionaries and requires no npm installation at runtime.
+Run `npm run package:local` to create a self-contained directory under `.tmp/`. The command checks the copied page and its scripts against the build manifest. Copy the whole directory and follow the [offline instructions](docs/VUE3_OFFLINE.md). Use Node.js 22.18 or newer with built-in SQLite and TypeScript support. The package includes the compiled frontend, server, fonts and third-party notices. It contains no dictionaries and requires no npm installation at runtime.
 
-执行 `npm run package:local`，完整复制 `.tmp/` 下新生成的目录，按[离线说明](docs/VUE3_OFFLINE.md)运行。需要支持内置 SQLite 和 TypeScript 的 Node.js 22.18 或更新版本。离线目录包含编译好的前端、服务端、字体和第三方声明，不含词典，运行时无需安装 npm 依赖。
+执行 `npm run package:local`，命令会按构建清单检查打包后的入口和脚本。完整复制 `.tmp/` 下新生成的目录，按[离线说明](docs/VUE3_OFFLINE.md)运行。需要支持内置 SQLite 和 TypeScript 的 Node.js 22.18 或更新版本。离线目录包含编译好的前端、服务端、字体和第三方声明，不含词典，运行时无需安装 npm 依赖。
 
 **Before overwriting a dictionary**, export a backup and let all windows finish saving. Pause editing until the import completes. An earlier save request reaching the server late can change data imported under the same ID.
 

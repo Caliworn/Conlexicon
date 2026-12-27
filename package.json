@@ -8,7 +8,7 @@
     "build": "vite build",
     "dev": "vite build --watch",
     "compare": "node scripts/experiment/run.js",
-    "package:local": "npm run build && node scripts/experiment/runtime.js",
+    "package:local": "npm run build && node scripts/experiment/runtime.mts",
     "demo": "node scripts/demo.js",
     "start": "node server.js"
   },

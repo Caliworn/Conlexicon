@@ -5,7 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
-const { prepareRuntime } = require("./experiment/runtime");
+const { copyClient, prepareRuntime, runtimeDependencies } = require("./experiment/runtime.mts");
+const { CLIENT_DIR: clientDir } = require("../lib/static-server.mts");
 
 async function check(directory) {
   const local = require("node:module").createRequire(path.join(directory, "package.json"));
@@ -48,7 +49,37 @@ async function check(directory) {
   }
 }
 
+async function checkAssembly() {
+  assert.deepEqual(runtimeDependencies("test.mts", [
+    'import type { Helper } from "./development.mts";',
+    'export type { Result } from "./response.mts";',
+    'import { run } from "./runtime.mts";',
+    'import "./init.mts";',
+    'run();',
+  ].join("\n")), ["./runtime.mts", "./init.mts"]);
+  assert.deepEqual(runtimeDependencies("test.js", 'require("./entry.mts")'), ["./entry.mts"]);
+
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-client-copy-"));
+  try {
+    const source = path.join(root, "source");
+    const client = path.join(source, clientDir);
+    const main = "client/main-12345678.js";
+    await fs.mkdir(path.join(client, "client"), { recursive: true });
+    await fs.writeFile(path.join(client, "client.json"), JSON.stringify([main]));
+    await fs.writeFile(path.join(client, main), "export {};");
+    const writeEntry = name => fs.writeFile(path.join(client, "index.html"), `<script type="module" src="${name}"></script>`);
+    await writeEntry("client/main-previous.js");
+    await assert.rejects(copyClient(source, path.join(root, "mixed")), /Mismatched client files/);
+    await writeEntry(main);
+    await fs.writeFile(path.join(client, main), "");
+    await assert.rejects(copyClient(source, path.join(root, "empty")), /Mismatched client files/);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
 async function main() {
+  await checkAssembly();
   const directory = await prepareRuntime(os.tmpdir());
   try {
     await check(directory);

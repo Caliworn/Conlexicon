@@ -101,7 +101,7 @@ function isClientScript(stat: Stats) {
 
 // Publishing an incomplete build should give a readable error on the first
 // request, not an empty app with a broken import several requests later.
-async function readClientPage(directory: string, files: readonly string[]) {
+export async function readClientPage(directory: string, files: readonly string[]) {
   const [html, ...scripts] = await Promise.all([
     fs.readFile(path.join(directory, "index.html")),
     ...files.map(file => fs.lstat(path.join(directory, file))),
