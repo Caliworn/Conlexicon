@@ -233,6 +233,8 @@ SQL 列名沿用表语义：`entries.notes` 映射词条对象的 `entry.notes`�
 
 整库导入先清空目标表，再按输入顺序给各组分别从 0 编号。分组键按写入 SQLite 的 UTF-8 文本比较。普通新增在组尾追加或插入锚点之后。
 
+编辑语料时，`lib/sqlite-corpus-writer.mts` 解析一次带标记正文。语料搜索还包括名称和分组，例句搜索只使用去掉排版标记的文本。按 `item_id` 查到各连接，再统计同一释义中仍在它之前的连接数，得到返回词条时的例句下标。解除连接以后，表内的 `position` 可能有空缺，不能直接当作下标。检索文本为空时移除对应投影，恢复正文时补回，其他字段及词条时间保持不变。
+
 解除单个连接和删除语料时一并解除连接，都在事务内更新关联词条时间与静态投影。释义行仍保留。`lib/definition-model.mts` 的 `definitionHasContent()` 按非空白的释义文字、备注、标签和例句判断是否参与形态匹配。分配预览和形态分析在 SQL 里按同一条件筛选，只读取 ID 和标签。自动分配受到影响时，词形投影也在同一事务内重写。
 
 ### 5.3 暂缓 SQL 化的模块
@@ -457,7 +459,7 @@ SqliteDictionaryRepository
 | `saveDocs()` | 直接更新 `module_blobs.docs` 并返回 `{ id, updatedAt, docs }` | 否 | — |
 | `saveMorphology()` | 保留形态语法校验；旧 `leftV/rightV` 函数对象设置写入 `module_blobs.morphology`，增量写入槽位、表、行列和格，检查提交内 ID 与引用，同一事务清理或换算词条覆写并更新搜索投影（第 10 节） | 否；只返回 `{ id, updatedAt, morphology }` | DSL v2 时移除旧函数对象设置 |
 | `queryCorpusItems()` / `getCorpusGroups()` / `getCorpusItem()` / `getCorpusItemLinks()` / `corpusGroupExpex()` / `corpusQualityInput()` | 直接 SQL 读取语料窗口、分组概览、单条及组内位置、连接的释义（带各释义自己的词性）、整组 ExPex 和语料库质量输入 | 否 | — |
-| `createCorpusItem()` / `saveCorpusItem()` / `deleteCorpusItem()` / `unlinkCorpusItem()` | 单条写入 `corpus_items` 或删除一个连接；内容变化或解除连接时重写受影响词条的搜索投影；有连接时删除须 `unlink` | 否；返回形状见 [API Contract](API_CONTRACT.md#语料与例句连接) | — |
+| `createCorpusItem()` / `saveCorpusItem()` / `deleteCorpusItem()` / `unlinkCorpusItem()` | 单条写入 `corpus_items` 或删除一个连接。修改正文只同步例句搜索值。解除连接时重写受影响词条的投影。有连接时删除须 `unlink` | 否；返回形状见 [API Contract](API_CONTRACT.md#语料与例句连接) | — |
 | `moveCorpusItem()` / `renameCorpusGroup()` | 移动只改写被跨过的行的 `position`；重命名或合并分组重算这些语料的 `normalized_text`，不触碰词条 | 否；返回形状同上 | — |
 | `saveEntry()` / `deleteEntry()` / `patchEntries()` | 按差异写入主表、子记录与搜索投影，删除经外键级联。`patchEntries()` 只接受词条标签和发音，可附带设置。整词典发音生成与 patch 共用 `writeEntryEdits()` | 否，响应见 [API 契约](API_CONTRACT.md) | — |
 | `getEntry()` | 按 `entries.id` 读取 SQL 表并组装完整 entry | 否 | — |

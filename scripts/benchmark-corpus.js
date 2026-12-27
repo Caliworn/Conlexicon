@@ -7,6 +7,7 @@ const { performance } = require("node:perf_hooks");
 
 const { CorpusQualityService } = require("../lib/corpus-quality-service.mts");
 const { ENTRY_SEARCH_FIELD_KEYS } = require("../lib/entry-search-model.mts");
+const { corpusItemWriter } = require("../lib/sqlite-corpus-writer.mts");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
 const { DICTIONARY_ID, generateStressDictionary } = require("./generate-stress-dictionary");
 const { requireSqliteRuntime } = require("./sqlite-check-utils");
@@ -87,7 +88,7 @@ function addCorpusItems(repository, total) {
     ].join("\n");
   };
   const bigGroupSize = Math.round(total * BIG_GROUP_SHARE);
-  const insertItem = repository.corpusItemWriter(db, repository.corpusSearchNormalizer(DICTIONARY_ID));
+  const insertItem = corpusItemWriter(db, repository.corpusSearchNormalizer(DICTIONARY_ID));
   const now = new Date().toISOString();
   db.exec("BEGIN IMMEDIATE");
   try {

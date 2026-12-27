@@ -220,6 +220,58 @@ async function checkEdits(repository, reference) {
   assert.ok(!(await focus()).definitions.some(definition => definition.id === "extra"), "a complete save removes empty definitions");
 }
 
+async function checkLinkedCorpusWrites(repository, reference) {
+  const snapshot = fixture();
+  snapshot.id = "dict-linked-writes";
+  const { id } = snapshot;
+  snapshot.settings = { search: { normalization: { caseFolding: true } } };
+  snapshot.entries[0].definitions[1].examples = [{ itemId: "two" }, { itemId: "one" }];
+  snapshot.entries[1].definitions[0].examples = [{ itemId: "two" }];
+  await repository.importDictionarySnapshot(snapshot);
+  const db = repository.openDictionaryDatabase(id);
+  const audit = auditWrites(db);
+
+  async function change(content, writes) {
+    const before = (await repository.getEntry(id, "focus")).updatedAt;
+    audit.clear();
+    const result = await repository.saveCorpusItem(id, "two", { content });
+    assert.equal(result.item.linkCount, 3);
+    assert.equal((await repository.getEntry(id, "focus")).updatedAt, before, "the link itself is unchanged");
+    assert.equal(audit.count("entry_search_values"), writes, "only the three linked example values can change");
+    assert.deepEqual(audit.tables(), writes ? ["entry_search_values"] : []);
+    if (writes) assert.deepEqual(audit.fields(), ["examples"]);
+    await reference.importDictionarySnapshot(await repository.exportDictionary(id));
+    assert.deepEqual(projections(db), projections(reference.openDictionaryDatabase(id)), "linked examples match a fresh import");
+  }
+
+  await change("Mixed Case", 3);
+  await change(String.raw`Mixed \textbf{Case}`, 0);
+  await change("", 3);
+  await change("back", 3);
+  // Positions in definition_examples can have a gap after unlinking. The
+  // public example position always refers to the current zero-based list.
+  await repository.unlinkCorpusItem(id, "one", "a");
+  await change("After removal", 3);
+  const result = await repository.queryEntries(id, { q: "AFTER", fields: "examples" });
+  const hits = result.items.flatMap(row => row.searchHits.map(hit => [hit.sourceId, hit.sourcePosition])).sort();
+  assert.deepEqual(hits, [["a", 0], ["b", 0], ["foreign", 0]]);
+
+  const before = await repository.exportDictionary(id);
+  const beforeValues = projections(db);
+  const generation = repository.querySessionGeneration(id);
+  db.exec(`CREATE TEMP TRIGGER fail_example BEFORE UPDATE ON entry_search_values
+    WHEN NEW.field = 'examples' AND NEW.source_id = 'b'
+    BEGIN SELECT RAISE(ABORT, 'failed example'); END`);
+  try {
+    await assert.rejects(() => repository.saveCorpusItem(id, "two", { content: "failed edit" }), /failed example/);
+  } finally {
+    db.exec("DROP TRIGGER fail_example");
+  }
+  assert.deepEqual(await repository.exportDictionary(id), before);
+  assert.deepEqual(projections(db), beforeValues);
+  assert.equal(repository.querySessionGeneration(id), generation);
+}
+
 async function main() {
   requireSqliteRuntime("incremental entry writes");
   const actual = await createTempSqliteRepository("conlexicon-save-actual-");
@@ -227,6 +279,7 @@ async function main() {
     const reference = await createTempSqliteRepository("conlexicon-save-reference-");
     try {
       await checkEdits(actual.repository, reference.repository);
+      await checkLinkedCorpusWrites(actual.repository, reference.repository);
     } finally {
       await reference.cleanup();
     }
