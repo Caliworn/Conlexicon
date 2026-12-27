@@ -101,6 +101,7 @@
 - HTTP 服务与启动代码纳入严格类型检查。`node server.js` 仍先开启编译缓存，再加载服务端模块。API 和静态文件错误共用状态码处理，各自保留 JSON 或纯文本响应。
 - 生产项目关闭 `allowJs` 并移除迁移期的 JavaScript 诊断筛选。服务端与共享模型和前端一样检查被跳过的类型检查、显式 `any` 和漏列文件。根目录的 CommonJS 启动行继续由启动检查实际执行。
 - Vite 配置和两个类型检查脚本迁入独立的 `tsconfig.tools.json`。`npm run check:types` 先检查工具本身，再检查各运行环境的模块和 Vue 组件。工具的环境类型不进入生产项目。
+- 整理 Node 检查清单，继续用 `node scripts/check-all.js` 运行全部检查。已构建源码副本可用 `node scripts/business-checks.mts` 独立检查模型、SQLite 和 API。检查清单也会报告漏列的 TypeScript 脚本。
 
 ### 安全与兼容性
 

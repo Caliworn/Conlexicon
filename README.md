@@ -144,9 +144,14 @@ After `npm ci`, choose the check you need. Browser tests run the type checks and
 | Check / 检查 | Command / 命令 |
 | --- | --- |
 | Types and templates / 类型与模板 | `npm run check:types` |
-| Node checks after building / 构建后的 Node 检查 | `node scripts/check-all.js` |
+| All Node checks after building / 构建后的全部 Node 检查 | `node scripts/check-all.js` |
+| Model, SQLite and API checks in a built source copy / 已构建源码副本的模型、SQLite 与 API 检查 | `node scripts/business-checks.mts` |
 | One browser suite / 单个浏览器测试文件 | `npm run check:e2e -- e2e/editor.spec.js` |
 | All browser suites / 全部浏览器用例 | `npm run check:e2e -- --workers=2` |
+
+The full Node suite includes the business checks. In a source copy with `dist/conlexicon/` and no `node_modules/`, run only `business-checks.mts`. The smaller offline distribution omits the test suite.
+
+完整 Node 检查已经包含业务检查。保留了 `dist/conlexicon/`、未安装开发依赖的源码副本可单独运行 `business-checks.mts`。离线运行包不包含这套检查。
 
 In a complete Git clone, `node scripts/check-demo.js --pair` additionally checks identical starting data, independent updates, port conflicts and cleanup for the live comparison.
 

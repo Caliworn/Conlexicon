@@ -1,6 +1,6 @@
 # TypeScript 迁移计划
 
-状态：F7a 至 F7d 已完成。共享模型、浏览器业务、辅助页、Worker 和服务端均使用严格 TypeScript，Vue 组件另有严格模板检查。业务端点在请求和响应两侧共用契约。根目录 `server.js` 只负责启用编译缓存和加载服务端入口。生产项目已关闭 `allowJs`。F7e 已覆盖类型检查器、Vue 模板反例和 Vite 配置。其余工具、测试与最终清理待处理。前端职责与行为边界见[应用外壳规范](APP_SHELL_SPEC.md#5-前端代码结构)。
+状态：F7a 至 F7d 已完成。共享模型、浏览器业务、辅助页、Worker 和服务端均使用严格 TypeScript，Vue 组件另有严格模板检查。业务端点在请求和响应两侧共用契约。根目录 `server.js` 只负责启用编译缓存和加载服务端入口。生产项目已关闭 `allowJs`。F7e 已覆盖类型检查器、Vue 模板反例、Vite 配置与业务检查入口。其余工具、测试与最终清理待处理。前端职责与行为边界见[应用外壳规范](APP_SHELL_SPEC.md#5-前端代码结构)。
 
 ## 1. 问题
 
@@ -70,6 +70,7 @@
 
 - 页面、部件和工作区的导入方向、循环和动态导入按[外壳规范](APP_SHELL_SPEC.md#58-typescript)检查。页面与部件对工作区只使用类型依赖，运行时由装配入口注入。Vue 运行库限于界面层。
 - `scripts/check-app-modules.js` 在无 DOM 的 Node 环境加载应用子模块，`scripts/check-http-access.js` 核对运行期可达文件与公开清单，`scripts/check-style-contract.js` 核对样式与辅助页边界。调整检查方式时以正反例保留保护。
+- `scripts/business-checks.mts` 负责模型、SQLite 和 API 检查。含构建产物与检查脚本的源码副本无需开发依赖即可执行。`node scripts/check-all.js` 继续运行上述检查，并追加依赖开发环境的模块、样式、演示和离线装配检查。清单覆盖 JavaScript 和 TypeScript 文件，类型和模板检查单独由 `npm run check:types` 运行。
 - Worker 使用 `document`、经典脚本含模块语法或顶层 `await`、依赖跨越环境以及漏列独立文件都应失败。保留 Worker 使用转移列表的正例。
 
 ### 2.8 页面与编辑会话
@@ -96,7 +97,7 @@
 
 | 批次 | 范围和完成条件 |
 | --- | --- |
-| F7e | 将其余检查、基准、迁移和辅助脚本加入 tools 项目，迁移到 `.mts`。更新脚本调用和文档命令。业务检查保留独立入口，依赖 TypeScript 和 Vue 的开发检查另行运行 |
+| F7e | 将其余检查、基准、迁移和辅助脚本加入 tools 项目，迁移到 `.mts`。同步更新脚本调用和文档命令。保留业务与开发检查的分组 |
 | F7f | 浏览器测试、夹具、辅助文件和 Playwright 配置改用 `.ts`，在 e2e 项目中严格检查并由 Playwright 实际执行 |
 | F7g | 核对工具和测试的全部调用点，删除过渡入口与仅用于迁移的断言，整理规范与命令引用 |
 
