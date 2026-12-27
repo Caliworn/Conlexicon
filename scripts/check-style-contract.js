@@ -332,11 +332,6 @@ for (const match of `${app}\n${index}`.matchAll(/<[^>]+\bdata-control-(?:tone|em
   assert(supportsControlRecipe(tone, emphasis),
     `Controls must use a supported semantic recipe: ${tone}/${emphasis}`);
 }
-for (const emphasis of ["plain", "outline", "tinted", "solid", ""]) {
-  assert(!supportsControlRecipe("neutral", emphasis), "Neutral has one recipe and must omit emphasis");
-}
-assert(!supportsControlRecipe("accent", undefined) && !supportsControlRecipe("danger", undefined),
-  "Colored controls require an explicit supported emphasis");
 for (const match of app.matchAll(/([\w.]+)\.dataset\.controlTone = "(\w+)";\s*\1\.dataset\.controlEmphasis = "(\w+)";/g)) {
   assert(supportsControlRecipe(match[2], match[3]), "Dynamic controls must use supported semantic recipes");
 }
@@ -1192,25 +1187,52 @@ assert(
   "Native choice controls must avoid text-control material shadows and retain keyboard focus visibility",
 );
 
-const themeToggleMarkup = index.match(/<button[^>]*id="themeToggleButton"[\s\S]*?<\/button>/)?.[0] || "";
-const languageToggleMarkup = index.match(/<button[^>]*id="languageToggleButton"[\s\S]*?<\/button>/)?.[0] || "";
-assert(
-  themeToggleMarkup.includes('class="secondary-button utility-button theme-toggle-button"')
-    && themeToggleMarkup.includes('type="button"')
-    && themeToggleMarkup.includes(':data-theme-state="current.uiTheme"')
-    && themeToggleMarkup.includes(`:aria-pressed="current.uiTheme === 'dark'"`)
-    && themeToggleMarkup.includes(`:aria-label="tr('darkMode')"`)
-    && themeToggleMarkup.includes('class="nav-icon theme-toggle-icon"')
-    && themeToggleMarkup.includes('class="theme-toggle-glyph theme-toggle-sun"')
-    && themeToggleMarkup.includes('class="theme-toggle-glyph theme-toggle-moon"'),
-  "Theme toggle must provide both current-state glyphs and an accessible light-theme default",
-);
-assert(
-  themeToggleMarkup.includes(`id="themeToggleLabel">{{ tr('darkMode') }}`)
-    && languageToggleMarkup.includes(`:aria-label="screen.language === 'zh' ? 'English' : '中文'"`)
-    && !languageToggleMarkup.includes("aria-pressed"),
-  "Theme toggle must keep a stable setting label and pressed state without changing language-button semantics",
-);
+// Check the controls Vue would render. Class order and equivalent template
+// expressions are irrelevant to the button's state and accessible name.
+function checkAppearanceButtons() {
+  const { compile } = require("vue");
+  const i18n = require("../app/core/i18n.ts");
+  const navigation = ui("Navigation.vue");
+  const button = (id) => {
+    const source = navigation.match(new RegExp(`<button\\b[^>]*\\sid\\s*=\\s*["']${id}["'][\\s\\S]*?</button>`))?.[0];
+    assert(source, `Missing navigation button ${id}`);
+    // Keep the SVG and its groups as nodes instead of one static HTML string.
+    return compile(source, { hoistStatic: false });
+  };
+  const theme = button("themeToggleButton");
+  const language = button("languageToggleButton");
+  function hasClasses(node, ...names) {
+    const actual = new Set(node.props?.class?.split(/\s+/));
+    return names.every(name => actual.has(name));
+  }
+  const previous = i18n.currentLanguage;
+  try {
+    for (const locale of ["zh", "en"]) {
+      i18n.setCurrentLanguage(locale);
+      for (const uiTheme of ["light", "dark"]) {
+        const scope = { current: { uiTheme }, screen: { language: locale }, busy: new Set(), appearance: {}, tr: i18n.t };
+        const toggle = theme(scope, []);
+        assert(hasClasses(toggle, "secondary-button", "utility-button", "theme-toggle-button"), "Theme button classes");
+        assert.equal(toggle.props.type, "button");
+        assert.equal(toggle.props["data-theme-state"], uiTheme);
+        assert.equal(String(toggle.props["aria-pressed"]), String(uiTheme === "dark"));
+        assert.equal(toggle.props["aria-label"], i18n.t("darkMode"));
+        assert.equal(toggle.children.find(child => child.props?.id === "themeToggleLabel")?.children, i18n.t("darkMode"));
+        const icon = toggle.children.find(child => hasClasses(child, "nav-icon", "theme-toggle-icon"));
+        assert(icon, "Theme icon");
+        for (const glyph of ["sun", "moon"]) {
+          assert(icon.children.some(child => hasClasses(child, "theme-toggle-glyph", `theme-toggle-${glyph}`)), glyph);
+        }
+        const translate = language(scope, []);
+        assert.equal(translate.props["aria-label"], locale === "zh" ? "English" : "中文");
+        assert(!Object.hasOwn(translate.props, "aria-pressed"), "Language button must expose a plain action");
+      }
+    }
+  } finally {
+    i18n.setCurrentLanguage(previous);
+  }
+}
+checkAppearanceButtons();
 const themeToggleMotionStart = styles.indexOf(".theme-toggle-icon {");
 const themeToggleMotionEnd = styles.indexOf(".nav-collapse-icon {");
 const themeToggleMotion = styles.slice(themeToggleMotionStart, themeToggleMotionEnd);

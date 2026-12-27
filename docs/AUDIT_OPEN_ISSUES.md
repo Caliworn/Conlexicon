@@ -151,24 +151,6 @@ A13（局部保存后整本重新规范化）与 A14（前端完整词典快照�
 - **影响**：只增加写入和空间成本，不带来查询收益。
 - **处理方向**：从 schema 中移除，并在打开数据库时用 `DROP INDEX IF EXISTS` 清理旧库。这是无损操作，不需要迁移链。可以与 R09 的新索引一起做；先用 `EXPLAIN QUERY PLAN` 确认没有查询依赖它们。
 
-### C15（P2）：模糊搜索分页检查按被测结果决定是否验收下一页
-
-- **定位**：`scripts/check-entry-search-consistency.js` 的 `fuzzyPageQuery` 与 `if (fuzzyFirstPage.pageInfo.hasMore)`（约 423–436 行）。
-- **现状与影响**：固定夹具中该查询匹配 3 个词条、每页 2 个；测试却先相信被测响应的 `hasMore`，仅在它为 true 时读取第二页。分页标志错误会让本应失败的用例跳过验收。
-- **证据**：在内存中包装 `SqliteDictionaryRepository.prototype.queryEntries()`，只对该查询的第一页将 `hasMore` 从 true 改为 false、`nextCursor` 改为空串，保留原本的 2 条结果和 total=3；整个 `check-entry-search-consistency.js` 仍以成功状态退出。没有改写文件或真实数据。
-- **处理方向与验收**：从固定夹具的预期命中数断言第一页仍有下一页及非空游标，无条件读取第二页，并比较两页拼接结果与完整预期 ID 列表。保留这项内存故障作为验收方式：修复后相同故障应使检查失败。严格搜索的对应检查已经显式断言 `hasMore`，不需要为此重写整套分页测试。
-
-### C16（P3） 分页断言从被测游标读取预期偏移
-
-`scripts/check-entry-search-consistency.js` 的 `queryOffset()` 解析游标失败时静默返回 0。由夹具明确指定预期的页偏移，与 C15 合并处理。
-
-### C17（P3）：部分样式检查验证测试自身或锁死等价源码写法
-
-- **定位**：`scripts/check-style-contract.js` 的 `controlRecipes`／`supportsControlRecipe()`、约 310–314 行，以及主题开关约 1252–1273 行。
-- **已确认事实**：310–314 行只用同文件声明的配方表和本地 helper 检查硬编码非法组合，不读取应用或样式实现；真正针对产品声明的配方检查在它们前后，应该保留。主题开关检查则要求 class 的完整顺序，并逐条匹配赋值语句的字面形式。
-- **证据**：仅在内存读取 `index.html` 时，将 `class="secondary-button utility-button theme-toggle-button"` 改成相同三个 class 的另一排列，其余字节不变；`check-style-contract.js` 立即以 “Theme toggle must provide both current-state glyphs and an accessible light-theme default” 失败。HTML class 集合未变，但测试把顺序当成了行为要求。
-- **处理方向与验收**：移除仅自检配方表的否定断言，保留实际产品声明的配方校验；HTML 按属性及 class 集合检查，交互状态用现有 VM 方式执行相关函数并检查标签、dataset 与 ARIA。只改 class 顺序的等价输入应通过，缺失必要 class／ARIA 或错误状态更新应失败。不要因此删除材质归属、token 边界、无障碍与性能架构的有效契约断言。
-
 ## 5. 待测量或待决定的风险
 
 以下保留为后续评估，不标成已复现的数据丢失，也不作为必须立即重写的架构缺陷。
@@ -201,7 +183,6 @@ A13（局部保存后整本重新规范化）与 A14（前端完整词典快照�
 1. **A17、A19**：修正视图缓存预算和关系读取的重复详情查询。
    **A20** 单独处理词条内部的增量持久化；例句连接随词条保存整体重写，按 ID 比较释义时要同样保留连接；先测量代表性单字段保存与批处理，再决定实施顺序。
 2. **C09** 剩余部分随相关工作清理。**C13、C14** 删除冗余列和索引，可与 R09 的排序索引测量一起做。
-   **C15** 优先补足分页漏报；**C16、C17** 可在同一轮测试精简中处理，保留现行行为和架构契约。
 3. 按 A41 的复现场景核对请求体顶层类型与写入边界。
 4. **A10** 仍由第 3 阶段规则引擎处理。**A04** 先明确联合保存契约。**A05** 按已定的冲突处理和版本条件另行安排。R 类按测量结果或发布目标决定。
 

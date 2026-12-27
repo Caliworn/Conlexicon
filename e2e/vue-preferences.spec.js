@@ -52,9 +52,15 @@ test("keyboard changes and reopening the appearance picker keep one tab stop and
   await expect(button).toBeFocused();
   await expect(page.locator("body")).toHaveAttribute("data-density", "comfortable");
   expect((await api(app, "GET", "/api/state")).uiDensity).toBe("comfortable");
-  await page.locator("#themeToggleButton").click();
-  await expect(page.locator("#themeToggleButton")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("#themeToggleButton")).toHaveAttribute("aria-busy", "false");
+  const theme = page.locator("#themeToggleButton");
+  await expect(theme).toHaveAccessibleName("暗黑模式");
+  await expect(theme).toHaveAttribute("data-theme-state", "light");
+  await expect(theme).toHaveAttribute("aria-pressed", "false");
+  await theme.click();
+  await expect(theme).toHaveAttribute("aria-pressed", "true");
+  await expect(theme).toHaveAttribute("data-theme-state", "dark");
+  await expect(theme).toHaveAccessibleName("暗黑模式");
+  await expect(theme).toHaveAttribute("aria-busy", "false");
   await page.reload();
   await expect(page.locator("#entryList .entry-card").first()).toBeVisible();
   await expect(page.locator("body")).toHaveClass(/\bdark-theme\b/);

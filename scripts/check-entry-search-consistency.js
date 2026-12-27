@@ -22,18 +22,6 @@ function splitList(value) {
     .filter(Boolean);
 }
 
-function queryOffset(cursor) {
-  if (!cursor) {
-    return 0;
-  }
-  try {
-    const parsed = JSON.parse(Buffer.from(String(cursor), "base64url").toString("utf8"));
-    return Math.max(0, Number.parseInt(parsed.offset, 10) || 0);
-  } catch {
-    return 0;
-  }
-}
-
 // Saved examples reference corpus items; the shared matcher reads their text
 // the way entry DTOs carry it.
 function entriesWithExampleContents(dictionary) {
@@ -98,11 +86,10 @@ async function queryWithoutSnapshot(repository, dictionaryId, query) {
 
 async function assertDirectQuery(repository, dictionary, query, expected = expectedEntryIds(dictionary, query)) {
   const result = await queryWithoutSnapshot(repository, dictionary.id, query);
-  const offset = queryOffset(query.cursor);
   const limit = query.limit || 100;
   assert.deepEqual(
     result.items.map((entry) => entry.id),
-    expected.slice(offset, offset + limit),
+    expected.slice(0, limit),
     `direct SQL result differs from shared matcher: ${JSON.stringify(query)}`,
   );
   assert.ok(result.pageInfo.windowCursor, "windowed entry queries should always expose a random-access cursor");
@@ -110,6 +97,22 @@ async function assertDirectQuery(repository, dictionary, query, expected = expec
     result.items.forEach((entry) => assert.equal(Array.isArray(entry.searchHits), true));
   }
   return result;
+}
+
+async function assertTwoPages(repository, dictionary, query) {
+  const ids = expectedEntryIds(dictionary, query);
+  assert.equal(ids.length, 3, "the fixture has three matches for a two-item page");
+  const first = await assertDirectQuery(repository, dictionary, query, ids);
+  assert.equal(first.pageInfo.total, ids.length);
+  assert.equal(first.pageInfo.hasMore, true, `${query.q} must advertise a second page`);
+  assert.ok(first.pageInfo.nextCursor, "a non-final page must provide a continuation");
+  const second = await assertDirectQuery(repository, dictionary, {
+    ...query, cursor: first.pageInfo.nextCursor,
+  }, ids.slice(query.limit));
+  assert.equal(second.pageInfo.hasMore, false);
+  assert.deepEqual([...first.items, ...second.items].map(entry => entry.id), ids,
+    "the two pages must cover every match once, in the expected order");
+  return { first, ids };
 }
 
 function searchConsistencyDictionary() {
@@ -471,14 +474,7 @@ async function main() {
       fuzzyFields: "definitions",
       limit: 2,
     };
-    const fuzzyPageIds = expectedEntryIds(dictionary, fuzzyPageQuery);
-    const fuzzyFirstPage = await assertDirectQuery(repository, dictionary, fuzzyPageQuery, fuzzyPageIds);
-    if (fuzzyFirstPage.pageInfo.hasMore) {
-      await assertDirectQuery(repository, dictionary, {
-        ...fuzzyPageQuery,
-        cursor: fuzzyFirstPage.pageInfo.nextCursor,
-      }, fuzzyPageIds);
-    }
+    await assertTwoPages(repository, dictionary, fuzzyPageQuery);
 
     await assertDirectQuery(repository, dictionary, { q: "CommonToken", fields: "definitions", part: "n" });
     await assertDirectQuery(repository, dictionary, { q: "CommonToken", fields: "definitions", tags: "RawTagToken" });
@@ -505,17 +501,7 @@ async function main() {
     assert.equal(summaryResult.items[0]?.definitionPreviews[0]?.meaning, "CommonToken DefinitionToken");
 
     const pagedQuery = { q: "CommonToken", fields: "definitions", limit: 2 };
-    const firstPage = await assertDirectQuery(repository, dictionary, pagedQuery);
-    assert.equal(firstPage.pageInfo.hasMore, true);
-    const secondPage = await assertDirectQuery(repository, dictionary, {
-      ...pagedQuery,
-      cursor: firstPage.pageInfo.nextCursor,
-    });
-    assert.deepEqual(
-      [...firstPage.items, ...secondPage.items].map((entry) => entry.id),
-      expectedEntryIds(dictionary, pagedQuery),
-      "direct SQL pagination differs from shared matcher",
-    );
+    const { first: firstPage, ids: strictResultIds } = await assertTwoPages(repository, dictionary, pagedQuery);
     const firstWindowAgain = await assertDirectQuery(repository, dictionary, {
       ...pagedQuery,
       cursor: firstPage.pageInfo.windowCursor,
@@ -526,7 +512,6 @@ async function main() {
       firstPage.items.map((entry) => entry.id),
       "the dedicated window cursor should support random access independently of nextCursor",
     );
-    const strictResultIds = expectedEntryIds(dictionary, pagedQuery);
     const strictLocatedId = strictResultIds.at(-1);
     const strictLocated = await repository.locateEntryQueryWindow(dictionary.id, strictLocatedId, pagedQuery);
     assert.equal(strictLocated.location.found, true);

@@ -306,7 +306,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 - `scripts/check-app-modules.js` 对照入口脚本顺序，加载全部 `app/` 模块，验证页面工厂生成相互独立的对象、每个目标有且仅有一个注册实例、销毁后无法再次分派。检查本身使用漏注册和重复注册反例。
 - `scripts/check-types.mjs` 从 TypeScript 和 SFC 的脚本语法树构造导入图。每个模块都要进入正确的项目，检查本地文件名、导入方向、循环和 Vue 入口可达性。首屏脚本还需按去除类型后的经典脚本解析。服务器、Worker 与浏览器分别使用各自的环境类型。
 - `vue-tsc` 检查真实 SFC、指令、模板表达式、props 和 emits。额外用 `scripts/check-vue.mjs` 运行错误字段、属性类型、事件参数、未知属性、可空值五类反例及正确组件。禁止在模板直接解释原始 HTML。操作系统和 Node 内置模块不得进入应用。
-- `scripts/check-style-contract.js` 扫描入口、组件、控制器和三份主题文件，检查语义角色、色彩、尺寸与键盘规则。`scripts/check-http-access.js` 以本地 HTTP 核对构建入口、清单、所有资源及访问控制。检查命令需要开发依赖，静态和离线检查前要完成生产构建。
+- `scripts/check-style-contract.js` 扫描入口、组件、控制器和三份主题文件，检查语义角色、色彩、尺寸与键盘规则。主题和语言按钮按 Vue 渲染结果检查类名、图标、标签和按下状态。`scripts/check-http-access.js` 以本地 HTTP 核对构建入口、清单、所有资源及访问控制。检查命令需要开发依赖，静态和离线检查前要完成生产构建。
 - `npm run check:e2e` 先检查类型和构建，再用 Playwright 驱动 Edge。每例单独创建临时数据库和服务器。真实窗口、页面状态、布局和浏览器事件作为断言对象，不在应用里添加测试模式。
 
 ### 5.8 TypeScript
