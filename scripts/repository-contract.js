@@ -1818,6 +1818,29 @@ function checkModelNormalization() {
   assert.equal(convertedExport.extension, "json");
   assert.equal(convertedExport.payload.id, convertedImport.dictionary.id);
 
+  const ids = Array.from({ length: 25 }, (_, index) => "sample-" + index);
+  const withDuplicates = normalizeDictionary({
+    entries: [...ids, ...ids.toReversed()].map(id => ({ id })),
+    corpus: { items: [{ id: ids[0] }] },
+  });
+  assert.throws(() => assertUniqueDictionaryEntityIds(withDuplicates), error => {
+    assert.equal(error.code, "duplicate_entity_ids");
+    assert.deepEqual(error.details.duplicates, ids.slice(0, 20).map((id, index) => ({
+      id, types: index ? ["entry"] : ["entry", "corpusItem"],
+    })));
+    return true;
+  });
+  const brokenLinks = ids.map(itemId => ({ itemId }));
+  assert.throws(() => conversionService.importDictionaryFromJsonPayload({
+    entries: [{ id: "word", definitions: [{ id: "sense", examples: brokenLinks }] }],
+  }), error => {
+    assert.equal(error.code, "invalid_example_reference");
+    assert.deepEqual(error.details.examples, ids.slice(0, 20).map(itemId => ({
+      entryId: "word", definitionId: "sense", itemId,
+    })));
+    return true;
+  });
+
   assert.throws(
     () => conversionService.importDictionaryFromJsonPayload({ unrelated: true }),
     (error) => error.status === 400,

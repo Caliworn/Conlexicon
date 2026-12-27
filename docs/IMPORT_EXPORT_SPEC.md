@@ -227,10 +227,10 @@ JSON 导出顶层带 `tagRegistry`（含未使用的行，不含 `displayAmbiguo
 | 导入结构或字段格式错误 | 返回 400 `invalid_import_payload`，字段错误的消息包含位置，如 `entries[2].definitions[0].meaning`。校验失败不登记新词典，不改变当前选择，覆盖目标和原有连接保持不变。目录转换按词典记录失败并继续处理其余文件。 |
 | 来源引用格式错误 | 返回 `invalid_source_reference`。可识别的旧字符串来源仍按旧格式处理。 |
 | 词典 ID 格式无效 | 提示作为新词典导入并重新生成 ID。 |
-| 词典 ID 已存在 | 需要覆盖确认。 |
-| 实体 ID 重复 | 返回 409 `duplicate_entity_ids`，拒绝迁移该词典，报告重复类型和位置。 |
-| legacy 字段被转换 | 迁移成功但写入 warning。 |
-| 例句指向不存在的语料 | 拒绝，返回 `invalid_example_reference`。 |
+| 词典 ID 已存在 | 词典管理页需要覆盖确认。目录迁移报告冲突并继续处理其余文件。 |
+| 实体 ID 重复 | 返回 409 `duplicate_entity_ids`，拒绝迁移该词典。完整词典检查按首次出现顺序列出至多 20 个重复 ID 及所涉的实体类型。 |
+| legacy 字段被转换 | 转换结果记入 `repairs`，未能唯一确定的旧来源等问题记入 `warnings`。 |
+| 例句指向不存在的语料 | 拒绝，返回 `invalid_example_reference`，列出前 20 个无效连接的词条、释义和语料 ID。 |
 | 未识别字段 | 当前 normalized dictionary 只保留受支持的当前字段，尚无通用未知字段保留机制。扩展外部格式前，应在对应 import adapter 中显式映射或报告未识别字段，不能把“无损保留未知字段”写成现有保证。 |
 
 诊断修复模块可以复用迁移 report 的结构，但不要把未解析来源等普通质量检查问题塞进迁移诊断。迁移诊断只处理“会影响数据能否安全进入 canonical storage”的问题。

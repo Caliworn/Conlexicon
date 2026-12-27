@@ -261,7 +261,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 ## 实体 ID 校验约定
 
 - 实体 ID 由类型前缀加随机 UUID 组成，由服务端生成：新建词条和创建来源的 `POST` 不接受客户端 ID（`entry_id_not_allowed`），`PUT` 只更新已有词条。规范化只补齐缺失的 ID，不扫描已有 ID 防撞，也不重试。
-- 导入（含旧 JSON 转换）在边界执行全量实体 ID 唯一性检查，跨类型重复同样视为冲突，返回 `duplicate_entity_ids`。
+- 导入（含旧 JSON 转换）在边界执行全量实体 ID 唯一性检查，跨类型重复同样视为冲突，返回 `duplicate_entity_ids`。全词典检查的 `details.duplicates` 按 ID 首次出现顺序列出至多 20 个冲突，每个 ID 的 `types` 按出现顺序去重。
 - 普通保存只检查数据库键无法拒绝的提交范围，重复返回 `duplicate_entity_ids_scoped`：
   - 词条保存不做 ID 检查：释义 ID 重复由主键约束失败并整体回滚；新建撞上已有词条 ID 时返回 409，不覆盖。
   - 形态保存在生成写入计划前拒绝提交内重复的组／表 ID：写入计划按 ID 建索引，重复会被静默合并。
@@ -318,7 +318,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `invalid_corpus_group_rename` | 分组重命名的请求体无效：类型不对、`from` 为空或 `to` 与 `from` 相同。 |
 | `corpus_group_not_found` | 重命名或整组 ExPex 的分组没有语料。 |
 | `corpus_group_rename_conflict` | 重命名时目标分组是否已有语料与请求的 `merge` 不符，未写入；`details` 为 `{ merge, count }`。 |
-| `invalid_example_reference` | 导入文件中的例句指向文件里不存在的语料。 |
+| `invalid_example_reference` | 导入文件中的例句指向文件里不存在的语料。`details.examples` 按词条、释义和连接顺序列出至多 20 个 `{ entryId, definitionId, itemId }`。 |
 | `invalid_autosave_payload` | autosave 请求未携带有效的 docs 或 corpusItem。 |
 | `invalid_query_window_offset` | 查询窗口 offset 不是非负安全整数。 |
 | `invalid_entry_query_limit` | 词条、feature-result 或质量查询 limit 不在 1–200 范围内。 |
