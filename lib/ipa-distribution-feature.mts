@@ -1,15 +1,26 @@
-const {
+import type { FeatureSummaries } from "./api-contract.mts";
+import {
+  type IpaSettingsInput,
   cleanIpaText,
   normalizeIpaSettings,
   phonemeUnits,
   tokenizePreparedUnits,
-} = require("./ipa-model.mts");
+} from "./ipa-model.mts";
 
-function escapeRegExp(value) {
+type Facet = Map<string, { occurrenceCount: number; entryCount: number }>;
+type DistributionSettings = ReturnType<typeof normalizeIpaDistributionSettings>;
+export type DistributionRecord = ReturnType<typeof analyzeIpaDistributionRecord>;
+type DistributionOptions = {
+  yieldControl?: () => void | Promise<void>;
+  yieldEvery?: number;
+  dictionaryEntryCount?: number;
+};
+
+function escapeRegExp(value: string) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function normalizeIpaDistributionSettings(ipaSettings = {}) {
+function normalizeIpaDistributionSettings(ipaSettings: IpaSettingsInput = {}) {
   const ipa = normalizeIpaSettings(ipaSettings);
   return {
     complexPhonemes: phonemeUnits(ipa.syllable),
@@ -17,16 +28,16 @@ function normalizeIpaDistributionSettings(ipaSettings = {}) {
   };
 }
 
-function distributionSeparatorPattern(settings) {
+function distributionSeparatorPattern(settings: DistributionSettings) {
   const separators = [...new Set([".", settings.separator].filter(Boolean))]
     .sort((a, b) => b.length - a.length);
   const literals = separators.map(escapeRegExp);
   return new RegExp(`(?:\\s+|${literals.join("|")})+`, "u");
 }
 
-function analyzeIpaDistributionRecord(pronunciation, separatorPattern, complexPhonemes) {
+function analyzeIpaDistributionRecord(pronunciation: string, separatorPattern: RegExp, complexPhonemes: readonly string[]) {
   const syllables = cleanIpaText(pronunciation).split(separatorPattern).filter(Boolean);
-  const unitCounts = new Map();
+  const unitCounts = new Map<string, number>();
   let initial = "";
   let final = "";
   for (const syllable of syllables) {
@@ -42,8 +53,8 @@ function analyzeIpaDistributionRecord(pronunciation, separatorPattern, complexPh
   };
 }
 
-function incrementFacet(map, value, occurrenceCount = 1) {
-  if (value === "" || value === null || value === undefined || occurrenceCount <= 0) {
+function incrementFacet(map: Facet, value: string | number, occurrenceCount = 1) {
+  if (value === "" || occurrenceCount <= 0) {
     return;
   }
   const key = String(value);
@@ -53,7 +64,7 @@ function incrementFacet(map, value, occurrenceCount = 1) {
   map.set(key, current);
 }
 
-function frequencyRows(map) {
+function frequencyRows(map: Facet) {
   return [...map.entries()]
     .sort((a, b) => (
       b[1].occurrenceCount - a[1].occurrenceCount
@@ -62,13 +73,17 @@ function frequencyRows(map) {
     .map(([value, counts]) => ({ value, ...counts }));
 }
 
-function numericRows(map) {
+function numericRows(map: Facet) {
   return [...map.entries()]
     .sort((a, b) => Number(a[0]) - Number(b[0]))
     .map(([value, counts]) => ({ value, ...counts }));
 }
 
-async function buildIpaDistributionResult(records, ipaSettings = {}, options = {}) {
+async function buildIpaDistributionResult(
+  records: readonly { id: string; pronunciation: string }[],
+  ipaSettings: IpaSettingsInput = {},
+  options: DistributionOptions = {},
+): Promise<{ recordsById: Map<string, DistributionRecord>; summary: FeatureSummaries["ipaDistribution"] }> {
   const settings = normalizeIpaDistributionSettings(ipaSettings);
   const separatorPattern = distributionSeparatorPattern(settings);
   const yieldControl = typeof options.yieldControl === "function"
@@ -80,8 +95,8 @@ async function buildIpaDistributionResult(records, ipaSettings = {}, options = {
     && requestedDictionaryEntryCount >= records.length
     ? requestedDictionaryEntryCount
     : records.length;
-  const recordsById = new Map();
-  const facets = {
+  const recordsById = new Map<string, DistributionRecord>();
+  const facets: Record<"units" | "initials" | "finals" | "syllableCounts", Facet> = {
     units: new Map(),
     initials: new Map(),
     finals: new Map(),
@@ -132,7 +147,7 @@ async function buildIpaDistributionResult(records, ipaSettings = {}, options = {
   };
 }
 
-function ipaDistributionRecordMatches(record, category, value) {
+function ipaDistributionRecordMatches(record: DistributionRecord | undefined, category: string, value: string) {
   if (!record) {
     return false;
   }
@@ -151,7 +166,7 @@ function ipaDistributionRecordMatches(record, category, value) {
   return false;
 }
 
-function ipaDistributionItemFeature(record, category, value) {
+function ipaDistributionItemFeature(record: DistributionRecord | undefined, category: string, value: string) {
   const occurrenceCount = category === "unit"
     ? record?.unitCounts.get(value) || 0
     : ipaDistributionRecordMatches(record, category, value) ? 1 : 0;
@@ -162,7 +177,7 @@ function ipaDistributionItemFeature(record, category, value) {
   };
 }
 
-module.exports = {
+export {
   buildIpaDistributionResult,
   ipaDistributionItemFeature,
   ipaDistributionRecordMatches,

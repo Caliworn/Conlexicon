@@ -111,7 +111,7 @@
 
 ### 5.2 排序单位
 
-分段用的“首字母”来自排序本身的切分规则，不由导航条决定。共享函数 `firstSortUnit()`（`lib/entry-overview-model.js`）返回词形的第一个排序单位，现在是 `normalizeText` 后的第一个码位，与 `sort_key` 的码位排序一致。限制：`ng` 这类二合字母、NFD 形式的组合附加符号不能作为一个字母；带附加符号的字母（如 `é`）排在 `z` 之后，以标点或数字开头的词形各成一段。这是现有排序的行为，不是导航条的缺陷。
+分段用的“首字母”来自排序本身的切分规则，不由导航条决定。共享函数 `firstSortUnit()`（`lib/entry-overview-model.mts`）返回词形的第一个排序单位，现在是 `normalizeText` 后的第一个码位，与 `sort_key` 的码位排序一致。限制：`ng` 这类二合字母、NFD 形式的组合附加符号不能作为一个字母；带附加符号的字母（如 `é`）排在 `z` 之后，以标点或数字开头的词形各成一段。这是现有排序的行为，不是导航条的缺陷。
 
 词根组与普通模式用同一个排序：`compareEntryRecordsInSqlOrder()` 是 `sqlOrderClause()` 的内存版本。两种模式因此切出同样的分段。
 
@@ -140,7 +140,7 @@
   概览为 `{ size, buckets: [{ start, count, full, short }] }`：分段按结果顺序排列，`start`、`count` 用布局单位，`full` 和 `short` 是气泡和刻度的标签。`size` 达到门槛才显示刻度。布局单位和 `size` 代表什么由调用方决定，位置和数量的文字也由调用方生成。
 - `lib/query-window-heights.mts`：两种模式各窗口的实测高度、占位高度与缩放系数，由 `scripts/check-query-window-heights.js` 测试。
 - `lib/root-group-layout.mts`：词根模式的行权重、窗口权重公式、展开记录修正和分段起点换算（`segmentStarts()`），由 `scripts/check-root-group-layout.js` 测试。
-- `lib/entry-overview-model.js`：分段切分、时间粒度、时区边界和排序单位，由 `scripts/check-entry-overview.js` 测试。
+- `lib/entry-overview-model.mts`：分段切分、时间粒度、时区边界和排序单位，由 `scripts/check-entry-overview.js` 测试。
 - `app/components/entry-navigator.ts` 管理布局、气泡和跳到刻度后的对齐，`app/workspace/list-overview.ts` 按本次查询管理概览请求和缓存，`app/components/list-segments.ts` 换算刻度。选词定位由 `app/components/entry-location.ts` 单独管理。用户滚轮、触摸、滚动键或新定位会使旧操作失去后续对齐权限，数据仍可进入当前查询的窗口。
 - 以后接入语料列表或质量页列表时，按第二个数据来源的需要调整控制器的接口，现在不预先适配。
 

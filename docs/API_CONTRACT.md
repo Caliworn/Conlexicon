@@ -482,7 +482,7 @@ GET /api/dictionaries/:id/entries/:entryId/location?filter=&q=&fields=&fuzzyFiel
 
 #### 列表概览
 
-`GET /api/dictionaries/:id/entry-overview` 把当前查询的完整结果按排序切成段，返回每段的键、起始结果下标和条数，供列表导航条（`lib/list-navigator.mts`）显示刻度和气泡。分段逻辑在 `lib/entry-overview-model.js`：
+`GET /api/dictionaries/:id/entry-overview` 把当前查询的完整结果按排序切成段，返回每段的键、起始结果下标和条数，供列表导航条（`lib/list-navigator.mts`）显示刻度和气泡。分段逻辑在 `lib/entry-overview-model.mts`：
 
 - 按当前排序取出全部结果的分段键，按“相邻且键相同”切段，所以各段首尾相接、合计等于 `total`。同一个键可能出现在两处（如无法解析的日期夹在有效日期之间），这时分成两段，起点仍然正确。
 - 词形排序（`grain` 为空串）：键是 `sort_key` 的第一个码位，与码位排序一致；以后改为自定义字母表排序时，只替换 `firstSortUnit()`。
@@ -1101,7 +1101,7 @@ assignment 的两个计数互斥且和为 `inputEntryCount`。每个 mode 行的
 
 会话使用每词典最多 4 份、全局估算 32 MiB、空闲 2 分钟的有界进程缓存，并合并相同 descriptor 的并发构建。写入或 source 变化会产生新会话；`ipaAutoCompare` 另受完整 IPA 设置与引擎 ID/版本影响，`ipaDistribution` 只受多字符音位、多字符元音和音节分隔符影响，不调用音系引擎，也不因映射、重音或其他生成设置变化而产生不同 descriptor。`morphologyAnalysis` 使用当前 generation 下的槽位、匹配规则、词条与逐释义标签、手动选择和各表覆写格数。淘汰或进程重启后由 descriptor 透明重建。cursor 绑定进程 epoch、generation、result key 和视图 identity，陈旧 cursor 返回 `query_cursor_stale`。当前简易 IPA 模型由 adapter 包装；自动生成值仍是可重建的运行时结果，不新增持久化列。
 
-音系引擎 adapter（`lib/phonology-engine.js`）是 `ipaAutoCompare` 与具体 IPA 生成器之间的唯一边界，feature service 只依赖它的契约，以后接入外部模块时只替换 adapter，同步或异步实现都不改变 source 的页面语义：
+音系引擎 adapter（`lib/phonology-engine.mts`）是 `ipaAutoCompare` 与具体 IPA 生成器之间的唯一边界，feature service 只依赖它的契约，以后接入外部模块时只替换 adapter，同步或异步实现都不改变 source 的页面语义：
 
 ```js
 {

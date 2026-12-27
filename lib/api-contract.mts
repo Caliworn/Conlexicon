@@ -350,11 +350,15 @@ type OverrideCounts = {
   activeCellCount: number; inactiveCellCount: number;
 };
 type AssignmentCounts = { assignedEntryCount: number; unassignedEntryCount: number };
-interface FeatureSummaries {
+export interface FeatureSummaries {
   ipaAutoCompare: { inputEntryCount: number; views: EntryCount<"key">[]; outcomes: EntryCount<"key">[] };
   ipaDistribution: {
     dictionaryEntryCount: number;
     ipaEntryCount: number;
+    unitOccurrenceCount: number;
+    syllableEntryCount: number;
+    syllableOccurrenceCount: number;
+    averageSyllablesPerIpaEntry: number;
     distributions: Record<"units" | "initials" | "finals" | "syllableCounts", Bucket[]>;
   };
   morphologyAnalysis: {

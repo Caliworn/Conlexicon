@@ -9,7 +9,7 @@ const {
   firstSortUnit,
   normalizeOverviewTimeZone,
   overviewTimeGrain,
-} = require("../lib/entry-overview-model");
+} = require("../lib/entry-overview-model.mts");
 
 const DICTIONARY_ID = "dict-overview-check";
 

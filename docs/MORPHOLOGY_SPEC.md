@@ -86,7 +86,7 @@ resolveAutomaticTables(contexts, morphology)  // → { tableIds, contexts: [{ de
 explainAutomaticTables(contexts, morphology)  // → 每个上下文、每个槽位的判定过程
 ```
 
-- 三个函数都在共享模型里，所有调用方（模板保存后计算受影响词条、形态分析、搜索投影、分配预览、前端详情、编辑器与试算）都通过它们解析。repository 的 `automaticMorphologyGroupId()` 和前端的旧匹配实现删除。
+- `createMorphologyMatcher()` 按槽位、表 ID 和规则编译匹配条件。分配试算、形态统计只读取所需字段，不读取行列及格内容。全文搜索投影、详情、词条编辑和表格试算通过同一个匹配器决定生效表，需要逐格解析时再由 `createMorphologyResolver()` 处理表形、继承与引用。
 - `tableIds` 是合并去重后的结果，顺序先按槽位，再按槽位内的表顺序；`contexts[].tableIds` 是每个上下文各自的结果，顺序规则相同。
 - `explainAutomaticTables()` 返回每张表的状态和原因，例如"生效"、"被 X 覆盖"、"不满足：缺少 adj"、"不满足：带有排除标签 专名"、"可同时生效"。`resolveAutomaticTables()` 的结果必须与它给出的生效表一致。
 

@@ -10,13 +10,13 @@ const { FeatureResultSessionCache } = require("../lib/feature-result-session-cac
 const { estimateValueBytes } = require("../lib/session-cache.mts");
 const {
   buildIpaDistributionResult, ipaDistributionItemFeature, ipaDistributionRecordMatches,
-} = require("../lib/ipa-distribution-feature");
+} = require("../lib/ipa-distribution-feature.mts");
 const {
   buildMorphologyAnalysisResult,
   morphologyAnalysisItemFeature,
   morphologyAnalysisRecordMatches,
-} = require("../lib/morphology-analysis-feature");
-const { createSimpleIpaEngine } = require("../lib/phonology-engine");
+} = require("../lib/morphology-analysis-feature.mts");
+const { createSimpleIpaEngine } = require("../lib/phonology-engine.mts");
 const {
   createTempSqliteRepository,
   morphologyFormOverride,

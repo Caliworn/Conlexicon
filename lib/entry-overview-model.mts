@@ -4,13 +4,19 @@
 // contiguous by construction; a key that appears in two places (an unparseable
 // date between valid ones) simply forms two segments.
 
-const OVERVIEW_TIME_GRAINS = Object.freeze(["day", "month", "year"]);
+import type { EntryOverview, OverviewSegment } from "./api-contract.mts";
+import type { EntryQuerySort } from "./entry-query-model.mts";
+
+type OverviewKey = { sortKey: string | null; timestamp?: never } | { timestamp: string | null; sortKey?: never };
+const OVERVIEW_TIME_GRAINS = Object.freeze(["day", "month", "year"] as const);
 const NO_DATE_KEY = "none";
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T/;
 const TIME_SLOT_MS = 15 * 60 * 1000;
 
 class EntryOverviewValidationError extends Error {
-  constructor(message, code) {
+  readonly code: string;
+
+  constructor(message: string, code: string) {
     super(message);
     this.name = "EntryOverviewValidationError";
     this.code = code;
@@ -19,13 +25,13 @@ class EntryOverviewValidationError extends Error {
 
 // The first unit of the lemma sort order. Lemma sort compares sort_key as code
 // points, so the first code point is the unit; a custom alphabet sort would
-// change this function and nothing else (plan 5.4).
-function firstSortUnit(sortKey) {
+// change this function and nothing else (list navigator specification, section 5.2).
+function firstSortUnit(sortKey: string | null | undefined) {
   const value = String(sortKey || "");
-  return value ? String.fromCodePoint(value.codePointAt(0)) : "";
+  return value ? String.fromCodePoint(value.codePointAt(0)!) : "";
 }
 
-function parseTimestamp(value) {
+function parseTimestamp(value: unknown) {
   const text = String(value || "");
   if (!ISO_TIMESTAMP.test(text)) {
     return null;
@@ -34,7 +40,7 @@ function parseTimestamp(value) {
   return Number.isFinite(time) ? time : null;
 }
 
-function normalizeOverviewTimeZone(value) {
+function normalizeOverviewTimeZone(value: unknown) {
   const timeZone = String(value || "").trim() || "UTC";
   try {
     return new Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions().timeZone;
@@ -47,7 +53,7 @@ function normalizeOverviewTimeZone(value) {
 }
 
 // Spans up to 60 days read by day, up to four years by month, longer by year.
-function overviewTimeGrain(times) {
+function overviewTimeGrain(times: readonly (number | null)[]): typeof OVERVIEW_TIME_GRAINS[number] {
   let min = Infinity;
   let max = -Infinity;
   times.forEach((time) => {
@@ -66,7 +72,7 @@ function overviewTimeGrain(times) {
 // that then had other offsets (Liberia ran on UTC−0:44:30) can put two local
 // dates in one slot and land in the same segment; not worth slowing every
 // overview down for (user decision, 2026-11-10).
-function timeKeyFormatter(timeZone, grain) {
+function timeKeyFormatter(timeZone: string, grain: typeof OVERVIEW_TIME_GRAINS[number]) {
   const format = new Intl.DateTimeFormat("en-US", {
     timeZone,
     year: "numeric",
@@ -74,8 +80,8 @@ function timeKeyFormatter(timeZone, grain) {
     day: "2-digit",
     hourCycle: "h23",
   });
-  const slots = new Map();
-  return (time) => {
+  const slots = new Map<number, string>();
+  return (time: number | null) => {
     if (time === null) {
       return NO_DATE_KEY;
     }
@@ -90,8 +96,8 @@ function timeKeyFormatter(timeZone, grain) {
   };
 }
 
-function runLengthSegments(keys) {
-  const buckets = [];
+function runLengthSegments(keys: readonly string[]) {
+  const buckets: OverviewSegment[] = [];
   keys.forEach((key, index) => {
     const last = buckets[buckets.length - 1];
     if (last && last.key === key) {
@@ -105,7 +111,9 @@ function runLengthSegments(keys) {
 
 // rows: the results in sort order, each { sortKey } for lemma sorts or
 // { timestamp } for time sorts.
-function buildEntryOverview(rows, { sort, timeZone }) {
+function buildEntryOverview(
+  rows: readonly OverviewKey[], { sort, timeZone }: { sort: EntryQuerySort; timeZone: string },
+): EntryOverview {
   if (sort.startsWith("lemma")) {
     return {
       total: rows.length,
@@ -125,7 +133,7 @@ function buildEntryOverview(rows, { sort, timeZone }) {
   };
 }
 
-module.exports = {
+export {
   NO_DATE_KEY,
   OVERVIEW_TIME_GRAINS,
   EntryOverviewValidationError,

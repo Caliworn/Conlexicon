@@ -151,10 +151,22 @@ export interface MorphologyMatchSource {
   definitions?: readonly (Definition | { id: string; tags?: readonly string[] })[];
 }
 
-// The entry fields the resolver and the search projection read. Manual entries list their tables.
-export interface MorphologyEntry extends MorphologyMatchSource {
-  lemma: string;
+// Assignment uses the same minimal fields in previews and reports. The
+// search projection additionally needs the lemma and individual overrides.
+export interface AssignmentEntry extends MorphologyMatchSource {
   morphologyMode?: unknown;
+  morphologyTables?: readonly { tableId: string }[];
+}
+
+export type AssignmentTable = Pick<MorphologyTable, "id" | "matchRules">;
+
+export interface AssignmentSlot {
+  id: string;
+  tables: readonly AssignmentTable[];
+}
+
+export interface MorphologyEntry extends AssignmentEntry {
+  lemma: string;
   morphologyTables?: readonly { tableId: string; overrides: readonly MorphologyOverride[] }[];
 }
 
@@ -191,18 +203,21 @@ export interface ResolvedMorphologyCell {
   source: CellCoordinate;
 }
 
-export interface MorphologyResolver {
+interface MorphologyMatcher {
+  entryTableIds: (entry: AssignmentEntry) => string[];
+  resolveAutomaticTables: (contexts: readonly MorphologyMatchContext[]) => AutomaticTables;
+  explainAutomaticTables: (contexts: readonly MorphologyMatchContext[]) => ExplainedAutomaticTables;
+}
+
+export interface MorphologyResolver extends MorphologyMatcher {
   tableShape: (tableId: string) => MorphologyShape;
   tableLayout: (tableId: string) => MorphologyLayout;
   templateCells: (tableId: string) => Map<string, MorphologyTemplateCell>;
-  entryTableIds: (entry: MorphologyEntry) => string[];
   cellResolver: (
     tableId: string,
     lemma: string,
     overrides?: readonly MorphologyOverride[],
   ) => (rowId: string, columnId: string) => ResolvedMorphologyCell;
-  resolveAutomaticTables: (contexts: readonly MorphologyMatchContext[]) => AutomaticTables;
-  explainAutomaticTables: (contexts: readonly MorphologyMatchContext[]) => ExplainedAutomaticTables;
 }
 
 // Positions of the axis items by ID.
@@ -401,7 +416,7 @@ function structuralTagSet(tags: readonly string[]): Set<string> {
   return new Set(tags.map(normalizeText).filter(Boolean));
 }
 
-function compileSlot(slot: MorphologySlot): CompiledSlot {
+function compileSlot(slot: AssignmentSlot): CompiledSlot {
   return {
     slotId: slot.id,
     tables: slot.tables.map((table) => ({
@@ -546,15 +561,9 @@ function explainSlot(slot: CompiledSlot, tags: ReadonlySet<string>, tableIds: re
   };
 }
 
-function createMorphologyResolver(morphology: MorphologySource = {}): MorphologyResolver {
-  const slots = morphology.slots || [];
-  const tables = slots.flatMap((slot) => slot.tables);
-  // Keyed by possibly null parent IDs too: a lookup for no parent finds nothing.
-  const tablesById = new Map<string | null, MorphologyTable>(tables.map((table) => [table.id, table]));
+function createMorphologyMatcher(slots: readonly AssignmentSlot[]): MorphologyMatcher {
   let compiledSlots: CompiledSlot[] | undefined;
-  const shapes = new Map<string, MorphologyShape>();
-  const layouts = new Map<string, MorphologyLayout>();
-  const effectiveCells = new Map<string, Map<string, MorphologyTemplateCell>>();
+  let orderedTables: string[] | undefined;
 
   function evaluate(contexts: readonly MorphologyMatchContext[], explain: false): AutomaticTables;
   function evaluate(contexts: readonly MorphologyMatchContext[], explain: true): ExplainedAutomaticTables;
@@ -576,10 +585,34 @@ function createMorphologyResolver(morphology: MorphologySource = {}): Morphology
       return explain ? { definitionId, tableIds, slots: explanations } : { definitionId, tableIds };
     });
     return {
-      tableIds: tables.filter((table) => selected.has(table.id)).map((table) => table.id),
+      tableIds: (orderedTables ??= compiled.flatMap(slot => slot.tables.map(table => table.tableId)))
+        .filter(id => selected.has(id)),
       contexts: results,
     };
   }
+
+  function entryTableIds(entry: AssignmentEntry): string[] {
+    return entry.morphologyMode === "manual"
+      // A manual entry always lists its tables.
+      ? entry.morphologyTables!.map((table) => table.tableId)
+      : evaluate(morphologyMatchContexts(entry), false).tableIds;
+  }
+
+  return {
+    entryTableIds,
+    resolveAutomaticTables: (contexts) => evaluate(contexts, false),
+    explainAutomaticTables: (contexts) => evaluate(contexts, true),
+  };
+}
+
+function createMorphologyResolver(morphology: MorphologySource = {}): MorphologyResolver {
+  const slots = morphology.slots || [];
+  const tables = slots.flatMap((slot) => slot.tables);
+  // Keyed by possibly null parent IDs too: a lookup for no parent finds nothing.
+  const tablesById = new Map<string | null, MorphologyTable>(tables.map((table) => [table.id, table]));
+  const shapes = new Map<string, MorphologyShape>();
+  const layouts = new Map<string, MorphologyLayout>();
+  const effectiveCells = new Map<string, Map<string, MorphologyTemplateCell>>();
 
   // Callers ask for tables of this morphology, and parents are validated to exist.
   function tableShape(tableId: string): MorphologyShape {
@@ -623,13 +656,6 @@ function createMorphologyResolver(morphology: MorphologySource = {}): Morphology
     }));
     effectiveCells.set(tableId, cells);
     return cells;
-  }
-
-  function entryTableIds(entry: MorphologyEntry): string[] {
-    return entry.morphologyMode === "manual"
-      // A manual entry always lists its tables.
-      ? entry.morphologyTables!.map((table) => table.tableId)
-      : evaluate(morphologyMatchContexts(entry), false).tableIds;
   }
 
   function cellResolver(
@@ -681,19 +707,17 @@ function createMorphologyResolver(morphology: MorphologySource = {}): Morphology
     tableShape,
     tableLayout,
     templateCells,
-    entryTableIds,
     cellResolver,
-    resolveAutomaticTables: (contexts) => evaluate(contexts, false),
-    explainAutomaticTables: (contexts) => evaluate(contexts, true),
+    ...createMorphologyMatcher(slots),
   };
 }
 
 function resolveAutomaticTables(contexts: readonly MorphologyMatchContext[], morphology?: MorphologySource): AutomaticTables {
-  return createMorphologyResolver(morphology).resolveAutomaticTables(contexts);
+  return createMorphologyMatcher(morphology?.slots ?? []).resolveAutomaticTables(contexts);
 }
 
 function explainAutomaticTables(contexts: readonly MorphologyMatchContext[], morphology?: MorphologySource): ExplainedAutomaticTables {
-  return createMorphologyResolver(morphology).explainAutomaticTables(contexts);
+  return createMorphologyMatcher(morphology?.slots ?? []).explainAutomaticTables(contexts);
 }
 
 function materializeAutomaticMorphologyTables(
@@ -1348,6 +1372,7 @@ function rangesOverlap(a: TextRange, b: TextRange): boolean {
 
 export {
   applyMorphologyRuleSyntax,
+  createMorphologyMatcher,
   createMorphologyResolver,
   detachMorphologyTable,
   explainAutomaticTables,
