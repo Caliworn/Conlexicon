@@ -88,6 +88,51 @@ test("a previous result cannot start the next search while the IME is open", asy
   await expect(cards.first()).toHaveAttribute("data-corpus-item-id", item.id);
 });
 
+test("example search defers the IME pre-edit and reserves Tab for the input method", async ({ page, app }) => {
+  const path = "/api/dictionaries/" + app.dictionaryId + "/corpus/items";
+  const { item } = await api(app, "POST", path, { item: { name: "A礼仪", content: "sample" } });
+  await page.keyboard.press("Control+Shift+Enter");
+  await page.locator("#lemmaInput").fill("A礼仪");
+  const row = page.locator("#entryForm .definition-form-card").first();
+  await row.locator('[data-optional-definition-field="example"]').click();
+  const search = row.locator("[data-example-search]");
+  await search.focus();
+  expect.soft(await search.evaluate(node => node.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Tab", keyCode: 229, bubbles: true, cancelable: true,
+  })))).toBe(true);
+  expect.soft(await search.inputValue()).toBe("");
+  const queries = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === path && request.method() === "GET") queries.push(url.searchParams.get("q"));
+  });
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  await search.fill("A");
+  await search.press("End");
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await compose(cdp, "li");
+    await page.clock.runFor(450);
+    expect.soft(queries).toEqual([]);
+    await cdp.send("Input.insertText", { text: "礼仪" });
+  } finally {
+    await cdp.detach();
+  }
+  await page.clock.runFor(350);
+  await page.clock.resume();
+  const result = row.locator('[data-action="link-example"]');
+  await expect(result).toHaveAttribute("data-item-id", item.id);
+  expect(queries).toEqual(["A礼仪"]);
+  await search.fill("");
+  await search.press("Tab");
+  await expect(search).toHaveValue("A礼仪");
+  await expect(search).toBeFocused();
+  await expect(result).toHaveAttribute("data-item-id", item.id);
+  await search.press("Tab");
+  await expect(result).toBeFocused();
+});
+
 for (const view of ["docs", "corpus"]) {
   test(view + " waits for the committed IME text before saving or creating an item", async ({ page, app }) => {
     const docs = view === "docs";

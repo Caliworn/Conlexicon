@@ -40,7 +40,7 @@ export const GlossView = (() => {
   // Braces pair up while typing in the same boxes. beforeinput gives the typed
   // character on every keyboard layout, and leaves pasting and IME input alone.
   function handleGlossBraceInput(event: Event) {
-    if (!(event instanceof InputEvent)) return;
+    if (!(event instanceof InputEvent) || event.defaultPrevented || !event.cancelable) return;
     const textarea = event.target;
     if (!(textarea instanceof HTMLTextAreaElement) || !textarea.hasAttribute("data-gloss-format") || event.isComposing
       || textarea.selectionStart !== textarea.selectionEnd) {

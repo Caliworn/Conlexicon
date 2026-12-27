@@ -69,6 +69,27 @@ test("inline commands, pairing and undo stay inside a corpus draft", async ({ pa
   await expect(input).toBeFocused();
 });
 
+test("brace pairing leaves non-cancellable and previously handled edits to their owner", async ({ page }) => {
+  await openView(page, "corpus");
+  await page.locator("#newCorpusItemButton").click();
+  const input = page.locator("#corpusContentInput");
+  await input.focus();
+  const edits = await input.evaluate(node => {
+    const dispatch = cancelable => {
+      const event = new InputEvent("beforeinput", { bubbles: true, inputType: "insertText", data: "{", cancelable });
+      if (cancelable) event.preventDefault();
+      node.dispatchEvent(event);
+      return node.value;
+    };
+    return [dispatch(false), dispatch(true)];
+  });
+  expect(edits).toEqual(["", ""]);
+  await page.keyboard.type("{");
+  await expect(input).toHaveValue("{}");
+  await page.keyboard.press("Control+z");
+  await expect(input).toHaveValue("");
+});
+
 test("a saved example uses the same restricted formatting and alignment as the corpus", async ({ page, app }) => {
   await page.keyboard.press("Control+Shift+Enter");
   await page.locator("#lemmaInput").fill("glosscheck");

@@ -2,7 +2,6 @@
 import { nextTick, onBeforeUnmount, ref, shallowRef } from "vue";
 import { GlossView } from "../app/components/gloss-view.ts";
 import { GlossText } from "./gloss.ts";
-import { isPlainRecord } from "../lib/plain-record.mts";
 import type { CorpusText } from "../lib/api-contract.mts";
 import { useWorkbench } from "./application.ts";
 import { exampleDraft, vField, type DefinitionDraft } from "./editor.ts";
@@ -18,6 +17,7 @@ const results = shallowRef<Candidate[]>();
 const error = ref(false);
 let timer: number | undefined;
 let pending: AbortController | undefined;
+let composing = false;
 
 function cancel() {
   clearTimeout(timer);
@@ -26,14 +26,17 @@ function cancel() {
 }
 onBeforeUnmount(cancel);
 
-function candidate(value: unknown): value is Candidate {
-  return isPlainRecord(value) && typeof value.id === "string" && typeof value.name === "string"
-    && typeof value.content === "string" && typeof value.group === "string";
+function searchChanged(event: Event) {
+  if (event.type === "compositionstart") composing = true;
+  if (event.type === "compositionend") composing = false;
+  const paused = composing || (event instanceof InputEvent && event.isComposing);
+  schedule(paused ? "clear" : "delayed");
 }
-function schedule(immediate = false) {
+function schedule(mode: "clear" | "delayed" | "immediate") {
   cancel();
   error.value = false;
   results.value = undefined;
+  if (mode === "clear") return;
   const query = search.value?.value.trim();
   const dictionary = actions.activeDictionaryInstance();
   if (!query || !dictionary) return;
@@ -47,9 +50,6 @@ function schedule(immediate = false) {
     try {
       const response = await actions.searchExamples(id, query, controller.signal);
       if (!owns()) return;
-      if (!isPlainRecord(response) || !Array.isArray(response.items) || !response.items.every(candidate)) {
-        throw new Error("Invalid corpus items response");
-      }
       results.value = response.items;
     } catch (reason) {
       if (!owns()) return;
@@ -57,25 +57,26 @@ function schedule(immediate = false) {
       console.error(reason);
     }
   }
-  if (immediate) void load();
+  if (mode === "immediate") void load();
   else timer = window.setTimeout(load, 250);
 }
 function fillLemma(event: KeyboardEvent) {
   const input = search.value;
-  if (!input || input.value || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+  if (!input || input.value || event.defaultPrevented || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey
+    || composing || event.isComposing || event.keyCode === 229) return;
   const full = input.form?.querySelector<HTMLTextAreaElement>("#lemmaInput");
   const lemma = (full?.value ?? actions.selectedEntryLemma()).trim();
   if (!lemma) return;
   event.preventDefault();
   input.value = lemma;
-  schedule(true);
+  schedule("immediate");
 }
 function linked(id: string) { return row.examples.some(item => item.itemId === id); }
 function link(item: Candidate) {
   if (linked(item.id) || !search.value) return;
   row.examples.push(exampleDraft({ itemId: item.id, content: item.content }));
   search.value.value = "";
-  schedule();
+  schedule("clear");
   search.value.focus();
   emit("change");
 }
@@ -128,7 +129,8 @@ function remove(index: number) {
     </ol>
     <div class="definition-example-search">
       <input ref="search" type="search" data-example-search :placeholder="tr('exampleSearchPlaceholder')"
-        :aria-label="tr('exampleSearchLabel')" @input="schedule()" @keydown.tab="fillLemma">
+        :aria-label="tr('exampleSearchLabel')" @compositionstart="searchChanged" @compositionend="searchChanged"
+        @input="searchChanged" @keydown.tab="fillLemma">
       <div class="definition-example-results" data-example-results>
         <p v-if="error" class="muted-text">{{ tr("corpusLoadFailed") }}</p>
         <p v-else-if="results && !results.length" class="muted-text">{{ tr("noExampleMatches") }}</p>
