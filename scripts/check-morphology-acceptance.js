@@ -892,6 +892,87 @@ async function checkAssignmentPreview(repository) {
   assert.deepEqual(await preview(withCells), await preview(plainDraft), "cell content is not part of a preview");
 }
 
+async function checkUnlinkedContexts(repository) {
+  const id = "dict-unlinked-contexts";
+  const shared = { itemId: "shared" };
+  const entry = (key, extra, other = true) => ({
+    id: key, lemma: key, tags: ["base"],
+    definitions: [
+      ...(other ? [{ id: key + "-verb", tags: ["v"] }] : []),
+      { id: key + "-sense", examples: [shared], ...extra },
+    ],
+  });
+  const general = morphologyTableFixture("general", {
+    matchRules: [rule(["base"])], sources: [["{}-plain"]],
+  });
+  const verb = morphologyTableFixture("verb", {
+    matchRules: [rule(["base", "v"])], sources: [["{}-specific"]],
+  });
+  const { dictionary } = importDictionaryFromJsonPayload({
+    id, name: "Unlinked examples",
+    morphology: { slots: [slot("forms", general, verb)] },
+    corpus: { items: [{ id: "shared", content: "sentence" }, { id: "other", content: "second" }] },
+    entries: [
+      entry("single", { meaning: " \t", note: "　" }), entry("multiple"), entry("sole", {}, false),
+      entry("meaning", { meaning: "sense" }), entry("note", { note: "comment" }),
+      entry("tag", { tags: ["other-tag"] }), entry("example", { examples: [shared, { itemId: "other" }] }),
+      { ...entry("manual"), morphologyMode: "manual", morphologyTables: [{ tableId: "general" }] },
+    ],
+  });
+  await repository.importDictionarySnapshot(dictionary);
+  const api = (method, path, body) => callApi(repository, method, `/api/dictionaries/${id}/${path}`, body);
+  const check = async (removed) => {
+    const expected = dictionary.entries.map(row => row.id).filter(key => !removed.includes(key)).sort();
+    const search = await repository.queryEntries(id, { q: "-plain", fields: "morphology" });
+    assert.deepEqual(search.items.map(row => row.id).sort(), expected, "only active tables should be searchable");
+    const analysis = await api("POST", "analysis/features/query", {
+      source: { type: "morphologyAnalysis", version: 1, options: {} }, responseMode: "summary",
+    });
+    const row = analysis.body.summary.tables.find(item => item.tableId === general.id);
+    assert.equal(row.assignedEntryCount, expected.length, "analysis includes manual and automatic assignments");
+    const preview = await api("POST", "morphology/assignment-preview", {
+      slots: [slot("forms", { id: verb.id, matchRules: verb.matchRules })],
+    });
+    assert.deepEqual(preview.body.lostByTable, [{ tableId: general.id, entryCount: expected.length - 1 }],
+      "the draft removes only automatic assignments");
+    for (const key of removed) {
+      const current = await repository.getEntry(id, key);
+      const contexts = morphologyMatchContexts(current);
+      assert.deepEqual(contexts, [{ definitionId: key + "-verb", tags: ["base", "v"] }]);
+      assert.deepEqual(resolveAutomaticTables(contexts, dictionary.morphology).tableIds, [verb.id]);
+    }
+  };
+  await check([]);
+  const item = "corpus/items/shared";
+  const link = item + "/links/single-sense";
+  await api("DELETE", link);
+  const unlinked = await repository.getEntry(id, "single");
+  assert.equal(unlinked.definitions[1].id, "single-sense", "unlink preserves the definition and its ID");
+  assert.deepEqual(unlinked.definitions[1].examples, []);
+  await check(["single"]);
+
+  const db = repository.openDictionaryDatabase(id);
+  db.exec(`CREATE TEMP TRIGGER fail_projection BEFORE DELETE ON entry_morphology_search_values
+    WHEN OLD.entry_id = 'multiple' BEGIN SELECT RAISE(ABORT, 'projection failure'); END`);
+  const before = await repository.exportDictionary(id);
+  await assert.rejects(api("DELETE", item + "?unlink=true"), /projection failure/);
+  assert.deepEqual(await repository.exportDictionary(id), before, "all link and projection changes roll back together");
+  db.exec("DROP TRIGGER fail_projection");
+  await check(["single"]);
+
+  await api("DELETE", item + "?unlink=true");
+  const sole = await repository.getEntry(id, "sole");
+  assert.deepEqual(morphologyMatchContexts(sole), [{ definitionId: null, tags: ["base"] }]);
+  assert.equal((await repository.getEntry(id, "multiple")).definitions[1].id, "multiple-sense");
+  const removed = ["single", "multiple"];
+  await check(removed);
+  const exported = await repository.exportDictionary(id);
+  await repository.saveEntry(id, { ...unlinked, notes: "unrelated" }, { requireExisting: true });
+  await check(removed);
+  await repository.importDictionary(importDictionaryFromJsonPayload(exported).dictionary, { overwrite: true });
+  await check(removed);
+}
+
 async function runMorphologyAcceptanceCheck() {
   requireSqliteRuntime("morphology acceptance check");
   checkAssignment();
@@ -904,6 +985,7 @@ async function runMorphologyAcceptanceCheck() {
     await checkLegacyConversion(repository, dataDir);
     await checkStorageAndReferences(repository);
     await checkAssignmentPreview(repository);
+    await checkUnlinkedContexts(repository);
     await checkParentCreation(repository);
     await checkCrossChainParentSave(repository);
     await checkDraftDetachmentSave(repository);

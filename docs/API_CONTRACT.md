@@ -139,6 +139,8 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 | `POST` | `/api/dictionaries/:id/corpus/groups/rename` | 分组重命名或合并 | `{ id, updatedAt, group: { name, count }, movedCount }` | 请求体 `{ from, to, merge }`：`from`、`to` 为字符串并去掉首尾空白，`merge` 为布尔值，表示用户确认的是并入已有分组还是改成没人用的名称。`from` 为空（未分组不能重命名）、`to` 与 `from` 相同或类型不对时返回 400 `invalid_corpus_group_rename`；`from` 没有语料时返回 404 `corpus_group_not_found`。事务内查 `to` 当前是否有语料，与 `merge` 不符时不写入，返回 409 `corpus_group_rename_conflict`，`details` 为 `{ merge, count }`（实际情况）。`to` 没有语料时只改名，组内位置不变；有语料时（含 `to` 为空，即并入未分组）这组语料按原顺序接在 `to` 的末尾。这些语料的 `normalized_text`（含分组名）重算，`updatedAt` 更新；连接它们的词条不受影响。`group.count` 是 `to` 改后的条数。 |
 | `GET` | `/api/dictionaries/:id/corpus/expex` | 整组 ExPex | `{ text, count, verbatimCount, emptyCount }` | 参数 `group` 必填，空串表示未分组；缺少时 `invalid_corpus_query`，该组没有语料时 404 `corpus_group_not_found`。按组内顺序逐条调用 `glossToExpex()`，各条之间空一行，由 `glossGroupToExpex()`（`lib/gloss-model.mts`）拼接。空语料（含只有注释）跳过并计入 `emptyCount`；有解析提示的语料把原文逐行加 `% ` 注释掉，前面一行标题：ID 符合 ExPex 标签规则时为 `% <ID>: not parsed, copied as comments`，否则为 `% Corpus item not parsed, copied as comments`（导入的 ID 可以含换行），计入 `verbatimCount`。`count` 是写进 `text` 的条数（含注释掉的）。整组都是空语料时 `text` 为空串。 |
 
+解除连接保留释义 ID，也保留变为空白的释义行。完全空白的行不参与自动形态匹配，保存词条或导入时去掉。删除语料时一并解除连接遵循相同规则。
+
 语料 DTO 为 `{ id, name, group, content, linkCount, createdAt, updatedAt }`。语料写入都使查询会话 generation 前进，语料库质量会话随之失效。
 
 词条详情 DTO 的 `definitions[].examples` 为 `[{ itemId, content }]`，按连接顺序排列，`content` 是语料原文。保存词条时每项为 `{ itemId }`（可附带 `content`，服务端忽略）或 `{ content }`：后者是在释义里新写的例句，服务端在同一事务中建成一条无名称、未分组的语料并连接。同一释义内重复的 `itemId` 只保留首个；指向不存在语料的 `itemId` 返回 400 `corpus_item_not_found`。词条摘要 DTO 不带例句。

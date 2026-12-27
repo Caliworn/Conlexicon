@@ -3,6 +3,7 @@ import * as ipaModel from "./ipa-model.mts";
 import * as entrySearchModel from "./entry-search-model.mts";
 import * as morphologyModel from "./morphology-model.mts";
 import * as entityId from "./entity-id.mts";
+import { definitionHasContent, type Definition, type DefinitionExample } from "./definition-model.mts";
 import { isPlainRecord } from "./plain-record.mts";
 import type { EntrySearchSettings } from "./entry-search-model.mts";
 import type { IpaSettings } from "./ipa-model.mts";
@@ -54,20 +55,6 @@ export interface DictionarySettings {
   ipaKeyboard: string[];
   ipa: IpaSettings;
   toolNavOrder: string[];
-}
-
-// A saved example points at a corpus item; a new one has only its text.
-export interface DefinitionExample {
-  itemId?: string;
-  content: string;
-}
-
-export interface Definition {
-  id: string;
-  meaning: string;
-  note: string;
-  tags: string[];
-  examples: DefinitionExample[];
 }
 
 // A source is a link to another entry, free text, or both (docs/API_CONTRACT.md, sources).
@@ -171,12 +158,6 @@ function normalizeEntryFields(entry: EntryInput, sources: EtymologySourceReferen
     createdAt: entry.createdAt || new Date().toISOString(),
     updatedAt: entry.updatedAt || new Date().toISOString(),
   };
-}
-
-// A definition with only tags or examples still exists. One with nothing in it is not
-// stored, so morphology matching, the detail view and the editor agree on the definitions.
-function definitionHasContent(definition: Definition): boolean {
-  return Boolean(definition.meaning.trim() || definition.note.trim() || definition.tags.length || definition.examples.length);
 }
 
 function normalizeDefinition(definition: unknown = {}): Definition {
@@ -356,7 +337,6 @@ export {
   ensureEntityId,
   normalizeCorpus,
   normalizeCorpusItem,
-  definitionHasContent,
   normalizeDefinition,
   normalizeDictionarySettings,
   normalizeDocs,

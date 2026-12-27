@@ -1,3 +1,4 @@
+import { definitionHasContent, type Definition } from "./definition-model.mts";
 import * as searchNormalization from "./search-normalization-model.mts";
 import * as tagModel from "./tag-model.mts";
 
@@ -145,7 +146,9 @@ export interface EntryMorphologyInput {
 // The entry fields that select automatic tables.
 export interface MorphologyMatchSource {
   tags?: readonly string[];
-  definitions?: readonly { id: string; tags?: readonly string[] }[];
+  // Assignment previews and analysis supply only IDs and tags for nonempty
+  // definitions. Entry details also carry the text and linked examples.
+  definitions?: readonly (Definition | { id: string; tags?: readonly string[] })[];
 }
 
 // The entry fields the resolver and the search projection read. Manual entries list their tables.
@@ -383,14 +386,15 @@ function morphologyCellKey(rowId: string, columnId: string): string {
 
 function morphologyMatchContexts(entry: MorphologyMatchSource): MorphologyMatchContext[] {
   const tags = entry.tags || [];
-  const definitions = entry.definitions || [];
-  if (!definitions.length) {
-    return [{ definitionId: null, tags: [...new Set(tags)] }];
+  const contexts: MorphologyMatchContext[] = [];
+  for (const definition of entry.definitions || []) {
+    if ("examples" in definition && !definitionHasContent(definition)) continue;
+    contexts.push({
+      definitionId: definition.id,
+      tags: [...new Set([...tags, ...(definition.tags || [])])],
+    });
   }
-  return definitions.map((definition) => ({
-    definitionId: definition.id,
-    tags: [...new Set([...tags, ...(definition.tags || [])])],
-  }));
+  return contexts.length ? contexts : [{ definitionId: null, tags: [...new Set(tags)] }];
 }
 
 function structuralTagSet(tags: readonly string[]): Set<string> {

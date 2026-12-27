@@ -16,6 +16,7 @@
     "lib/layered-acrylic.ts",
     "lib/analysis-contract.mts",
     "lib/api-contract.mts",
+    "lib/definition-model.mts",
     "lib/dictionary-data-model.mts",
     "lib/entity-id.mts",
     "lib/entry-edit-model.mts",

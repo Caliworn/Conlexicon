@@ -1,7 +1,7 @@
 // Structural writes may have committed even if the client did not receive
 // the result. Inspect the same temporary SQLite dictionary independently.
 const { test, expect } = require("./support/fixtures");
-const { api, exitPrompt, getEntry, holdRequests, loadedCorpusCards, openView, putSettings, reloadApp } = require("./support/app");
+const { api, exitPrompt, getEntry, holdRequests, loadedCorpusCards, openView, putSettings, reloadApp, replaceFixture } = require("./support/app");
 
 const corpus = app => "/api/dictionaries/" + app.dictionaryId + "/corpus";
 const item = (app, id) => api(app, "GET", corpus(app) + "/items/" + id).then(result => result.item);
@@ -28,6 +28,36 @@ async function commit(writes) {
   expect(response.ok()).toBe(true);
   return response.json();
 }
+
+test("unlinking the last example updates automatic forms in an already opened entry", async ({ page, app }) => {
+  const table = (id, all) => ({
+    id, title: id, matchRules: [{ all, none: [] }],
+    rows: [{ id: id + "-row", label: "" }], columns: [{ id: id + "-col", label: "" }],
+    cells: [{ rowId: id + "-row", columnId: id + "-col", kind: "rule", sourceText: "{}-" + id }],
+  });
+  await replaceFixture(page, app, {
+    id: app.dictionaryId, name: "One example",
+    corpus: { items: [{ id: "sentence", content: "still here" }] },
+    morphology: { slots: [{ id: "forms", tables: [table("general", ["base"]), table("verb", ["base", "v"])] }] },
+    entries: [{
+      id: "word", lemma: "stem", tags: ["base"],
+      definitions: [{ meaning: "act", tags: ["v"] }, { id: "linked", examples: [{ itemId: "sentence" }] }],
+    }],
+  });
+  const forms = page.locator("#displayMorphology");
+  await expect(forms).toContainText("stem-general");
+  await expect(forms).toContainText("stem-verb");
+  await firstLinked(page);
+  const target = links(page).locator('[data-corpus-unlink="linked"]');
+  await target.click();
+  await dialog(page).getByRole("button", { name: "解除连接" }).click();
+  await expect(target).toHaveCount(0);
+  await expect(content(page)).toHaveValue("still here");
+  await openView(page, "editor");
+  await expect(forms.locator(".morphology-table")).toHaveCount(1);
+  await expect(forms).toContainText("stem-verb");
+  await expect(forms).not.toContainText("stem-general");
+});
 
 test("a delayed link check for deletion cannot bring up a confirmation over a different draft", async ({ page }) => {
   const first = await firstLinked(page);

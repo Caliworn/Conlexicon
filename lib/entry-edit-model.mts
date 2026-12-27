@@ -1,7 +1,8 @@
 // The form owns its live values. Compare or validate a snapshot only when
 // checking for unsaved changes or preparing a submission.
 import type { EntryDetail, ExampleWrite, SavedDefinition } from "./api-contract.mts";
-import { definitionHasContent, type DictionarySettings } from "./dictionary-data-model.mts";
+import type { DictionarySettings } from "./dictionary-data-model.mts";
+import { definitionHasContent } from "./definition-model.mts";
 import { normalizeEntryMorphologyState } from "./morphology-model.mts";
 import { orderSourceReferences } from "./source-reference-model.mts";
 import { effectiveEntryTags, normalizeTagList, parseTagListText } from "./tag-model.mts";
