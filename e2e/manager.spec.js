@@ -151,6 +151,40 @@ test("an exported dictionary imports as a new one or over the old one", async ({
   expect(copy.summary.entryCount).toBe(original.summary.entryCount);
 });
 
+test.describe("an existing file with another dictionary ID", () => {
+  test.use({ allowedConsoleErrors: [/^HTTP 409 POST \/api\/import$|existing file does not match the dictionary ID/] });
+
+  test("a file conflict refuses even explicit overwrite and leaves the manager usable", async ({ page, app }) => {
+    const before = await state(app);
+    const directory = path.join(app.dataDir, "dictionaries");
+    const id = "dict-misnamed";
+    const file = path.join(directory, id + ".sqlite");
+    // A renamed copy reproduces the same mismatch on every filesystem.
+    await fs.copyFile(path.join(directory, app.dictionaryId + ".sqlite"), file, fs.constants.COPYFILE_EXCL);
+    const contents = await fs.readFile(file);
+    const data = { id, name: "Do not replace" };
+    const response = await page.request.post(app.url + "/api/import?overwrite=true", { data });
+    expect(response.status()).toBe(409);
+    expect((await response.json()).error.code).toBe("dictionary_file_conflict");
+    const upload = () => page.locator("#importInput").setInputFiles({
+      name: "import.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)),
+    });
+    await openView(page, "manager");
+    await upload();
+    await expect(toast(page, "导入失败：无法确认现有文件属于这本词典")).toBeVisible();
+    await expect(page.locator("#dictionaryNameInput")).toBeEditable();
+    await page.locator("#languageToggleButton").click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await page.setViewportSize({ width: 320, height: 568 });
+    await upload();
+    const warning = toast(page, "Import failed: The existing file could not be matched to this dictionary");
+    await expect(warning).toBeInViewport({ ratio: 1 });
+    expect(await warning.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await state(app)).toMatchObject({ activeDictionaryId: before.activeDictionaryId, dictionaries: before.dictionaries });
+    expect((await fs.readFile(file)).equals(contents)).toBe(true);
+  });
+});
+
 test("a non-string ID cannot select an overwrite target and can be imported as a new dictionary", async ({ page, app }) => {
   const before = await state(app);
   const original = before.dictionaries[0];

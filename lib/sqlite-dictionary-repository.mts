@@ -216,6 +216,7 @@ export class SqliteDictionaryRepository extends DictionaryFiles {
     return this.withIndexLock(async () => {
       const previousIndex = await this.readIndexFile();
       const fileExisted = await this.dictionaryFileExists(normalized.id);
+      if (fileExisted) this.assertImportTarget(normalized.id);
       if (!overwrite && (previousIndex.dictionaryIds.includes(normalized.id) || fileExisted)) {
         throw apiError("Dictionary ID already exists; overwrite confirmation required", 409, "dictionary_id_exists");
       }

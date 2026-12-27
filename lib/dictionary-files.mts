@@ -136,6 +136,22 @@ export abstract class DictionaryFiles {
     return path.join(this.dictionariesDir, `${id}.sqlite`);
   }
 
+  // A differently cased path may still name the same file. Check its
+  // owner without initializing the schema or caching a second connection.
+  protected assertImportTarget(id: string) {
+    const { DatabaseSync } = loadSqliteModule();
+    const db = new DatabaseSync(this.dictionaryPath(id), { readOnly: true });
+    try {
+      const metadata = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'dictionary_meta'").get();
+      const owners = metadata ? db.prepare("SELECT id FROM dictionary_meta LIMIT 2").all() : [];
+      if (owners.length !== 1 || owners[0].id !== id) {
+        throw apiError("The existing file does not match the dictionary ID", 409, "dictionary_file_conflict");
+      }
+    } finally {
+      db.close();
+    }
+  }
+
   openDictionaryDatabase(id: string): DatabaseSync {
     const current = this.connections.get(id);
     if (current) return current;

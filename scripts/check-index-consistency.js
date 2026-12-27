@@ -57,6 +57,44 @@ async function checkConcurrentChanges(repository) {
   assert.equal(competingImports.find((result) => result.status === "rejected").reason.code, "dictionary_id_exists");
 }
 
+async function checkImportTargetIdentity(repository) {
+  const lower = await repository.importDictionary(dictionary("dict-casing"));
+  repository.closeDictionary(lower.id);
+  const original = repository.dictionaryPath(lower.id);
+  const alternate = "dict-Casing";
+  // A case-insensitive filesystem resolves the second spelling to the first
+  // file. On a case-sensitive filesystem simulate a renamed SQLite copy.
+  if (!await repository.dictionaryFileExists(alternate)) {
+    await fs.copyFile(original, repository.dictionaryPath(alternate));
+  }
+  const empty = "dict-empty-file";
+  await fs.writeFile(repository.dictionaryPath(empty), "", { flag: "wx" });
+  const ambiguous = "dict-two-owners";
+  await repository.initializeDictionaryDatabase(ambiguous);
+  repository.openDictionaryDatabase(ambiguous).exec("INSERT INTO dictionary_meta (id, name) VALUES ('dict-other', 'other')");
+  repository.closeDictionary(ambiguous);
+
+  const index = await fs.readFile(repository.indexPath, "utf8");
+  for (const id of [alternate, empty, ambiguous]) {
+    const target = repository.dictionaryPath(id);
+    const before = await fs.readFile(target);
+    for (const overwrite of [false, true]) {
+      await assert.rejects(repository.importDictionary(dictionary(id, "replacement"), { overwrite }), {
+        status: 409, code: "dictionary_file_conflict",
+      });
+      assert.equal(await fs.readFile(repository.indexPath, "utf8"), index);
+      assert.deepEqual(await fs.readFile(target), before, "a rejected import must not initialize or replace the file");
+    }
+  }
+  assert.deepEqual(await repository.getDictionarySnapshot(lower.id), lower);
+  await repository.importDictionary(dictionary(lower.id, "same owner"), { overwrite: true });
+  assert.equal((await repository.getDictionarySnapshot(lower.id)).name, "same owner");
+  const copy = await repository.importDictionary(dictionary(alternate, "new copy"), { overwrite: true, regenerateId: true });
+  assert.notEqual(copy.id, lower.id);
+  assert.notEqual(copy.id, alternate);
+  assert.equal((await repository.getDictionarySnapshot(copy.id)).name, "new copy");
+}
+
 async function checkPruningWithConcurrentChanges(repository) {
   await repository.updateIndex((index) => ({ ...index, dictionaryIds: [...index.dictionaryIds, "dict-missing"] }));
   const results = await Promise.allSettled([
@@ -290,6 +328,7 @@ async function main() {
   const { repository, cleanup } = await createTempSqliteRepository("conlexicon-index-consistency-");
   try {
     await checkConcurrentChanges(repository);
+    await checkImportTargetIdentity(repository);
     await checkPruningWithConcurrentChanges(repository);
     await checkAtomicWriteFailure(repository);
     await checkReadersDuringWrites(repository);

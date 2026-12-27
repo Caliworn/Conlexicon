@@ -384,7 +384,7 @@ export default function createManagerPage() {
           mode: overwrite ? "overwrite" : regenerateId ? "regenerate" : "create",
         });
       } catch (error) {
-        showApiErrorToast(error, "importFailed");
+        showApiErrorToast(error, "importFileReadFailed");
       } finally {
         input.value = "";
       }

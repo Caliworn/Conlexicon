@@ -118,6 +118,7 @@ export const { apiErrorToastMessage, showApiErrorToast } = (() => {
     invalid_dictionary_id: "apiErrorInvalidDictionaryId",
     dictionary_not_found: "apiErrorDictionaryNotFound",
     dictionary_id_exists: "apiErrorDictionaryIdExists",
+    dictionary_file_conflict: "apiErrorDictionaryFileConflict",
     duplicate_entity_ids: "apiErrorDuplicateEntityIds",
     duplicate_entity_ids_scoped: "apiErrorDuplicateEntityIdsScoped",
     invalid_entry_payload: "apiErrorInvalidEntryPayload",
