@@ -361,17 +361,12 @@ function tokenizePhonemeUnits(value: unknown, complexPhonemes: unknown = []): Ph
 
   while (index < text.length) {
     TONE_LETTER_RUN.lastIndex = index;
-    const phoneme = TONE_LETTER_RUN.exec(text)?.[0]
-      || phonemes.find((candidate) => text.startsWith(candidate, index));
-    if (phoneme) {
-      tokens.push({ value: phoneme, start: index, end: index + phoneme.length });
-      index += phoneme.length;
-      continue;
-    }
-
-    const char = Array.from(text.slice(index))[0];
-    tokens.push({ value: char, start: index, end: index + char.length });
-    index += char.length;
+    const unit = TONE_LETTER_RUN.exec(text)?.[0]
+      || phonemes.find((candidate) => text.startsWith(candidate, index))
+      || String.fromCodePoint(text.codePointAt(index)!);
+    const end = index + unit.length;
+    tokens.push({ value: unit, start: index, end });
+    index = end;
   }
 
   return tokens;

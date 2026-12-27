@@ -320,7 +320,7 @@ async function checkWorkspaceAndEntryBatchContract(repository) {
     entries: [
       { id: "entry-batch-missing", lemma: "bata", tags: ["root", "x", "n"] },
       { id: "entry-batch-present", lemma: "taba", pronunciation: "/kept/", tags: ["n", "root"] },
-      { id: "entry-batch-blank", lemma: "   ", tags: ["x"] },
+      { id: "entry-batch-blank", lemma: " \t\u3000\u00a0", tags: ["x"] },
     ],
   }));
   const dictionaryPath = `/api/dictionaries/${encodeURIComponent(dictionary.id)}`;
@@ -340,14 +340,20 @@ async function checkWorkspaceAndEntryBatchContract(repository) {
   const batch = (body) => callApi(repository, "POST", `${dictionaryPath}/entries/batch`, body);
   const entry = async (entryId) => (await callApi(repository, "GET", `${dictionaryPath}/entries/${entryId}`)).body;
 
-  let result = await batch({ operation: "generateIpa", mode: "missing", dryRun: true });
-  assert.deepEqual(result.body, { operation: "generateIpa", targetCount: 1, dryRun: true }, "blank lemmas and existing IPA are skipped");
+  const before = await repository.exportDictionary(dictionary.id);
+  for (const [mode, targetCount] of [["missing", 1], ["all", 2]]) {
+    const preview = await batch({ operation: "generateIpa", mode, dryRun: true });
+    assert.deepEqual(preview.body, { operation: "generateIpa", targetCount, dryRun: true });
+  }
+  assert.deepEqual(await repository.exportDictionary(dictionary.id), before, "neither preview writes entries or timestamps");
 
-  result = await batch({ operation: "generateIpa", mode: "missing" });
+  let result = await batch({ operation: "generateIpa", mode: "missing" });
   assert.equal(result.body.targetCount, 1);
   assert.deepEqual(result.body.summary, { entryCount: 3, rootCount: 3 });
   assert.equal((await entry("entry-batch-missing")).pronunciation, ipaModel.generateIpaFromLemma("bata", ipaSettings));
   assert.equal((await entry("entry-batch-present")).pronunciation, "/kept/");
+  result = await batch({ operation: "generateIpa", mode: "missing" });
+  assert.deepEqual(result.body, { operation: "generateIpa", targetCount: 0, dryRun: false });
 
   result = await batch({ operation: "generateIpa", mode: "all" });
   assert.equal(result.body.targetCount, 2);
@@ -1349,6 +1355,12 @@ function checkModelNormalization() {
     ["m", "a", "˨˩˦", "t͡s", "a", "꜌˥"],
     "a run of tone letters is one unit without registration",
   );
+  assert.deepEqual(ipaModel.tokenizePhonemeUnits("a𐐀t͡ʃ˨˩", ["t͡ʃ", "t͡"]), [
+    { value: "a", start: 0, end: 1 },
+    { value: "𐐀", start: 1, end: 3 },
+    { value: "t͡ʃ", start: 3, end: 6 },
+    { value: "˨˩", start: 6, end: 8 },
+  ], "phonemes cover the original UTF-16 offsets and prefer the longest registered cluster");
   assert.deepEqual(ipaModel.normalizeClusterList("t͡s t͡ɕʰ, t͡s、˥˧"), ["t͡ɕʰ", "t͡s", "˥˧"]);
   assert.deepEqual(ipaModel.normalizeClusterList(["t͡s t͡ɕʰ"]), ["t͡ɕʰ", "t͡s"]);
   assert.deepEqual(ipaModel.normalizeVowelList("o, ə̃、ai  o"), ["o", "ə̃", "ai"]);

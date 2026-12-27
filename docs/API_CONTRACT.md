@@ -222,7 +222,7 @@ LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印�
 
 - `{ operation: "generateIpa", mode: "missing" | "all", dryRun? }`：为词形非空（去首尾空白后）的词条生成发音，`missing` 只处理发音为空的词条，`all` 覆盖全部；生成规则与前端相同，均由 `ipa-model` 的 `generateIpaFromLemma` 按 `settings.ipa` 计算。
 
-`dryRun: true` 只返回将写入的词条数 `targetCount`，不写入；前端用它在确认前判断是否无事可做。目标数为 0 时同样不写入，返回 `dryRun: false` 且不带 `updatedAt`／`summary`。实际写入复用批量 patch 的单事务路径（含搜索投影与词根拓扑排序记录的更新）。`operation` 不在上述两种、`generateIpa` 缺少合法 `mode` 或 `dryRun` 不是布尔值时返回 400 `invalid_entry_batch_payload`。
+`dryRun: true` 只按执行时的筛选条件统计 `targetCount`，不生成发音、不写入。前端用它在确认前判断是否有目标词条。执行时目标数为 0 也不写入，返回 `dryRun: false` 且不带 `updatedAt`／`summary`。实际写入复用批量 patch 的单事务路径（含搜索投影与词根拓扑排序记录的更新）。`operation` 不受支持、`generateIpa` 缺少合法 `mode` 或 `dryRun` 不是布尔值时返回 400 `invalid_entry_batch_payload`。
 
 #### `POST /api/dictionaries/:id/entries/filter-facts`
 
