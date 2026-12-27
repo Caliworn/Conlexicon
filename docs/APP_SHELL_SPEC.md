@@ -203,7 +203,8 @@ data-browser-state="expanded|drawer"
 | 文件 | 接口 |
 | --- | --- |
 | `i18n.ts` | `setCurrentLanguage`、`t`、`formatText`、`aText`。模板从应用取 `tr` 和 `local`，显式跟踪语言 |
-| `dom.ts`、`selection.ts` | 保存快捷键、通过原生编辑命令插入字符、选择控件的焦点与键盘移动 |
+| `dom.ts`、`selection.ts` | 单行输入、原生编辑命令、表单提交与选择控件的焦点和键盘移动 |
+| `shortcuts.ts` | 使用根实例的 `AbortSignal` 绑定全局按键，根据浮层、抽屉和当前页面决定操作归属 |
 | `config-form.ts` | 配置表单锁、忙碌状态、进度提示以及焦点、选区和滚动恢复 |
 | `page-registry.ts` | `View`、`labels`、`createPageRegistry` 和页面公共钩子 |
 | `overlays.ts`、`dialogs.ts`、`context-menu.ts` | 浮层栈、独立确认、说明、菜单和状态提示。Vue 组件挂载时接入，卸载时释放 |
@@ -278,10 +279,10 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 按键的先后：
 
-1. `window` 捕获阶段的 `handleNewEntryShortcut()` 最先执行，自己先查栈顶的 `newEntry`。
+1. `app/core/shortcuts.ts` 在 `window` 捕获阶段用 `handleNewEntryShortcut()` 处理 Ctrl/Cmd+Enter，先查栈顶的 `newEntry`。面板接手后，冒泡阶段不再按新建键处理。
 2. 浮层内部元素的处理函数（如快速录入面板的 keydown）早于 `document`，开头先查自己是否在栈顶。
 3. `document` 主键盘处理函数跳过已拦截和组字事件，先检查 `appOverlays.handleKeydown(event)`，再依次处理 IPA 单行输入、移动端抽屉和词条编辑的 Esc。
-4. 之后的 `handleAppShortcut()` 和保存快捷键分别查 `app` 和 `pageSave`。
+4. 保存键在词典替换期间只拦截，其他时候按 `pageSave` 交给当前页。搜索、编辑和帮助由 `appAction()` 判断是否可用，并遵守栈顶的 `app` 规则。
 
 模态浮层由栈管理焦点。右侧抽屉的进出栈在 `showSideDrawer()` 和 `hideSideDrawer()` 中完成。宽屏保留原生输入，窄屏将同一组控件提升到顶层。
 

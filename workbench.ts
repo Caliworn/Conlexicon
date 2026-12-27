@@ -16,7 +16,8 @@ import { createListCache } from "./app/workspace/list-cache.ts";
 import { saveTagChange, saveTagPreference } from "./app/workspace/tag-api.ts";
 import { createTagUsage } from "./app/workspace/tag-usage.ts";
 import { aText, currentLanguage, formatText, t } from "./app/core/i18n.ts";
-import { bindSingleLineInputs, isSaveShortcutEvent, singleLineField } from "./app/core/dom.ts";
+import { bindSingleLineInputs } from "./app/core/dom.ts";
+import { bindAppShortcuts } from "./app/core/shortcuts.ts";
 import { handleSelectionKeydown } from "./app/core/selection.ts";
 import { createPageRegistry, labels } from "./app/core/page-registry.ts";
 import { appOverlays } from "./app/core/overlays.ts";
@@ -1370,17 +1371,6 @@ export function createWorkbench(
     for (const page of appPages.all()) page.resumeAutosave?.(dictionary);
   }
 
-  function isEditableShortcutTarget(target: EventTarget | null) {
-    return Boolean(target instanceof Element && target.closest("input, textarea, select, [contenteditable='true'], [contenteditable=''], [role='textbox']"));
-  }
-
-  // Ctrl/Cmd+Enter opens quick entry; adding Shift opens the full editor.
-  function isNewEntryShortcutEvent(event: KeyboardEvent) {
-    return (event.ctrlKey || event.metaKey)
-      && !event.altKey
-      && event.key === "Enter";
-  }
-
   function editorIsActive() { return state.activeView === "editor"; }
 
   async function startNewEntry(fullEditor: boolean) {
@@ -1404,39 +1394,6 @@ export function createWorkbench(
     startNewEntry(fullEditor).catch((error) => console.error(error));
   }
 
-  // It listens in the capture phase, ahead of the document handler that routes keys through
-  // the overlay stack, so it asks the top layer itself.
-  function handleNewEntryShortcut(event: KeyboardEvent) {
-    if (event.isComposing || event.keyCode === 229 || !isNewEntryShortcutEvent(event)) {
-      return false;
-    }
-    if (appOverlays.blocksShortcut("newEntry", event)) return true;
-    if (shell.ui.drawer && !appOverlays.top()) {
-      event.preventDefault();
-      event.stopPropagation();
-      return true;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    // Inside an open edit the same key saves, as it submits in quick entry.
-    // While the form is inert its focus may already have moved to the body.
-    if (!event.shiftKey && editorCommands().isSaving()) return true;
-    const editForm = event.shiftKey ? null : editorCommands().editFormAt(event.target);
-    if (editForm) {
-      if (!event.repeat && !event.isComposing) {
-        editForm.requestSubmit();
-      }
-      return true;
-    }
-    if (isEditableShortcutTarget(event.target)) {
-      return true;
-    }
-    if (!event.repeat) {
-      startNewEntry(event.shiftKey).catch((error) => console.error(error));
-    }
-    return true;
-  }
-
   async function focusEntrySearch() {
     if (state.activeView !== "editor") {
       await showView("editor");
@@ -1448,36 +1405,9 @@ export function createWorkbench(
     await toolbar.focus();
   }
 
-  function showShortcutHelp() {
-    appInfoDialog(t("shortcutHelpTitle"), { topic: "shortcuts" });
-  }
-
-  // Ctrl/Cmd+K works while typing, because it only moves focus. Ctrl/Cmd+E and ?
-  // wait until focus has left editable fields, like the new-entry shortcuts.
-  function handleAppShortcut(event: KeyboardEvent) {
-    if (event.isComposing || event.keyCode === 229) {
-      return false;
-    }
-    const editable = isEditableShortcutTarget(event.target);
-    const modifier = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
-    const letter = modifier ? event.key.toLocaleLowerCase() : "";
-    const action = letter === "k" && screen.online && activeDictionary() ? focusEntrySearch
-      : letter === "e" && !screen.changing && !editable && state.activeView === "editor" && editorCommands().mode() !== "edit" ? editorCommands().beginEditEntry
-      : event.key === "?" && !event.ctrlKey && !event.metaKey && !event.altKey && !editable ? showShortcutHelp
-      : null;
-    if (!action) {
-      return false;
-    }
-    if (appOverlays.blocksShortcut("app", event)) {
-      return true;
-    }
-    event.preventDefault();
-    if (!event.repeat) {
-      closeContextMenu();
-      if (letter === "e") closeMobileDrawers();
-      Promise.resolve(action()).catch((error) => console.error(error));
-    }
-    return true;
+  function editFromShortcut() {
+    closeMobileDrawers();
+    return editorCommands().beginEditEntry();
   }
 
   const lifetime = new AbortController();
@@ -1825,39 +1755,19 @@ export function createWorkbench(
       serializeTagList,
     });
     bindSingleLineInputs(signal);
-    window.addEventListener("keydown", handleNewEntryShortcut, { signal, capture: true });
-    document.addEventListener("keydown", (event) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (appOverlays.handleKeydown(event)) return;
-      const layer = appOverlays.top();
-      if (layer && (!(event.target instanceof Node) || !layer.element.contains(event.target)) && !isSaveShortcutEvent(event)) return;
-
-      if (event.key === "Enter" && singleLineField(event.target)) {
-        event.preventDefault();
-        event.target.form?.requestSubmit();
-        return;
-      }
-
-      if (shell.keydown(event)) return;
-
-      if (event.key === "Escape" && editorCommands().handleEscape(event)) {
-        return;
-      }
-
-      if (handleNewEntryShortcut(event) || handleAppShortcut(event)) {
-        return;
-      }
-
-      if (screen.changing && isSaveShortcutEvent(event)) {
-        event.preventDefault();
-        return;
-      }
-      if (!isSaveShortcutEvent(event) || appOverlays.blocksShortcut("pageSave", event)) {
-        return;
-      }
-
-      appPages.get(state.activeView).handleSaveShortcut?.(event);
-    }, { signal });
+    bindAppShortcuts(signal, {
+      editor: editorCommands(),
+      get drawerOpen() { return Boolean(shell.ui.drawer); },
+      get changing() { return screen.changing; },
+      get search() { return screen.online && activeDictionary() ? focusEntrySearch : undefined; },
+      get edit() {
+        return !screen.changing && editorIsActive() && editorCommands().mode() !== "edit"
+          ? editFromShortcut : undefined;
+      },
+      drawerKeydown: shell.keydown,
+      newEntry: startNewEntry,
+      savePage: event => appPages.get(state.activeView).handleSaveShortcut?.(event),
+    });
     window.addEventListener("beforeunload", (event) => {
       flushAutomaticModuleSaves();
       if (!hasUnsavedChangesOnExit()) {
