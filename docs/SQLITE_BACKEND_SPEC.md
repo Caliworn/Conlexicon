@@ -35,6 +35,7 @@ data/dictionaries/<dictionary-id>.sqlite
 
 ### 索引写入与失败恢复
 
+- `lib/dictionary-files.mts` 集中管理数据目录、索引队列和按词典 ID 复用的连接。首次打开时按需加载 `node:sqlite`，注册搜索函数、启用外键并设置内存映射。先检查旧形态表的结构，再执行 `lib/sqlite-schema.mts` 中的建表语句。
 - 同一服务进程的 repository 实例用一条 Promise 队列串行执行索引的全部读取与“读 → 判断 → 修改 → 写入”，覆盖默认索引创建、新建、导入、删除、激活、偏好更新与缺失词典剪除。某项操作失败仍向调用方抛出，后续排队任务继续执行。读取也排队，防止 Windows 上本进程的读取句柄阻止原子替换。
 - 公开读取通过 `readIndex()` 获取锁；`requireDictionary()`、`hasDictionary()` 与 `exportDictionary()` 通过它读索引。普通更新通过 `updateIndex(mutator)`，mutator 只做纯计算并返回完整索引。锁内只用 `readIndexFile()`、`writeIndexFile()` 和接收给定索引的 `requireDictionaryInIndex()`；不得调用 `readIndex()`、`requireDictionary()`、`updateIndex()` 等再次取锁的方法，以免自己等待自己。写入时不再回读旧文件补全字段，不添加重入检测或超时。
 - `writeIndexFile()` 先写同目录固定文件 `index.json.tmp`，对文件句柄 `sync()` 并关闭，再 `rename` 替换 `index.json`。发布前失败时旧索引保持完整，临时文件留待下次覆盖；不加重试，Windows 不做目录 fsync。其他进程占用导致的替换失败继续向调用方报错。
@@ -79,6 +80,7 @@ data/dictionaries/<dictionary-id>.sqlite
 - 服务端入口 `server.js` 在加载其他模块前开启 Node 的编译缓存（`module.enableCompileCache()`），缓存放在系统临时文件夹下的 `node-compile-cache`，按文件内容和 Node 版本区分。之后的启动不再为 `.mts` 剥离类型和编译，也不重新编译 JavaScript。开始监听后调用一次 `flushCompileCache()`：Node 只在正常退出时写缓存，而服务一般用 `Ctrl+C` 停止。缓存不可用时打印一行警告照常启动；`NODE_DISABLE_COMPILE_CACHE=1` 关闭它。启动时不再需要剥离类型，Node 的类型剥离器（首次调用约 20 ms）改在浏览器第一次请求 `.ts`／`.mts` 时初始化。
 - `lib/api-contract.mts` 中的 `ApiEndpoints` 按方法和路径描述客户端调用。`lib/analysis-contract.mts` 按组件类型描述统计结果。两者只导出类型，服务端和浏览器都用 `import type` 引用。HTTP 字段、领域对象和 SQLite 查询行分别建模。
 - `lib/http-access.mts` 检查请求来源及媒体类型，`lib/http-utils.mts` 按字节数读取请求，解析结果保留为 `unknown`。`lib/api-error.mts` 负责错误码和响应结构。`lib/api-routes.js` 匹配路径、解码参数并按请求上限读取。词条处理函数在 `lib/entry-http.mts`，由 `lib/dictionary-write-input.mts` 的 `parseEntryWrite()` 区分新建、更新和创建来源，校验包装、文本、标签、释义和例句。形态及来源引用仍由领域校验收窄。来源绑定先检查外层对象，在保存事务里写入新词条后再通过 `parseSourceBinding()` 检查字段，随后核对原词条版本和有序来源。任一步失败都回滚。
+- `lib/sqlite-select.mts` 给每条读取语句标明列名、SQLite 标量和可空值，单行读取允许没有结果。列名与 SQL 是否匹配依靠真实数据库检查。元数据查询在这里共用，应用状态另外附加计数。`lib/sqlite-analysis-input.mts` 为发音、形态、词条质量和语料质量查询组装所需字段，按数据库顺序读取。
 - 仓储按原有 SQL 和批次顺序读取数据。`lib/entry-details.mts` 的 `collectEntryDetails()` 将查询行组装成完整词条，释义和形态表先于各自的子项加入。单条读取、写入回读、导出和形态搜索索引共用此路径。列表、词根、分析和关系读取共用 `entrySummary()`，按批读取释义、释义标签与词条标签，从保存的位置生成释义预览。`entryRelations()` 按目标 ID 关联已绑定来源，保留来源顺序和未绑定文本，另附按词形排序的直接衍生词摘要。写入回执从仓储的实际返回类型取词条、计数和可选的标签登记表，仅创建来源时附带原词条。
 - 文档和语料的写入响应在 `lib/autosave-http.mts` 按共享接口类型检查。普通保存和 `/autosave` 共用文档正文及语料文本字段校验。联合请求先保存文档，再校验和保存语料，两次提交保持独立。语料失败时文档可能已经写入。
 - 标签修改由 `lib/tag-registry-change.mts` 的 `parseTagRegistryChange()` 检查形状，`applyTagRegistryChange()` 按类型做业务判断。
