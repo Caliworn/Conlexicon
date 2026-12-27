@@ -1,6 +1,6 @@
 import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
 import { apiError } from "./api-error.mts";
-import { FeatureResultSessionCache } from "./feature-result-session-cache.mts";
+import { FeatureResultSessionCache, type FeatureSession } from "./feature-result-session-cache.mts";
 import { isPlainRecord } from "./plain-record.mts";
 import { CORPUS_QUALITY_CODES, buildCorpusQualityIssuesAsync, buildCorpusQualitySummary } from "./quality-model.mts";
 import type { CorpusIssueCode, CorpusQualityIssue } from "./quality-model.mts";
@@ -19,7 +19,9 @@ type Results = {
   summary: CorpusReport["summary"];
   affectedItems: { item: CorpusRow; issues: CorpusQualityIssue[] }[];
 };
-type Cache = FeatureResultSessionCache<Results, never, { dictionaryId: string; generation: number; source: CorpusQuality }>;
+type Descriptor = { dictionaryId: string; generation: number; source: CorpusQuality };
+type Session = FeatureSession<Results, number[], Descriptor>;
+type Cache = FeatureResultSessionCache<Results, number[], Descriptor>;
 
 const CORPUS_QUALITY_SOURCE: CorpusQuality = Object.freeze({ type: "corpusQuality", version: 1, options: {} });
 const PAGE_LIMIT_DEFAULT = 100;
@@ -98,10 +100,6 @@ function normalizeQuery(body: unknown): Query {
   };
 }
 
-function selectorMatches(issue: CorpusQualityIssue, selector: Selector) {
-  return selector.group === "all" || issue.code === selector.value;
-}
-
 // Gloss checks over every corpus item, separate from the entry checks: one
 // rule run per dictionary generation, windows of affected items in list order.
 class CorpusQualityService {
@@ -147,6 +145,31 @@ class CorpusQualityService {
     }
   }
 
+  // A category keeps positions in the shared list, never a duplicate of its text.
+  matchingWindow(session: Session, selector: Selector, offset: number, limit: number) {
+    const rows = session.affectedItems;
+    if (selector.group === "all") {
+      const items = rows.slice(offset, offset + limit).map(({ item, issues }) => ({ item, issues: [...issues] }));
+      return { items, total: rows.length };
+    }
+    const code = selector.value;
+    const matches = (issue: CorpusQualityIssue) => issue.code === code;
+    let indexes = this.sessionCache.getView(session, code);
+    if (!indexes) {
+      const positions: number[] = [];
+      rows.forEach(({ issues }, index) => {
+        if (issues.some(matches)) positions.push(index);
+      });
+      this.sessionCache.setView(session, code, positions);
+      indexes = positions;
+    }
+    const items = indexes.slice(offset, offset + limit).map(index => {
+      const { item, issues } = rows[index];
+      return { item, issues: issues.filter(matches) };
+    });
+    return { items, total: indexes.length };
+  }
+
   async query(id: string, body: unknown = {}) {
     const query = normalizeQuery(body);
     await this.repository.requireDictionary(id);
@@ -160,21 +183,17 @@ class CorpusQualityService {
     if (query.responseMode === "summary") {
       return { ...base, diagnostics: { cache: cacheStatus } };
     }
-    const { selector } = query.view;
-    const matching = session.affectedItems
-      .map(({ item, issues }) => ({ item, issues: issues.filter((issue) => selectorMatches(issue, selector)) }))
-      .filter(({ issues }) => issues.length);
     const { offset, limit } = query.page;
-    const items = matching.slice(offset, offset + limit);
+    const { items, total } = this.matchingWindow(session, query.view.selector, offset, limit);
     const result = {
       ...base,
       view: query.view,
       items,
       pageInfo: {
-        total: matching.length,
+        total,
         limit,
         windowOffset: offset,
-        hasMore: offset + items.length < matching.length,
+        hasMore: offset + items.length < total,
       },
       diagnostics: { cache: cacheStatus },
     } satisfies CorpusWindow & { view: typeof query.view; diagnostics: { cache: string } };

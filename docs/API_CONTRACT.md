@@ -1198,7 +1198,7 @@ source、version、options、response mode、item kind、selector 与 issue 视�
 `POST /quality/query` 的 source 为 `{ type: "corpusQuality", version: 1, options: {} }` 时读取语料库质量，由 `lib/corpus-quality-service.mts` 处理，与词条质量互不读取对方的输入。会话以 `{ dictionaryId, generation, source }` 为身份，放在独立的 `FeatureResultSessionCache` 中，只在被请求时构建；规则输入是 `corpusQualityInput()` 读取的全部语料。
 
 - **summary**：`{ inputItemCount, issueCount, itemCount, codes: [{ key, issueCount, itemCount }] }`。
-- **items**：`view` 为 `{ itemKind: "corpusItem", selector: { group: "all" } | { group: "code", value } }`，`page` 为 `{ offset, limit }`（limit 1–200，默认 100）；窗口项为 `{ item: { id, name, group, content }, issues }`，顺序与语料列表相同，`pageInfo` 为 `{ total, limit, windowOffset, hasMore }`。不支持 location；`/quality/location` 收到该 source 返回 `invalid_quality_item_kind`。
+- **items**：`view` 为 `{ itemKind: "corpusItem", selector: { group: "all" } | { group: "code", value } }`，`page` 为 `{ offset, limit }`（limit 1–200，默认 100）；窗口项为 `{ item: { id, name, group, content }, issues }`，顺序与语料列表相同。按 `code` 筛选时，`issues` 只包含该类型的问题。偏移和总数按匹配的语料条数计算。`pageInfo` 为 `{ total, limit, windowOffset, hasMore }`。不支持 location；`/quality/location` 收到该 source 返回 `invalid_quality_item_kind`。
 
 | Code | 严重度 | 稳定参数 |
 | --- | --- | --- |

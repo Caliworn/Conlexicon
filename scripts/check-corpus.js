@@ -364,7 +364,9 @@ async function main() {
     const quality = new CorpusQualityService({ repository });
     await repository.createCorpusItem(DICTIONARY_ID, { content: [String.raw`\gla a b`, String.raw`\glb A`, String.raw`\ft x`].join("\n") });
     await repository.createCorpusItem(DICTIONARY_ID, { content: [String.raw`\gla a //`, "stray", String.raw`\glb A //`, String.raw`\ft x`].join("\n") });
-    await repository.createCorpusItem(DICTIONARY_ID, { content: [String.raw`\pex`, String.raw`\gla a`, String.raw`\glb A`, String.raw`\ft x`].join("\n") });
+    const unknownCommand = await repository.createCorpusItem(DICTIONARY_ID, {
+      content: [String.raw`\pex`, String.raw`\gla a`, String.raw`\glb A`, String.raw`\ft x`].join("\n"),
+    });
     const source = { type: "corpusQuality", version: 1 };
     const summary = await quality.query(DICTIONARY_ID, { source, responseMode: "summary" });
     assert.deepEqual(summary.summary.codes.map((row) => [row.key, row.itemCount]), [
@@ -380,6 +382,34 @@ async function main() {
     assert.deepEqual(mismatch.items.map(({ issues }) => issues.map((issue) => issue.params)), [[{ glaCount: 2, glbCount: 1 }]]);
     await assert.rejects(quality.query(DICTIONARY_ID, { source, view: { itemKind: "entry" } }),
       (error) => error.code === "invalid_quality_item_kind");
+
+    // The same item can appear in more than one category. Page offsets count
+    // matching items, and category views must not strip other issues from "all".
+    const corpusWindow = (code, offset, limit = 1) => quality.query(DICTIONARY_ID, {
+      source,
+      view: { itemKind: "corpusItem", selector: code ? { group: "code", value: code } : { group: "all" } },
+      page: { offset, limit },
+    });
+    const unknown = "gloss_unknown_command";
+    assert.equal((await corpusWindow(unknown, 0)).pageInfo.total, 1);
+    const mixed = await repository.createCorpusItem(DICTIONARY_ID, {
+      content: [String.raw`\pex`, String.raw`\gla a`, String.raw`\glb A`].join("\n"),
+    });
+    const first = await corpusWindow(unknown, 0);
+    assert.deepEqual(first.pageInfo, { total: 2, limit: 1, windowOffset: 0, hasMore: true });
+    assert.equal(first.items[0].item.id, unknownCommand.item.id);
+    const second = await corpusWindow(unknown, 1);
+    assert.deepEqual(second.pageInfo, { total: 2, limit: 1, windowOffset: 1, hasMore: false });
+    assert.equal(second.items[0].item.id, mixed.item.id);
+    assert.deepEqual(second.items[0].issues.map(issue => issue.code), [unknown]);
+    assert.deepEqual((await corpusWindow(unknown, 2)).items, []);
+    const all = await corpusWindow("", 0, 100);
+    const combined = all.items.find(row => row.item.id === mixed.item.id);
+    assert.deepEqual(combined.issues.map(issue => issue.code), ["gloss_incomplete", unknown]);
+    assert.equal(all.pageInfo.total, all.summary.itemCount);
+    assert.deepEqual((await corpusWindow("", 1)).items, all.items.slice(1, 2));
+    await repository.saveCorpusItem(DICTIONARY_ID, mixed.item.id, { content: "fixed" });
+    assert.equal((await corpusWindow(unknown, 1)).pageInfo.total, 1);
 
     await checkGroupOperations(repository);
     await checkLinkParts(repository);
