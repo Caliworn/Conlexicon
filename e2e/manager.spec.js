@@ -151,6 +151,45 @@ test("an exported dictionary imports as a new one or over the old one", async ({
   expect(copy.summary.entryCount).toBe(original.summary.entryCount);
 });
 
+test("a non-string ID cannot select an overwrite target and can be imported as a new dictionary", async ({ page, app }) => {
+  const before = await state(app);
+  const original = before.dictionaries[0];
+  const imported = { id: [original.id], name: "Recovered", docs: { markdown: "Recovered text" } };
+  const upload = () => page.locator("#importInput").setInputFiles({
+    name: "invalid-id.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(imported)),
+  });
+  await openView(page, "manager");
+  await upload();
+  const dialog = page.getByRole("dialog", { name: "词典 ID 格式无效" });
+  await dialog.getByRole("button", { name: "取消" }).click();
+  expect(await state(app)).toEqual(before);
+  await upload();
+  const sending = page.waitForRequest(request => request.url().includes("/api/import"));
+  await dialog.getByRole("button", { name: "重新生成 ID 并导入" }).click();
+  const query = new URL((await sending).url()).searchParams;
+  expect(query.get("regenerateId")).toBe("true");
+  expect(query.has("overwrite")).toBe(false);
+  await expect(cardFor(page, "Recovered")).toBeVisible();
+  const after = await state(app);
+  expect(after.activeDictionaryId).not.toBe(original.id);
+  expect(after.dictionaries).toHaveLength(2);
+  expect(after.dictionaries.find(row => row.id === original.id)).toEqual(original);
+  expect((await api(app, "GET", "/api/dictionaries/" + after.activeDictionaryId)).docs.markdown).toBe("Recovered text");
+});
+
+test("a legacy export without an active ID offers the first dictionary for confirmation", async ({ page, app }) => {
+  const original = (await state(app)).dictionaries[0];
+  const payload = { dictionaries: [{ id: original.id, name: "First" }, { name: "Second" }] };
+  await openView(page, "manager");
+  await page.locator("#importInput").setInputFiles({
+    name: "bundle.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(payload)),
+  });
+  const dialog = page.getByRole("dialog", { name: "词典 ID 已存在" });
+  await expect(dialog).toContainText("First");
+  await dialog.getByRole("button", { name: "取消" }).click();
+  expect((await state(app)).dictionaries).toEqual([original]);
+});
+
 test("overwriting the same ID and timestamp replaces the editing baseline, settings and pending relations", async ({ page, app }) => {
   // The fixture only waits for the list. Leave that document before routing
   // so its initial relation request cannot be counted and then cancelled.

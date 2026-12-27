@@ -71,9 +71,10 @@ exportDictionarySnapshot(dictionary, options)
 Legacy JSON 导入应分为几个明确阶段：
 
 1. 解析 payload。
-   - 接受单本词典或一层旧应用导出的 `dictionaries` 数组。后者按 `activeDictionaryId` 选中一本，找不到匹配时取第一本。只转换和检查这一本，模型层直接接收选定的词典。
+   - 接受单本词典或一层旧应用导出的 `dictionaries` 数组。确认框与服务端共用 `lib/dictionary-conversion-input.mts` 的选取规则。按 `activeDictionaryId` 选中一本，未指定、为空或找不到匹配时都取第一本。只转换和检查这一本，模型层直接接收选定的词典。
    - 拒绝空数组、嵌套词典包、非对象、空对象或无法识别的词典。
 2. legacy 兼容迁移。
+   - 词典的 `name`、`language`、`description`、`createdAt`、`updatedAt` 提供时须为字符串。语言文档 `docs` 提供时须为对象，`docs.markdown` 提供时须为字符串。错误返回 `invalid_import_payload`，指出对应字段。
    - 在展开对象、过滤空行和转换文本前检查原值。词条、释义、例句、IPA 映射和语料条目列表可以省略或明确给 `[]`。提供时必须是对象数组，文本字段须为字符串，词条和释义的标签须为字符串数组。也检查旧语料块、层和单元的结构及正文，避免错误数据被转成空语料。
    - 旧 `meaning`、`example`、释义 `notes` 和字符串来源按旧格式解析。释义同时有 `examples` 和旧 `example` 时，保留原连接，再追加由旧文本生成的语料。当前格式的例句须连接文件中的语料。普通映射和旧 `stressMappings` 都先检查 `from`、`to`、`before`、`after` 的文本类型，再合并及转换重音。音节、重音和键盘的字段格式见 [IPA 写入校验](API_CONTRACT.md#ipa-写入校验)。
    - 由 `lib/legacy-dictionary-migration.js` 处理旧字段，例如旧释义/例句字段（`definition.example` 转成未分组语料并连接，相同文本不合并）、旧来源文本字段、旧语料块与单元（块转成分组，空标题的块取“未命名块 N”，重名的块加序号而不合并；先放块的直属单元，再按顺序放各层单元，单元保留 ID 和顺序，孤立单元转成未分组语料；层名、发言人、模态、备注、标签与属性转成 `%` 注释行，块或层有这类信息但没有单元时生成一条只有注释的语料；被多处链接的单元保留首处并记 warning）、各版本的语料与例句渲染对象及对齐开关（Gloss 有什么就渲染什么，导入时一律丢弃）、旧 IPA `stressMappings`、旧 IPA 字符串 `syllable.vowels`（有空格、逗号或顿号时按分隔符拆成数组，和运行时读取一致；没有时逐字符拆开，基字保留组合附加符）、旧设置字段，以及旧形态 `morphology.tables` / `entry.morphology` 结构。
@@ -84,12 +85,12 @@ Legacy JSON 导入应分为几个明确阶段：
    - 补齐缺失 ID。
    - 规范化当前形状的 settings、docs、corpus（`{ items: [{ id, name, group, content, createdAt, updatedAt }] }`）、morphology、IPA、entries、definitions（含可选的释义标签 `tags`，缺省为 `[]`；例句 `examples: [{ itemId }]`；释义文字、备注、标签和例句全为空的释义去掉）、sources、tags。
    - 规范化标签登记表：同一标签保留首行，词性区排在普通区之前，与自身相同的显示名按空保存；文件中在用但未登记的标签按首次出现追加到普通区末尾。
-   - 对错误词典 ID 提供“作为新词典导入并重新生成 ID”的路径。
+   - 省略词典 ID、`null` 或空白字符串表示新词典。其余 ID 须为字符串，去掉首尾空白后符合 `dict-` 加至少一个英文字母、数字或连字符的格式，不区分大小写。错误 ID 不能用于覆盖。选择“重新生成 ID 并导入”后忽略文件里的词典 ID，以新 ID 导入，词典内的实体 ID 保持原有规则。
 4. 校验。
    - 完整实体 ID 唯一性。
    - 例句连接指向文件中存在的语料，否则返回 `invalid_example_reference`。
    - 校验形态的槽位、规则、继承、行列、格和逐词覆写，再校验格的规则语法与函数配置。[形态分配与保存](API_CONTRACT.md#形态分配与保存)
-   - `tagRegistry` 是数组，每行标签非空且不重复，`partOfSpeech` 是布尔值，`displayLabel` 是字符串，`color` 是合法颜色名；不合规返回 `invalid_tag_registry`，整次拒绝。不校验分隔符：数组形式的写入和导入本来就不拆分，已有数据可能含这类标签，校验会让导出的文件无法再导入。
+   - `tagRegistry` 是数组，每行标签非空且不重复，`partOfSpeech` 是布尔值，`displayLabel` 提供时为字符串。`color` 可省略、设为空字符串或使用合法颜色名，不能用 `false`、`0` 或 `null` 代替空字符串。不合规返回 `invalid_tag_registry`，整次拒绝。不校验分隔符：数组形式的写入和导入本来就不拆分，已有数据可能含这类标签，校验会让导出的文件无法再导入。
 5. 写入 SQLite。
    - 创建或覆盖目标 `.sqlite`。
    - 写入 module blobs、词条结构表、形态结构表和索引。

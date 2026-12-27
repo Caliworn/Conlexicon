@@ -11,6 +11,7 @@ import type { DictionaryChange, changeDictionary, readDictionaryIndex } from "..
 import type { Dictionaries } from "../workspace/dictionaries.ts";
 import type { ConfigBindings, FormSession } from "../workspace/config-bindings.ts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
+import { isDictionaryId, isImportDictionary, selectImportDictionary } from "../../lib/dictionary-conversion-input.mts";
 import { appConfirm, refreshConfirmMessage, showToast } from "../core/dialogs.ts";
 import { prepareRequest, showApiErrorToast, writeRefused } from "../core/api.ts";
 
@@ -329,20 +330,6 @@ export default function createManagerPage() {
     link.click();
   }
 
-  function dictionaryFromImportPayload(payload: Record<string, unknown>) {
-    if (Array.isArray(payload.dictionaries)) {
-      const rows: unknown[] = payload.dictionaries;
-      const selected = rows.find(item => isPlainRecord(item) && item.id === payload.activeDictionaryId) ?? rows[0];
-      return isPlainRecord(selected) ? selected : null;
-    }
-    return payload.id || payload.name || Array.isArray(payload.entries) || payload.settings
-      || payload.docs || payload.corpus || payload.morphology ? payload : null;
-  }
-
-  function isValidDictionaryId(id: string) {
-    return /^dict-[a-z0-9-]+$/i.test(String(id || "").trim());
-  }
-
   async function importData(event: Event) {
     const input = event.currentTarget;
     if (!(input instanceof HTMLInputElement)) return;
@@ -359,13 +346,14 @@ export default function createManagerPage() {
         const imported: unknown = JSON.parse(await file.text());
         if (lifetime.signal.aborted) return;
         if (!isPlainRecord(imported)) throw new Error("Invalid file");
-        const dictionary = dictionaryFromImportPayload(imported);
-        if (!dictionary) throw new Error("Invalid file");
-        const dictionaryId = String(dictionary.id || "").trim();
+        const dictionary = selectImportDictionary(imported);
+        if (!isImportDictionary(dictionary)) throw new Error("Invalid file");
+        const rawId = dictionary.id;
+        const dictionaryId = typeof rawId === "string" ? rawId.trim() : "";
         let regenerateId = false;
-        if (dictionaryId && !isValidDictionaryId(dictionaryId)) {
+        if ((rawId != null && typeof rawId !== "string") || (dictionaryId && !isDictionaryId(dictionaryId))) {
           regenerateId = await appConfirm(formatText("importInvalidIdMessage", {
-            id: dictionaryId,
+            id: Array.isArray(rawId) ? "[…]" : isPlainRecord(rawId) ? "{…}" : String(rawId).trim(),
           }), {
             title: t("importInvalidIdTitle"),
             confirmText: t("importAndRegenerateId"),
@@ -380,7 +368,7 @@ export default function createManagerPage() {
         if (existing) {
           overwrite = await appConfirm(formatText("importOverwriteMessage", {
             id: dictionaryId,
-            name: dictionary.name || t("unnamedDictionary"),
+            name: typeof dictionary.name === "string" && dictionary.name || t("unnamedDictionary"),
           }), {
             title: t("importOverwriteTitle"),
             confirmText: t("importAndOverwrite"),

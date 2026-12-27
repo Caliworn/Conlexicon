@@ -208,6 +208,7 @@ async function checkImportWriteContract(repository) {
   const { id } = await repository.createDictionary(normalizeDictionary({
     id: "dict-import-guard",
     name: "Original",
+    docs: { markdown: "Original document" },
     settings: { ipa: { mappings: [{ from: "a", to: "ɑ" }] } },
     corpus: { items: [{ id: "sentence", content: "Keep this example" }] },
     entries: [{
@@ -237,6 +238,15 @@ async function checkImportWriteContract(repository) {
       }
     }
 
+    for (const [field, value] of Object.entries({
+      name: 3, language: false, description: [], createdAt: {}, updatedAt: 12,
+    })) await rejects({ [field]: value });
+    for (const docs of ["plain text", null, [], { markdown: 42 }, { markdown: { text: "bad" } }]) {
+      await rejects({ docs });
+    }
+    for (const color of [false, null, 0]) {
+      await rejects({ tagRegistry: [{ tag: "sample", partOfSpeech: false, color }] }, "invalid_tag_registry");
+    }
     await rejects({ dictionaries: {} });
     await rejects({ dictionaries: [{ id: newId, dictionaries: [{ id, entries: [null] }] }] });
     await rejects({ entries: [null] });
@@ -269,6 +279,18 @@ async function checkImportWriteContract(repository) {
     await rejects({ entries: [{ definitions: [{ examples: [{ content: "editor draft" }] }] }] }, "invalid_example_reference");
     await rejects({ entries: [{ id: "same" }, { id: "same" }] }, "duplicate_entity_ids", 409);
 
+    // An array must never identify the existing dictionary, even when
+    // JavaScript could turn it into the exact same string.
+    await rejects({ id: [id] }, "invalid_dictionary_id");
+    const recovered = await post({ id: [id], name: "Recovered", docs: { markdown: "Recovered text" } },
+      "?regenerateId=true&overwrite=true");
+    assert.equal(recovered.statusCode, 200);
+    const recoveredId = recovered.body.activeDictionaryId;
+    assert.notEqual(recoveredId, id);
+    assert.equal((await repository.getDictionarySnapshot(recoveredId)).docs.markdown, "Recovered text");
+    assert.deepEqual(await repository.getDictionarySnapshot(id), before.dictionary);
+    await repository.deleteDictionary(recoveredId);
+
     // Only the chosen legacy dictionary is imported. Both generations of
     // example fields can occur in the same definition.
     const legacy = {
@@ -299,6 +321,13 @@ async function checkImportWriteContract(repository) {
     const cleared = await repository.getDictionarySnapshot(newId);
     assert.deepEqual(cleared.entries, []);
     assert.deepEqual(cleared.settings.ipa.mappings, []);
+    await repository.deleteDictionary(newId);
+
+    // Without an active ID, a later ID-less dictionary is not a match.
+    const first = { id: newId, name: "First", docs: { markdown: "# First" } };
+    const selected = await post({ dictionaries: [first, { name: "Second", entries: [null] }] });
+    assert.equal(selected.body.activeDictionaryId, newId);
+    assert.equal((await repository.getDictionarySnapshot(newId)).docs.markdown, "# First");
     await repository.deleteDictionary(newId);
   } finally {
     await repository.deleteDictionary(active.id);
