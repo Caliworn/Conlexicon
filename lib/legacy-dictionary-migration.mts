@@ -1,43 +1,96 @@
-const crypto = require("node:crypto");
-const { apiError } = require("./api-error.mts");
-const { isPlainRecord } = require("./plain-record.mts");
-const { isImportDictionary, selectImportDictionary } = require("./dictionary-conversion-input.mts");
-const { invalidEntryField, invalidIpaField, invalidIpaMappingField, invalidTextField, invalidTextList } = require("./dictionary-write-input.mts");
-const { splitSymbolList } = require("./ipa-model.mts");
-const { normalizeStructuralKey, normalizeText } = require("./search-normalization-model.mts");
-const { normalizeGlossLineBreaks } = require("./gloss-model.mts");
-const { normalizeTagList } = require("./tag-model.mts");
+import * as crypto from "node:crypto";
+import { apiError } from "./api-error.mts";
+import { isPlainRecord } from "./plain-record.mts";
+import { isImportDictionary, selectImportDictionary } from "./dictionary-conversion-input.mts";
+import {
+  invalidEntryField, invalidIpaField, invalidIpaMappingField, invalidTextField, invalidTextList,
+} from "./dictionary-write-input.mts";
+import { splitSymbolList } from "./ipa-model.mts";
+import { normalizeStructuralKey, normalizeText } from "./search-normalization-model.mts";
+import { normalizeGlossLineBreaks } from "./gloss-model.mts";
+import { normalizeTagList } from "./tag-model.mts";
+import type { ConvertedDictionary, ConvertedEntry } from "./dictionary-model.mts";
+import type {
+  EntryMorphologyTable, MorphologyMode, MorphologyShape, MorphologySlot,
+} from "./morphology-model.mts";
 
-function httpError(message, status, code, details) {
-  return apiError(message, status, code, details);
+type Row = Record<string, unknown>;
+interface MigrationReport {
+  warnings: string[];
+  repairs: string[];
+}
+interface MigrationOptions {
+  regenerateId?: boolean;
 }
 
-function splitSourceText(value) {
+// Sources and morphology are validated against the rest of the dictionary
+// after the formats have been reconciled. Keep their unverified fields raw.
+interface LegacyEntry extends ConvertedEntry {
+  tags?: string[];
+  definitions?: (Row & {
+    tags?: string[];
+    examples?: unknown[];
+    meaning?: string;
+    note?: string;
+    example?: string;
+    notes?: string;
+  })[];
+  partOfSpeech?: string;
+  meaning?: string;
+  example?: string;
+  roots?: string;
+  variant?: string;
+  etymology?: {
+    description?: string;
+    sourceText?: string;
+    source?: string;
+    sourceEntryId?: string;
+    sources?: unknown[];
+  };
+  morphology?: unknown;
+  morphologyGroups?: unknown;
+}
+
+interface TemplateGroup extends Row {
+  id: string;
+  tables: (Row & { id: string; rowCount: number; columnCount: number })[];
+  matchTags: string[];
+}
+interface LegacyMorphology {
+  morphology: { functions: unknown; slots: MorphologySlot[] };
+  templateGroups: TemplateGroup[];
+  tablesByGroup: Map<string, MorphologyShape[]>;
+  tableIdByGroup: Map<string, string>;
+}
+type OverrideMap = Record<string, Record<string, string>>;
+interface GroupOverlay {
+  templateGroupId: string;
+  title: string;
+  notes: string;
+  overrides: OverrideMap;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function splitSourceText(value: string) {
   return String(value || "")
     .split(/[,，、]/)
     .map((item) => item.trim())
     .filter(Boolean);
 }
 
-function normalizeLegacyEditSwitchAction(currentValue, legacyValue) {
-  if (["save", "discard", "prompt"].includes(currentValue)) {
-    return currentValue;
-  }
-  return legacyValue ? "save" : "discard";
-}
-
-function hasStressOutput(value) {
+function hasStressOutput(value: unknown) {
   return /[ˈˌ']/.test(String(value || ""));
 }
 
-function splitQueryList(value) {
+function splitQueryList(value: unknown) {
   return String(value || "")
     .split(/[,，、\n]/)
     .map((item) => item.trim())
     .filter(Boolean);
 }
 
-function deterministicUuid(value) {
+function deterministicUuid(value: string) {
   const hex = crypto.createHash("sha256").update(String(value || "")).digest("hex").slice(0, 32);
   return [
     hex.slice(0, 8),
@@ -48,23 +101,23 @@ function deterministicUuid(value) {
   ].join("-");
 }
 
-function morphologyTemplateGroupId(table = {}, position = 0) {
+function morphologyTemplateGroupId(table: Row, position: number) {
   return String(table.id || `morph-${deterministicUuid(`template-group:${position}`)}`);
 }
 
-function morphologyTemplateTableId(groupId, position = 0) {
+function morphologyTemplateTableId(groupId: string, position: number) {
   return `mtable-${deterministicUuid(`${groupId}:${position}`)}`;
 }
 
-function legacyMorphologyCellSourceText(cell = {}) {
-  if (cell && typeof cell === "object" && !Array.isArray(cell)) {
+function legacyMorphologyCellSourceText(cell: unknown) {
+  if (isPlainRecord(cell)) {
     return String(cell.sourceText ?? cell.value ?? "");
   }
   return String(cell || "");
 }
 
-function legacyMorphologyTemplateCellMap(table = {}, rows = 1, columns = 1) {
-  return Object.fromEntries(Object.entries(table.cells || {}).flatMap(([key, cell]) => {
+function legacyMorphologyTemplateCellMap(table: Row, rows: number, columns: number) {
+  return Object.fromEntries(Object.entries(table.cells || {}).flatMap<[string, { sourceText: string }]>(([key, cell]) => {
     if (!/^(0|[1-9]\d*),(0|[1-9]\d*)$/.test(key)) return [];
     const [row, column] = key.split(",").map(Number);
     const sourceText = legacyMorphologyCellSourceText(cell);
@@ -77,24 +130,24 @@ function legacyMorphologyTemplateCellMap(table = {}, rows = 1, columns = 1) {
 const LEGACY_AXIS_LIMIT = 4096;
 const LEGACY_AXIS_TOTAL = 65536;
 
-function legacyAxisLength(value, tableId, axis) {
-  const count = Math.max(1, Number.parseInt(value, 10) || 2);
+function legacyAxisLength(value: unknown, tableId: string, axis: "rows" | "columns") {
+  const count = Math.max(1, Number.parseInt(String(value), 10) || 2);
   if (!Number.isSafeInteger(count) || count > LEGACY_AXIS_LIMIT) {
-    throw httpError("Invalid legacy morphology dimensions", 400, "invalid_morphology_shape", {
+    throw apiError("Invalid legacy morphology dimensions", 400, "invalid_morphology_shape", {
       tableId, axis, reason: "legacy_axis_limit", limit: LEGACY_AXIS_LIMIT,
     });
   }
   return count;
 }
 
-function legacyTablesToTemplateGroups(morphology = {}, report) {
-  const legacyTables = Array.isArray(morphology.tables) ? morphology.tables : [];
-  if (legacyTables.length && report) {
+function legacyTablesToTemplateGroups(morphology: Row, report: MigrationReport) {
+  const legacyTables: unknown[] = Array.isArray(morphology.tables) ? morphology.tables : [];
+  if (legacyTables.length) {
     report.repairs.push("legacy morphology.tables migrated to morphology.templateGroups");
   }
   return legacyTables.map((table, index) => {
-    if (!table || typeof table !== "object" || Array.isArray(table)) {
-      throw httpError("Invalid legacy morphology table", 400, "invalid_morphology_payload");
+    if (!isPlainRecord(table)) {
+      throw apiError("Invalid legacy morphology table", 400, "invalid_morphology_payload");
     }
     const id = morphologyTemplateGroupId(table, index);
     return {
@@ -112,75 +165,68 @@ function legacyTablesToTemplateGroups(morphology = {}, report) {
   });
 }
 
-function firstTemplateTableIdByGroup(groups = []) {
-  return new Map(groups.map((group) => [group.id, group.tables?.[0]?.id]).filter(([, tableId]) => tableId));
-}
-
-function normalizeMorphologyOverrideRows(overrides = {}, templateGroupId = "", tableIdByGroup = new Map()) {
-  if (!overrides || typeof overrides !== "object" || Array.isArray(overrides)) {
-    return [];
+function firstTemplateTableIdByGroup(groups: TemplateGroup[]) {
+  const ids = new Map<string, string>();
+  for (const { id, tables } of groups) {
+    if (tables.length) ids.set(id, tables[0].id);
   }
-  const rows = [];
-  const defaultTableId = tableIdByGroup.get(templateGroupId) || templateGroupId || "auto";
-  Object.entries(overrides).forEach(([key, value]) => {
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      Object.entries(value).forEach(([cellKey, cellValue]) => {
-        const match = String(cellKey).match(/^(\d+),(\d+)$/);
-        const text = String(cellValue || "").trim();
-        if (match && text) {
-          rows.push({ tableId: key, rowIndex: Number(match[1]), columnIndex: Number(match[2]), value: text });
-        }
-      });
-      return;
-    }
-    const match = String(key).match(/^(\d+),(\d+)$/);
-    const text = String(value || "").trim();
-    if (match && text) {
-      rows.push({ tableId: defaultTableId, rowIndex: Number(match[1]), columnIndex: Number(match[2]), value: text });
-    }
-  });
-  return rows;
+  return ids;
 }
 
-function normalizeEntryMorphologyGroup(entry = {}, instance = {}, tableIdByGroup = new Map()) {
-  const fallbackMorphology = entry.morphology || {};
-  const source = instance && typeof instance === "object" && !Array.isArray(instance)
-    ? instance
-    : {};
-  const templateGroupId = String(source.templateGroupId || source.tableId || source.table_id || fallbackMorphology.templateGroupId || fallbackMorphology.tableId || "auto");
-  const overrides = source.overrides && typeof source.overrides === "object" && !Array.isArray(source.overrides)
-    ? source.overrides
-    : fallbackMorphology.overrides || {};
+// The earliest form was a flat coordinate map. Later files can mix these
+// coordinates with nested table maps. Preserve order when a cell occurs twice.
+function groupOverrides(
+  overrides: unknown, defaultTableId: string | undefined, resolveTableId: (id: string) => string | undefined,
+): OverrideMap {
+  const result: OverrideMap = Object.create(null);
+  if (!isPlainRecord(overrides)) return result;
+  function put(tableId: string | undefined, key: string, value: unknown) {
+    const match = key.match(/^(\d+),(\d+)$/);
+    const text = String(value || "").trim();
+    if (tableId === undefined || !match || !text) return;
+    const cells = result[tableId] ??= Object.create(null);
+    cells[`${Number(match[1])},${Number(match[2])}`] = text;
+  }
+  for (const [key, value] of Object.entries(overrides)) {
+    if (isPlainRecord(value)) {
+      const tableId = resolveTableId(key);
+      for (const [coordinate, cell] of Object.entries(value)) put(tableId, coordinate, cell);
+    } else {
+      put(defaultTableId, key, value);
+    }
+  }
+  return result;
+}
+
+function legacyEntryMorphologyGroup(
+  entry: LegacyEntry, source: Row, tableIdByGroup: Map<string, string>, report: MigrationReport,
+): GroupOverlay | undefined {
+  if (source.tableId || Object.keys(source.overrides || {}).length) {
+    report.repairs.push("legacy entry.morphology migrated to entry.morphologyGroups");
+  }
+  const templateGroupId = String(source.templateGroupId || source.tableId || source.table_id || "auto");
+  const title = String(source.title || "");
+  const notes = String(source.notes || source.note || "");
+  const defaultTableId = tableIdByGroup.get(templateGroupId) || templateGroupId || "auto";
+  const overrides = groupOverrides(source.overrides, defaultTableId, id => id);
+  if (templateGroupId === "auto" && !title && !notes && !Object.keys(overrides).length) return;
   return {
-    templateGroupId,
-    title: String(source.title || ""),
-    notes: String(source.notes || source.note || ""),
-    overrides: normalizeMorphologyOverrideRows(overrides, templateGroupId, tableIdByGroup),
+    templateGroupId, title, notes, overrides,
     createdAt: String(source.createdAt || source.created_at || entry.createdAt || ""),
     updatedAt: String(source.updatedAt || source.updated_at || entry.updatedAt || ""),
   };
 }
 
-function legacyEntryMorphologyGroups(entry = {}, tableIdByGroup = new Map(), report) {
-  const legacyMorphology = entry.morphology || {};
-  if ((legacyMorphology.tableId || Object.keys(legacyMorphology.overrides || {}).length) && report) {
-    report.repairs.push("legacy entry.morphology migrated to entry.morphologyGroups");
-  }
-  return [legacyMorphology]
-    .map((instance) => normalizeEntryMorphologyGroup(entry, instance, tableIdByGroup))
-    .filter((group) => group.templateGroupId !== "auto" || group.title || group.notes || group.overrides.length);
+function isCanonicalMorphologyMode(value: unknown): value is MorphologyMode {
+  return value === "auto" || value === "manual";
 }
 
-function isCanonicalMorphologyMode(value) {
-  return ["auto", "manual"].includes(value);
-}
-
-function isActualTemplateGroupId(value) {
+function isActualTemplateGroupId(value: unknown) {
   const id = String(value || "").trim();
   return Boolean(id) && id !== "auto" && id !== "none";
 }
 
-function templateGroupIdForLegacySelection(value, tableIdByGroup = new Map()) {
+function templateGroupIdForLegacySelection(value: string, tableIdByGroup: Map<string, string>) {
   const selection = String(value || "").trim();
   if (tableIdByGroup.has(selection)) {
     return selection;
@@ -188,38 +234,34 @@ function templateGroupIdForLegacySelection(value, tableIdByGroup = new Map()) {
   return [...tableIdByGroup.entries()].find(([, tableId]) => tableId === selection)?.[0] || "";
 }
 
-function legacyOverridesToCanonicalMap(overrides = {}, templateGroupId = "", tableIdByGroup = new Map()) {
-  const result = Object.create(null);
-  normalizeMorphologyOverrideRows(overrides, templateGroupId, tableIdByGroup).forEach((override) => {
-    const tableId = ["auto", templateGroupId].includes(override.tableId)
-      ? tableIdByGroup.get(templateGroupId)
-      : override.tableId;
-    if (!tableId) {
-      return;
-    }
-    if (!result[tableId]) {
-      result[tableId] = Object.create(null);
-    }
-    result[tableId][`${override.rowIndex},${override.columnIndex}`] = override.value;
-  });
-  return result;
+function legacyOverridesToCanonicalMap(
+  overrides: unknown, templateGroupId: unknown, tableIdByGroup: Map<string, string>,
+) {
+  // Legacy selection text is printable, but only a matching string key can
+  // select a default table. A numeric key must not acquire another group's forms.
+  const firstTableId = typeof templateGroupId === "string" ? tableIdByGroup.get(templateGroupId) : undefined;
+  const resolveTableId = (id: string) => id === "auto" || id === templateGroupId ? firstTableId : id || undefined;
+  return groupOverrides(overrides, firstTableId, resolveTableId);
 }
 
-function findLegacyAutomaticTemplateGroupId(entry = {}, templateGroups = []) {
+function findLegacyAutomaticTemplateGroupId(entry: LegacyEntry, templateGroups: TemplateGroup[]) {
   const tags = new Set((entry.tags || []).map((tag) => String(tag || "").trim()));
-  return templateGroups.find((group) => (group.matchTags || []).some((tag) => tags.has(String(tag || "").trim())))?.id || "";
+  return templateGroups.find(group => group.matchTags.some(tag => tags.has(tag.trim())))?.id || "";
 }
 
-function canonicalizeLegacyEntryMorphology(entry = {}, templateGroups = [], tableIdByGroup = new Map(), report) {
-  const sourceGroups = Array.isArray(entry.morphologyGroups) ? entry.morphologyGroups : [];
-  if (sourceGroups.some((group) => group && Object.hasOwn(group, "id"))) {
+function canonicalizeLegacyEntryMorphology(
+  entry: LegacyEntry, templateGroups: TemplateGroup[], tableIdByGroup: Map<string, string>, report: MigrationReport,
+): { morphologyMode: MorphologyMode; morphologyGroups: GroupOverlay[] } {
+  const old = isPlainRecord(entry.morphology) ? entry.morphology : {};
+  const sourceGroups: Row[] = Array.isArray(entry.morphologyGroups) ? entry.morphologyGroups.filter(isPlainRecord) : [];
+  if (sourceGroups.some(group => Object.hasOwn(group, "id"))) {
     report.repairs.push("legacy entry morphology group IDs removed");
   }
   const existingMode = isCanonicalMorphologyMode(entry.morphologyMode) ? entry.morphologyMode : "";
-  const legacySelection = String(entry.morphology?.tableId || "").trim();
-  const explicitGroups = sourceGroups.filter((group) => isActualTemplateGroupId(group?.templateGroupId));
-  const legacyAutoGroup = sourceGroups.find((group) => group?.templateGroupId === "auto");
-  const hasLegacyNone = sourceGroups.some((group) => group?.templateGroupId === "none") || legacySelection === "none";
+  const legacySelection = String(old.tableId || "").trim();
+  const explicitGroups = sourceGroups.filter(group => isActualTemplateGroupId(group.templateGroupId));
+  const legacyAutoGroup = sourceGroups.find(group => group.templateGroupId === "auto");
+  const hasLegacyNone = sourceGroups.some(group => group.templateGroupId === "none") || legacySelection === "none";
 
   if (entry.morphologyMode === "none" || (!existingMode && hasLegacyNone)) {
     report.repairs.push("legacy morphology none migrated to empty manual morphology");
@@ -229,24 +271,10 @@ function canonicalizeLegacyEntryMorphology(entry = {}, templateGroups = [], tabl
   // Current auto-mode groups are overlays keyed by real template group IDs.
   // Preserve them verbatim through JSON import instead of treating them as
   // legacy manual selection data or falling through to the old auto shape.
-  if (existingMode === "auto") {
+  if (existingMode || explicitGroups.length) {
     return {
-      morphologyMode: "auto",
-      morphologyGroups: explicitGroups.map((group, position) => ({
-        templateGroupId: String(group.templateGroupId),
-        title: String(group.title || ""),
-        notes: String(group.notes || group.note || ""),
-        overrides: legacyOverridesToCanonicalMap(group.overrides, group.templateGroupId, tableIdByGroup),
-        createdAt: String(group.createdAt || group.created_at || entry.createdAt || ""),
-        updatedAt: String(group.updatedAt || group.updated_at || entry.updatedAt || ""),
-      })),
-    };
-  }
-
-  if (existingMode === "manual" || (!existingMode && explicitGroups.length)) {
-    return {
-      morphologyMode: "manual",
-      morphologyGroups: explicitGroups.map((group, position) => ({
+      morphologyMode: existingMode || "manual",
+      morphologyGroups: explicitGroups.map((group) => ({
         templateGroupId: String(group.templateGroupId),
         title: String(group.title || ""),
         notes: String(group.notes || group.note || ""),
@@ -258,14 +286,14 @@ function canonicalizeLegacyEntryMorphology(entry = {}, templateGroups = [], tabl
   }
 
   const explicitSelection = templateGroupIdForLegacySelection(legacySelection, tableIdByGroup);
-  if (!existingMode && explicitSelection) {
+  if (explicitSelection) {
     return {
       morphologyMode: "manual",
       morphologyGroups: [{
         templateGroupId: explicitSelection,
         title: "",
         notes: "",
-        overrides: legacyOverridesToCanonicalMap(entry.morphology?.overrides, explicitSelection, tableIdByGroup),
+        overrides: legacyOverridesToCanonicalMap(old.overrides, explicitSelection, tableIdByGroup),
         createdAt: String(entry.createdAt || ""),
         updatedAt: String(entry.updatedAt || ""),
       }],
@@ -273,7 +301,7 @@ function canonicalizeLegacyEntryMorphology(entry = {}, templateGroups = [], tabl
   }
 
   const automaticTemplateGroupId = findLegacyAutomaticTemplateGroupId(entry, templateGroups);
-  const overlaySource = legacyAutoGroup || entry.morphology || {};
+  const overlaySource = legacyAutoGroup || old;
   const overrides = automaticTemplateGroupId
     ? legacyOverridesToCanonicalMap(overlaySource.overrides, automaticTemplateGroupId, tableIdByGroup)
     : {};
@@ -289,74 +317,90 @@ function canonicalizeLegacyEntryMorphology(entry = {}, templateGroups = [], tabl
     createdAt: String(overlaySource.createdAt || overlaySource.created_at || entry.createdAt || ""),
     updatedAt: String(overlaySource.updatedAt || overlaySource.updated_at || entry.updatedAt || ""),
   }] : [];
-  if (!existingMode && (legacySelection === "auto" || legacyAutoGroup)) {
+  if (legacySelection === "auto" || legacyAutoGroup) {
     report.repairs.push("legacy automatic morphology migrated to morphologyMode auto");
   }
   return { morphologyMode: "auto", morphologyGroups: overlay };
 }
 
-function invalidImport(field) {
-  return httpError(`Invalid import payload at ${field}`, 400, "invalid_import_payload");
+function invalidImport(field: string) {
+  return apiError(`Invalid import payload at ${field}`, 400, "invalid_import_payload");
 }
 
-function importRecords(value, field) {
+function importRecords(value: unknown, field: string): Row[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw invalidImport(field);
-  const invalid = value.findIndex((item) => !isPlainRecord(item));
-  if (invalid !== -1) throw invalidImport(`${field}[${invalid}]`);
-  return value;
+  const items: unknown[] = value;
+  if (items.every(isPlainRecord)) return items;
+  throw invalidImport(`${field}[${items.findIndex(item => !isPlainRecord(item))}]`);
 }
 
-function checkTextFields(record, names, path) {
+function checkTextFields<K extends string>(
+  record: Row, names: readonly K[], path: string,
+): asserts record is Row & Partial<Record<K, string>> {
   const field = invalidTextField(record, names);
-  if (field) throw invalidImport(`${path}.${field}`);
+  if (field) throw invalidImport(path ? `${path}.${field}` : field);
 }
 
-function migrateLegacyDictionaryPayload(payload, options = {}) {
+export function migrateLegacyDictionaryPayload(payload: unknown, options: MigrationOptions = {}) {
   return migrateLegacyDictionary(selectImportDictionary(payload), options);
 }
 
-function migrateLegacyDictionary(dictionary, { regenerateId = false } = {}) {
+function importHeader(dictionary: unknown, regenerateId: boolean) {
   if (!isImportDictionary(dictionary)) {
-    throw httpError("Invalid import payload", 400, "invalid_import_payload");
+    throw apiError("Invalid import payload", 400, "invalid_import_payload");
   }
   if (dictionary.dictionaries !== undefined) throw invalidImport("dictionaries");
-  const invalidField = invalidTextField(dictionary, ["name", "language", "description", "createdAt", "updatedAt"]);
-  if (invalidField) throw invalidImport(invalidField);
+  checkTextFields(dictionary, ["name", "language", "description", "createdAt", "updatedAt"], "");
   if (dictionary.docs !== undefined) {
     if (!isPlainRecord(dictionary.docs)) throw invalidImport("docs");
     checkTextFields(dictionary.docs, ["markdown"], "docs");
   }
-  const report = { warnings: [], repairs: [] };
   const migrated = { ...dictionary };
   if (regenerateId) delete migrated.id;
   else if (dictionary.id != null && typeof dictionary.id !== "string") {
     throw apiError("Invalid dictionary id", 400, "invalid_dictionary_id");
   }
+  return migrated;
+}
 
+export function migrateLegacyDictionary(
+  dictionary: unknown, { regenerateId = false }: MigrationOptions = {},
+): { dictionary: ConvertedDictionary; report: MigrationReport } {
+  const migrated = importHeader(dictionary, regenerateId);
+  const report: MigrationReport = { warnings: [], repairs: [] };
   const legacyMorphology = convertLegacyMorphology(migrated.morphology, report);
   if (legacyMorphology) migrated.morphology = legacyMorphology.morphology;
-  migrated.entries = importRecords(dictionary.entries, "entries")
+  const entries = importRecords(migrated.entries, "entries")
     .map((entry, index) => migrateLegacyEntry(entry, report, legacyMorphology, index));
-  migrated.settings = migrateLegacySettings(migrated.settings, report);
-  migrateLegacyTagSettings(migrated, report);
-  migrated.corpus = migrateLegacyCorpus(migrated.corpus, report);
-  migrateLegacyExamples(migrated, report);
-  const entries = migrated.entries;
-  entries.forEach((entry) => { entry.id ||= `entry-${crypto.randomUUID()}`; });
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
-  const byText = new Map();
+  const settings = migrateLegacySettings(migrated.settings, report);
+  const converted = Object.assign(migrated, { entries, settings });
+  migrateLegacyTagSettings(converted, report);
+  const corpus = migrateLegacyCorpus(migrated.corpus, report);
+  converted.corpus = corpus;
+  migrateLegacyExamples(entries, corpus.items, report);
+  bindLegacySources(entries, report);
+  return { dictionary: converted, report };
+}
+
+function bindLegacySources(entries: LegacyEntry[], report: MigrationReport) {
+  const byId = new Map<string, LegacyEntry>();
+  const byText = new Map<string, LegacyEntry[]>();
   entries.forEach((entry) => {
+    entry.id ||= `entry-${crypto.randomUUID()}`;
+    byId.set(entry.id, entry);
     const key = normalizeText(entry.lemma);
-    if (!byText.has(key)) byText.set(key, []);
-    byText.get(key).push(entry);
+    const matches = byText.get(key);
+    if (matches) matches.push(entry);
+    else byText.set(key, [entry]);
   });
   entries.forEach((entry) => {
     if (!entry.etymology) return;
     entry.etymology.sources = (entry.etymology.sources || []).filter((source) => typeof source !== "string" || source.trim()).map((source) => {
       if (typeof source !== "string") return source;
       const text = source.trim();
-      const matches = byId.has(text) ? [byId.get(text)] : byText.get(normalizeText(text)) || [];
+      const target = byId.get(text);
+      const matches = target ? [target] : byText.get(normalizeText(text)) || [];
       if (matches.length === 1) {
         report.repairs.push(`source reference bound: ${entry.id} -> ${matches[0].id}`);
         return { entryId: matches[0].id, text: matches[0].lemma || text };
@@ -364,10 +408,10 @@ function migrateLegacyDictionary(dictionary, { regenerateId = false } = {}) {
       report.warnings.push(`source reference ${matches.length ? "ambiguous" : "unresolved"}: ${entry.id}: ${text}`);
       return { entryId: "", text };
     });
-    const sourceTargets = new Set();
+    const sourceTargets = new Set<string>();
     entry.etymology.sources = entry.etymology.sources.filter((source) => {
       // Keep malformed items for normal validation rather than hiding them as duplicates.
-      if (!source || Array.isArray(source) || typeof source.entryId !== "string" || typeof source.text !== "string") return true;
+      if (!isPlainRecord(source) || typeof source.entryId !== "string" || typeof source.text !== "string") return true;
       const targetId = source.entryId.trim();
       if (!targetId) return true;
       if (sourceTargets.has(targetId)) {
@@ -378,24 +422,34 @@ function migrateLegacyDictionary(dictionary, { regenerateId = false } = {}) {
       return true;
     });
   });
-
-  return { dictionary: migrated, report };
 }
 
-function migrateLegacyEntry(entry, report, legacyMorphology, index) {
+function checkLegacyEntry(entry: Row, path: string): asserts entry is Row & LegacyEntry {
   // Check before spreading a row, falling back to entry.meaning, removing
   // empty definitions, or folding legacy values into strings.
-  const path = `entries[${index}]`;
   const field = invalidEntryField(entry);
   if (field) throw invalidImport(`${path}.${field}`);
   checkTextFields(entry, ["id", "partOfSpeech", "meaning", "example", "roots", "variant"], path);
-  if (entry.etymology) {
+  if (isPlainRecord(entry.etymology)) {
     checkTextFields(entry.etymology, ["sourceText", "source", "sourceEntryId"], `${path}.etymology`);
     if (entry.etymology.sources !== undefined && !Array.isArray(entry.etymology.sources)) {
-      throw httpError("Source references must be an array", 400, "invalid_source_reference");
+      throw apiError("Source references must be an array", 400, "invalid_source_reference");
     }
   }
-  const migrated = { ...entry, etymology: entry.etymology && { ...entry.etymology } };
+  if (Array.isArray(entry.definitions)) {
+    // invalidEntryField already checked each record and its current fields.
+    entry.definitions.forEach((definition, position) => {
+      checkTextFields(definition, ["notes", "example"], `${path}.definitions[${position}]`);
+    });
+  }
+}
+
+function migrateLegacyEntry(
+  entry: Row, report: MigrationReport, legacyMorphology: LegacyMorphology | null, index: number,
+): LegacyEntry {
+  const path = `entries[${index}]`;
+  checkLegacyEntry(entry, path);
+  const migrated: LegacyEntry = { ...entry, etymology: entry.etymology && { ...entry.etymology } };
 
   if (entry.partOfSpeech) {
     const tags = (entry.tags ?? []).filter(Boolean);
@@ -413,11 +467,10 @@ function migrateLegacyEntry(entry, report, legacyMorphology, index) {
   }
   delete migrated.meaning;
   delete migrated.example;
-  if (Array.isArray(migrated.definitions)) {
+  if (migrated.definitions) {
     let migratedDefinitionNotes = false;
     const definitions = migrated.definitions
-      .map((definition, position) => {
-        checkTextFields(definition, ["notes", "example"], `${path}.definitions[${position}]`);
+      .map((definition) => {
         if (definition.notes === undefined) {
           return definition;
         }
@@ -460,7 +513,8 @@ function migrateLegacyEntry(entry, report, legacyMorphology, index) {
     } else {
       etymology.sources = etymology.sources.map((item) => typeof item === "string" ? item.trim() : item);
     }
-    if (sourceEntryId && !etymology.sources.some((source) => source === sourceEntryId || source?.entryId === sourceEntryId)) {
+    if (sourceEntryId && !etymology.sources.some(source => source === sourceEntryId
+      || (isPlainRecord(source) && source.entryId === sourceEntryId))) {
       etymology.sources.push(sourceEntryId);
       report.repairs.push("entry.etymology.sourceEntryId migrated to etymology.sources");
     }
@@ -479,21 +533,9 @@ function migrateLegacyEntry(entry, report, legacyMorphology, index) {
     return migrated;
   }
   const { tableIdByGroup, templateGroups, tablesByGroup } = legacyMorphology;
-  if (!Array.isArray(migrated.morphologyGroups) && migrated.morphology && typeof migrated.morphology === "object" && !Array.isArray(migrated.morphology)) {
-    const groups = legacyEntryMorphologyGroups(migrated, tableIdByGroup, report);
-    if (groups.length) {
-      migrated.morphologyGroups = groups.map((group) => ({
-        templateGroupId: group.templateGroupId,
-        title: group.title,
-        notes: group.notes,
-        overrides: Object.fromEntries([...Map.groupBy(group.overrides, (override) => override.tableId)]
-          .map(([tableId, overrides]) => [tableId, Object.fromEntries(overrides.map((override) => [
-            `${override.rowIndex},${override.columnIndex}`, override.value,
-          ]))])),
-        createdAt: group.createdAt,
-        updatedAt: group.updatedAt,
-      }));
-    }
+  if (!Array.isArray(migrated.morphologyGroups) && isPlainRecord(migrated.morphology)) {
+    const group = legacyEntryMorphologyGroup(migrated, migrated.morphology, tableIdByGroup, report);
+    if (group) migrated.morphologyGroups = [group];
   }
 
   const morphologyState = canonicalizeLegacyEntryMorphology(migrated, templateGroups, tableIdByGroup, report);
@@ -505,32 +547,38 @@ function migrateLegacyEntry(entry, report, legacyMorphology, index) {
   return migrated;
 }
 
-function convertLegacyMorphology(morphology = {}, report) {
-  if (!morphology || typeof morphology !== "object" || Array.isArray(morphology) || Object.hasOwn(morphology, "slots")) {
+function axisLabel(labels: unknown, index: number): unknown {
+  if (typeof labels === "string" || Array.isArray(labels)) return labels[index];
+  return isPlainRecord(labels) ? labels[index] : undefined;
+}
+
+function convertLegacyMorphology(morphology: unknown = {}, report: MigrationReport): LegacyMorphology | null {
+  if (!isPlainRecord(morphology) || Object.hasOwn(morphology, "slots")) {
     return null;
   }
   if ((Object.hasOwn(morphology, "templateGroups") && !Array.isArray(morphology.templateGroups))
     || (Object.hasOwn(morphology, "tables") && !Array.isArray(morphology.tables))) {
-    throw httpError("Invalid legacy morphology templates", 400, "invalid_morphology_payload");
+    throw apiError("Invalid legacy morphology templates", 400, "invalid_morphology_payload");
   }
-  const sourceGroups = morphology.templateGroups || legacyTablesToTemplateGroups(morphology, report);
+  const sourceGroups: unknown[] = Array.isArray(morphology.templateGroups)
+    ? morphology.templateGroups : legacyTablesToTemplateGroups(morphology, report);
   let totalAxisItems = 0;
-  const templateGroups = sourceGroups.map((group, groupIndex) => {
-    if (!group || typeof group !== "object" || Array.isArray(group)
-      || (group.tables !== undefined && !Array.isArray(group.tables))) {
-      throw httpError("Invalid legacy morphology group", 400, "invalid_morphology_payload");
+  const templateGroups: TemplateGroup[] = sourceGroups.map((group, groupIndex) => {
+    if (!isPlainRecord(group) || (group.tables !== undefined && !Array.isArray(group.tables))) {
+      throw apiError("Invalid legacy morphology group", 400, "invalid_morphology_payload");
     }
     const id = String(group.id || "").trim() || morphologyTemplateGroupId({}, groupIndex);
-    const tables = (group.tables || []).map((item, index) => {
-      if (!item || typeof item !== "object" || Array.isArray(item)) {
-        throw httpError("Invalid legacy morphology table", 400, "invalid_morphology_payload", { groupId: id });
+    const sourceTables: unknown[] = group.tables || [];
+    const tables = sourceTables.map((item, index) => {
+      if (!isPlainRecord(item)) {
+        throw apiError("Invalid legacy morphology table", 400, "invalid_morphology_payload", { groupId: id });
       }
       const tableId = String(item.id || "").trim() || morphologyTemplateTableId(id, index);
       const rowCount = legacyAxisLength(item.rowCount ?? item.rows, tableId, "rows");
       const columnCount = legacyAxisLength(item.columnCount ?? item.cols, tableId, "columns");
       totalAxisItems += rowCount + columnCount;
       if (totalAxisItems > LEGACY_AXIS_TOTAL) {
-        throw httpError("Too many legacy morphology rows and columns", 400, "invalid_morphology_shape", {
+        throw apiError("Too many legacy morphology rows and columns", 400, "invalid_morphology_shape", {
           tableId, reason: "legacy_axis_total", limit: LEGACY_AXIS_TOTAL,
         });
       }
@@ -539,12 +587,12 @@ function convertLegacyMorphology(morphology = {}, report) {
     return { ...group, id, tables, matchTags: normalizeTagList(group.matchTags) };
   });
   if (templateGroups.length) report.repairs.push("legacy morphology template groups converted to slots and tables");
-  const tablesByGroup = new Map();
-  const earlierTags = new Map();
+  const tablesByGroup = new Map<string, MorphologyShape[]>();
+  const earlierTags = new Map<string, string>();
   const slots = templateGroups.flatMap((group, groupIndex) => {
     const groupId = String(group.id || "").trim();
     if (tablesByGroup.has(groupId)) {
-      throw httpError("Duplicate legacy morphology group ID", 409, "duplicate_entity_ids", {
+      throw apiError("Duplicate legacy morphology group ID", 409, "duplicate_entity_ids", {
         duplicates: [{ id: groupId, types: ["morphologyTemplateGroup"] }],
       });
     }
@@ -555,18 +603,18 @@ function convertLegacyMorphology(morphology = {}, report) {
     tags.forEach((tag, key) => {
       if (key && !earlierTags.has(key)) earlierTags.set(key, tag);
     });
-    const tables = (group.tables || []).map((table, tableIndex) => {
+    const tables: MorphologyShape[] = group.tables.map((table, tableIndex) => {
       const scope = JSON.stringify([groupId, table.id, groupIndex, tableIndex]);
-      const axes = (prefix, count, labelAt) => Array.from({ length: count }, (_, index) => ({
+      const axes = (prefix: string, count: number, labelAt: (index: number) => unknown) => Array.from({ length: count }, (_, index) => ({
         id: `${prefix}-${deterministicUuid(`${scope}:${prefix}:${index}`)}`,
         label: String(labelAt(index) || index + 1),
       }));
-      const rows = axes("mrow", table.rowCount, index => table.rowLabels?.[index]);
-      const columns = axes("mcol", table.columnCount, index => table.columnLabels?.[index] || table.colLabels?.[index]);
+      const rows = axes("mrow", table.rowCount, index => axisLabel(table.rowLabels, index));
+      const columns = axes("mcol", table.columnCount, index => axisLabel(table.columnLabels, index) || axisLabel(table.colLabels, index));
       const convertedCells = legacyMorphologyTemplateCellMap(table, rows.length, columns.length);
       const cells = Object.entries(convertedCells).map(([key, { sourceText }]) => {
         const [row, column] = key.split(",").map(Number);
-        return { rowId: rows[row].id, columnId: columns[column].id, kind: "rule", sourceText };
+        return { rowId: rows[row].id, columnId: columns[column].id, kind: "rule" as const, sourceText };
       });
       const title = String(table.title || "");
       const notes = [title && group.name ? `原形态组：${group.name}` : "", tableIndex === 0 ? group.notes : ""]
@@ -603,11 +651,14 @@ function convertLegacyMorphology(morphology = {}, report) {
   };
 }
 
-function convertLegacyEntryTables(groups, tablesByGroup, entryId, report) {
+function convertLegacyEntryTables(
+  groups: GroupOverlay[], tablesByGroup: Map<string, MorphologyShape[]>,
+  entryId: string | undefined, report: MigrationReport,
+): EntryMorphologyTable[] {
   return groups.flatMap((group) => {
     const tables = tablesByGroup.get(group.templateGroupId.trim());
     if (!tables) {
-      throw httpError("Unknown legacy morphology group", 400, "invalid_entry_morphology", { entryId, groupId: group.templateGroupId });
+      throw apiError("Unknown legacy morphology group", 400, "invalid_entry_morphology", { entryId, groupId: group.templateGroupId });
     }
     const overridesByTable = new Map(Object.entries(group.overrides).map(([id, cells]) => [id.trim(), cells]));
     const selected = new Set(tables.map(({ id }) => id));
@@ -632,7 +683,7 @@ function convertLegacyEntryTables(groups, tablesByGroup, entryId, report) {
           report.warnings.push(`Dropped legacy morphology override ${key} outside table ${table.id} (entry ${entryId || ""})`);
           return [];
         }
-        return [{ rowId, columnId, kind: "form", value }];
+        return [{ rowId, columnId, kind: "form" as const, value }];
       }),
       createdAt: group.createdAt,
       updatedAt: group.updatedAt,
@@ -642,51 +693,50 @@ function convertLegacyEntryTables(groups, tablesByGroup, entryId, report) {
 
 const LEGACY_TAG_SETTINGS = ["partOfSpeechTags", "tagSortOrder", "tagDisplayMap", "redHighlightTags"];
 
-function legacyTagList(value) {
+function legacyTagList(value: unknown): string[] {
   return Array.isArray(value)
     ? [...new Set(value.map((item) => String(item ?? "").trim()).filter(Boolean))]
     : [];
 }
 
-function legacyTagDisplayMap(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+function legacyTagDisplayMap(value: unknown): Map<string, string> {
+  if (!isPlainRecord(value)) {
     return new Map();
   }
   return new Map(Object.entries(value)
-    .map(([tag, label]) => [tag.trim(), String(label ?? "").trim()])
+    .map(([tag, label]) => [tag.trim(), String(label ?? "").trim()] as const)
     .filter(([tag, label]) => tag && label));
 }
 
 // Every tag entries use, at its first occurrence: entry order, an entry's own
 // tags before its definitions' tags.
-function legacyTagsInUse(entries) {
-  return legacyTagList(entries.flatMap((entry) => [
-    ...(Array.isArray(entry?.tags) ? entry.tags : []),
-    ...(Array.isArray(entry?.definitions)
-      ? entry.definitions.flatMap((definition) => (Array.isArray(definition?.tags) ? definition.tags : []))
-      : []),
+function legacyTagsInUse(entries: LegacyEntry[]) {
+  return legacyTagList(entries.flatMap(entry => [
+    ...(entry.tags ?? []),
+    ...(entry.definitions ?? []).flatMap(definition => definition.tags ?? []),
   ]));
 }
 
 // One registry out of four lists that each matched tags their own way. The old
 // order ignored case, so one item can cover several spellings, which then share
 // its place. Values no tag answers to stay as unused rows, not dropped.
-function legacyTagRegistry(settings = {}, entries = []) {
+function legacyTagRegistry(settings: Row, entries: LegacyEntry[]) {
   const parts = legacyTagList(settings.partOfSpeechTags);
   const displayLabels = legacyTagDisplayMap(settings.tagDisplayMap);
   const redValues = new Set(legacyTagList(settings.redHighlightTags));
   const inUse = legacyTagsInUse(entries);
-  const spellings = new Map();
+  const spellings = new Map<string, Set<string>>();
   [...inUse, ...parts].forEach((tag) => {
     const key = normalizeText(tag);
-    if (!spellings.has(key)) spellings.set(key, new Set());
-    spellings.get(key).add(tag);
+    const variants = spellings.get(key);
+    if (variants) variants.add(tag);
+    else spellings.set(key, new Set([tag]));
   });
   const ordered = [...new Set(legacyTagList(settings.tagSortOrder)
     .flatMap((item) => [...(spellings.get(normalizeText(item)) || [item])]))];
   const orderRanks = new Map(ordered.map((tag, index) => [tag, index]));
   const partSet = new Set(parts);
-  const rankOf = (tag) => orderRanks.get(tag) ?? Number.POSITIVE_INFINITY;
+  const rankOf = (tag: string) => orderRanks.get(tag) ?? Number.POSITIVE_INFINITY;
   const rankedParts = parts
     .map((tag, index) => ({ tag, index, rank: rankOf(tag) }))
     .sort((a, b) => (a.rank === b.rank ? a.index - b.index : a.rank - b.rank))
@@ -698,23 +748,23 @@ function legacyTagRegistry(settings = {}, entries = []) {
     ...displayLabels.keys(),
   ])];
   const shownTexts = new Set(registered.flatMap((tag) => [tag, displayLabels.get(tag) || tag]));
-  const isPart = (tag) => partSet.has(tag);
   return [...registered, ...[...redValues].filter((value) => !shownTexts.has(value))]
     .map((tag) => ({
       tag,
-      partOfSpeech: isPart(tag),
+      partOfSpeech: partSet.has(tag),
       displayLabel: displayLabels.get(tag) || "",
-      color: redValues.has(tag) || redValues.has(displayLabels.get(tag)) ? "red" : "",
+      color: redValues.has(tag) || redValues.has(displayLabels.get(tag) ?? "") ? "red" : "",
     }));
 }
 
 // Runs after entries are migrated, which may turn a legacy part of speech into a tag.
-function migrateLegacyTagSettings(migrated, report) {
-  const settings = migrated.settings;
-  const hasLegacySettings = settings && typeof settings === "object"
-    && LEGACY_TAG_SETTINGS.some((key) => Object.hasOwn(settings, key));
+function migrateLegacyTagSettings(
+  migrated: Row & { settings: Row; entries: LegacyEntry[] }, report: MigrationReport,
+) {
+  const { settings, entries } = migrated;
+  const hasLegacySettings = LEGACY_TAG_SETTINGS.some((key) => Object.hasOwn(settings, key));
   if (migrated.tagRegistry === undefined) {
-    migrated.tagRegistry = legacyTagRegistry(settings || {}, Array.isArray(migrated.entries) ? migrated.entries : []);
+    migrated.tagRegistry = legacyTagRegistry(settings, entries);
     if (hasLegacySettings) {
       report.repairs.push("legacy tag settings migrated to tagRegistry");
     }
@@ -729,19 +779,28 @@ function migrateLegacyTagSettings(migrated, report) {
 // The old field had no separators: every character was a vowel. A base letter
 // keeps its combining marks, so ə̃ becomes one vowel rather than two. A string
 // that does have separators is read as a list, the way the runtime reads it.
-function legacyVowelList(value) {
+function legacyVowelList(value: string) {
   const symbols = splitSymbolList(value);
   return symbols.length > 1 ? symbols : symbols.join("").match(/\P{M}\p{M}*/gu) || [];
 }
 
-function migrateLegacySettings(settings = {}, report) {
+type LegacyMapping = Row & { from?: string; to?: string };
+type LegacyIpa = Row & { mappings?: LegacyMapping[]; stressMappings?: LegacyMapping[]; syllable?: Row };
+
+function checkLegacyIpa(ipa: unknown, keyboard: unknown): asserts ipa is LegacyIpa {
+  const field = invalidIpaField(ipa, keyboard);
+  if (field) throw invalidImport(`settings.${field}`);
+  if (isPlainRecord(ipa)) {
+    const stressField = invalidIpaMappingField(ipa.stressMappings, "stressMappings");
+    if (stressField) throw invalidImport(`settings.ipa.${stressField}`);
+  }
+}
+
+function migrateLegacySettings(settings: unknown = {}, report: MigrationReport) {
   if (!isPlainRecord(settings)) throw invalidImport("settings");
   const { ipa = {} } = settings;
-  const field = invalidIpaField(ipa, settings.ipaKeyboard);
-  if (field) throw invalidImport(`settings.${field}`);
-  const stressField = invalidIpaMappingField(ipa.stressMappings, "stressMappings");
-  if (stressField) throw invalidImport(`settings.ipa.${stressField}`);
-  const migrated = { ...settings };
+  checkLegacyIpa(ipa, settings.ipaKeyboard);
+  const migrated: Row = { ...settings };
 
   if (Array.isArray(settings.toolNavOrder) && settings.toolNavOrder.includes("morphology")) {
     migrated.toolNavOrder = settings.toolNavOrder.flatMap((item) => (
@@ -766,14 +825,14 @@ function migrateLegacySettings(settings = {}, report) {
   if (migrated.partialEditPageSwitchAction === undefined) {
     const legacy = settings.savePartialEditOnPageSwitch ?? settings.savePartialEditOnSwitch;
     if (legacy !== undefined) {
-      migrated.partialEditPageSwitchAction = normalizeLegacyEditSwitchAction(undefined, legacy);
+      migrated.partialEditPageSwitchAction = legacy ? "save" : "discard";
       report.repairs.push("legacy partial edit switch setting migrated");
     }
   }
   if (migrated.fullEditPageSwitchAction === undefined) {
     const legacy = settings.saveFullEditOnPageSwitch ?? settings.saveFullEditOnSwitch;
     if (legacy !== undefined) {
-      migrated.fullEditPageSwitchAction = normalizeLegacyEditSwitchAction(undefined, legacy);
+      migrated.fullEditPageSwitchAction = legacy ? "save" : "discard";
       report.repairs.push("legacy full edit switch setting migrated");
     }
   }
@@ -787,7 +846,7 @@ function migrateLegacySettings(settings = {}, report) {
 
   if (settings.ipa) {
     const legacyStressMappings = ipa.stressMappings ?? [];
-    const combinedMappings = [
+    const combinedMappings: LegacyMapping[] = [
       ...(ipa.mappings ?? []),
       ...legacyStressMappings.map((rule) => ({
         ...rule,
@@ -795,18 +854,19 @@ function migrateLegacySettings(settings = {}, report) {
       })),
     ];
     const hadRuleIds = combinedMappings.some((rule) => Object.hasOwn(rule, "id"));
-    migrated.ipa = {
-      ...settings.ipa,
+    const migratedIpa: LegacyIpa = {
+      ...ipa,
       mappings: combinedMappings.map((rule) => {
-        const { id, ...textRule } = rule;
+        const { id: _id, ...textRule } = rule;
         return textRule;
       }),
     };
-    delete migrated.ipa.stressMappings;
-    if (typeof settings.ipa.syllable?.vowels === "string") {
-      migrated.ipa.syllable = {
-        ...settings.ipa.syllable,
-        vowels: legacyVowelList(settings.ipa.syllable.vowels),
+    delete migratedIpa.stressMappings;
+    migrated.ipa = migratedIpa;
+    if (typeof ipa.syllable?.vowels === "string") {
+      migratedIpa.syllable = {
+        ...ipa.syllable,
+        vowels: legacyVowelList(ipa.syllable.vowels),
       };
       report.repairs.push("legacy IPA vowel string migrated to a vowel list");
     }
@@ -847,13 +907,13 @@ function migrateLegacySettings(settings = {}, report) {
   return migrated;
 }
 
-function corpusCommentLines(label, value) {
+function corpusCommentLines(label: string, value: unknown) {
   const lines = String(value ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   return lines.map((line, index) => (index === 0 ? `% ${label}：${line}` : `% ${line}`));
 }
 
-function corpusAttributeCommentLines(attributes) {
-  if (!attributes || typeof attributes !== "object" || Array.isArray(attributes)) {
+function corpusAttributeCommentLines(attributes: unknown) {
+  if (!isPlainRecord(attributes)) {
     return [];
   }
   return Object.entries(attributes)
@@ -861,12 +921,12 @@ function corpusAttributeCommentLines(attributes) {
     .flatMap(([key, value]) => corpusCommentLines(`属性 ${String(key).trim()}`, value));
 }
 
-function corpusTagCommentLines(tags) {
+function corpusTagCommentLines(tags: unknown) {
   const list = Array.isArray(tags) ? tags.map((tag) => String(tag || "").trim()).filter(Boolean) : [];
   return list.length ? [`% 标签：${list.join("、")}`] : [];
 }
 
-function legacyCorpusUnitContent(unit) {
+function legacyCorpusUnitContent(unit: Row) {
   const content = String(unit.content ?? unit.text ?? "");
   return normalizeGlossLineBreaks(content);
 }
@@ -875,7 +935,7 @@ function legacyCorpusUnitContent(unit) {
 // their IDs and order, and what only the old structure could hold (layer and
 // speaker names, notes, tags, attributes) becomes % comment lines, so nothing
 // is lost. A unit linked from several places keeps its first place.
-function migrateLegacyCorpus(corpus = {}, report) {
+function migrateLegacyCorpus(corpus: unknown = {}, report: MigrationReport) {
   if (!isPlainRecord(corpus)) throw invalidImport("corpus");
   const items = [...importRecords(corpus.items, "corpus.items")];
   items.forEach((item, index) => {
@@ -888,15 +948,15 @@ function migrateLegacyCorpus(corpus = {}, report) {
   }
   // A repeated link reuses a placement. A repeated ID on two source rows
   // must still reach the dictionary's cross-entity duplicate check.
-  const unitPositions = new Map();
+  const unitPositions = new Map<string, number>();
   units.forEach((unit, index) => {
     checkTextFields(unit, ["id", "text", "content", "notes", "createdAt", "updatedAt"], `corpus.units[${index}]`);
     const id = unit.id?.trim();
     if (id) unitPositions.set(id, index);
   });
-  const placed = new Set();
+  const placed = new Set<number>();
   const usedGroupNames = new Set(items.map((item) => String(item.group || "").trim()).filter(Boolean));
-  const uniqueGroupName = (base) => {
+  const uniqueGroupName = (base: string) => {
     let name = base;
     for (let suffix = 2; usedGroupNames.has(name); suffix += 1) {
       name = `${base} (${suffix})`;
@@ -904,7 +964,7 @@ function migrateLegacyCorpus(corpus = {}, report) {
     usedGroupNames.add(name);
     return name;
   };
-  const unitItem = (unit, group, leadingComments = []) => {
+  const unitItem = (unit: Row, group: string, leadingComments: string[] = []) => {
     const lines = [
       ...leadingComments,
       ...corpusCommentLines("备注", unit.notes),
@@ -921,11 +981,12 @@ function migrateLegacyCorpus(corpus = {}, report) {
       updatedAt: unit.updatedAt,
     };
   };
-  const placeUnits = (unitIds, group, ownerComments, path) => {
+  const placeUnits = (unitIds: unknown, group: string, ownerComments: string[], path: string) => {
     const field = invalidTextList(unitIds, "unitIds");
     if (field) throw invalidImport(`${path}.${field}`);
     let pendingComments = ownerComments;
-    (unitIds ?? []).forEach((rawId) => {
+    const links: string[] = Array.isArray(unitIds) ? unitIds : [];
+    links.forEach((rawId) => {
       const unitId = rawId.trim();
       const position = unitPositions.get(unitId);
       if (position === undefined) {
@@ -979,9 +1040,9 @@ function migrateLegacyCorpus(corpus = {}, report) {
 // Definition examples became corpus items linked from the definition. Equal
 // texts stay separate items, because the same words can come from different
 // contexts.
-function migrateLegacyExamples(dictionary, report) {
+function migrateLegacyExamples(entries: LegacyEntry[], items: Row[], report: MigrationReport) {
   let migratedCount = 0;
-  dictionary.entries.forEach((entry) => {
+  entries.forEach((entry) => {
     if (!entry.definitions) {
       return;
     }
@@ -995,7 +1056,7 @@ function migrateLegacyExamples(dictionary, report) {
         return current;
       }
       const item = { id: `corpus-item-${crypto.randomUUID()}`, name: "", group: "", content };
-      dictionary.corpus.items.push(item);
+      items.push(item);
       migratedCount += 1;
       return {
         ...current,
@@ -1007,8 +1068,3 @@ function migrateLegacyExamples(dictionary, report) {
     report.repairs.push(`${migratedCount} definition examples migrated to linked corpus items`);
   }
 }
-
-module.exports = {
-  migrateLegacyDictionary,
-  migrateLegacyDictionaryPayload,
-};

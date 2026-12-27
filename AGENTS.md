@@ -20,7 +20,7 @@
 ### 数据与存储
 
 - 实体 ID 在整个词典内唯一。导入和旧格式转换在边界集中校验；普通保存依靠服务端生成 ID、数据库约束和事务，不为随机 UUID 碰撞扫描无关模块。
-- SQLite 是唯一的正式运行期主存储。旧 JSON 只作为导入、导出和目录迁移格式；兼容逻辑只放在 conversion service、`lib/legacy-dictionary-migration.js` 或显式迁移脚本中，不重新引入 JSON runtime repository、双写或存储后端开关。前端因新数据模型出问题时修前端，不绕回旧模型。
+- SQLite 是唯一的正式运行期主存储。旧 JSON 只作为导入、导出和目录迁移格式；兼容逻辑只放在 conversion service、`lib/legacy-dictionary-migration.mts` 或显式迁移脚本中，不重新引入 JSON runtime repository、双写或存储后端开关。前端因新数据模型出问题时修前端，不绕回旧模型。
 - 不设计运行时 schema 迁移链，不引入 `schema_migrations` 表，不在启动时静默升级旧 schema。确需处理旧数据库时，用显式转换服务或独立脚本，并先取得开发者确认。
 - 旧数据库导出 JSON 后重新导入新结构，成本视为零：不以“省一次重新导入”为理由捆绑或推迟改动，也不预留空列；schema 什么时候改，只看代码耦合和设计是否成熟。
 - 词典内容和词典级设置写入该词典的 SQLite 数据库，全局界面偏好写入 `data/index.json`；滚动位置、面板展开、抽屉开闭等进程 UI 状态不持久化。

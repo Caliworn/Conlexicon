@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 
 const { normalizeDictionary } = require("../lib/dictionary-model.mts");
-const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service");
+const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service.mts");
 const { buildQualityIssues } = require("../lib/quality-model.mts");
 const { arrangeTags, effectiveEntryTags, tagMoveStep, tagMoveToIndex } = require("../lib/tag-model.mts");
 const { callApi } = require("./repository-contract");

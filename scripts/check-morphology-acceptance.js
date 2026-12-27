@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
-const { importDictionaryFromJsonPayload } = require("../lib/dictionary-conversion-service");
+const { importDictionaryFromJsonPayload } = require("../lib/dictionary-conversion-service.mts");
 const { normalizeMorphologyInput } = require("../lib/morphology-validation.mts");
 const {
   applyMorphologyRuleSyntax,
@@ -311,6 +311,25 @@ async function checkLegacyConversion(repository, dataDir) {
   assert.match(manual.morphologyTables[0].notes, /原标题：Borrowed degree forms/);
   assert.ok(manual.morphologyTables.some((item) => item.overrides.some(({ value }) => value === "panusi")));
   assert.equal(entryByLemma(converted, "none").morphologyTables.length, 0);
+
+  // A shorthand override selects the group's first table by key. Printing a
+  // numeric ID for the UI must not bind its cells to a different, string ID.
+  const keyCases = importDictionaryFromJsonPayload({
+    name: "Group keys",
+    morphology: { templateGroups: [{ id: "1", tables: [{ id: "first" }, { id: "second" }] }] },
+    entries: ["1", 1].map((templateGroupId, index) => ({
+      id: `entry-key-${index}`, lemma: `key${index}`, morphologyMode: "manual",
+      morphologyGroups: [{
+        templateGroupId, note: "group note", overrides: {
+          "0,0": "shorthand", first: { "0,1": "explicit" }, second: { "0,0": "other" },
+        },
+      }],
+    })),
+  }).dictionary.entries;
+  const forms = entry => entry.morphologyTables.map(table => table.overrides.map(cell => cell.value));
+  assert.deepEqual(forms(keyCases[0]), [["shorthand", "explicit"], ["other"]]);
+  assert.deepEqual(forms(keyCases[1]), [["explicit"], ["other"]]);
+  assert.equal(keyCases[0].morphologyTables[0].notes, "group note");
 
   const withDefinitionTags = structuredClone(legacy);
   const mixed = entryByLemma(withDefinitionTags, "kasa");

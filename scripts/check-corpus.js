@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { createTempSqliteRepository, requireSqliteRuntime } = require("./sqlite-check-utils");
-const { importDictionaryFromJsonPayload } = require("../lib/dictionary-conversion-service");
+const { importDictionaryFromJsonPayload } = require("../lib/dictionary-conversion-service.mts");
 const { CorpusQualityService } = require("../lib/corpus-quality-service.mts");
 const { callApi } = require("./repository-contract");
 

@@ -1,25 +1,32 @@
-const { apiError } = require("./api-error.mts");
-const { normalizeImportedDictionary } = require("./dictionary-model.mts");
-const { migrateLegacyDictionaryPayload } = require("./legacy-dictionary-migration");
+import { apiError } from "./api-error.mts";
+import { normalizeImportedDictionary, type DictionarySnapshot } from "./dictionary-model.mts";
+import { migrateLegacyDictionaryPayload } from "./legacy-dictionary-migration.mts";
 
 const JSON_EXPORT_PROFILES = new Set(["legacy-json", "portable-json"]);
 
-function httpError(message, status, code, details) {
-  return apiError(message, status, code, details);
+interface ImportOptions {
+  profile?: string | null;
+  sourceProfile?: string | null;
+  regenerateId?: boolean;
 }
 
-function normalizeExportFormat(value) {
+interface ExportOptions {
+  format?: string | null;
+  profile?: string | null;
+}
+
+function normalizeExportFormat(value: unknown) {
   return String(value || "json").trim().toLowerCase();
 }
 
-function normalizeJsonExportProfile(value) {
+function normalizeJsonExportProfile(value: unknown) {
   return String(value || "legacy-json").trim().toLowerCase();
 }
 
-function parseLegacyJsonDictionary(payload, options = {}) {
+export function parseLegacyJsonDictionary(payload: unknown, options: ImportOptions = {}) {
   const profile = normalizeJsonExportProfile(options.profile || options.sourceProfile);
   if (!JSON_EXPORT_PROFILES.has(profile)) {
-    throw httpError("Unsupported import profile", 400, "unsupported_import_profile", { profile });
+    throw apiError("Unsupported import profile", 400, "unsupported_import_profile", { profile });
   }
   const migration = migrateLegacyDictionaryPayload(payload, { regenerateId: options.regenerateId });
   return {
@@ -32,19 +39,19 @@ function parseLegacyJsonDictionary(payload, options = {}) {
   };
 }
 
-function importDictionaryFromJsonPayload(payload, options = {}) {
+export function importDictionaryFromJsonPayload(payload: unknown, options: ImportOptions = {}) {
   return parseLegacyJsonDictionary(payload, options);
 }
 
-function exportDictionarySnapshot(dictionary, options = {}) {
+export function exportDictionarySnapshot(dictionary: DictionarySnapshot, options: ExportOptions = {}) {
   const format = normalizeExportFormat(options.format);
   if (format !== "json") {
-    throw httpError("Unsupported export format", 400, "unsupported_export_format", { format });
+    throw apiError("Unsupported export format", 400, "unsupported_export_format", { format });
   }
 
   const profile = normalizeJsonExportProfile(options.profile);
   if (!JSON_EXPORT_PROFILES.has(profile)) {
-    throw httpError("Unsupported export profile", 400, "unsupported_export_profile", { profile });
+    throw apiError("Unsupported export profile", 400, "unsupported_export_profile", { profile });
   }
 
   return {
@@ -56,17 +63,10 @@ function exportDictionarySnapshot(dictionary, options = {}) {
   };
 }
 
-function createDictionaryConversionService() {
+export function createDictionaryConversionService() {
   return {
     parseLegacyJsonDictionary,
     importDictionaryFromJsonPayload,
     exportDictionarySnapshot,
   };
 }
-
-module.exports = {
-  createDictionaryConversionService,
-  exportDictionarySnapshot,
-  importDictionaryFromJsonPayload,
-  parseLegacyJsonDictionary,
-};

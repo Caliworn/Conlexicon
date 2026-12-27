@@ -3,7 +3,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
-const { importDictionaryFromJsonPayload } = require("../lib/dictionary-conversion-service");
+const { importDictionaryFromJsonPayload } = require("../lib/dictionary-conversion-service.mts");
 
 const ROOT = path.resolve(__dirname, "..");
 const REAL_DATA_DIR = path.join(ROOT, "data");

@@ -54,9 +54,7 @@
 
 ## 4. 标准转换服务
 
-已存在独立转换层 `lib/dictionary-conversion-service.js`。它不属于前端，也不属于某个 UI 页面；它是旧 JSON 导入解析和 JSON export profile 校验的标准入口。
-
-当前已落地的核心接口是：
+`lib/dictionary-conversion-service.mts` 是旧 JSON 解析、导入和导出格式校验的统一入口。导入接收原始数据，返回完整的词典快照和转换报告。导出需要完整快照，轻量工作区缺少词条和语料正文。
 
 ```js
 parseLegacyJsonDictionary(payload, options)
@@ -64,7 +62,7 @@ importDictionaryFromJsonPayload(payload, options)
 exportDictionarySnapshot(dictionary, options)
 ```
 
-其中 `lib/legacy-dictionary-migration.js` 负责旧 JSON 字段迁移和迁移报告，`SqliteDictionaryRepository.importDictionarySnapshot()` 负责把 normalized dictionary 写入 SQLite；目录级迁移由 `scripts/migrate-json-data-to-sqlite.js` 负责。转换服务不承担普通运行期写入。
+`lib/legacy-dictionary-migration.mts` 负责转换旧字段并记录修复和警告。词典模型在所有记录就位后核对来源、例句连接和形态单元格。`SqliteDictionaryRepository.importDictionarySnapshot()` 将规范化后的词典写入 SQLite。目录迁移由 `scripts/migrate-json-data-to-sqlite.js` 调用同一转换服务。
 
 ## 5. 导入流程
 
@@ -78,7 +76,7 @@ Legacy JSON 导入应分为几个明确阶段：
    - 在展开对象、过滤空行和转换文本前检查原值。词条、释义、例句、IPA 映射和语料条目列表可以省略或明确给 `[]`。提供时必须是对象数组，文本字段须为字符串，词条和释义的标签须为字符串数组。也检查旧语料块、层和单元的结构及正文，避免错误数据被转成空语料。
    - 旧 `meaning`、`example`、释义 `notes` 和字符串来源按旧格式解析。释义同时有 `examples` 和旧 `example` 时，保留原连接，再追加由旧文本生成的语料。当前格式的例句须连接文件中的语料。普通映射和旧 `stressMappings` 都先检查 `from`、`to`、`before`、`after` 的文本类型，再合并及转换重音。音节、重音和键盘的字段格式见 [IPA 写入校验](API_CONTRACT.md#ipa-写入校验)。
    - 旧语料块和层的 `unitIds` 提供时须为字符串数组。缺少 ID 或 ID 只有空白的单元分别生成新 ID，按原顺序放在未分组语料中。空引用不能指向这些单元。同一单元出现在多个连接中只放一次。不同单元提供相同的非空 ID 时，去掉首尾空白后按实体 ID 冲突拒绝整本词典。
-   - 由 `lib/legacy-dictionary-migration.js` 处理旧字段，例如旧释义/例句字段（`definition.example` 转成未分组语料并连接，相同文本不合并）、旧来源文本字段、旧语料块与单元（块转成分组，空标题的块取“未命名块 N”，重名的块加序号而不合并；先放块的直属单元，再按顺序放各层单元，单元保留 ID 和顺序，孤立单元转成未分组语料；层名、发言人、模态、备注、标签与属性转成 `%` 注释行，块或层有这类信息但没有单元时生成一条只有注释的语料；被多处链接的单元保留首处并记 warning）、各版本的语料与例句渲染对象及对齐开关（Gloss 有什么就渲染什么，导入时一律丢弃）、旧 IPA `stressMappings`、旧 IPA 字符串 `syllable.vowels`（有空格、逗号或顿号时按分隔符拆成数组，和运行时读取一致；没有时逐字符拆开，基字保留组合附加符）、旧设置字段，以及旧形态 `morphology.tables` / `entry.morphology` 结构。
+   - 由 `lib/legacy-dictionary-migration.mts` 处理旧字段，例如旧释义/例句字段（`definition.example` 转成未分组语料并连接，相同文本不合并）、旧来源文本字段、旧语料块与单元（块转成分组，空标题的块取“未命名块 N”，重名的块加序号而不合并；先放块的直属单元，再按顺序放各层单元，单元保留 ID 和顺序，孤立单元转成未分组语料；层名、发言人、模态、备注、标签与属性转成 `%` 注释行，块或层有这类信息但没有单元时生成一条只有注释的语料；被多处链接的单元保留首处并记 warning）、各版本的语料与例句渲染对象及对齐开关（Gloss 有什么就渲染什么，导入时一律丢弃）、旧 IPA `stressMappings`、旧 IPA 字符串 `syllable.vowels`（有空格、逗号或顿号时按分隔符拆成数组，和运行时读取一致；没有时逐字符拆开，基字保留组合附加符）、旧设置字段，以及旧形态 `morphology.tables` / `entry.morphology` 结构。
    - 记录发生过的 legacy 字段转换。
    - 迁移会移除旧的空释义。判断空释义时也看 `definitions[].tags`，只有标签的释义会保留。
    - 文件没有 `tagRegistry` 时，由 `partOfSpeechTags`、`tagSortOrder`、`tagDisplayMap`、`redHighlightTags` 和词典中实际在用的标签生成登记表，并从 settings 移除这四项（见 5.1）。

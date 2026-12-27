@@ -3,7 +3,7 @@
 // its definitions' tags, whichever layer a tag is stored on.
 const assert = require("node:assert/strict");
 
-const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service");
+const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service.mts");
 const { normalizeDictionary } = require("../lib/dictionary-model.mts");
 const { morphologyMatchContexts, resolveAutomaticTables } = require("../lib/morphology-model.mts");
 const { buildQualityIssues } = require("../lib/quality-model.mts");

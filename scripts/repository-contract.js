@@ -3,8 +3,8 @@ const { Readable } = require("node:stream");
 
 const { assertUniqueDictionaryEntityIds, normalizeDictionary } = require("../lib/dictionary-model.mts");
 const { createApiRouter } = require("../lib/api-routes");
-const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service");
-const { migrateLegacyDictionary } = require("../lib/legacy-dictionary-migration");
+const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service.mts");
+const { migrateLegacyDictionary } = require("../lib/legacy-dictionary-migration.mts");
 const morphologyModel = require("../lib/morphology-model.mts");
 const ipaModel = require("../lib/ipa-model.mts");
 const { DEFAULT_TOOL_NAV_ORDER } = require("../lib/dictionary-data-model.mts");
