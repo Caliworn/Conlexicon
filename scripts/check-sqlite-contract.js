@@ -6,30 +6,14 @@ const path = require("node:path");
 const { serializeApiError } = require("../lib/api-error");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
 const { runRepositoryContractTests } = require("./repository-contract");
-const {
-  requireSqliteRuntime,
-  sampleSqliteDictionary,
-  sqliteRepositoryOptions,
-} = require("./sqlite-check-utils");
-
-async function createSqliteRepositoryContractContext() {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-sqlite-contract-"));
-  const repository = new SqliteDictionaryRepository(sqliteRepositoryOptions(dataDir));
-  return {
-    repository,
-    async cleanup() {
-      repository.close();
-      await fs.rm(dataDir, { recursive: true, force: true });
-    },
-  };
-}
+const { createTempSqliteRepository, requireSqliteRuntime, sampleSqliteDictionary } = require("./sqlite-check-utils");
 
 async function checkSqliteJsonReads() {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-sqlite-json-"));
-  let repository = new SqliteDictionaryRepository(sqliteRepositoryOptions(dataDir));
+  let repository = new SqliteDictionaryRepository({ dataDir });
   const reopenRepository = () => {
     repository.close();
-    repository = new SqliteDictionaryRepository(sqliteRepositoryOptions(dataDir));
+    repository = new SqliteDictionaryRepository({ dataDir });
   };
   try {
     const dictionary = await repository.createDictionary(sampleSqliteDictionary());
@@ -139,9 +123,7 @@ async function main() {
 
   await checkSqliteJsonReads();
   const result = await runRepositoryContractTests({
-    name: "sqlite",
-    createRepository: createSqliteRepositoryContractContext,
-    stopAfter: "all",
+    createRepository: () => createTempSqliteRepository("conlexicon-sqlite-contract-"),
   });
   console.log(`SQLite repository contract checks passed through ${result.completedStage}.`);
 }

@@ -5,7 +5,6 @@ const { performance } = require("node:perf_hooks");
 
 const { ENTRY_SEARCH_FIELD_KEYS } = require("../lib/entry-search-model.mts");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
-const { sqliteRepositoryOptions } = require("./sqlite-check-utils");
 
 const ENTRY_PAGE_SIZE = 200;
 const ROOT_GROUP_PAGE_SIZE = 100;
@@ -117,7 +116,7 @@ async function main() {
   if (!dictionaryId) {
     throw new Error("No dictionary ID was supplied and the data index has no active dictionary.");
   }
-  const repository = new SqliteDictionaryRepository(sqliteRepositoryOptions(dataDir));
+  const repository = new SqliteDictionaryRepository({ dataDir });
   try {
     const entryScenario = (key, query, fields, fuzzyFields) => ({
       key,

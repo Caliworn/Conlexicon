@@ -8,14 +8,6 @@ if (compileCache.status === nodeModule.constants.compileCacheStatus.FAILED) {
   console.warn(`Compile cache unavailable, starting without it: ${compileCache.message}`);
 }
 const path = require("node:path");
-const {
-  DEFAULT_INDEX,
-  assertUniqueDictionaryEntityIds,
-  normalizeDictionary,
-  normalizeUiLanguage,
-  normalizeUiSkin,
-  normalizeUiTheme,
-} = require("./lib/dictionary-model");
 const { createHttpServer } = require("./lib/http-server");
 const { SqliteDictionaryRepository } = require("./lib/sqlite-dictionary-repository");
 
@@ -24,23 +16,11 @@ const dataDir = process.env.CONLEXICON_DATA_DIR ? path.resolve(process.env.CONLE
 const port = Number(process.env.PORT || 4173);
 const lanDebug = process.env.CONLEXICON_LAN_DEBUG;
 
-function repositoryOptions() {
-  return {
-    dataDir,
-    defaultIndex: DEFAULT_INDEX,
-    normalizeDictionary,
-    normalizeUiLanguage,
-    normalizeUiSkin,
-    normalizeUiTheme,
-    validateDictionary: assertUniqueDictionaryEntityIds,
-  };
-}
-
 function createRepository() {
   if (!SqliteDictionaryRepository.isRuntimeAvailable()) {
     throw new Error("SQLite repository requires a Node runtime with node:sqlite support");
   }
-  return new SqliteDictionaryRepository(repositoryOptions());
+  return new SqliteDictionaryRepository({ dataDir });
 }
 
 const repository = createRepository();

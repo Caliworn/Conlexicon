@@ -158,12 +158,9 @@ A13（局部保存后整本重新规范化）与 A14（前端完整词典快照�
 - **证据**：在内存中包装 `SqliteDictionaryRepository.prototype.queryEntries()`，只对该查询的第一页将 `hasMore` 从 true 改为 false、`nextCursor` 改为空串，保留原本的 2 条结果和 total=3；整个 `check-entry-search-consistency.js` 仍以成功状态退出。没有改写文件或真实数据。
 - **处理方向与验收**：从固定夹具的预期命中数断言第一页仍有下一页及非空游标，无条件读取第二页，并比较两页拼接结果与完整预期 ID 列表。保留这项内存故障作为验收方式：修复后相同故障应使检查失败。严格搜索的对应检查已经显式断言 `hasMore`，不需要为此重写整套分页测试。
 
-### C16（P3）：测试内部保留没有当前调用需求的兼容与静默兜底
+### C16（P3） 分页断言从被测游标读取预期偏移
 
-- **定位**：`scripts/repository-contract.js` 的 `runRepositoryContractTests()`（约 2214–2217 行）；`scripts/check-json-directory-conversion.js` 的 `targetRepository.close?.()`（约 121 行）；`scripts/check-entry-search-consistency.js` 的 `queryOffset()`（约 23–32 行）。
-- **已确认事实**：仓库内 `runRepositoryContractTests()` 只有 `check-sqlite-contract.js` 一个调用方，factory 固定返回 `{ repository, cleanup }`，其中 repository 固定为 `SqliteDictionaryRepository`，具备 `ensureDataStore()`。当前 helper 仍支持 `context.repository || context`，把缺失 cleanup 替换为空函数，并可选调用初始化。目录转换测试的 repository 在进入 try 前已直接构造，`close()` 也不是可选方法。搜索测试的游标来自被测 repository，解析失败或 offset 缺失却静默返回 0。
-- **影响与证据边界**：这些兜底不保护外部输入；夹具契约出错时可能跳过资源清理／初始化，或让参考逻辑退化为第一页。尚未复现当前 factory 遗漏清理；生产端会先校验游标，因此不能把 `queryOffset()` 的 catch 直接说成当前已复现的非法游标漏报。C15 的分页漏报已单独复现。
-- **处理方向**：按当前 factory 形状直接解构并调用必需方法；目录转换测试直接调用 `close()`。分页预期切片由测试明确给定页偏移，不依赖服务端游标内的 offset；若保留解析辅助，解析失败应直接失败。不要机械删除 `repository?.close()`：形态验收与生成词典测试在 try 内才初始化 repository，初始化前异常时的清理保护有实际用途。
+`scripts/check-entry-search-consistency.js` 的 `queryOffset()` 解析游标失败时静默返回 0。由夹具明确指定预期的页偏移，与 C15 合并处理。
 
 ### C17（P3）：部分样式检查验证测试自身或锁死等价源码写法
 
@@ -171,13 +168,6 @@ A13（局部保存后整本重新规范化）与 A14（前端完整词典快照�
 - **已确认事实**：310–314 行只用同文件声明的配方表和本地 helper 检查硬编码非法组合，不读取应用或样式实现；真正针对产品声明的配方检查在它们前后，应该保留。主题开关检查则要求 class 的完整顺序，并逐条匹配赋值语句的字面形式。
 - **证据**：仅在内存读取 `index.html` 时，将 `class="secondary-button utility-button theme-toggle-button"` 改成相同三个 class 的另一排列，其余字节不变；`check-style-contract.js` 立即以 “Theme toggle must provide both current-state glyphs and an accessible light-theme default” 失败。HTML class 集合未变，但测试把顺序当成了行为要求。
 - **处理方向与验收**：移除仅自检配方表的否定断言，保留实际产品声明的配方校验；HTML 按属性及 class 集合检查，交互状态用现有 VM 方式执行相关函数并检查标签、dataset 与 ARIA。只改 class 顺序的等价输入应通过，缺失必要 class／ARIA 或错误状态更新应失败。不要因此删除材质归属、token 边界、无障碍与性能架构的有效契约断言。
-
-### C19（P3）：repository 对必需模型依赖提供 identity／空校验兜底
-
-- **定位**：`lib/sqlite-dictionary-repository.js` 构造器约 508–512 行。
-- **已确认事实**：`normalizeDictionary` 缺失时退回原样返回，`validateDictionary` 缺失时退回空函数，三个 UI 规范化依赖也有各自的简化实现。当前服务入口、目录转换、压力数据生成及测试的所有仓库内构造路径均传入共享模型函数，没有找到这些降级实现的现行消费者。
-- **影响与边界**：漏接必需依赖时会静默取消规范化／全量导入唯一性校验，或使用与共享模型不同的 UI 默认规则，而不是暴露接线错误。当前正常服务入口已提供全部依赖，未复现 HTTP 路径绕过校验；不将本项表述为当前数据损坏或安全漏洞。
-- **处理方向**：必需依赖直接按当前契约使用，或集中引用唯一共享模型，不保留 identity／空校验替身；无需为内部依赖再增加一套逐次输入校验。可选的缓存实例／缓存配置确有默认构造用途，不在此清理范围。验收正常启动、导入重复 ID 拒绝、偏好规范化及完整测试。
 
 ## 5. 待测量或待决定的风险
 
@@ -210,7 +200,6 @@ A13（局部保存后整本重新规范化）与 A14（前端完整词典快照�
 
 1. **A17、A19**：修正视图缓存预算和关系读取的重复详情查询。
    **A20** 单独处理词条内部的增量持久化；例句连接随词条保存整体重写，按 ID 比较释义时要同样保留连接；先测量代表性单字段保存与批处理，再决定实施顺序。
-   **C19** 随 repository 依赖整理。
 2. **C09** 剩余部分随相关工作清理。**C13、C14** 删除冗余列和索引，可与 R09 的排序索引测量一起做。
    **C15** 优先补足分页漏报；**C16、C17** 可在同一轮测试精简中处理，保留现行行为和架构契约。
 3. 按 A41 的复现场景核对请求体顶层类型与写入边界。

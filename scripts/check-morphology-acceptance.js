@@ -25,7 +25,7 @@ const { buildLegacyStressDictionary } = require("./generate-stress-dictionary");
 const { callApi } = require("./repository-contract");
 const draftModel = require("../lib/morphology-draft-model.mts");
 const {
-  createTempSqliteRepository, morphologyFormOverride, morphologyTableFixture, requireSqliteRuntime, sqliteRepositoryOptions,
+  createTempSqliteRepository, morphologyFormOverride, morphologyTableFixture, requireSqliteRuntime,
 } = require("./sqlite-check-utils");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
 
@@ -294,7 +294,7 @@ async function checkLegacyConversion(repository, dataDir) {
   assert.equal(migration.migratedCount, 1);
   assert.equal(migration.failedCount, 0);
   assert.equal(migration.targetActiveDictionaryId, legacy.id);
-  const migratedRepository = new SqliteDictionaryRepository(sqliteRepositoryOptions(targetDataDir));
+  const migratedRepository = new SqliteDictionaryRepository({ dataDir: targetDataDir });
   try {
     compareLegacyForms(legacy, await migratedRepository.getDictionarySnapshot(legacy.id));
   } finally {

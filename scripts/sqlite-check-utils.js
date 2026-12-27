@@ -2,31 +2,12 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 
-const {
-  DEFAULT_INDEX,
-  assertUniqueDictionaryEntityIds,
-  normalizeDictionary,
-  normalizeUiLanguage,
-  normalizeUiSkin,
-  normalizeUiTheme,
-} = require("../lib/dictionary-model");
+const { normalizeDictionary } = require("../lib/dictionary-model");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
-
-function sqliteRepositoryOptions(dataDir) {
-  return {
-    dataDir,
-    defaultIndex: DEFAULT_INDEX,
-    normalizeDictionary,
-    normalizeUiLanguage,
-    normalizeUiSkin,
-    normalizeUiTheme,
-    validateDictionary: assertUniqueDictionaryEntityIds,
-  };
-}
 
 async function createTempSqliteRepository(prefix = "conlexicon-sqlite-check-") {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
-  const repository = new SqliteDictionaryRepository(sqliteRepositoryOptions(dataDir));
+  const repository = new SqliteDictionaryRepository({ dataDir });
   return {
     dataDir,
     repository,
@@ -116,5 +97,4 @@ module.exports = {
   morphologyTableFixture,
   requireSqliteRuntime,
   sampleSqliteDictionary,
-  sqliteRepositoryOptions,
 };

@@ -5,7 +5,7 @@ const path = require("node:path");
 const { normalizeDictionary } = require("../lib/dictionary-model");
 const { importDictionaryFromJsonPayload } = require("../lib/dictionary-conversion-service");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
-const { requireSqliteRuntime, sqliteRepositoryOptions } = require("./sqlite-check-utils");
+const { requireSqliteRuntime } = require("./sqlite-check-utils");
 const { buildDictionary, generateStressDictionary } = require("./generate-stress-dictionary");
 const { buildMorphologyTestDictionary, writeMorphologyTestData } = require("./generate-morphology-test-dictionary");
 
@@ -42,7 +42,7 @@ async function main() {
   let repository;
   try {
     const result = await generateStressDictionary({ dataDir: path.join(tempRoot, "stress"), entryCount: 256 });
-    repository = new SqliteDictionaryRepository(sqliteRepositoryOptions(result.dataDir));
+    repository = new SqliteDictionaryRepository({ dataDir: result.dataDir });
     const stored = await repository.getDictionarySnapshot(result.dictionary.id);
     assert.equal(stored.entries.length, 256);
     for (const entry of stress.entries) {

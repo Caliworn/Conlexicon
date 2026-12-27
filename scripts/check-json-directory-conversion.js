@@ -3,29 +3,10 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 
-const {
-  DEFAULT_INDEX,
-  assertUniqueDictionaryEntityIds,
-  normalizeDictionary,
-  normalizeUiLanguage,
-  normalizeUiSkin,
-  normalizeUiTheme,
-} = require("../lib/dictionary-model");
+const { DEFAULT_INDEX, normalizeDictionary } = require("../lib/dictionary-model");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
 const { migrateJsonDataDirectoryToSqlite } = require("./migrate-json-data-to-sqlite");
 const { requireSqliteRuntime } = require("./sqlite-check-utils");
-
-function repositoryOptions(dataDir) {
-  return {
-    dataDir,
-    defaultIndex: DEFAULT_INDEX,
-    normalizeDictionary,
-    normalizeUiLanguage,
-    normalizeUiSkin,
-    normalizeUiTheme,
-    validateDictionary: assertUniqueDictionaryEntityIds,
-  };
-}
 
 async function readSourceSnapshot(dataDir, dictionaryIds) {
   const snapshot = {
@@ -66,7 +47,7 @@ async function checkMixedDirectory(tempRoot) {
     ["invalid_import_payload", "migrated", "invalid_import_payload", "migrated"]);
   assert.match(report.dictionaries[0].error.message, /entries\[0\]\.definitions\[0\]/);
   assert.match(report.dictionaries[2].error.message, /settings\.ipa\.stressMappings\[0\]\.to/);
-  const repository = new SqliteDictionaryRepository(repositoryOptions(targetDataDir));
+  const repository = new SqliteDictionaryRepository({ dataDir: targetDataDir });
   try {
     const state = await repository.readState();
     assert.deepEqual(state.dictionaries.map(({ id }) => id), ["dict-old", "dict-empty"]);
@@ -86,7 +67,7 @@ async function main() {
   const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-json-directory-conversion-"));
   const sourceDataDir = path.join(tempRoot, "source-data");
   const targetDataDir = path.join(tempRoot, "target-data");
-  const targetRepository = new SqliteDictionaryRepository(repositoryOptions(targetDataDir));
+  const targetRepository = new SqliteDictionaryRepository({ dataDir: targetDataDir });
 
   try {
     const first = normalizeDictionary({
@@ -156,7 +137,7 @@ async function main() {
     await checkMixedDirectory(tempRoot);
     console.log("JSON directory conversion check passed.");
   } finally {
-    targetRepository.close?.();
+    targetRepository.close();
     await fs.rm(tempRoot, { recursive: true, force: true });
   }
 }

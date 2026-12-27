@@ -2,14 +2,6 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
-const {
-  DEFAULT_INDEX,
-  assertUniqueDictionaryEntityIds,
-  normalizeDictionary,
-  normalizeUiLanguage,
-  normalizeUiSkin,
-  normalizeUiTheme,
-} = require("../lib/dictionary-model");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
 const { importDictionaryFromJsonPayload } = require("../lib/dictionary-conversion-service");
 
@@ -427,25 +419,13 @@ async function assertSafeTargetDirectory(dataDir) {
   return target;
 }
 
-function repositoryOptions(dataDir) {
-  return {
-    dataDir,
-    defaultIndex: DEFAULT_INDEX,
-    normalizeDictionary,
-    normalizeUiLanguage,
-    normalizeUiSkin,
-    normalizeUiTheme,
-    validateDictionary: assertUniqueDictionaryEntityIds,
-  };
-}
-
 async function generateStressDictionary({ dataDir, entryCount = DEFAULT_ENTRY_COUNT }) {
   if (!SqliteDictionaryRepository.isRuntimeAvailable()) {
     throw new Error("SQLite runtime is unavailable");
   }
   const target = await assertSafeTargetDirectory(dataDir);
   const dictionary = buildDictionary(entryCount);
-  const repository = new SqliteDictionaryRepository(repositoryOptions(target));
+  const repository = new SqliteDictionaryRepository({ dataDir: target });
   try {
     await repository.importDictionary(dictionary);
     return {

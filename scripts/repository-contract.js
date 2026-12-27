@@ -1,14 +1,7 @@
 const assert = require("node:assert/strict");
 const { Readable } = require("node:stream");
 
-const {
-  DEFAULT_INDEX,
-  assertUniqueDictionaryEntityIds,
-  normalizeDictionary,
-  normalizeUiLanguage,
-  normalizeUiSkin,
-  normalizeUiTheme,
-} = require("../lib/dictionary-model");
+const { assertUniqueDictionaryEntityIds, normalizeDictionary } = require("../lib/dictionary-model");
 const { createApiRouter } = require("../lib/api-routes");
 const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service");
 const { migrateLegacyDictionary } = require("../lib/legacy-dictionary-migration");
@@ -2276,26 +2269,15 @@ async function checkReadApiConsistency(repository) {
   }
 }
 
-async function runRepositoryContractTests(options = {}) {
-  assert.equal(typeof options.createRepository, "function", "createRepository option is required");
-  const stopAfter = options.stopAfter || "all";
+async function runRepositoryContractTests({ createRepository, stopAfter = "all" }) {
   assert.ok(
     Object.hasOwn(CONTRACT_STAGES, stopAfter),
     `Unknown repository contract stopAfter stage: ${stopAfter}`,
   );
   const shouldStopAfter = (stage) => CONTRACT_STAGES[stage] >= CONTRACT_STAGES[stopAfter];
-  const context = await options.createRepository({
-    defaultIndex: DEFAULT_INDEX,
-    normalizeDictionary,
-    normalizeUiLanguage,
-    normalizeUiSkin,
-    normalizeUiTheme,
-    validateDictionary: assertUniqueDictionaryEntityIds,
-  });
-  const repository = context.repository || context;
-  const cleanup = context.cleanup || (async () => {});
+  const { repository, cleanup } = await createRepository();
   try {
-    await repository.ensureDataStore?.();
+    await repository.ensureDataStore();
 
     let state = await repository.readState();
     assert.equal(state.activeDictionaryId, "");

@@ -4,8 +4,6 @@ const path = require("node:path");
 
 const {
   DEFAULT_INDEX,
-  assertUniqueDictionaryEntityIds,
-  normalizeDictionary,
   normalizeUiDensity,
   normalizeUiLanguage,
   normalizeUiSkin,
@@ -13,18 +11,6 @@ const {
 } = require("../lib/dictionary-model");
 const { createDictionaryConversionService } = require("../lib/dictionary-conversion-service");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
-
-function repositoryOptions(dataDir) {
-  return {
-    dataDir,
-    defaultIndex: DEFAULT_INDEX,
-    normalizeDictionary,
-    normalizeUiLanguage,
-    normalizeUiSkin,
-    normalizeUiTheme,
-    validateDictionary: assertUniqueDictionaryEntityIds,
-  };
-}
 
 function usage() {
   return [
@@ -152,7 +138,7 @@ async function migrateJsonDataDirectoryToSqlite({
   }
   await assertTargetDirectoryIsSafe(sourceResolved, targetResolved);
 
-  const targetRepository = new SqliteDictionaryRepository(repositoryOptions(targetResolved));
+  const targetRepository = new SqliteDictionaryRepository({ dataDir: targetResolved });
   const startedAt = new Date().toISOString();
   const report = {
     kind: "conlexicon-json-to-sqlite-migration",
@@ -206,16 +192,16 @@ async function migrateJsonDataDirectoryToSqlite({
     await targetRepository.updateIndex(() => ({
       activeDictionaryId,
       dictionaryIds: migratedIds,
-      uiLanguage: targetRepository.normalizeUiLanguage(sourceIndex.uiLanguage),
-      uiTheme: targetRepository.normalizeUiTheme(sourceIndex.uiTheme),
-      uiSkin: targetRepository.normalizeUiSkin(sourceIndex.uiSkin),
+      uiLanguage: sourceIndex.uiLanguage,
+      uiTheme: sourceIndex.uiTheme,
+      uiSkin: sourceIndex.uiSkin,
       uiDensity: sourceIndex.uiDensity,
     }));
     report.targetActiveDictionaryId = activeDictionaryId;
     report.finishedAt = new Date().toISOString();
     return report;
   } finally {
-    targetRepository.close?.();
+    targetRepository.close();
   }
 }
 

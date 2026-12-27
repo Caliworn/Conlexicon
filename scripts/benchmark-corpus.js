@@ -9,7 +9,7 @@ const { CorpusQualityService } = require("../lib/corpus-quality-service");
 const { ENTRY_SEARCH_FIELD_KEYS } = require("../lib/entry-search-model.mts");
 const { SqliteDictionaryRepository } = require("../lib/sqlite-dictionary-repository");
 const { DICTIONARY_ID, generateStressDictionary } = require("./generate-stress-dictionary");
-const { requireSqliteRuntime, sqliteRepositoryOptions } = require("./sqlite-check-utils");
+const { requireSqliteRuntime } = require("./sqlite-check-utils");
 
 const PAGE_SIZE = 100;
 const ITEMS_PER_GROUP = 250;
@@ -138,7 +138,7 @@ async function benchmarkSize(total, options) {
   let repository = null;
   try {
     await generateStressDictionary({ dataDir, entryCount: options.entries });
-    repository = new SqliteDictionaryRepository(sqliteRepositoryOptions(dataDir));
+    repository = new SqliteDictionaryRepository({ dataDir });
     const linkedItems = addCorpusItems(repository, total);
     const id = DICTIONARY_ID;
     const db = repository.openDictionaryDatabase(id);

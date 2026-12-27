@@ -12,7 +12,6 @@ const {
   createTempSqliteRepository,
   requireSqliteRuntime,
   sampleSqliteDictionary,
-  sqliteRepositoryOptions,
 } = require("./sqlite-check-utils");
 
 function checkDescriptorIdentity() {
@@ -410,7 +409,7 @@ async function checkRepositoryIntegration() {
       "a cursor must not be reused with a different query descriptor",
     );
     const otherProcessRepository = new SqliteDictionaryRepository({
-      ...sqliteRepositoryOptions(repository.dataDir),
+      dataDir: repository.dataDir,
       queryProcessEpoch: "other-process-epoch",
     });
     try {
