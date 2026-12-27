@@ -4,10 +4,11 @@ import TemplateProperties from "./TemplateProperties.vue";
 import TemplateImpact from "./TemplateImpact.vue";
 import type { Structure } from "./templates.ts";
 import { useWorkbench } from "./application.ts";
-import { inputValue, vDraft } from "./native.ts";
+import { inputValue, usePanelComposition, vDraft } from "./native.ts";
 
 defineProps<{ structure: Structure }>();
 const { local, actions: { template: commands }, views: { tables: { pane } } } = useWorkbench();
+const { composing, events } = usePanelComposition(commands.dock);
 </script>
 
 <template>
@@ -15,11 +16,11 @@ const { local, actions: { template: commands }, views: { tables: { pane } } } = 
     <!-- Keep the controls in a single nonmodal tool panel. Reparenting an
          input, even with moveBefore, discards Chromium's native undo stack.
          Only the narrow layout promotes this same dialog to the top layer. -->
-    <dialog id="morphologyDrawer" :open="!pane" :inert="structure.picking"
+    <dialog id="morphologyDrawer" v-on="events" :data-composing="composing || undefined" :open="!pane" :inert="structure.picking"
       :class="pane ? 'side-drawer morphology-drawer' : 'morphology-structure-rail'"
       :aria-labelledby="pane === 'trial' ? 'morphologyTrialHeading' : pane === 'properties'
         ? 'morphologyPropertiesHeading' : 'morphologyTrialHeading morphologyPropertiesHeading'"
-      @cancel.prevent="commands.close()" @click.self="commands.close()">
+      @cancel.prevent="!composing && commands.close()" @click.self="commands.close()">
       <TemplateTrial v-show="pane !== 'properties'" :trial="structure.trial" />
       <TemplateProperties v-show="pane !== 'trial'" :selected="structure.selected" />
     </dialog>

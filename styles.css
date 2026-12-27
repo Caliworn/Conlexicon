@@ -3569,6 +3569,17 @@ span.pending-source {
   color: inherit;
 }
 
+/* A rail cannot become display:none until the browser has settled its IME. */
+@container (width < 760px) {
+  .morphology-structure-rail[data-composing] {
+    display: block;
+  }
+
+  .morphology-structure-rail[data-composing] > :not(:focus-within) {
+    display: none;
+  }
+}
+
 @container (width >= 760px) {
   .morphology-structure {
     grid-template-columns: minmax(0, 1fr) clamp(320px, 30cqi, 360px);
@@ -9166,6 +9177,14 @@ body:has(> :is(.modal-overlay, .network-overlay):not([hidden])) .app-nav {
 
   .tag-manager-layout {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tag-display-dock[data-composing] .tag-display-panel {
+    grid-row: 1;
+  }
+
+  .tag-display-dock[data-composing] .tag-display-panel > :not(:focus-within) {
+    display: none;
   }
 }
 

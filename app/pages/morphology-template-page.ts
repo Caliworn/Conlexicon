@@ -321,8 +321,8 @@ export default function createMorphologyTemplatePage() {
     layoutRequest++;
     if (page.view === "tables" && !page.selectedTableId) page.selectedTableId = page.draft.slots[0]?.tables[0]?.id || "";
     const focus = morphologyFocusSnapshot(panel);
-    if (page.view !== "structure" || !morphologyStructureIsNarrow()) page.drawer = null;
     const drawer = panel.querySelector<HTMLDialogElement>(".morphology-drawer[open]");
+    if (page.view !== "structure" || shouldDock(drawer)) page.drawer = null;
     if (drawer && !page.drawer) hideSideDrawer(drawer);
     drag.finish();
     renderMorphologyTemplateDerived(dictionary);
@@ -367,9 +367,7 @@ export default function createMorphologyTemplatePage() {
       shell.measureStickyViewHeader(header);
       panel.style.setProperty("--morphology-workspace-height", shell.mobileShellMode() ? `${workspace.clientHeight}px` : "100dvh");
       updateMorphologyTableListHeight();
-      if (panel.querySelector<HTMLDialogElement>(".morphology-drawer[open]") && !morphologyStructureIsNarrow()) {
-        closeMorphologyDrawer({ docked: true });
-      }
+      dockMorphologyDrawer();
     };
     if (morphologyLayoutObserver) return update();
     morphologyLayoutObserver = new ResizeObserver(update);
@@ -422,6 +420,16 @@ export default function createMorphologyTemplatePage() {
       const dialog = dom.panel.querySelector<HTMLDialogElement>(".morphology-drawer");
       if (page.drawer && dialog && !dialog.open) showSideDrawer(dialog);
     });
+  }
+
+  function shouldDock(drawer: HTMLDialogElement | null) {
+    return !drawer?.hasAttribute("data-composing") && !morphologyStructureIsNarrow();
+  }
+
+  function dockMorphologyDrawer() {
+    if (!attachedPage?.drawer) return;
+    const drawer = dom.panel.querySelector<HTMLDialogElement>(".morphology-drawer[open]");
+    if (drawer && shouldDock(drawer)) closeMorphologyDrawer({ docked: true });
   }
 
   function closeMorphologyDrawer({ docked = false } = {}) {
@@ -1365,6 +1373,7 @@ export default function createMorphologyTemplatePage() {
     edits, trial,
     keydown: handleMorphologyPageKeydown,
     close: () => closeMorphologyDrawer(),
+    dock: dockMorphologyDrawer,
     open(pane: Pane) {
       const page = morphologyPageState();
       page.drawer = { pane, returnFocus: "drawer:" + pane };

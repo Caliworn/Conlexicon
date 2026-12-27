@@ -5,6 +5,60 @@ function compose(cdp, text) {
   return cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
 }
 
+// Both hiding an inline panel and closing a native modal commit an IME
+// candidate. Refocusing afterwards cannot restore a composition in progress.
+for (const view of ["morphology-tables", "tags"]) {
+  for (const docking of [true, false]) {
+    test(view + " keeps IME composition when the panel " + (docking ? "docks" : "collapses"), async ({ page, app }) => {
+      const narrow = { width: 320, height: 568 }, wide = { width: 1400, height: 820 };
+      const tags = view === "tags";
+      const field = page.locator(tags ? "#entryListTagDisplayLimitInput" : '[data-mtp-focus="prop-title"]');
+      const openPanel = () => page.locator(tags ? "#tagManagerDisplayToggle" : ".morphology-table-card").first().click();
+      await page.setViewportSize(wide);
+      await openView(page, view);
+      if (docking) await page.setViewportSize(narrow);
+      if (!tags || docking) await openPanel();
+      await field.selectText();
+      const original = await field.inputValue();
+      const cdp = await page.context().newCDPSession(page);
+      const writes = [];
+      page.on("request", request => {
+        if (request.method() === "PUT" && request.url().endsWith("/settings")) writes.push(request.postDataJSON());
+      });
+      const confirmed = tags ? "8" : "汉";
+      try {
+        await compose(cdp, tags ? "9" : "han");
+        await expect(field).toHaveValue(tags ? "9" : "han");
+        await page.setViewportSize(docking ? wide : narrow);
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await expect(field).toBeFocused();
+        await expect(field).toBeInViewport();
+        expect(writes).toEqual([]);
+        await cdp.send("Input.insertText", { text: confirmed });
+      } finally {
+        await cdp.detach();
+      }
+      if (docking) {
+        await expect(page.locator("dialog:modal")).toHaveCount(0);
+        await expect(field).toBeFocused();
+      } else {
+        await expect(field).toBeHidden();
+        await openPanel();
+      }
+      await expect(field).toHaveValue(confirmed);
+      if (tags) {
+        await expect.poll(async () => (await api(app, "GET", "/api/dictionaries/" + app.dictionaryId))
+          .settings.entryListTagDisplayLimit).toBe(8);
+        expect(writes).toHaveLength(1);
+      }
+      await field.press("Control+z");
+      await expect(field).toHaveValue(original);
+      await field.press("Control+y");
+      await expect(field).toHaveValue(confirmed);
+    });
+  }
+}
+
 // Chromium's last input can still be marked as composing. Observe both the
 // request and the item identity: "Ali" and "A礼仪" can each return one row.
 for (const mode of ["commit", "prefix", "cancel"]) {

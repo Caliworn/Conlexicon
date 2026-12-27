@@ -1,4 +1,4 @@
-import type { ObjectDirective } from "vue";
+import { nextTick, onBeforeUnmount, ref, type ObjectDirective } from "vue";
 
 // The browser owns text, IME composition, selection and the undo stack. A
 // session reads the live input at submit (also covers native replacement and
@@ -33,6 +33,28 @@ export const vDraft: ObjectDirective<NonNullable<TextField["input"]>, string> = 
     if (value !== oldValue && input.value !== value) input.value = value;
   },
 };
+
+// Hiding a dock or closing a native dialog blurs its field and accepts
+// unfinished IME text. Apply the latest width after the final input event.
+export function usePanelComposition(resume: () => void) {
+  const composing = ref(false);
+  let frame = 0;
+  function start() {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    composing.value = true;
+  }
+  function finish() {
+    if (!composing.value || frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      composing.value = false;
+      void nextTick(resume);
+    });
+  }
+  onBeforeUnmount(() => cancelAnimationFrame(frame));
+  return { composing, events: { compositionstart: start, compositionend: finish, focusout: finish } };
+}
 
 // V-model postpones its update while an IME candidate is visible. Native
 // autosave editors keep the pre-composition text for their save queue too.

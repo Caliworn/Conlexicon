@@ -3,7 +3,7 @@ import { isCompositionKey } from "../app/core/dom.ts";
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef } from "vue";
 import { useWorkbench } from "./application.ts";
 import { inlineEdits } from "./tags.ts";
-import { vDraft } from "./native.ts";
+import { usePanelComposition, vDraft } from "./native.ts";
 import { hideSideDrawer, showSideDrawer } from "../app/core/dialogs.ts";
 import type { SwitchName } from "../app/workspace/tag-api.ts";
 import {
@@ -18,6 +18,7 @@ const host = useTemplateRef<HTMLDialogElement>("host");
 const dismiss = useTemplateRef<HTMLButtonElement>("dismiss");
 const media = matchMedia("(min-width: 1025px)");
 const wide = ref(media.matches);
+const { composing, events } = usePanelComposition(resize);
 let opened = false;
 
 const switches = inlineEdits<SwitchName, boolean>();
@@ -76,6 +77,7 @@ function close() {
   emit("close");
 }
 async function resize() {
+  if (composing.value || wide.value === media.matches) return;
   const active = document.activeElement;
   const field = active instanceof HTMLElement && tags.display.value?.contains(active) ? active : null;
   field?.blur();
@@ -95,9 +97,9 @@ defineExpose({ open, wide });
 <template>
   <!-- Chromium discards native undo on reparenting. Keep this panel and
        promote its host to the top layer only for the narrow layout. -->
-  <dialog ref="host" :open="wide" :id="wide ? 'tagDisplayDock' : 'tagDisplayDrawer'"
+  <dialog ref="host" v-on="events" :data-composing="composing || undefined" :open="wide" :id="wide ? 'tagDisplayDock' : 'tagDisplayDrawer'"
     :class="wide ? 'tag-display-dock' : 'side-drawer'" :aria-label="tr('tagManagerDisplay')"
-    @click.self="close" @cancel.prevent="close">
+    @click.self="close" @cancel.prevent="!composing && close()">
     <aside class="settings-section tag-display-panel" :ref="tags.display" id="tagManagerDisplayPanel"
       :data-surface="wide ? 'content-shell' : undefined" :aria-label="tr('tagManagerDisplay')">
       <div class="form-heading compact-heading">
