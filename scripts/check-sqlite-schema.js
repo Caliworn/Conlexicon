@@ -3,6 +3,7 @@ const fs = require("node:fs/promises");
 const { normalizeEntryQuery } = require("../lib/entry-query-model.mts");
 const { normalizeDictionary } = require("../lib/dictionary-model.mts");
 const { planMorphologyWrite } = require("../lib/morphology-write-plan.mts");
+const { entryQueryWhereClauses } = require("../lib/sqlite-entry-filter.mts");
 
 const {
   createTempSqliteRepository,
@@ -217,10 +218,9 @@ async function runSqliteSchemaCheck() {
     await checkIncrementalMorphologyWrites(repository);
     const projectionDb = repository.openDictionaryDatabase(sourceDictionary.id);
     // The part filter reads effective tags through the (tag, entry_id) index of both tag tables.
-    const partFilter = repository.entryQueryWhereClauses(
-      projectionDb,
-      repository.dictionaryQueryContext(sourceDictionary.id),
-      normalizeEntryQuery({ filter: { part: "n" } }),
+    const partFilter = entryQueryWhereClauses(
+      repository.dictionaryQueryContext(sourceDictionary.id).tagRegistry,
+      normalizeEntryQuery({ filter: { part: "n" } }).filter,
     );
     const partPlan = projectionDb.prepare(`
       EXPLAIN QUERY PLAN

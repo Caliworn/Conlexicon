@@ -10,6 +10,7 @@ const { compareEntriesInListOrder } = require("./root-groups-reference");
 const {
   createTempSqliteRepository,
   morphologyTableFixture,
+  observePreparedSql,
   requireSqliteRuntime,
 } = require("./sqlite-check-utils");
 
@@ -287,6 +288,21 @@ async function checkBatchedRebuild(repository) {
   }
 }
 
+async function checkProjectionOrder(db, order, query) {
+  const statements = [];
+  const restore = observePreparedSql(db, sql => {
+    if (/\bFROM matched_entries\b/i.test(sql)) statements.push(sql);
+  });
+  try {
+    const result = await query();
+    assert.equal(statements.length, 1, "one projection query should supply all matched entries");
+    assert.match(statements[0], order, "entry results follow list order, root searches leave ordering to the topology");
+    return result;
+  } finally {
+    restore();
+  }
+}
+
 async function main() {
   requireSqliteRuntime("entry-search consistency check");
   const context = await createTempSqliteRepository("conlexicon-entry-search-consistency-");
@@ -295,17 +311,7 @@ async function main() {
     await context.repository.importDictionarySnapshot(source, { overwrite: true });
     let dictionary = await context.repository.exportDictionary(source.id);
     const repository = context.repository;
-    let orderedProjectionSearchCalls = 0;
-    let unorderedProjectionSearchCalls = 0;
-    const originalProjectionSearch = repository.entrySearchProjectionMatches.bind(repository);
-    repository.entrySearchProjectionMatches = (...args) => {
-      if (args[2]?.ordered === false) {
-        unorderedProjectionSearchCalls += 1;
-      } else {
-        orderedProjectionSearchCalls += 1;
-      }
-      return originalProjectionSearch(...args);
-    };
+    const db = repository.openDictionaryDatabase(dictionary.id);
 
     const alphaRoot = dictionary.entries.find((entry) => entry.id === "entry-alpha-root");
     const alphaSearchRecords = entrySearchModel.entrySearchValueRecords(alphaRoot, dictionary);
@@ -363,7 +369,8 @@ async function main() {
     );
 
     await assertDirectQuery(repository, dictionary, { fields: "lemma", fuzzyFields: "lemma", limit: 2 });
-    await assertDirectQuery(repository, dictionary, { q: "AlphaRoot", fields: "lemma" });
+    await checkProjectionOrder(db, /ORDER BY e\.sort_key ASC/i,
+      () => assertDirectQuery(repository, dictionary, { q: "AlphaRoot", fields: "lemma" }));
     await assertDirectQuery(repository, dictionary, { q: "PronunciationToken", fields: "pronunciation" });
     await assertDirectQuery(repository, dictionary, { q: "RawTagToken", fields: "tags" });
     await assertDirectQuery(repository, dictionary, { q: "DisplayTagToken", fields: "tags" });
@@ -394,6 +401,23 @@ async function main() {
       sourcePosition: 0,
       valueType: "generated",
     }]);
+    const dual = await assertDirectQuery(repository, dictionary, {
+      q: "UpperTag", fields: "lemma,morphology",
+    }, ["entry-upper-tag"]);
+    assert.deepEqual(dual.searchSummary, {
+      matchedEntryCount: 1,
+      fields: [
+        { field: "lemma", matching: "strict", entryCount: 1 },
+        { field: "morphology", matching: "strict", entryCount: 1 },
+      ],
+    }, "a static value and a generated form contribute one field each for the same entry");
+    assert.deepEqual(dual.items[0].searchHits.map(row => row.field), ["lemma", "morphology"]);
+    const selected = repository.orderedAnalysisFeatureEntryIds(dictionary.id, ["entry-upper-tag"], {
+      search: { text: "Token", fields: ["examples", "morphology"], fuzzyFields: [] },
+    });
+    assert.deepEqual(selected.orderedIds, ["entry-upper-tag"]);
+    assert.deepEqual(selected.searchSummary.fields.map(field => field.entryCount), [0, 1],
+      "feature field counts cover only candidates, even when other entries match the query");
     await assertDirectQuery(
       repository,
       dictionary,
@@ -460,11 +484,10 @@ async function main() {
       fields: "definitions,morphology",
       fuzzyFields: "definitions",
     }, ["entry-alpha-root"]);
-    const derivedRootSearch = await repository.queryRootGroups(dictionary.id, {
-      q: "DerivedDefinition",
-      fields: "definitions",
-      limit: 100,
-    });
+    const derivedRootSearch = await checkProjectionOrder(db, /ORDER BY entry_id ASC/i,
+      () => repository.queryRootGroups(dictionary.id, {
+        q: "DerivedDefinition", fields: "definitions", limit: 100,
+      }));
     assert.deepEqual(derivedRootSearch.items.map((group) => group.root.id), ["entry-alpha-root"]);
     assert.equal(derivedRootSearch.items[0].rootMatches, false);
     assert.equal(derivedRootSearch.items[0].matchedDerivedCount, 1);
@@ -629,9 +652,6 @@ async function main() {
       fields: "lemma",
       fuzzyFields: "lemma",
     }, ["entry-sharp-s"]);
-    assert.ok(orderedProjectionSearchCalls > 0, "entry searches must use ordered projection SQL");
-    assert.ok(unorderedProjectionSearchCalls > 0, "root searches must use unordered projection SQL");
-
     await checkBatchedRebuild(repository);
     console.log("Entry-search S4 strict and fuzzy static/morphology projection checks passed.");
   } finally {

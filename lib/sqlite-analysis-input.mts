@@ -1,14 +1,66 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { AnalysisTasks } from "./analysis-query-model.mts";
 import type { CorpusText } from "./api-contract.mts";
 import type { MorphologyAnalysisInput } from "./morphology-analysis-feature.mts";
 import type { MorphologyMode } from "./morphology-model.mts";
 import type { QualityEntry } from "./quality-model.mts";
-import { CORPUS_ITEM_ORDER_SQL, hasTextSql, select } from "./sqlite-select.mts";
+import { buildOrthographyDistribution } from "./orthography-model.mts";
+import { activityDaySql, CORPUS_ITEM_ORDER_SQL, hasTextSql, select } from "./sqlite-select.mts";
 
 type Pronunciation = { id: string; lemma: string; pronunciation: string };
 type TagRow = { entryId: string; tag: string };
 type DefinitionTags = { id: string; tags: string[] };
 type MatchEntry = { id: string; tags: string[]; definitions: DefinitionTags[] };
+
+export function entryStats(db: DatabaseSync): AnalysisTasks["entryStats"] {
+  const row = select<AnalysisTasks["entryStats"]>(db, `
+    SELECT
+      (SELECT COUNT(*) FROM entries) AS entryCount,
+      (SELECT COUNT(*) FROM definitions WHERE ${hasTextSql("meaning")}) AS definitionCount,
+      (SELECT COUNT(DISTINCT entry_id) FROM definitions WHERE ${hasTextSql("meaning")}) AS definitionEntryCount,
+      (SELECT COUNT(*) FROM definition_examples) AS exampleCount,
+      (SELECT COUNT(DISTINCT entry_id) FROM definition_examples) AS exampleEntryCount,
+      (SELECT COUNT(*) FROM entries WHERE ${hasTextSql("notes")}) AS noteEntryCount,
+      (SELECT COUNT(DISTINCT entry_id) FROM entry_sources) AS sourceEntryCount,
+      (SELECT COUNT(*) FROM (
+        SELECT entry_id
+        FROM entry_sources
+        GROUP BY entry_id
+        HAVING COUNT(*) >= 2
+      )) AS multiSourceEntryCount,
+      (SELECT COUNT(*) FROM entries WHERE ${hasTextSql("pronunciation")}) AS ipaEntryCount,
+      (SELECT COUNT(*) FROM entries isolated
+        WHERE NOT EXISTS (SELECT 1 FROM entry_sources own WHERE own.entry_id = isolated.id)
+          AND NOT EXISTS (SELECT 1 FROM entry_sources ref WHERE ref.target_entry_id = isolated.id)
+      ) AS isolatedRootEntryCount
+  `).get()!;
+  return { ...row };
+}
+
+export function activityStats(db: DatabaseSync, limit: number | null): AnalysisTasks["activityStats"] {
+  const dateBuckets = (column: "created_at" | "updated_at") => {
+    const statement = select<{ day: string; entryCount: number }>(db, `
+      SELECT ${activityDaySql(column)} AS day, COUNT(*) AS entryCount
+      FROM entries
+      WHERE ${activityDaySql(column)} IS NOT NULL
+      GROUP BY day ORDER BY day DESC
+      ${limit ? "LIMIT ?" : ""}
+    `);
+    const rows = limit ? statement.all(limit) : statement.all();
+    return rows.reverse().map(row => ({ ...row }));
+  };
+  return { created: dateBuckets("created_at"), updated: dateBuckets("updated_at") };
+}
+
+export function orthographyStats(db: DatabaseSync): AnalysisTasks["orthographyStats"] {
+  const rows = select<{ id: string; lemma: string }>(db, `
+    SELECT id, lemma
+    FROM entries
+    WHERE lemma <> ''
+    ORDER BY position ASC, id ASC
+  `).all();
+  return buildOrthographyDistribution(rows);
+}
 
 export function pronunciationRecords(db: DatabaseSync) {
   // hasTextSql excludes NULL and whitespace-only pronunciations.

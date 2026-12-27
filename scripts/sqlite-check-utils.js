@@ -18,6 +18,17 @@ async function createTempSqliteRepository(prefix = "conlexicon-sqlite-check-") {
   };
 }
 
+// Observe the SQL that actually reaches SQLite, across all repository helpers.
+// Restore the connection's original method in the caller's finally block.
+function observePreparedSql(db, observe) {
+  const prepare = db.prepare;
+  db.prepare = function (sql) {
+    observe(sql);
+    return prepare.call(this, sql);
+  };
+  return () => { db.prepare = prepare; };
+}
+
 function requireSqliteRuntime(scope = "SQLite check") {
   if (!SqliteDictionaryRepository.isRuntimeAvailable()) {
     throw new Error(`SQLite runtime unavailable; ${scope} cannot run.`);
@@ -95,6 +106,7 @@ module.exports = {
   createTempSqliteRepository,
   morphologyFormOverride,
   morphologyTableFixture,
+  observePreparedSql,
   requireSqliteRuntime,
   sampleSqliteDictionary,
 };

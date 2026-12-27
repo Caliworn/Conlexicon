@@ -219,7 +219,7 @@ function ipaDistribution({ source, data }: Query<"ipaDistribution">, subpage: st
     card(data.finals, aText("IPA 尾音分布", "IPA Final Distribution"), "final", "activeFilterIpaFinal"),
   ];
   const { dictionaryCount: total, ipaCount } = data;
-  const presence = (present: boolean) => ({ presence: [{ field: "ipa", present }] });
+  const presence = (present: boolean) => ({ presence: [{ field: "ipa" as const, present }] });
   const selected = structure({ key: "activeFilterHasIpa" }, presence(true), {
     resultCount: ipaCount,
     variants: [{ titleDescriptor: { key: "activeFilterNoIpa" }, filter: presence(false), resultCount: total - ipaCount }],

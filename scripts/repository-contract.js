@@ -11,7 +11,7 @@ const { DEFAULT_TOOL_NAV_ORDER } = require("../lib/dictionary-data-model.mts");
 const tagModel = require("../lib/tag-model.mts");
 const entrySearchModel = require("../lib/entry-search-model.mts");
 const { compareEntriesInListOrder, rootModeGroups } = require("./root-groups-reference");
-const { morphologyFormOverride, morphologyTableFixture } = require("./sqlite-check-utils");
+const { morphologyFormOverride, morphologyTableFixture, observePreparedSql } = require("./sqlite-check-utils");
 const { parseGloss } = require("../lib/gloss-model.mts");
 
 const NO_PART_FILTER_VALUE = "__conlexicon_no_part__";
@@ -1043,11 +1043,9 @@ async function checkEntryFilterFactsContract(repository) {
     ],
   }));
   let compiledFilterFacts = 0;
-  const compileEntryFilter = repository.entryQueryWhereClauses.bind(repository);
-  repository.entryQueryWhereClauses = (...args) => {
-    compiledFilterFacts += 1;
-    return compileEntryFilter(...args);
-  };
+  const restore = observePreparedSql(repository.openDictionaryDatabase(dictionary.id), sql => {
+    if (/^\s*SELECT\s+EXISTS\s*\(/i.test(sql) && /AS available\b/i.test(sql)) compiledFilterFacts += 1;
+  });
 
   try {
     const result = await callApi(
@@ -1120,7 +1118,7 @@ async function checkEntryFilterFactsContract(repository) {
       "entry filter facts search rejection",
     );
   } finally {
-    repository.entryQueryWhereClauses = compileEntryFilter;
+    restore();
     await repository.deleteDictionary(dictionary.id);
   }
 }

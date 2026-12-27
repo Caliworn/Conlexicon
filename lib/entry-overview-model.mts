@@ -7,7 +7,7 @@
 import type { EntryOverview, OverviewSegment } from "./api-contract.mts";
 import type { EntryQuerySort } from "./entry-query-model.mts";
 
-type OverviewKey = { sortKey: string | null; timestamp?: never } | { timestamp: string | null; sortKey?: never };
+export type OverviewKey = { sortKey: string | null; timestamp?: never } | { timestamp: string | null; sortKey?: never };
 const OVERVIEW_TIME_GRAINS = Object.freeze(["day", "month", "year"] as const);
 const NO_DATE_KEY = "none";
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T/;

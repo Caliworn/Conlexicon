@@ -500,6 +500,8 @@ CREATE TABLE entry_search_values (
 
 该表是可从当前主数据重建的派生 projection，不分配独立实体 ID，也不进入跨实体 ID 防撞。它只包括 `lemma`、`pronunciation`、`tags`、`definitions`、`examples`、`notes`、`etymology`；`morphology` 使用下节的独立派生表和失效边界。
 
+`lib/sqlite-entry-filter.mts` 为列表、定位、导航概览和筛选可用性检查生成同一组结构条件。`lib/sqlite-entry-search.mts` 对静态值和词形分别按词条及字段去重。两类字段没有交集，用 `UNION ALL` 合并后按词条汇总。命中多个字段的同一词条只计入总数一次。分析和质量查询先限定候选集合再统计命中字段，列表只为当前窗口读取带来源的命中值。
+
 写入与失效边界：
 
 - 词条更新由 `lib/entry-write-plan.mts` 使用共享搜索模型生成前后两份静态记录。按字段比较文本、来源类型、ID、位置和值类型，替换变化的字段。例句按连接到的语料正文比较。改名时按 `source_id` 定位引用方的绑定记录。删除词条时投影通过外键级联删除。

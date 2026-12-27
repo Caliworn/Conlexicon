@@ -16,10 +16,10 @@ export interface EntryFilter {
   partCount: CountRange | null;
   partSet: string[];
   tags: { values: string[]; mode: "exact" | "all" | "any" };
-  presence: { field: string; present: boolean }[];
+  presence: { field: PresenceField; present: boolean }[];
   sourceCount: CountRange | null;
   tagCount: CountRange | null;
-  activityDays: { field: string; day: string }[];
+  activityDays: { field: ActivityField; day: string }[];
   orthography: OrthographyFilter | null;
 }
 
@@ -63,16 +63,14 @@ const ENTRY_QUERY_SORTS: ReadonlySet<string> = new Set<EntryQuerySort>([
   "createdAsc",
   "createdDesc",
 ]);
-const ENTRY_FILTER_PRESENCE_FIELDS: ReadonlySet<string> = new Set([
-  "definition",
-  "example",
-  "entryNote",
-  "source",
-  "derivedEntries",
-  "ipa",
-  "tag",
-]);
-const ENTRY_FILTER_ACTIVITY_FIELDS: ReadonlySet<string> = new Set(["created", "updated"]);
+const PRESENCE_FIELDS = ["definition", "example", "entryNote", "source", "derivedEntries", "ipa", "tag"] as const;
+const ACTIVITY_FIELDS = ["created", "updated"] as const;
+type PresenceField = typeof PRESENCE_FIELDS[number];
+type ActivityField = typeof ACTIVITY_FIELDS[number];
+const ENTRY_FILTER_PRESENCE_FIELDS: ReadonlySet<string> = new Set(PRESENCE_FIELDS);
+const ENTRY_FILTER_ACTIVITY_FIELDS: ReadonlySet<string> = new Set(ACTIVITY_FIELDS);
+const isPresenceField = (field: string): field is PresenceField => ENTRY_FILTER_PRESENCE_FIELDS.has(field);
+const isActivityField = (field: string): field is ActivityField => ENTRY_FILTER_ACTIVITY_FIELDS.has(field);
 const ENTRY_QUERY_LIMIT_DEFAULT = 100;
 const ENTRY_QUERY_LIMIT_MAX = 200;
 const ENTRY_FILTER_FACTS_MAX = 16;
@@ -139,17 +137,17 @@ function normalizeLimit(value: unknown, options: EntryQueryLimitOptions = {}): n
   return normalized;
 }
 
-function normalizePresence(value: unknown): { field: string; present: boolean }[] {
+function normalizePresence(value: unknown): EntryFilter["presence"] {
   const source: readonly unknown[] = Array.isArray(value)
     ? value
     : value && typeof value === "object"
       ? Object.entries(value).map(([field, present]) => ({ field, present }))
       : [];
-  const byField = new Map<string, boolean>();
+  const byField = new Map<PresenceField, boolean>();
   source.forEach((condition) => {
     const record = isPlainRecord(condition) ? condition : {};
     const field = String(record.field || "").trim();
-    if (!ENTRY_FILTER_PRESENCE_FIELDS.has(field)) {
+    if (!isPresenceField(field)) {
       throw new EntryQueryValidationError("Unsupported entry presence filter", "invalid_entry_filter_presence", { field });
     }
     const present = record.present !== false;
@@ -228,9 +226,9 @@ function normalizePartSet(value: unknown): string[] {
   return parts;
 }
 
-function normalizeActivityDays(value: unknown): { field: string; day: string }[] {
+function normalizeActivityDays(value: unknown): EntryFilter["activityDays"] {
   const source: readonly unknown[] = Array.isArray(value) ? value : value ? [value] : [];
-  const byField = new Map<string, string>();
+  const byField = new Map<ActivityField, string>();
   source.forEach((condition) => {
     const record = isPlainRecord(condition) ? condition : {};
     const field = String(record.field || "").trim();
@@ -248,7 +246,7 @@ function normalizeActivityDays(value: unknown): { field: string; day: string }[]
         && parsed.getUTCMonth() === month - 1
         && parsed.getUTCDate() === date;
     })();
-    if (!ENTRY_FILTER_ACTIVITY_FIELDS.has(field) || !dayIsValid) {
+    if (!isActivityField(field) || !dayIsValid) {
       throw new EntryQueryValidationError("Invalid entry activity day filter", "invalid_entry_filter_activity_day", { field, day });
     }
     if (byField.has(field) && byField.get(field) !== day) {

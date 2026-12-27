@@ -5,6 +5,7 @@
 import type { AnalysisQuery, AnalysisResponse } from "./analysis-contract.mts";
 import type { DictionarySettings, UiDensity, UiSkin } from "./dictionary-data-model.mts";
 import type { EntryFilter, EntryQuerySort, EntrySearchQuery } from "./entry-query-model.mts";
+import type { EntrySearchValueRecord } from "./entry-search-model.mts";
 import type { IpaRule, IpaSyllableSettings } from "./ipa-model.mts";
 import type { CoordinateMapping } from "./morphology-draft-model.mts";
 import type { EntryMorphologyTable, Morphology, MorphologyMode, MorphologyTable } from "./morphology-model.mts";
@@ -296,7 +297,7 @@ export interface SearchSummary {
 
 // A search adds what it matched in the entry, for the card to show.
 export interface ListedEntry extends EntrySummary {
-  searchHits?: { field: string; value: string; sourceType: string; sourcePosition: number }[];
+  searchHits?: EntrySearchValueRecord[];
 }
 
 export interface WindowResponse<Item> {
