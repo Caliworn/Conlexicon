@@ -2,7 +2,7 @@
 // shared cache or acknowledging a write. A damaged 2xx is not a refusal.
 import type { TagRegistryChange, TagRegistryRow, TagUsageRow } from "../../lib/api-contract.mts";
 import type { DictionarySettings } from "../../lib/dictionary-data-model.mts";
-import { identifies, validSavedSettings } from "./receipts.ts";
+import { identifies, settingsReceipt } from "./receipts.ts";
 import { readDeadline, request } from "../core/api.ts";
 
 export type SwitchName = "entryListTagsIncludeParts" | "entryListTagFiltering"
@@ -45,10 +45,11 @@ export async function saveTagChange(id: string, body: TagRegistryChange) {
 }
 
 export async function saveTagPreference(id: string, body: Partial<TagPreferences>) {
+  const accepts = settingsReceipt(body);
   const saved = await request("PUT /api/dictionaries/:id/settings", {
     params: { id }, body, signal: AbortSignal.timeout(30_000),
   });
-  if (!identifies(saved, id) || !validSavedSettings(saved.settings)) {
+  if (!identifies(saved, id) || !accepts(saved.settings)) {
     throw new Error("Missing or mismatched tag preference receipt");
   }
   return saved;

@@ -74,12 +74,26 @@ async function checkConfigApi(port) {
       [() => other.send(), data => {
         data.search.normalization.customRules.push({ canonical: "x", variants: ["y"] });
       }, /configuration receipt/],
+      [() => other.send(), data => { data.searchHighlight = true; }, /configuration receipt/],
+      [() => other.send(), data => { delete data.ipa.mappings[0].before; }, /configuration receipt/],
+      [() => other.send(), data => { data.ipa.syllable.vowels = [null]; }, /configuration receipt/],
+      [() => ipa.send(), data => { data.ipaKeyboard = ["wrong"]; }, /configuration receipt/],
+      [() => ipa.send(), data => { data.search.normalization.customRules = [{ canonical: "x", variants: [1] }]; }, /configuration receipt/],
+      [() => saveTagPreference(id, { entryListTagDisplayLimit: 5 }), data => { data.entryListTagDisplayLimit = 3; }, /tag preference receipt/],
       [() => saveTagPreference(id, { entryListTagDisplayLimit: 5 }), data => { delete data.searchHighlight; }, /tag preference receipt/],
     ]) {
       const receipt = structuredClone(saved);
       damage(receipt.settings);
       globalThis.fetch = async () => Response.json(receipt);
       await assert.rejects(send(), message);
+    }
+
+    for (const wrong of [{ leftV: ["a"] }, { ...functions, rightV: [] }]) {
+      globalThis.fetch = async () => Response.json({
+        ...updated, morphology: { ...updated.morphology, functions: wrong },
+      });
+      const write = prepareFunctionsSave(id, { ...before.morphology, functions });
+      await assert.rejects(write.send(), /configuration receipt/);
     }
 
     // Reuse the three distinct, real replies from above as corruptions

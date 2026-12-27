@@ -1,11 +1,11 @@
 // Configuration pages each prepare one snapshot. The manager edits a
 // selected dictionary, which need not be the active dictionary.
 import type { DictionaryFields, IpaBatch, TemplateSubmission } from "../../lib/api-contract.mts";
-import type { SettingsFields } from "../core/setting-fields.ts";
+import { settingsFields, type SettingsFields } from "../core/setting-fields.ts";
 import type { IpaSettings } from "../../lib/ipa-model.mts";
-import type { Morphology } from "../../lib/morphology-model.mts";
+import { morphologyCellKey, normalizeMorphology, type Morphology, type MorphologyTemplateCell } from "../../lib/morphology-model.mts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
-import { identifies, validCount, validCounts, validSavedSettings } from "./receipts.ts";
+import { identifies, settingsReceipt, validCount, validCounts, validSavedSettings } from "./receipts.ts";
 import { validRegistry } from "./tag-api.ts";
 import { prepareRequest } from "../core/api.ts";
 import { stableJson } from "../core/values.ts";
@@ -31,16 +31,15 @@ function configWrite<T extends { id: string; updatedAt: string }>(
 
 export function prepareSettingsSave(id: string, settings: SettingsFields, signal?: AbortSignal) {
   const request = prepareRequest("PUT /api/dictionaries/:id/settings", { params: { id }, body: settings, signal });
-  const rules = stableJson(settings.search.normalization.customRules);
-  return configWrite(id, request, saved => validSavedSettings(saved.settings)
-    && stableJson(saved.settings.search.normalization.customRules) === rules);
+  const accepts = settingsReceipt(settingsFields(settings));
+  return configWrite(id, request, saved => accepts(saved.settings));
 }
 
 export function prepareIpaSave(id: string, ipa: IpaSettings & { ipaKeyboard: string[] }, signal?: AbortSignal) {
   const request = prepareRequest("PUT /api/dictionaries/:id/settings/ipa", { params: { id }, body: ipa, signal });
-  const mappings = stableJson(ipa.mappings);
-  return configWrite(id, request, saved => validSavedSettings(saved.settings)
-    && stableJson(saved.settings.ipa.mappings) === mappings);
+  const { ipaKeyboard, ...rules } = ipa;
+  const accepts = settingsReceipt({ ipa: rules, ipaKeyboard });
+  return configWrite(id, request, saved => accepts(saved.settings));
 }
 
 export function prepareIpaBatch(id: string, body: IpaBatch, signal?: AbortSignal) {
@@ -62,14 +61,50 @@ export function prepareIpaBatch(id: string, body: IpaBatch, signal?: AbortSignal
   };
 }
 
+// SQLite orders cells by coordinate. Slot, table and axis order is
+// significant, but a cell can move in the array without changing the table.
+function sameCells(saved: MorphologyTemplateCell[], submitted: MorphologyTemplateCell[]) {
+  if (!Array.isArray(saved) || saved.length !== submitted.length) return false;
+  const expected = new Map(submitted.map(cell => [morphologyCellKey(cell.rowId, cell.columnId), cell]));
+  return saved.every(cell => {
+    if (!isPlainRecord(cell)) return false;
+    const key = morphologyCellKey(cell.rowId, cell.columnId);
+    return stableJson(cell) === stableJson(expected.get(key)) && expected.delete(key);
+  });
+}
+
+function morphologyReceipt(source: Morphology) {
+  // The server trims cell text, omits blank rules and assigns timestamps.
+  const expected = normalizeMorphology(source);
+  return ({ morphology }: { morphology: Morphology }) => Array.isArray(morphology?.slots)
+    && stableJson(morphology.functions) === stableJson(expected.functions)
+    && morphology.slots.length === expected.slots.length
+    && expected.slots.every((slot, i) => {
+      const current = morphology.slots[i];
+      return current?.id === slot.id && current.name === slot.name
+        && typeof current.createdAt === "string" && typeof current.updatedAt === "string"
+        && Array.isArray(current.tables) && current.tables.length === slot.tables.length
+        && slot.tables.every((table, j) => {
+          const saved = current.tables[j];
+          return saved?.id === table.id && saved.title === table.title && saved.notes === table.notes
+            && typeof saved.createdAt === "string" && typeof saved.updatedAt === "string"
+            && saved.inheritsFrom === table.inheritsFrom
+            && stableJson(saved.matchRules) === stableJson(table.matchRules)
+            && stableJson(saved.rows) === stableJson(table.rows)
+            && stableJson(saved.columns) === stableJson(table.columns)
+            && sameCells(saved.cells, table.cells);
+        });
+    });
+}
+
 export function prepareFunctionsSave(id: string, morphology: Morphology, signal?: AbortSignal) {
   const request = prepareRequest("PUT /api/dictionaries/:id/morphology", { params: { id }, body: morphology, signal });
-  return configWrite(id, request, (saved) => isPlainRecord(saved.morphology?.functions) && Array.isArray(saved.morphology.slots));
+  return configWrite(id, request, morphologyReceipt(morphology));
 }
 
 export function prepareTemplateSave(id: string, body: TemplateSubmission, signal: AbortSignal) {
   const request = prepareRequest("PUT /api/dictionaries/:id/morphology", { params: { id }, body, signal });
-  return configWrite(id, request, (saved) => isPlainRecord(saved.morphology?.functions) && Array.isArray(saved.morphology.slots));
+  return configWrite(id, request, morphologyReceipt(body.morphology));
 }
 
 export function previewAssignment(id: string, draft: Morphology, signal: AbortSignal) {

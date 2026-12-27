@@ -31,16 +31,33 @@ test("a pending template save consumes just the first destination", async ({ pag
   expect(writes.count()).toBe(1);
 });
 
+test("a template receipt may return the same cells in a different order", async ({ page }) => {
+  const writes = await start(page);
+  const response = await writes.route(0).fetch();
+  const saved = await response.json();
+  const table = saved.morphology.slots[0].tables[0];
+  expect(table.cells.length).toBeGreaterThan(1);
+  table.cells.reverse();
+  await writes.route(0).fulfill({ response, json: saved });
+  await expect(panel(page)).toHaveJSProperty("inert", false);
+  await expect(name(page)).toHaveValue("New table name");
+  expect(await exitPrompt(page)).toBe(false);
+});
+
 test.describe("recovering an incomplete template save receipt", () => {
   test.use({ allowedConsoleErrors: [/^Error: Missing or mismatched configuration receipt\b|^HTTP 500 GET \/api\/dictionaries\/[^/]+$|^Error: Test failure\b/] });
 
-  for (const missing of ["morphology", "updatedAt"]) {
+  for (const missing of ["morphology", "updatedAt", "a saved cell"]) {
     test("a commit without " + missing + " in its receipt keeps the draft until a verified discard", async ({ app, page }) => {
       const writes = await start(page);
       const response = await writes.route(0).fetch();
       const incomplete = await response.json();
       expect(await stored(app)).toBe("New table name");
-      delete incomplete[missing];
+      if (missing === "a saved cell") {
+        expect(incomplete.morphology.slots[0].tables[0].cells.pop()).toBeDefined();
+      } else {
+        delete incomplete[missing];
+      }
       await writes.route(0).fulfill({ response, json: incomplete });
       await expect(panel(page)).toHaveJSProperty("inert", false);
       await expect(page.locator(".toast").filter({ hasText: "保存结果未确认" })).toBeVisible();
