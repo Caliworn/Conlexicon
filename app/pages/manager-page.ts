@@ -38,7 +38,6 @@ interface ManagerShell {
   selectDictionaryConfig(id: string): void;
   dictionaryStatsText(dictionary: DictionaryIndexRow): string;
   dictionaryEntryCount(dictionary: DictionaryIndexRow | null): number | null;
-  stableJson(value: unknown): string;
   changeDictionary: typeof changeDictionary;
   refreshState(signal?: AbortSignal, reconcile?: (index: Index) => void): Promise<void>;
   profileSaved: Dictionaries["profileSaved"];
@@ -56,7 +55,7 @@ function hasModules(saved: Profile): saved is Created {
 export default function createManagerPage() {
   let shell: ManagerShell;
   let config: FormSession;
-  let profile: { id: string } | "" = "";
+  let profile = { id: "", name: "", language: "", description: "" };
   let listReview: Review | null = null;
   let changingDictionary = false;
   // Overwrite has its own warning, but keeps the same workspace lock
@@ -160,7 +159,7 @@ export default function createManagerPage() {
   function init(shellApi: ManagerShell) {
     shell = shellApi;
     config = shell.bindConfigForm(shell.controls, {
-      target: () => profile,
+      target: () => profile.id ? profile : "",
       dirty: dictionaryFormIsDirty,
       prepare: prepareDictionarySave,
       apply: applyDictionarySave,
@@ -223,33 +222,30 @@ export default function createManagerPage() {
 
   function fillDictionaryForm(dictionary: Profile | null) {
     listReview = null;
-    // A background document receipt may replace the dictionary snapshot
-    // without replacing the open profile.
-    profile = dictionary ? { id: dictionary.id } : "";
-
-    shell.manager.title = dictionary?.name || "";
-    Object.assign(shell.manager.draft, {
-      id: dictionary?.id || "", name: dictionary?.name || "",
-      language: dictionary?.language || "", description: dictionary?.description || "",
-    });
+    // The form owns its baseline until the next fill. Background receipts
+    // can replace a dictionary snapshot without replacing its open form.
+    profile = dictionary
+      ? { id: dictionary.id, name: dictionary.name, language: dictionary.language, description: dictionary.description }
+      : { id: "", name: "", language: "", description: "" };
+    shell.manager.title = profile.name;
+    Object.assign(shell.manager.draft, profile);
   }
 
   function dictionaryFormSnapshot() {
+    // Normalize edited inputs only. An imported description can start or
+    // end with whitespace that a name-only edit must leave intact.
     const { id, name, language, description } = shell.manager.draft;
-    return { id, name: name.trim(), language: language.trim(), description: description.trim() };
-  }
-
-  function savedDictionarySnapshot(dictionary = selectedDictionaryConfig()) {
     return {
-      id: dictionary?.id || "",
-      name: dictionary?.name || "",
-      language: dictionary?.language || "",
-      description: dictionary?.description || "",
+      id,
+      name: name === profile.name ? name : name.trim(),
+      language: language === profile.language ? language : language.trim(),
+      description: description === profile.description ? description : description.trim(),
     };
   }
 
   function dictionaryFormIsDirty(snapshot = dictionaryFormSnapshot()) {
-    return shell.stableJson(snapshot) !== shell.stableJson(savedDictionarySnapshot());
+    return snapshot.name !== profile.name || snapshot.language !== profile.language
+      || snapshot.description !== profile.description;
   }
 
   async function prepareNewDictionary() {
@@ -264,7 +260,7 @@ export default function createManagerPage() {
 
   function prepareDictionarySave(signal: AbortSignal, unconfirmed: boolean) {
     const snapshot = dictionaryFormSnapshot();
-    if (!snapshot.name) {
+    if (!snapshot.name.trim()) {
       showToast(t("name"));
       shell.controls.focus("#dictionaryNameInput");
       return "invalid";

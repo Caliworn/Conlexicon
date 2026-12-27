@@ -74,10 +74,6 @@
 - `changeTagRegistry()` 只改颜色时仍推进词典 `updatedAt`，`lib/query-session-cache.js` 的 `createQueryDescriptor()` 把它纳入查询身份。现有标签测试只比较 generation。
 - 按 [API 契约](API_CONTRACT.md)中只改颜色不使查询会话失效的约定，验收应实际用旧游标续页，同时确认修改显示名等影响查询的操作仍使旧游标失效。
 
-### A85（P3） 英文 API 错误提示使用中文标点
-
-`app/core/api.ts` 的 `apiErrorToastMessage()` 默认使用全角冒号连接标题与错误详情。核对中英文和调用方自定分隔符。
-
 ## 2. 规则执行与算法
 
 ### A10：IPA 前后文条件：语义缺陷、静默降级与执行时间失控

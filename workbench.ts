@@ -1702,7 +1702,6 @@ export function createWorkbench(
       },
       dictionaryStatsText,
       dictionaryEntryCount,
-      stableJson,
       refreshState,
       profileSaved: dictionaries.profileSaved,
       changeDictionary,

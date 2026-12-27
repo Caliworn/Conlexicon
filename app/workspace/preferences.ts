@@ -25,7 +25,13 @@ async function save(body: Partial<Preferences>) {
 
 export function cachedAppearance(): Preferences {
   let cached: unknown = null;
-  try { cached = JSON.parse(localStorage.getItem(storageKey) ?? "null"); } catch { /* storage disabled */ }
+  try {
+    cached = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+  } catch (error) {
+    // Parse errors may include cached text. Log only the reason, then use
+    // the default appearance until the server supplies its preferences.
+    console.warn("Could not read the cached appearance", error instanceof Error ? error.name : typeof error);
+  }
   const input = isPlainRecord(cached) ? cached : {};
   return {
     uiTheme: normalizeUiTheme(input.uiTheme), uiSkin: normalizeUiSkin(input.uiSkin),
@@ -34,8 +40,12 @@ export function cachedAppearance(): Preferences {
 }
 
 function cache({ uiTheme, uiSkin, uiDensity }: Preferences) {
-  try { localStorage.setItem(storageKey, JSON.stringify({ uiTheme, uiSkin, uiDensity })); }
-  catch { /* Server preferences remain authoritative. */ }
+  try {
+    localStorage.setItem(storageKey, JSON.stringify({ uiTheme, uiSkin, uiDensity }));
+  } catch (error) {
+    // A blocked first-paint cache must not cancel the server write.
+    console.warn("Could not cache the appearance", error instanceof Error ? error.name : typeof error);
+  }
 }
 
 export function createPreferences(current: Preferences, busy: Set<Key>, send = save) {

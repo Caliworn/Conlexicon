@@ -186,6 +186,33 @@ test("saving on leave cannot drop a function object referenced by a table", asyn
   expect((await dictionary(app)).morphology.functions.leftV).toEqual(["a"]);
 });
 
+test("opening a profile with surrounding whitespace stays clean and unrelated saves preserve its text", async ({ page, app }) => {
+  const path = "/api/dictionaries/" + app.dictionaryId + "/meta";
+  const saved = await api(app, "PUT", path, { name: "Original", language: "  sample  ", description: "  first\nlast  " });
+  expect(saved.description).toBe("  first\nlast  ");
+  await reloadApp(page);
+  await openView(page, "manager");
+  await expect(page.locator("#dictionaryDescriptionInput")).toHaveValue(saved.description);
+  expect(await exitPrompt(page)).toBe(false);
+  await openView(page, "ipa");
+  await expect(viewId(page)).toHaveId("ipaView");
+  await openView(page, "manager");
+  const name = page.locator("#dictionaryNameInput");
+  await name.fill("  Edited  ");
+  expect(await exitPrompt(page)).toBe(true);
+  const write = page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === "PUT");
+  await page.keyboard.press("Control+s");
+  expect((await write).ok()).toBe(true);
+  await expect(name).toHaveValue("Edited");
+  expect(await dictionary(app)).toMatchObject({ name: "Edited", language: saved.language, description: saved.description });
+  expect(await exitPrompt(page)).toBe(false);
+  await page.locator("#dictionaryDescriptionInput").fill("  updated  ");
+  await openView(page, "tags");
+  await dialog(page).getByRole("button", { name: "保存", exact: true }).click();
+  await expect(viewId(page)).toHaveId("tagsView");
+  expect((await dictionary(app)).description).toBe("updated");
+});
+
 test("choosing an import first checks the profile, then separately confirms overwrite", async ({ page, app }) => {
   const replacement = await api(app, "GET", "/api/export?dictionaryId=" + app.dictionaryId);
   const file = { name: "same.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(replacement)) };

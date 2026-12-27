@@ -1,5 +1,5 @@
 // The JSON API client and the messages for its errors.
-import { formatText, t } from "./i18n.ts";
+import { aText, formatText, t } from "./i18n.ts";
 import { appConfirm, showToast } from "./dialogs.ts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
 import type { ApiEndpoint, ApiRequest, ApiResponse } from "../../lib/api-contract.mts";
@@ -170,7 +170,7 @@ export const { apiErrorToastMessage, showApiErrorToast } = (() => {
     unknown_error: "apiErrorUnknown",
   };
 
-  function apiErrorToastMessage(error: unknown, fallbackKey = "saveFailed", separator = "："): string {
+  function apiErrorToastMessage(error: unknown, fallbackKey = "saveFailed", separator = aText("：", ": ")): string {
     const code = errorCode(error);
     // The server reports the same rule error codes as the settings form check.
     if (code === "invalid_search_normalization_rule") {

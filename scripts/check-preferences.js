@@ -13,7 +13,33 @@ Object.defineProperty(globalThis, "localStorage", {
 });
 
 async function checkPreferences() {
-  for (const invalid of ["{", "null", "false", '{"uiSkin":0,"uiTheme":"foo","uiDensity":2}']) {
+  const warn = console.warn;
+  const warnings = [];
+  const original = globalThis.localStorage;
+  const { getItem, setItem } = original;
+  console.warn = (...args) => warnings.push(args);
+  try {
+    stored = "{private cached text";
+    assert.deepEqual(cachedAppearance(), defaults);
+    original.getItem = () => { throw new DOMException("blocked", "SecurityError"); };
+    original.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };
+    assert.deepEqual(cachedAppearance(), defaults);
+    const current = { ...defaults };
+    const accepted = [];
+    const prefs = createPreferences(current, new Set(), async body => {
+      accepted.push(body);
+      return { ...defaults, ...body };
+    });
+    await prefs.change("uiTheme", "dark", true, () => {});
+    assert.deepEqual(accepted, [{ uiTheme: "dark" }]);
+    assert.equal(current.uiTheme, "dark");
+    assert.deepEqual(warnings.map(args => args[1]), ["SyntaxError", "SecurityError", "QuotaExceededError"]);
+    assert(!JSON.stringify(warnings).includes("private cached text"));
+  } finally {
+    console.warn = warn;
+    Object.assign(original, { getItem, setItem });
+  }
+  for (const invalid of ["null", "false", '{"uiSkin":0,"uiTheme":"foo","uiDensity":2}']) {
     stored = invalid;
     assert.deepEqual(cachedAppearance(), defaults);
   }

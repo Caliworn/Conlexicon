@@ -2,6 +2,7 @@
 // SQLite dictionary. Only the origin that browsers supply for fetch is added.
 const assert = require("node:assert/strict");
 const { api, request, apiErrorToastMessage } = require("../app/core/api.ts");
+const i18n = require("../app/core/i18n.ts");
 const { createEntryFromDraft, deleteEntry, prepareEntrySave, readEntry, readEntryRelations } = require("../app/workspace/entry-api.ts");
 const { readDictionaryIndex, readDictionaryWorkspace } = require("../app/workspace/dictionary-api.ts");
 const { moveCorpusItem, renameCorpusGroup, unlinkCorpusDefinition, deleteCorpusItem } = require("../app/workspace/corpus-api.ts");
@@ -119,7 +120,16 @@ async function checkEntryApi(port) {
     await assert.rejects(api(detail, { method: "PUT", body: '{"definitions":[null]}' }), (error) => {
       assert.equal(error.status, 400);
       assert.equal(error.code, "invalid_entry_payload");
-      assert.match(apiErrorToastMessage(error), /词条保存请求格式无效/);
+      assert.equal(apiErrorToastMessage(error), "保存失败：词条保存请求格式无效");
+      const previous = i18n.currentLanguage;
+      try {
+        i18n.setCurrentLanguage("en");
+        assert.equal(apiErrorToastMessage(error), "Save failed: Invalid entry save request");
+        assert.equal(apiErrorToastMessage(error, "saveFailed", " "), "Save failed Invalid entry save request");
+        assert.equal(apiErrorToastMessage({}), "Save failed");
+      } finally {
+        i18n.setCurrentLanguage(previous);
+      }
       return true;
     });
     await assert.rejects(api(detail, { method: "PATCH" }), { status: 405, code: "", message: "Method not allowed" });
