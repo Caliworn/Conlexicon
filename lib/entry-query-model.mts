@@ -448,6 +448,7 @@ export {
   ENTRY_QUERY_SORTS,
   EntryQueryValidationError,
   entryQueryIdentity,
+  isEntryQuerySort,
   normalizeEntryFilter,
   normalizeEntryFilterFactsRequest,
   normalizeEntryQuery,

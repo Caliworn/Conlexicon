@@ -1,7 +1,7 @@
 import type { EntryQuerySort } from "./entry-query-model.mts";
 import type { EtymologyGraph } from "./etymology-graph-model.mts";
 
-interface TopologyEntry {
+export interface TopologyEntry {
   id: string;
   lemma: string;
   sortKey: string | null;

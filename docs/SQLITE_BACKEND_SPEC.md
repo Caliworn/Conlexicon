@@ -392,7 +392,9 @@ SqliteDictionaryRepository
 
 ### 7.2 查询身份
 
-会话 key 由单一后端函数 `entryQueryIdentity()` 从规范化 EntryQuery 生成：数组去重并稳定排序，默认值显式补齐；`cursor`、`limit`、`windowOffset` 和界面语言不进入身份，无搜索文本时搜索字段配置也不制造会话分叉。API route、repository 和缓存不各自拼接字符串。前端可以生成语义相同的页面 key，但服务端身份以该函数为准。
+`lib/repository-query.mts` 将领域查询校验错误转换为 API 错误。词条和词根共用排序选项、SQL 排序规则和概览时区校验。词根组的内存排序按 SQLite 的 UTF-8 顺序比较文本，位置和 ID 始终升序打破平局。
+
+`lib/query-session-cache.mts` 的 `createQueryDescriptor()` 绑定词典、版本和查询种类。词条查询调用 `entryQueryIdentity()`，词根查询使用规范化后的关键词、排序和字段集合。字段去重并稳定排序，无搜索词时忽略字段配置。`cursor`、`limit`、`windowOffset` 和界面语言不影响会话身份。
 
 ### 7.3 物化策略
 
@@ -414,7 +416,7 @@ SqliteDictionaryRepository
 
 ### 7.5 cursor 与重建
 
-cursor 由 `lib/result-window-cursor.mts` 编码，绑定 process epoch、`cacheGeneration`、descriptor（或 feature 视图）digest 和 offset，客户端不得解析。缓存只是加速器，不是 cursor 正确性的必要状态：会话被 TTL/LRU 淘汰，或单项因超过容量从未缓存时，只要 epoch、generation 和 descriptor 仍匹配，就按 descriptor 重算并从 offset 继续。服务重启、generation 变更或 descriptor 不匹配时返回 `query_cursor_stale`，前端从首窗重建查询并按列表锚点恢复位置。
+`lib/result-window-cursor.mts` 统一编码和校验游标。词条和词根使用 `cacheGeneration`，分析与质量结果使用 `generation`。游标还绑定服务进程、查询条件或结果视图以及偏移量。客户端原样传回游标。会话被淘汰或因超出容量而未缓存时，只要进程、版本和查询仍然匹配，就重新计算并从指定位置继续。进程重启、版本变化或查询不匹配时返回 `query_cursor_stale`，前端从首窗重建查询并按列表锚点恢复位置。
 
 ### 7.6 容量与并发
 

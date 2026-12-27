@@ -4,12 +4,12 @@ import { SessionCache, type SessionCacheOptions, type SessionMetadata } from "./
 
 type QueryKind = "entries" | "rootGroups";
 type Fields = readonly string[] | ReadonlySet<string>;
-type Query = Partial<EntryQuery> & { q?: string; searchFields?: Fields; fields?: Fields; fuzzyFields?: Fields };
+export type SessionQuery = Partial<EntryQuery> & { q?: string; searchFields?: Fields; fields?: Fields; fuzzyFields?: Fields };
 
 interface DescriptorInput {
   kind: QueryKind;
   dictionaryId: string;
-  query?: Query;
+  query?: SessionQuery;
   cacheGeneration?: number;
 }
 
@@ -49,7 +49,7 @@ export interface QuerySessionRequest<K extends QueryKind = QueryKind> {
   kind: K;
   dictionaryId: string;
   dictionaryUpdatedAt?: string;
-  query?: Query;
+  query?: SessionQuery;
   build: (descriptor: Descriptor) => QueryData<K> | Promise<QueryData<K>>;
 }
 

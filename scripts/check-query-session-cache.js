@@ -8,11 +8,27 @@ const {
   queryDescriptorKey,
 } = require("../lib/query-session-cache.mts");
 const { RootTopologyCache } = require("../lib/root-topology-cache.mts");
+const { resultWindowOffset, encodeResultWindowCursor } = require("../lib/result-window-cursor.mts");
 const {
   createTempSqliteRepository,
   requireSqliteRuntime,
   sampleSqliteDictionary,
 } = require("./sqlite-check-utils");
+
+function checkWindowFormats() {
+  const identity = { processEpoch: "session", descriptorDigest: "list" };
+  const entryWindow = { ...identity, cacheGeneration: 7 };
+  const reportWindow = { ...identity, generation: 7 };
+  for (const [issued, other] of [[entryWindow, reportWindow], [reportWindow, entryWindow]]) {
+    const cursor = encodeResultWindowCursor(issued, 25);
+    assert.deepEqual(JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")), { version: 1, ...issued, offset: 25 });
+    assert.equal(resultWindowOffset({ cursor, windowOffset: null }, issued), 25);
+    assert.equal(resultWindowOffset({ cursor, windowOffset: 75 }, issued), 75);
+    assert.throws(() => resultWindowOffset({ cursor, windowOffset: 0 }, other),
+      error => error.code === "query_cursor_stale" && error.details.reason === "cache_generation",
+      "a report cursor and an entry cursor bind different generation fields");
+  }
+}
 
 function checkDescriptorIdentity() {
   const first = createQueryDescriptor({
@@ -685,6 +701,7 @@ async function checkRepositoryIntegration() {
 }
 
 async function main() {
+  checkWindowFormats();
   checkDescriptorIdentity();
   checkRootTopologyCache();
   await checkCacheLifecycle();
