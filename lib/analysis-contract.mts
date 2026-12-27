@@ -3,7 +3,7 @@
 import type { CountRange, EntryFilter } from "./entry-query-model.mts";
 
 type RangeField = "partCount" | "sourceCount" | "tagCount";
-interface FilterAction {
+export interface FilterAction {
   type: "entryFilter";
   filter: Partial<Omit<EntryFilter, RangeField>> & Partial<Record<RangeField, Partial<CountRange>>>;
   resultCount: number;
@@ -13,7 +13,7 @@ type Activity = { created: (Row & { day: string })[]; updated: (Row & { day: str
 type OrthographyRow = Row & { value: string; occurrenceCount?: number };
 type OpenEditor = { type: "view"; target: "editor" };
 
-interface WidgetData {
+export interface WidgetData {
   entryCount: { value: number; action?: OpenEditor };
   lexiconSummary: {
     entryCount: number;
@@ -74,10 +74,10 @@ interface WidgetData {
   };
 }
 
-type Limited = "partDistribution" | "partSetDistribution" | "tagFrequency" | "tagSetDistribution" | "activityPreview";
+export type LimitedWidget = "partDistribution" | "partSetDistribution" | "tagFrequency" | "tagSetDistribution" | "activityPreview";
 type Widget = { id: string } & (
-  | { type: Limited; limit?: number }
-  | { type: Exclude<keyof WidgetData, Limited>; limit?: never }
+  | { type: LimitedWidget; limit?: number }
+  | { type: Exclude<keyof WidgetData, LimitedWidget>; limit?: never }
 );
 export interface AnalysisQuery {
   widgets: readonly Widget[];

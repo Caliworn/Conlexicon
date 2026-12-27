@@ -5,6 +5,8 @@ import { buildMorphologyAnalysisResult } from "../../../lib/morphology-analysis-
 import { createMorphologyMatcher } from "../../../lib/morphology-model.mts";
 import type { AnalysisFeatureService } from "../../../lib/analysis-feature-service.mts";
 import { normalizeFeatureResultQuery } from "../../../lib/feature-result-query-model.mts";
+import { buildAnalysisWidgets, normalizeAnalysisQuery } from "../../../lib/analysis-query-model.mts";
+import type { AnalysisQuery } from "../../../lib/analysis-contract.mts";
 
 export async function checkAnalysisModels() {
   const overview: EntryOverview = buildEntryOverview([{ sortKey: "a" }], { sort: "lemmaAsc", timeZone: "UTC" });
@@ -42,4 +44,17 @@ export async function checkFeatureResults(service: AnalysisFeatureService, input
   service.sourceAdapter({ type: "ipaAutoCompare" }).recordMatches(record, { category: "match" });
   const location = await service.location("dictionary", input);
   return { count: feature.occurrenceCount, entries: location.items.map(item => item.entry.id) };
+}
+
+export function checkAnalysisWidgets(input: unknown, tasks: Parameters<typeof buildAnalysisWidgets>[1]) {
+  const request = normalizeAnalysisQuery(input);
+  const contract: AnalysisQuery = request;
+  const limits: number[] = request.widgets.flatMap(widget => widget.type === "activityPreview" ? [widget.limit] : []);
+  const widgets = buildAnalysisWidgets(request, tasks);
+  const result = widgets.sample;
+  if (result.type === "tagSetDistribution") {
+    // @ts-expect-error Raw tags are strings, their labels live in the registry.
+    result.rows[0].tags[0].displayLabel;
+  }
+  return { contract, limits };
 }
