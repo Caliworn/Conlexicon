@@ -85,11 +85,10 @@ export function collectEntryDetails(rows: readonly EntryRow[]) {
   };
 }
 
-// List queries supply SQLite projections with positions. Relations supply
-// complete entries whose definitions are already in the saved order.
+// List and relation summaries both use saved definition positions.
 type SummaryInput = Pick<EntryRow, "id" | "lemma" | "pronunciation" | "createdAt" | "updatedAt"> & {
   tags: string[];
-  definitions: (Pick<DefinitionRow, "id" | "meaning"> & { position?: number; tags: string[] })[];
+  definitions: (Pick<DefinitionRow, "id" | "meaning"> & { position: number; tags: string[] })[];
 };
 type SummaryContext = { tagRegistry: readonly TagRegistryEntry[] };
 type Relations = ApiResponse<"GET /api/dictionaries/:id/entry-relations/:entryId">;
@@ -102,9 +101,9 @@ export function entrySummary(entry: SummaryInput, { tagRegistry }: SummaryContex
     pronunciation: entry.pronunciation || "",
     tags: entry.tags,
     effectiveTags,
-    definitionPreviews: entry.definitions.map((definition, index) => ({
+    definitionPreviews: entry.definitions.map(definition => ({
       id: definition.id,
-      position: definition.position ?? index,
+      position: definition.position,
       meaning: definition.meaning || "",
       parts: entryParts({ tags: definition.tags }, tagRegistry),
     })),
@@ -114,24 +113,28 @@ export function entrySummary(entry: SummaryInput, { tagRegistry }: SummaryContex
   };
 }
 
-export function entryRelationSource(
-  source: { sourceText: string; targetEntryId: string | null },
-  matched: Detail | null,
-  dictionary: SummaryContext,
-): Relations["sources"][number] {
-  return {
-    sourceText: matched?.lemma || source.sourceText,
-    targetEntryId: source.targetEntryId || "",
-    matchedEntryId: matched?.id || "",
-    matchedLemma: matched?.lemma || "",
-    matchedEntry: matched ? entrySummary(matched, dictionary) : null,
-  };
-}
-
 export function entryRelations(
-  entryId: string, sources: Relations["sources"], derived: readonly Detail[], dictionary: SummaryContext,
+  entryId: string,
+  sources: readonly { sourceText: string; targetEntryId: string | null }[],
+  targets: readonly EntrySummary[],
+  derivedEntries: EntrySummary[],
 ): Relations {
-  return { entryId, sources, derivedEntries: derived.map((entry) => entrySummary(entry, dictionary)) };
+  const byId = new Map(targets.map(entry => [entry.id, entry]));
+  return {
+    entryId,
+    sources: sources.map(source => {
+      const targetEntryId = source.targetEntryId || "";
+      const matched = byId.get(targetEntryId);
+      return {
+        sourceText: matched?.lemma || source.sourceText,
+        targetEntryId,
+        matchedEntryId: matched?.id || "",
+        matchedLemma: matched?.lemma || "",
+        matchedEntry: matched ?? null,
+      };
+    }),
+    derivedEntries,
+  };
 }
 
 export function entrySummaryCounts(row: { entryCount: number; derivedCount: number }): EntryWriteResponse["summary"] {

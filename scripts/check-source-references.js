@@ -5,6 +5,51 @@ const { buildQualityIssues } = require("../lib/quality-model");
 const { normalizeSourceReferences } = require("../lib/source-reference-model.mts");
 const { createTempSqliteRepository, requireSqliteRuntime } = require("./sqlite-check-utils");
 
+async function checkRelationSummaries(repository) {
+  const sources = [
+    { entryId: "b", text: "same" }, { entryId: "a", text: "same" }, { entryId: "", text: "same" },
+  ];
+  const { id } = await repository.createDictionary({
+    id: "dict-related-summaries", name: "Related summaries",
+    tagRegistry: [{ tag: "v", partOfSpeech: true }],
+    entries: [
+      { id: "a", lemma: "same", pronunciation: "/a/" },
+      { id: "b", lemma: "same", pronunciation: "/b/" },
+      { id: "few", lemma: "few", etymology: { sources } },
+      { id: "many", lemma: "many", etymology: { sources } },
+      ...Array.from({ length: 40 }, (_, index) => ({
+        id: "leaf-" + index, lemma: "leaf" + (index % 7), tags: ["n"], notes: "detail only",
+        definitions: [{ id: "meaning-" + index, meaning: "gloss " + index, tags: ["v"] }],
+        etymology: { sources: [{ entryId: index ? "many" : "few", text: index ? "many" : "few" }] },
+      })),
+    ],
+  });
+  const list = (await repository.queryEntries(id, { sort: "lemmaAsc", limit: 100 })).items;
+  const db = repository.openDictionaryDatabase(id);
+  const read = async entryId => {
+    const prepare = db.prepare;
+    let statements = 0;
+    db.prepare = function(sql) {
+      statements++;
+      return prepare.call(this, sql);
+    };
+    try {
+      const result = await repository.getEntryRelations(id, entryId);
+      return { result, statements };
+    } finally {
+      db.prepare = prepare;
+    }
+  };
+  const small = await read("few");
+  const large = await read("many");
+  assert.equal(large.statements, small.statements, "within one batch, relation SQL work must not grow per derived entry");
+  assert.deepEqual(large.result.sources.map(source => source.matchedEntry), [
+    list.find(entry => entry.id === "b"), list.find(entry => entry.id === "a"), null,
+  ], "same-lemma references match by ID and an unbound name remains plain text");
+  assert.deepEqual(large.result.derivedEntries, list.filter(entry => entry.id.startsWith("leaf-") && entry.id !== "leaf-0"));
+  assert.equal(large.result.derivedEntries.length, 39);
+}
+
 async function main() {
   requireSqliteRuntime("source reference contract");
   const { repository, cleanup } = await createTempSqliteRepository("conlexicon-source-references-");
@@ -175,6 +220,7 @@ async function main() {
     assert.equal((await repository.getEntryRelations(id, "derived-created")).sources[0].matchedEntryId, "same-b");
     assert.ok((await repository.getEntryRelations(id, "same-b")).derivedEntries.some((item) => item.id === "derived-created"));
     assert.equal(db.prepare("PRAGMA foreign_key_check").all().length, 0);
+    await checkRelationSummaries(repository);
     console.log("Source reference model, import, rename, deletion, atomic creation, derived links, search and graph checks passed.");
   } finally {
     await cleanup();

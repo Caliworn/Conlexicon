@@ -78,7 +78,7 @@ data/dictionaries/<dictionary-id>.sqlite
 - 服务端入口 `server.js` 在加载其他模块前开启 Node 的编译缓存（`module.enableCompileCache()`），缓存放在系统临时文件夹下的 `node-compile-cache`，按文件内容和 Node 版本区分。之后的启动不再为 `.mts` 剥离类型和编译，也不重新编译 JavaScript。开始监听后调用一次 `flushCompileCache()`：Node 只在正常退出时写缓存，而服务一般用 `Ctrl+C` 停止。缓存不可用时打印一行警告照常启动；`NODE_DISABLE_COMPILE_CACHE=1` 关闭它。启动时不再需要剥离类型，Node 的类型剥离器（首次调用约 20 ms）改在浏览器第一次请求 `.ts`／`.mts` 时初始化。
 - `lib/api-contract.mts` 只导出类型。`ApiEndpoints` 按方法和路径描述词条详情、关系、创建、更新、创建并绑定来源、标签修改、文档与语料保存及合并补发。服务端和浏览器都用 `import type` 引用。HTTP 字段、领域对象和 SQLite 查询行分别建模。
 - 原始 HTTP 请求体按 `unknown` 接收。`lib/api-routes.js` 匹配路径、解码参数并按请求上限读取。词条处理函数在 `lib/entry-http.mts`，由 `lib/dictionary-write-input.mts` 的 `parseEntryWrite()` 区分新建、更新和创建来源，校验包装、文本、标签、释义和例句。形态及来源引用仍由领域校验收窄。来源绑定先检查外层对象，在保存事务里写入新词条后再通过 `parseSourceBinding()` 检查字段，随后核对原词条版本和有序来源。任一步失败都回滚。
-- 仓储按原有 SQL 和批次顺序读取数据。`lib/entry-details.mts` 的 `collectEntryDetails()` 将查询行组装成完整词条，释义和形态表先于各自的子项加入。单条读取、写入回读、导出和形态搜索索引共用此路径。同一模块的 `entrySummary()` 从列表投影或完整词条生成摘要。`entryRelationSource()` 与 `entryRelations()` 按接口类型组装来源和直接衍生词。写入回执从仓储的实际返回类型取词条、计数和可选的标签登记表，仅创建来源时附带原词条。
+- 仓储按原有 SQL 和批次顺序读取数据。`lib/entry-details.mts` 的 `collectEntryDetails()` 将查询行组装成完整词条，释义和形态表先于各自的子项加入。单条读取、写入回读、导出和形态搜索索引共用此路径。列表、词根、分析和关系读取共用 `entrySummary()`，按批读取释义、释义标签与词条标签，从保存的位置生成释义预览。`entryRelations()` 按目标 ID 关联已绑定来源，保留来源顺序和未绑定文本，另附按词形排序的直接衍生词摘要。写入回执从仓储的实际返回类型取词条、计数和可选的标签登记表，仅创建来源时附带原词条。
 - 文档和语料的写入响应在 `lib/autosave-http.mts` 按共享接口类型检查。普通保存和 `/autosave` 共用语料文本字段校验。联合请求先保存文档，再校验和保存语料，两次提交保持独立。语料失败时文档可能已经写入。
 - 标签修改由 `lib/tag-registry-change.mts` 的 `parseTagRegistryChange()` 检查形状，`applyTagRegistryChange()` 按类型做业务判断。
 - 标签修改的调用链：路由把请求体交给 repository 的 `changeTagRegistry()`，它在写事务外调用 `lib/tag-registry-update.mts` 的 `planTagRegistryWrite()` 得到新登记表、要改写搜索记录的显示名和是否使查询会话失效，写库后用 `tagRegistryChangeResponse()` 按接口类型构造响应。读取词典、标签使用次数、写事务、搜索记录改写和查询缓存失效仍在 repository。
@@ -445,7 +445,7 @@ cursor 由 `lib/result-window-cursor.js` 编码，绑定 process epoch、`cacheG
 | `getEntryQueryOverview()` | 列表概览：与 `queryEntries()` 同一查询的全部结果按排序切段（API 契约“列表概览”）。无搜索时在 SQL 中只读排序键列，有搜索时复用查询会话的有序命中 ID | 否 | 不缓存；10 万条时无搜索路径同样受 R09 的排序成本影响 |
 | 严格 / fuzzy / 形态搜索 | 按字段读取两张 projection（第 9、10 节），首次查询建立有序命中 ID 会话，总数、窗口和定位复用同一结果；统一返回 `searchHits`；fuzzy 通过连接级确定性函数复用共享评分 | 否；fuzzy 线性扫描所选 projection records | 候选索引见第 11 节 |
 | `getTagRegistry()` / `changeTagRegistry()` | 读取登记行，使用数由 SQL 聚合并按 generation 缓存，按有效标签每个词条计一次；修改在单事务内整表写回 | 否 | — |
-| `getEntryRelations()` | 用 `entry_sources`/`entries` 查询来源和直接衍生，不读词根拓扑 | 否 | 衍生词逐个读取完整详情再取摘要（审计 A19） |
+| `getEntryRelations()` | 用 `entry_sources`/`entries` 查询来源和直接衍生，不读词根拓扑 | 否 | 已绑定来源和直接衍生词分批读取摘要，极大家族的响应体积见审计 R03 |
 | `queryRootGroups()` | 词根拓扑按 relation generation 稳定缓存，查询只生成排序/匹配视图，搜索命中直接读取两张 projection | 否 | 极大单个家族的响应体积见审计 R03 |
 | 数据分析 / 功能结果 / 质量检查 | `/analysis/query` 直接查询 SQLite 聚合与稳定拓扑；IPA 与形态 feature result、质量结果分别由服务从最小事实读取（如 `qualityInputRecords()`）构建会话 | 否 | 30k 质量冷构建的同步读取约阻塞 380 ms，复评门槛见 API Contract |
 | 契约测试 | SQLite repository 跑完整当前 repository contract；模型、旧 JSON 转换和目录迁移分别运行定向检查 | 否 | — |
