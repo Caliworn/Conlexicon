@@ -2,6 +2,7 @@
 // builds them and the pages that read them. Types only: both sides import them with import type,
 // so stripping leaves nothing and the browser never loads this file. These are the shapes on the
 // wire, kept apart from the domain objects and the SQLite rows even where the fields agree.
+import type { AnalysisQuery, AnalysisResponse } from "./analysis-contract.mts";
 import type { DictionarySettings, UiDensity, UiSkin } from "./dictionary-data-model.mts";
 import type { EntryFilter, EntryQuerySort, EntrySearchQuery } from "./entry-query-model.mts";
 import type { IpaRule, IpaSyllableSettings } from "./ipa-model.mts";
@@ -344,18 +345,32 @@ export type DerivedEntry = ListedEntry & { rootGroupMatch: boolean };
 
 type EntryCount<Key extends string> = Record<Key, string> & { entryCount: number };
 type Bucket = { value: string | number; occurrenceCount: number; entryCount: number };
-type OverrideCounts = { entryCount: number; activeEntryCount: number; inactiveEntryCount: number };
-// Only the counts the list filters read. The pages show more of each summary.
-export type FeatureSummary =
-  | { views: EntryCount<"key">[] }
-  | { distributions: Record<"units" | "initials" | "finals" | "syllableCounts", Bucket[]> }
-  | {
-      assignment: { assignedEntryCount: number; unassignedEntryCount: number };
-      modes: EntryCount<"mode">[];
-      tables: { tableId: string; assignedEntryCount: number }[];
-      overrides: OverrideCounts;
-      overrideTables: (OverrideCounts & { tableId: string })[];
+type OverrideCounts = {
+  entryCount: number; activeEntryCount: number; inactiveEntryCount: number;
+  activeCellCount: number; inactiveCellCount: number;
+};
+type AssignmentCounts = { assignedEntryCount: number; unassignedEntryCount: number };
+interface FeatureSummaries {
+  ipaAutoCompare: { inputEntryCount: number; views: EntryCount<"key">[]; outcomes: EntryCount<"key">[] };
+  ipaDistribution: {
+    dictionaryEntryCount: number;
+    ipaEntryCount: number;
+    distributions: Record<"units" | "initials" | "finals" | "syllableCounts", Bucket[]>;
+  };
+  morphologyAnalysis: {
+    inputEntryCount: number;
+    assignment: AssignmentCounts;
+    modes: (EntryCount<"mode"> & AssignmentCounts)[];
+    tables: { tableId: string; slotId: string; title: string; assignedEntryCount: number }[];
+    overrides: OverrideCounts & {
+      storedCellCount: number;
+      topEntries: { entryId: string; lemma: string; storedCellCount: number; activeCellCount: number; inactiveCellCount: number }[];
     };
+    overrideTables: (OverrideCounts & { tableId: string; title: string })[];
+  };
+}
+export type FeatureSummary = FeatureSummaries[keyof FeatureSummaries];
+
 export interface QualitySummary {
   affectedEntryCount: number;
   severities: EntryCount<"key">[];
@@ -369,17 +384,79 @@ export interface QualityIssue {
   entryId: string;
   params: Record<string, unknown>;
 }
+export interface CorpusQualitySummary {
+  itemCount: number;
+  codes: { key: string; itemCount: number }[];
+}
 
-export interface ResultSource { type: string; version: 1; options: Record<string, never> }
-type ResultQuery<View> = {
-  source: ResultSource;
+type Source<Name extends string> = { type: Name; version: 1; options: Record<string, never> };
+type FeatureSource = Source<keyof FeatureSummaries>;
+type DictionaryQuality = Source<"dictionaryQuality">;
+type CorpusQuality = Source<"corpusQuality">;
+export type ResultSource = FeatureSource | DictionaryQuality;
+
+type SummaryQuery<S> = { source: S; responseMode: "summary"; view?: never; page?: never };
+type ResultQuery<S, View> = {
+  source: S;
+  responseMode?: "items";
   view: View & { search: EntrySearchQuery; sort: EntryQuerySort };
   page: WindowPage;
 };
-type FeatureQuery = ResultQuery<{ category: string; value?: string; scope?: string }>;
-type QualityQuery = ResultQuery<{ itemKind: "entry"; selector: { group: string; value?: string } }>;
-type FeatureWindow = WindowResponse<{ entry: ListedEntry }> & { summary: FeatureSummary };
-type QualityWindow = WindowResponse<{ entry: ListedEntry; issues: QualityIssue[] }> & { summary: QualitySummary };
+type FeatureQuery = ResultQuery<FeatureSource, { category: string; value?: string; scope?: string }>;
+type QualityQuery = ResultQuery<DictionaryQuality, { itemKind: "entry"; selector: { group: string; value?: string } }>;
+type IssueQuery = {
+  source: DictionaryQuality;
+  responseMode?: "items";
+  view: { itemKind: "issue"; selector: { group: "all" | "severity" | "module"; value?: string }; search?: never; sort?: never };
+  page: WindowPage & { offset?: never };
+};
+type CorpusQuery = {
+  source: CorpusQuality;
+  responseMode?: "items";
+  view: { itemKind: "corpusItem"; selector: { group: "code" | "all"; value?: string } };
+  page: { offset: number; limit: number; cursor?: never; windowOffset?: never };
+};
+export type QualityReportQuery = SummaryQuery<DictionaryQuality | CorpusQuality> | IssueQuery | CorpusQuery;
+
+type Report<S, Summary> = { dictionaryId: string; generation: number; source: S; summary: Summary };
+type FeatureReport<S extends FeatureSource> = Report<S, FeatureSummaries[S["type"]]> & { resultKey: string };
+type DictionaryReport = Report<DictionaryQuality, QualitySummary & {
+  issueCount: number; inputEntryCount: number; globalIssueCount: number;
+  severities: (EntryCount<"key"> & { issueCount: number })[];
+  modules: (EntryCount<"key"> & { issueCount: number })[];
+}> & { resultKey: string };
+type CorpusReport = Report<CorpusQuality, CorpusQualitySummary & {
+  inputItemCount: number; issueCount: number;
+  codes: { key: string; itemCount: number; issueCount: number }[];
+}>;
+type FeatureWindow<S extends FeatureSource = FeatureSource> = FeatureReport<S> & WindowResponse<{ entry: ListedEntry }>;
+type QualityWindow = DictionaryReport & WindowResponse<{ entry: ListedEntry; issues: QualityIssue[] }>;
+type IssueWindow = DictionaryReport & WindowResponse<{ entry: EntrySummary | null; issue: QualityIssue }>;
+type CorpusWindow = CorpusReport & {
+  items: { item: CorpusText & { id: string }; issues: (Pick<QualityIssue, "code" | "severity" | "params"> & { itemId: string })[] }[];
+  pageInfo: { total: number; limit: number; windowOffset: number; hasMore: boolean };
+};
+
+// The same POST can return a summary, individual issues, or a list of entries
+// or corpus items. Only the request body selects the response shape.
+interface ReportBodies {
+  "POST /api/dictionaries/:id/analysis/query": AnalysisQuery;
+  "POST /api/dictionaries/:id/analysis/features/query": FeatureQuery | SummaryQuery<FeatureSource>;
+  "POST /api/dictionaries/:id/quality/query": QualityQuery | QualityReportQuery;
+}
+export type ReportEndpoint = keyof ReportBodies;
+type ReportEndpoints = {
+  [K in ReportEndpoint]: { body: ReportBodies[K]; response: ReportResponse<ReportBodies[K]> }
+};
+type QualityReport<S> = S extends DictionaryQuality ? DictionaryReport : S extends CorpusQuality ? CorpusReport : never;
+type ReportResponse<B> =
+  B extends FeatureQuery ? FeatureWindow<B["source"]> :
+  B extends SummaryQuery<infer S extends FeatureSource> ? FeatureReport<S> :
+  B extends QualityQuery ? QualityWindow :
+  B extends IssueQuery ? IssueWindow :
+  B extends CorpusQuery ? CorpusWindow :
+  B extends SummaryQuery<infer S> ? QualityReport<S> :
+  B extends AnalysisQuery ? AnalysisResponse<B> : never;
 
 export interface Preferences {
   uiLanguage: "zh" | "en";
@@ -389,7 +466,7 @@ export interface Preferences {
 }
 
 // Request and success types only. Routing and decoding stay on the server.
-export interface ApiEndpoints {
+export interface ApiEndpoints extends ReportEndpoints {
   "GET /api/state": {
     response: Preferences & { activeDictionaryId: string; dictionaries: DictionaryIndexRow[] };
   };
@@ -405,6 +482,11 @@ export interface ApiEndpoints {
   };
   "DELETE /api/dictionaries/:id": {
     response: ApiEndpoints["GET /api/state"]["response"];
+  };
+  "GET /api/export": {
+    query: { dictionaryId: string; format?: "json"; profile?: "legacy-json" };
+    // A download crosses the conversion boundary again on import.
+    response: Record<string, unknown>;
   };
   "POST /api/import": {
     // A JSON object or a legacy collection. Validation belongs to the conversion service.
@@ -535,13 +617,10 @@ export interface ApiEndpoints {
     body: { filters: { id: string; filter: EntryFilter }[] };
     response: { facts: Record<string, { available: boolean }> };
   };
-  // Their pages also read summaries and issue windows, through api().
-  "POST /api/dictionaries/:id/analysis/features/query": { body: FeatureQuery; response: FeatureWindow };
   "POST /api/dictionaries/:id/analysis/features/location": {
     body: FeatureQuery & { entryId: string };
     response: Located<FeatureWindow>;
   };
-  "POST /api/dictionaries/:id/quality/query": { body: QualityQuery; response: QualityWindow };
   "POST /api/dictionaries/:id/quality/location": {
     body: QualityQuery & { entryId: string };
     response: Located<QualityWindow>;
@@ -586,4 +665,5 @@ export type ApiRequest<K extends ApiEndpoint> =
   & (ApiEndpoints[K] extends { body: infer B } ? { body: B } : { body?: never })
   & (ApiEndpoints[K] extends { query: infer Q extends Record<string, string> } ? { query: Q } : { query?: never });
 
-export type ApiResponse<K extends ApiEndpoint> = ApiEndpoints[K]["response"];
+export type ApiResponse<K extends ApiEndpoint, B extends ApiRequest<K>["body"] = ApiRequest<K>["body"]> =
+  K extends ReportEndpoint ? ReportResponse<B> : ApiEndpoints[K]["response"];

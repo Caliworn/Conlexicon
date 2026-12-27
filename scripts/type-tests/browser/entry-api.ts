@@ -1,7 +1,7 @@
 // Compile with the actual browser project, without loading or sending anything.
 // Each @ts-expect-error must catch a bad call. A weaker signature makes the
 // directive unused, which fails check:types.
-import { api, request } from "../../../app/core/api.ts";
+import { request } from "../../../app/core/api.ts";
 import { prepareEntrySave, readEntry, readEntryRelations } from "../../../app/workspace/entry-api.ts";
 import type { EntryDetail, SourceBinding } from "../../../lib/api-contract.mts";
 
@@ -71,7 +71,9 @@ export async function checkEntryEndpoints(id: string, entryId: string, sourceBin
   created.tagRegistry?.[0].entryCount;
   // @ts-expect-error A caller cannot choose an unrelated return type.
   await request<EntryDetail>(create, { params: { id }, body: entry });
-  // @ts-expect-error The raw URL client returns unknown, not an unchecked entry.
-  (await api("/api/state")).entry;
-  return { itemId, count: updated.summary.entryCount, entryId: created.entry.id, owner, parts };
+  // @ts-expect-error The export needs a dictionary ID in the query.
+  await request("GET /api/export", { params: {}, query: {} });
+  // @ts-expect-error A downloaded snapshot must go through conversion before it is editable.
+  const snapshot: EntryDetail = await request("GET /api/export", { params: {}, query: { dictionaryId: id } });
+  return { itemId, snapshot, count: updated.summary.entryCount, entryId: created.entry.id, owner, parts };
 }

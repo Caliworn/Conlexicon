@@ -1,8 +1,8 @@
 // Quality report windows differ from the filtered entry list at the same
 // endpoint. Dictionary issues use cursors; corpus items use offsets.
-import { api, readDeadline } from "../core/api.ts";
+import { readDeadline, request } from "../core/api.ts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
-import type { CorpusText, QualitySummary, QualityIssue, ResultSource } from "../../lib/api-contract.mts";
+import type { CorpusQualitySummary as CorpusSummary, CorpusText, QualityReportQuery, QualitySummary, QualityIssue } from "../../lib/api-contract.mts";
 import { QUALITY_SOURCE } from "./entry-query-api.ts";
 import type { DictionaryInstance } from "./entry-writes.ts";
 
@@ -18,10 +18,6 @@ interface IssueRow {
   item: CorpusItem | null;
   issues: Issue[];
 }
-export interface CorpusSummary {
-  itemCount: number;
-  codes: { key: string; itemCount: number }[];
-}
 type Status = "idle" | "loading" | "ready" | "error";
 interface Summary<T> { status: Status; value: T | null; generation: number }
 interface IssueWindow {
@@ -32,7 +28,7 @@ interface IssueWindow {
   generation: number;
   key: string;
 }
-const corpusSource: ResultSource = { type: "corpusQuality", version: 1, options: {} };
+const corpusSource = { type: "corpusQuality", version: 1, options: {} } as const;
 const limit = 200;
 
 function record(value: unknown) {
@@ -87,16 +83,13 @@ function readRow(raw: unknown, source: Source): IssueRow {
   };
 }
 
-type Body = { source: ResultSource } & (
-  | { responseMode: "summary" }
-  | { responseMode: "items"; view: { itemKind: "issue"; selector: { group: "all" | "severity" | "module"; value?: string } }; page: { cursor: string; limit: number } }
-  | { view: { itemKind: "corpusItem"; selector: { group: "code" | "all"; value?: string } }; page: { offset: number; limit: number } }
-);
-async function query(id: string, body: Body, signal: AbortSignal) {
-  const response = record(await api(`/api/dictionaries/${encodeURIComponent(id)}/quality/query`, {
-    method: "POST", body: JSON.stringify(body), signal: readDeadline(signal),
-  }));
-  if (response.dictionaryId !== id || record(response.source).type !== body.source.type) throw new Error("Unrelated quality response");
+async function query<B extends QualityReportQuery>(id: string, body: B, signal: AbortSignal) {
+  const response = await request("POST /api/dictionaries/:id/quality/query", {
+    params: { id }, body, signal: readDeadline(signal),
+  });
+  if (record(response).dictionaryId !== id || record(response.source).type !== body.source.type) {
+    throw new Error("Unrelated quality response");
+  }
   return response;
 }
 function empty(): IssueWindow {
@@ -115,7 +108,7 @@ type Session = ReturnType<typeof session>;
 export function createQualityQueries(changed: () => void, send = query) {
   let current: Session | undefined;
 
-  async function loadSummary<T>(target: Session, value: Summary<T>, source: ResultSource, read: (raw: unknown) => T) {
+  async function loadSummary<T>(target: Session, value: Summary<T>, source: QualityReportQuery["source"], read: (raw: unknown) => T) {
     value.status = "loading";
     try {
       const result = await send(target.owner.id, { source, responseMode: "summary" }, target.controller.signal);
@@ -140,7 +133,7 @@ export function createQualityQueries(changed: () => void, send = query) {
     target.windows[source] = state;
     const ownsWindow = () => current === target && state === target.windows[source];
     try {
-      const body: Body = choice.source === "corpus" ? {
+      const body: QualityReportQuery = choice.source === "corpus" ? {
         source: corpusSource,
         view: { itemKind: "corpusItem", selector: { group: choice.group, ...(value && { value }) } },
         page: { offset: state.rows.length, limit },

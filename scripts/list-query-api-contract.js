@@ -1,7 +1,7 @@
 // Read every kind of list query through the browser's own operations. The
 // counts that the filters take over come from the same responses.
 const assert = require("node:assert/strict");
-const { api } = require("../app/core/api.ts");
+const { request } = require("../app/core/api.ts");
 const { createEntryConditions } = require("../app/workspace/entry-conditions.ts");
 const { createEntryFilters } = require("../app/workspace/entry-filters.ts");
 const {
@@ -21,9 +21,9 @@ const variant = (type, category, value = "", scope = "") => ({
 // Change one field of a real HTTP success. The error belongs at the
 // transport boundary, before any cursor, layout or row can be cached.
 async function invalidWindow(read, corrupt, error = /^Error: Invalid list window/) {
-  const request = globalThis.fetch;
+  const originalFetch = globalThis.fetch;
   globalThis.fetch = async (...args) => {
-    const response = await request(...args);
+    const response = await originalFetch(...args);
     assert.equal(response.status, 200);
     const result = await response.json();
     corrupt(result);
@@ -32,7 +32,7 @@ async function invalidWindow(read, corrupt, error = /^Error: Invalid list window
   try {
     await assert.rejects(read, error);
   } finally {
-    globalThis.fetch = request;
+    globalThis.fetch = originalFetch;
   }
 }
 
@@ -40,17 +40,17 @@ async function invalidWindow(read, corrupt, error = /^Error: Invalid list window
 async function checkListQueryApi() {
   const id = "dict-list-query";
   const lemma = (index) => `w${String(index).padStart(3, "0")}`;
-  await api("/api/import", {
-    method: "POST",
-    body: JSON.stringify({
+  await request("POST /api/import", {
+    params: {}, query: {},
+    body: {
       id,
       entries: Array.from({ length: TOTAL }, (_, index) => ({
         id: `e/${index}`, lemma: lemma(index), pronunciation: index % 3 ? "ta" : "", tags: [index % 2 ? "odd" : "even"],
         definitions: [{ meaning: index === 7 ? "a rare gloss" : "common" }],
       })),
-    }),
+    },
   });
-  const dictionary = await api(`/api/dictionaries/${id}`);
+  const dictionary = await request("GET /api/dictionaries/:id", { params: { id } });
   const conditions = createEntryConditions(() => dictionary);
   const query = (filter = null) => ({ filter, search: conditions.search(), sort: conditions.sort() });
 
@@ -135,7 +135,7 @@ async function checkListQueryApi() {
   assert.deepEqual([filters.current().resultCount, filters.canCycle()], [0, false]);
 
   // Any write ends the cursor.
-  await api(`/api/dictionaries/${id}/entries`, { method: "POST", body: JSON.stringify({ lemma: "new" }) });
+  await request("POST /api/dictionaries/:id/entries", { params: { id }, body: { lemma: "new" } });
   assert.notEqual((await readEntryLocation(id, query(), "e/250")).cursor, first.cursor);
   await assert.rejects(readEntryWindow(id, query(), { cursor: first.cursor, offset: 200 }), { status: 409, code: "query_cursor_stale" });
 }
@@ -147,17 +147,17 @@ async function checkRootGroupQueryApi() {
   const derived = (name, ...roots) => ({
     id: `d/${name}`, lemma: `derived ${name}`, etymology: { sources: roots.map((index) => ({ entryId: `r/${index}`, text: lemma(index) })) },
   });
-  await api("/api/import", {
-    method: "POST",
-    body: JSON.stringify({
+  await request("POST /api/import", {
+    params: {}, query: {},
+    body: {
       id,
       entries: [
         ...Array.from({ length: 250 }, (_, index) => ({ id: `r/${index}`, lemma: lemma(index) })),
         derived("both", 0, 248), derived("one", 0),
       ],
-    }),
+    },
   });
-  const dictionary = await api(`/api/dictionaries/${id}`);
+  const dictionary = await request("GET /api/dictionaries/:id", { params: { id } });
   const conditions = createEntryConditions(() => dictionary);
   const query = () => ({ filter: null, search: conditions.search(), sort: conditions.sort() });
 
@@ -195,7 +195,7 @@ async function checkRootGroupQueryApi() {
   assert.equal((await locate({})).location.found, false);
   conditions.setText("");
 
-  await api(`/api/dictionaries/${id}/entries`, { method: "POST", body: JSON.stringify({ lemma: "new" }) });
+  await request("POST /api/dictionaries/:id/entries", { params: { id }, body: { lemma: "new" } });
   assert.notEqual((await locate({})).cursor, first.cursor);
   await assert.rejects(readRootGroupWindow(id, query(), { cursor: first.cursor, offset: 200 }), { status: 409, code: "query_cursor_stale" });
 }

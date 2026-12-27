@@ -14,6 +14,7 @@
     "layered-acrylic-lab.ts",
     "scripts/browser-globals.d.ts",
     "lib/layered-acrylic.ts",
+    "lib/analysis-contract.mts",
     "lib/api-contract.mts",
     "lib/dictionary-data-model.mts",
     "lib/entity-id.mts",

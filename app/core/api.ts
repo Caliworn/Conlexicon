@@ -2,7 +2,7 @@
 import { aText, formatText, t } from "./i18n.ts";
 import { appConfirm, showToast } from "./dialogs.ts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
-import type { ApiEndpoint, ApiRequest, ApiResponse } from "../../lib/api-contract.mts";
+import type { ApiEndpoint, ApiRequest, ApiResponse, ReportEndpoint } from "../../lib/api-contract.mts";
 
 // A read is owned by a session or page. A stalled transport must not
 // leave an otherwise retryable list or report permanently in progress.
@@ -11,15 +11,20 @@ export function readDeadline(owner?: AbortSignal) {
   return owner ? AbortSignal.any([owner, timeout]) : timeout;
 }
 
-type RequestOptions<K extends ApiEndpoint> = ApiRequest<K> & {
+// Only reports vary their result type with the body. Keep excess property
+// checks for ordinary requests and infer the endpoint from the first argument.
+type RequestBody<K extends ApiEndpoint> = ApiRequest<K>["body"];
+type RequestOptions<K extends ApiEndpoint, B> = (
+  K extends ReportEndpoint ? Omit<ApiRequest<K>, "body"> & { body: B } : ApiRequest<K>
+) & {
   keepalive?: boolean;
   signal?: AbortSignal;
 };
 
 // Expose the exact serialized body for keepalive accounting. A form can
 // also publish its pending save before dispatching the prepared request.
-export function prepareRequest<K extends ApiEndpoint>(
-  endpoint: K, options: RequestOptions<NoInfer<K>>,
+export function prepareRequest<K extends ApiEndpoint, const B extends RequestBody<NoInfer<K>> = RequestBody<K>>(
+  endpoint: K, options: RequestOptions<NoInfer<K>, B>,
 ) {
   const [method, pattern] = endpoint.split(" ");
   const params: Record<string, string> = options.params;
@@ -32,16 +37,18 @@ export function prepareRequest<K extends ApiEndpoint>(
     path: url,
     // A GET contributes zero bytes. Keep its fetch body undefined.
     payload: body ?? "",
-    // The only assertion about a successful JSON response. K is inferred
-    // from the method and path, never supplied by the calling page.
-    send: (keep = keepalive) => api(url, { method, body, signal, keepalive: keep }) as Promise<ApiResponse<K>>,
+    // Keep dispatch synchronous. A refusal thrown before fetch returns a promise
+    // must reach the exit handler before it decides whether to prompt.
+    send: (keep = keepalive) => fetch(url, {
+      method, body, signal, keepalive: keep, headers: { "Content-Type": "application/json" },
+    }).then(readResponse) as Promise<ApiResponse<K, B>>,
   } as const;
 }
 
-export function request<K extends ApiEndpoint>(
-  endpoint: K, options: RequestOptions<NoInfer<K>>,
-): Promise<ApiResponse<K>> {
-  return prepareRequest(endpoint, options).send();
+export function request<K extends ApiEndpoint, const B extends RequestBody<NoInfer<K>> = RequestBody<K>>(
+  endpoint: K, options: RequestOptions<NoInfer<K>, B>,
+): Promise<ApiResponse<K, B>> {
+  return prepareRequest<K, B>(endpoint, options).send();
 }
 
 function responseError(text: string): Record<string, unknown> {
@@ -54,18 +61,6 @@ function responseError(text: string): Record<string, unknown> {
     return { message: text };
   }
   return isPlainRecord(payload) && isPlainRecord(payload.error) ? payload.error : {};
-}
-
-// Keep dispatch synchronous. A refusal thrown before fetch returns a promise
-// must reach the exit handler before it decides whether to prompt.
-export function api(path: string, options: RequestInit = {}): Promise<unknown> {
-  return fetch(path, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
-  }).then(readResponse);
 }
 
 async function readResponse(response: Response): Promise<unknown> {

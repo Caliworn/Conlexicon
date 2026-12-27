@@ -314,7 +314,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 - 浏览器业务与界面在 `tsconfig.browser.json` 和 `tsconfig.vue.json` 下严格检查。模板使用 `strictTemplates`，主站组件使用本地 `<script setup lang="ts">`。共享模型仍用 `.mts`。首屏脚本、Worker、独立辅助页的加载方式不变。
 - 项目内导入写完整相对路径，包括扩展名与大小写。Vue 运行库仅由界面层导入。`ui/application.ts` 是连接 `workbench.ts` 的入口。壳层只从界面层引入类型，不在工作区导入组合式函数。类型引用单独用 `import type`。
 - `PageDescriptor` 的公共钩子用函数属性声明，严格检查参数方向。壳层通过工厂的具体返回值调用 `init` 和专属命令。页面之间不互相导入。
-- `lib/api-contract.mts` 声明请求和成功回执。接口函数在 HTTP 边界核对实际返回值。接收词典变更时仍要检查实例、版本、实体与提交快照，类型推断不能确认写入。
+- `lib/api-contract.mts` 声明请求和成功回执。`request()` 立即发送，`prepareRequest()` 保留编码后的路径、序列化正文与发送函数。报告页按请求区分摘要、问题、语料和词条列表。导出使用准备好的下载地址。接口函数在 HTTP 边界核对实际返回值。接收词典变更时仍要检查实例、版本、实体与提交快照，类型推断不能确认写入。
 - `server.js` 与 JavaScript 仓储保持原样。服务端和 Worker 只接受各自的运行环境类型。新增第三方包先说明用途和许可，发行目录不依赖在线资源。
 
 ## 6. 设计取舍

@@ -26,7 +26,7 @@
 - `message` 保留技术信息，主要用于控制台、诊断和未来错误详情页；普通 toast 不应直接依赖英文 `message`。
 - `details` 可选。重复实体 ID 错误固定返回 `details.duplicates: Array<{ id, types }>`，前端使用应用内弹窗本地化展示；其他错误详情主要用于调试。
 - 前端应继续在控制台保留原始错误对象；普通错误 toast 不直接展示英文 `message`。
-- 请求和响应的形状逐个接口写成 `lib/api-contract.mts` 中的类型，服务端和页面共用（[后端规范](SQLITE_BACKEND_SPEC.md)第 4 节）。已有类型的接口改动时同步改类型；目前是[标签修改](#修改)。
+- `lib/api-contract.mts` 按 HTTP 方法和路径声明客户端请求与成功响应。统计组件的输入与结果在 `lib/analysis-contract.mts`。两边只用 `import type` 引用这些类型（[后端规范](SQLITE_BACKEND_SPEC.md)第 4 节）。接口改动同步更新对应类型。
 
 ### 本地 HTTP 访问边界
 
@@ -36,7 +36,7 @@
 
 1. 所有 API 与静态请求的 Host 必须是 `localhost:<port>`、`127.0.0.1:<port>` 或 `[::1]:<port>`，使用实际监听端口，比较不区分大小写。LAN 调试开启时，额外允许启动时读取的本机非内部 IPv4 地址加该端口，不接受任意主机名或其他设备的地址。
 2. 非 GET／HEAD 的 `/api/` 请求若携带 Origin，必须严格等于 `http://` 加已通过校验的 Host；`null` 也不允许。不带 Origin 的命令行或脚本请求放行。
-3. 同类写请求的媒体类型必须为 `application/json`，忽略参数和大小写；无正文的 POST、DELETE 也必须携带该类型。前端 `api()`、带 `keepalive` 的 `fetch` 及 `sendBeacon` 的 JSON Blob 均遵守此规则。
+3. 同类写请求的媒体类型必须为 `application/json`，忽略参数和大小写；无正文的 POST、DELETE 也必须携带该类型。前端 `request()` 和 `prepareRequest()` 共用发送逻辑，普通请求、`keepalive` 请求和 `sendBeacon` 的 JSON Blob 均遵守此规则。
 
 | 情况 | 状态码 | 响应 |
 | --- | --- | --- |

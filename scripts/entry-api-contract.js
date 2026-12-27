@@ -1,7 +1,7 @@
 // Run the real browser operations against the HTTP server and a temporary
 // SQLite dictionary. Only the origin that browsers supply for fetch is added.
 const assert = require("node:assert/strict");
-const { api, request, apiErrorToastMessage } = require("../app/core/api.ts");
+const { request, apiErrorToastMessage } = require("../app/core/api.ts");
 const i18n = require("../app/core/i18n.ts");
 const { createEntryFromDraft, deleteEntry, prepareEntrySave, readEntry, readEntryRelations } = require("../app/workspace/entry-api.ts");
 const { readDictionaryIndex, readDictionaryWorkspace } = require("../app/workspace/dictionary-api.ts");
@@ -23,9 +23,9 @@ async function checkEntryApi(port) {
     return response;
   };
   try {
-    await api("/api/import", {
-      method: "POST",
-      body: JSON.stringify({ id, entries: [{ id: entryId, lemma: "sample", etymology: { sources: [{ entryId: "", text: "source" }] } }] }),
+    await request("POST /api/import", {
+      params: {}, query: {},
+      body: { id, entries: [{ id: entryId, lemma: "sample", etymology: { sources: [{ entryId: "", text: "source" }] } }] },
     });
     const owner = await readEntry(id, entryId);
     assert.equal(owner.id, entryId);
@@ -87,7 +87,7 @@ async function checkEntryApi(port) {
     assert.deepEqual(bound.ownerEntry.definitions[0].examples[0], example);
     assert.deepEqual(await readEntry(id, entryId), bound.ownerEntry);
 
-    const { items } = await api(`${collection}?limit=20`);
+    const { items } = await request("GET /api/dictionaries/:id/entries", { params: { id }, query: { limit: "20" } });
     const ownerSummary = items.find((item) => item.id === entryId);
     const sourceSummary = items.find((item) => item.id === bound.entry.id);
     assert.equal(Object.hasOwn(ownerSummary, "definitions"), false, "summaries must not transfer full examples");
@@ -106,7 +106,7 @@ async function checkEntryApi(port) {
       entryId: bound.entry.id, sources: [], derivedEntries: [ownerSummary],
     });
 
-    const read = () => api(`/api/export?dictionaryId=${id}`);
+    const read = () => request("GET /api/export", { params: {}, query: { dictionaryId: id } });
     const before = await read();
     await assert.rejects(prepareEntrySave(id, source, { sourceBinding })(), { status: 409, code: "source_binding_conflict" });
     await assert.rejects(readEntry(id, "missing"), { status: 404, code: "entry_not_found" });
@@ -117,7 +117,9 @@ async function checkEntryApi(port) {
     await assert.rejects(request("PUT /api/dictionaries/:id/entries/:entryId", {
       params: { id, entryId }, body: { entry: { definitions: [{ examples: [{ itemId: "missing" }] }] } },
     }), { status: 400, code: "corpus_item_not_found", details: { itemIds: ["missing"] } });
-    await assert.rejects(api(detail, { method: "PUT", body: '{"definitions":[null]}' }), (error) => {
+    await assert.rejects(request("PUT /api/dictionaries/:id/entries/:entryId", {
+      params: { id, entryId }, body: { definitions: [null] },
+    }), (error) => {
       assert.equal(error.status, 400);
       assert.equal(error.code, "invalid_entry_payload");
       assert.equal(apiErrorToastMessage(error), "保存失败：词条保存请求格式无效");
@@ -132,8 +134,11 @@ async function checkEntryApi(port) {
       }
       return true;
     });
-    await assert.rejects(api(detail, { method: "PATCH" }), { status: 405, code: "", message: "Method not allowed" });
-    await assert.rejects(api(`${detail}/missing`), { status: 404, code: "", message: "Not found" });
+    // Unregistered method and path exercise the client's plain-text error handling.
+    await assert.rejects(request("PATCH /api/dictionaries/:id/entries/:entryId", { params: { id, entryId } }),
+      { status: 405, code: "", message: "Method not allowed" });
+    await assert.rejects(request("GET /api/dictionaries/:id/entries/:entryId/missing", { params: { id, entryId } }),
+      { status: 404, code: "", message: "Not found" });
     assert.deepEqual(await read(), before);
     const download = await fetch(`${origin}/api/export?dictionaryId=${id}`);
     assert.match(download.headers.get("content-disposition"), /^attachment; filename="conlexicon-dict-entry-api-\d{4}-\d{2}-\d{2}\.json"$/);

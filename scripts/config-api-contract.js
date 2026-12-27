@@ -1,7 +1,7 @@
 // Configuration pages use different write scopes. Exercise the prepared
 // browser requests through the real HTTP router and SQLite repository.
 const assert = require("node:assert/strict");
-const { api } = require("../app/core/api.ts");
+const { request } = require("../app/core/api.ts");
 const {
   prepareDictionarySave, prepareFunctionsSave, prepareIpaBatch, prepareIpaSave, prepareSettingsSave,
 } = require("../app/workspace/config-api.ts");
@@ -16,14 +16,15 @@ async function checkConfigApi(port) {
     const created = await creating.send();
     assert.equal(created.name, "Forms");
     const { id } = created;
-    assert.equal((await api("/api/state")).activeDictionaryId, id);
+    assert.equal((await request("GET /api/state", { params: {} })).activeDictionaryId, id);
     const base = `/api/dictionaries/${id}`;
-    const before = await api(base);
+    const read = () => request("GET /api/dictionaries/:id", { params: { id } });
+    const before = await read();
     const metadata = await prepareDictionarySave(id, fields).send();
     assert.equal(metadata.id, id);
     assert.equal(metadata.name, fields.name);
     assert.equal(metadata.createdAt, created.createdAt);
-    assert.equal(metadata.updatedAt, (await api(base)).updatedAt);
+    assert.equal(metadata.updatedAt, (await read()).updatedAt);
 
     const mappings = [{ from: "x", to: "χ", before: "", after: "" }];
     const ipa = prepareIpaSave(id, { ...before.settings.ipa, mappings, ipaKeyboard: ["χ", "ɬ"] });
@@ -42,22 +43,22 @@ async function checkConfigApi(port) {
 
     const functions = { leftV: ["a"], rightV: ["o"] };
     const updated = await prepareFunctionsSave(id, { ...before.morphology, functions }).send();
-    const workspace = await api(base);
+    const workspace = await read();
     assert.deepEqual(workspace.morphology, updated.morphology);
     assert.deepEqual(workspace.morphology.functions, functions);
     assert.deepEqual(workspace.settings, saved.settings);
     assert.equal(workspace.name, fields.name);
 
-    const { entry } = await api(base + "/entries", { method: "POST", body: JSON.stringify({ lemma: "x" }) });
+    const { entry } = await request("POST /api/dictionaries/:id/entries", { params: { id }, body: { lemma: "x" } });
     const batch = { operation: "generateIpa", mode: "missing" };
     const preview = await prepareIpaBatch(id, { ...batch, dryRun: true }).send();
     assert.deepEqual(preview, { operation: batch.operation, targetCount: 1, dryRun: true });
-    const detail = () => api(base + "/entries/" + entry.id);
+    const detail = () => request("GET /api/dictionaries/:id/entries/:entryId", { params: { id, entryId: entry.id } });
     assert.equal((await detail()).pronunciation, "");
     const result = await prepareIpaBatch(id, batch).send();
     assert.equal(result.id, id);
     assert.equal(result.targetCount, 1);
-    assert.deepEqual(result.summary, (await api(base)).summary);
+    assert.deepEqual(result.summary, (await read()).summary);
     assert.match((await detail()).pronunciation, /χ/);
     const empty = await prepareIpaBatch(id, batch).send();
     assert.deepEqual(empty, { operation: batch.operation, targetCount: 0, dryRun: false });
@@ -87,8 +88,8 @@ async function checkConfigApi(port) {
       [batch, { ...empty, targetCount: 3 }], [batch, { ...empty, dryRun: undefined }],
     ]) {
       globalThis.fetch = async () => Response.json(receipt);
-      const request = prepareIpaBatch(id, body);
-      await assert.rejects(request.send(), body.dryRun ? /IPA batch preview/ : /IPA batch receipt/);
+      const batchRequest = prepareIpaBatch(id, body);
+      await assert.rejects(batchRequest.send(), body.dryRun ? /IPA batch preview/ : /IPA batch receipt/);
     }
   } finally {
     globalThis.fetch = fetch;

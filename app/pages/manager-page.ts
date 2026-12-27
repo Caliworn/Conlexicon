@@ -12,7 +12,7 @@ import type { Dictionaries } from "../workspace/dictionaries.ts";
 import type { ConfigBindings, FormSession } from "../workspace/config-bindings.ts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
 import { appConfirm, refreshConfirmMessage, showToast } from "../core/dialogs.ts";
-import { showApiErrorToast, writeRefused } from "../core/api.ts";
+import { prepareRequest, showApiErrorToast, writeRefused } from "../core/api.ts";
 
 type Profile = ApiResponse<"PUT /api/dictionaries/:id/meta">;
 type Created = ApiResponse<"POST /api/dictionaries">;
@@ -324,7 +324,7 @@ export default function createManagerPage() {
     }
     // Navigating to the file would fire beforeunload and ask about an unsaved form.
     const link = document.createElement("a");
-    link.href = `/api/export?dictionaryId=${encodeURIComponent(dictionaryId)}`;
+    link.href = prepareRequest("GET /api/export", { params: {}, query: { dictionaryId } }).path;
     link.download = "";
     link.click();
   }

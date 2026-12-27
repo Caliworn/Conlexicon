@@ -11,7 +11,7 @@ import {
 } from "../../lib/entry-query-model.mts";
 
 export const ENTRY_WINDOW_SIZE = 200;
-export const QUALITY_SOURCE: Readonly<ResultSource> = Object.freeze({ type: "dictionaryQuality", version: 1, options: {} });
+export const QUALITY_SOURCE = Object.freeze({ type: "dictionaryQuality", version: 1, options: {} } as const);
 
 export interface StructureFilter { filter: EntryFilter }
 export interface ResultFilter { resultSource: ResultSource; category: string; value: string; scope: string }
@@ -57,20 +57,16 @@ function entryWindow(
   return { items, total: pageInfo.total, cursor: pageInfo.windowCursor, searchSummary, resultSummary };
 }
 
-function featureQuery({ resultSource, category, value, scope }: ResultFilter, { search, sort }: EntryListQuery, position?: WindowPosition) {
-  return {
-    source: resultSource,
-    view: { category, ...(value && { value }), ...(scope && { scope }), search, sort },
-    page: resultPage(position),
-  };
-}
-
-function qualityQuery({ resultSource, category, value }: ResultFilter, { search, sort }: EntryListQuery, position?: WindowPosition) {
-  return {
-    source: resultSource,
-    view: { itemKind: "entry" as const, selector: { group: category, ...(value && { value }) }, search, sort },
-    page: resultPage(position),
-  };
+function resultQuery(filter: ResultFilter, { search, sort }: EntryListQuery, position?: WindowPosition) {
+  const { resultSource: source, category, value, scope } = filter;
+  const page = resultPage(position);
+  if (source.type === QUALITY_SOURCE.type) {
+    const selector = { group: category, ...(value && { value }) };
+    const view = { itemKind: "entry" as const, selector, search, sort };
+    return { kind: "quality", body: { source, view, page } } as const;
+  }
+  const view = { category, ...(value && { value }), ...(scope && { scope }), search, sort };
+  return { kind: "feature", body: { source, view, page } } as const;
 }
 
 // A cursor comes with the first answer and opens every other window.
@@ -90,11 +86,12 @@ export async function readEntryWindow(id: string, query: EntryListQuery, positio
     });
     return entryWindow(result, result.items, position);
   }
-  if (filter.resultSource.type === QUALITY_SOURCE.type) {
-    const result = await request("POST /api/dictionaries/:id/quality/query", { signal: readDeadline(signal), params, body: qualityQuery(filter, query, position) });
+  const { kind, body } = resultQuery(filter, query, position);
+  if (kind === "quality") {
+    const result = await request("POST /api/dictionaries/:id/quality/query", { signal: readDeadline(signal), params, body });
     return qualityWindow(result, position);
   }
-  const result = await request("POST /api/dictionaries/:id/analysis/features/query", { signal: readDeadline(signal), params, body: featureQuery(filter, query, position) });
+  const result = await request("POST /api/dictionaries/:id/analysis/features/query", { signal: readDeadline(signal), params, body });
   return entryWindow(result, result.items.map(({ entry }) => entry), position, result.summary);
 }
 
@@ -118,14 +115,15 @@ export async function readEntryLocation(
     });
     return located(entryWindow(result, result.items, result.location), result.location, entryId);
   }
-  if (filter.resultSource.type === QUALITY_SOURCE.type) {
+  const { kind, body } = resultQuery(filter, query);
+  if (kind === "quality") {
     const result = await request("POST /api/dictionaries/:id/quality/location", {
-      signal: readDeadline(signal), params: { id }, body: { ...qualityQuery(filter, query), entryId },
+      signal: readDeadline(signal), params: { id }, body: { ...body, entryId },
     });
     return located(qualityWindow(result, result.location), result.location, entryId);
   }
   const result = await request("POST /api/dictionaries/:id/analysis/features/location", {
-    signal: readDeadline(signal), params: { id }, body: { ...featureQuery(filter, query), entryId },
+    signal: readDeadline(signal), params: { id }, body: { ...body, entryId },
   });
   return located(entryWindow(result, result.items.map(({ entry }) => entry), result.location, result.summary), result.location, entryId);
 }

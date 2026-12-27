@@ -1,6 +1,6 @@
 // One cache for analytics and the template editor's counts. Each view reads
 // just its own widgets. Raw response objects never enter the component tree.
-import { api, readDeadline } from "../core/api.ts";
+import { readDeadline, request } from "../core/api.ts";
 import { isPlainRecord } from "../../lib/plain-record.mts";
 import { normalizeEntryFilter } from "../../lib/entry-query-model.mts";
 import { phonemeUnits, type IpaSettings } from "../../lib/ipa-model.mts";
@@ -183,7 +183,7 @@ interface Environment {
   changed(name: QueryName): void;
 }
 
-export function createAnalysisQueries(env: Environment, send = api) {
+export function createAnalysisQueries(env: Environment, send = request) {
   const records = new Map<QueryName, AnalysisRead & { controller: AbortController }>();
   function keyOf(name: QueryName, dictionary: Dictionary) {
     const version = [dictionary.id, dictionary.updatedAt];
@@ -212,12 +212,14 @@ export function createAnalysisQueries(env: Environment, send = api) {
     records.set(name, current);
     const ownsRead = () => records.get(name) === current && env.loaded(owner);
     const input = requests[name];
-    const feature = typeof input === "string";
-    const body = feature ? { source: { type: input, version: 1, options: {} }, responseMode: "summary" } : { widgets: input };
     try {
-      const raw = await send(`/api/dictionaries/${encodeURIComponent(owner.id)}/analysis/${feature ? "features/" : ""}query`, {
-        method: "POST", body: JSON.stringify(body), signal: readDeadline(current.controller.signal),
-      });
+      const params = { id: owner.id };
+      const signal = readDeadline(current.controller.signal);
+      const raw = typeof input === "string"
+        ? await send("POST /api/dictionaries/:id/analysis/features/query", {
+          params, signal, body: { source: { type: input, version: 1, options: {} }, responseMode: "summary" },
+        })
+        : await send("POST /api/dictionaries/:id/analysis/query", { params, signal, body: { widgets: input } });
       if (!ownsRead()) return;
       const data = record(raw);
       if (data.dictionaryId !== owner.id) throw new Error("Unrelated analytics response");

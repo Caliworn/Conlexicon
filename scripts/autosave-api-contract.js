@@ -1,7 +1,7 @@
 // Exercise the browser's real operations against the HTTP server and a
 // temporary SQLite dictionary. Supply only the origin missing from Node.
 const assert = require("node:assert/strict");
-const { api } = require("../app/core/api.ts");
+const { request } = require("../app/core/api.ts");
 const { prepareAutosave, prepareDocsSave, prepareCorpusSave } = require("../app/workspace/autosave-api.ts");
 
 async function checkAutosaveApi(port) {
@@ -13,8 +13,11 @@ async function checkAutosaveApi(port) {
     return response;
   };
   try {
-    const { id } = await api("/api/dictionaries", { method: "POST", body: JSON.stringify({ name: "Auto-save" }) });
+    const { id } = await request("POST /api/dictionaries", {
+      params: {}, body: { name: "Auto-save", language: "", description: "" },
+    });
     const base = `/api/dictionaries/${id}`;
+    const workspace = () => request("GET /api/dictionaries/:id", { params: { id } });
     const docs = { markdown: "line one\n中文" };
     const text = { name: "example", group: "group", content: "sentence" };
     const document = prepareDocsSave(id, docs);
@@ -42,17 +45,20 @@ async function checkAutosaveApi(port) {
     assert.equal(calls.at(-1).init.headers["Content-Type"], "application/json");
     assert.equal(receipt.id, id);
     assert.deepEqual(receipt.docs, saved.docs);
-    assert.deepEqual(receipt.corpusItem, (await api(`${base}/corpus/items/${next.item.id}`)).item);
+    const readItem = () => request("GET /api/dictionaries/:id/corpus/items/:itemId", {
+      params: { id, itemId: next.item.id },
+    });
+    assert.deepEqual(receipt.corpusItem, (await readItem()).item);
     assert.equal(receipt.corpusItem.content, corpusItem.content);
-    assert.equal(receipt.updatedAt, (await api(base)).updatedAt);
+    assert.equal(receipt.updatedAt, (await workspace()).updatedAt);
 
     // A04: failure of the second transaction cannot be taken as evidence
     // that the first did not commit.
     const invalid = prepareAutosave(id, [{ docs }, { corpusItem: { ...corpusItem, content: null } }], "time");
     await assert.rejects(invalid.send(), { status: 400, code: "invalid_corpus_payload" });
-    assert.deepEqual((await api(base)).docs, docs);
-    assert.deepEqual((await api(`${base}/corpus/items/${next.item.id}`)).item, receipt.corpusItem);
-    await assert.rejects(api(`${base}/autosave`, { method: "POST", body: "{}" }),
+    assert.deepEqual((await workspace()).docs, docs);
+    assert.deepEqual((await readItem()).item, receipt.corpusItem);
+    await assert.rejects(request("POST /api/dictionaries/:id/autosave", { params: { id }, body: {} }),
       { status: 400, code: "invalid_autosave_payload" });
   } finally {
     globalThis.fetch = fetch;

@@ -319,7 +319,7 @@ export function checkTypes({ root, files, readFile, exists, layers, options, ui 
       if (from === "sfc" && to === "workspace" && kind === "type") return;
       if (target === "workbench.ts") {
         problems.push(`${file}: imports workbench.ts; the shell passes what others need through init(shell)`);
-      } else if (target === "lib/api-contract.mts" && kind !== "type") {
+      } else if ((target === "lib/api-contract.mts" || target === "lib/analysis-contract.mts") && kind !== "type") {
         problems.push(`${file}: the API contract is type-only; use import type`);
       } else if (to === "workspace" && (from === "page" || from === "component")) {
         if (kind !== "type") problems.push(`${file}: a ${from} module may only import workspace types; the shell supplies operations`);
@@ -427,6 +427,7 @@ const COUNTER_EXAMPLES = [
   ["the workspace importing a component type", { "app/components/c.ts": "export type Form = string;", "app/workspace/w.ts": 'export type { Form } from "../components/c.ts";' }, /a workspace module imports the component module/],
   ["the workspace importing a browser module", { ...BROWSER_LIB, "app/workspace/w.ts": 'export { b } from "../../lib/b.mts";' }, /a workspace module imports the browser module/],
   ["a runtime import of the API contract", { "lib/api-contract.mts": "export type Id = string;", "app/core/a.ts": 'import "../../lib/api-contract.mts";' }, /the API contract is type-only/],
+  ["a runtime import of widget types", { "lib/analysis-contract.mts": "export type Id = string;", "app/core/a.ts": 'import "../../lib/analysis-contract.mts";' }, /the API contract is type-only/],
   ["a worker URL missing from the worker project", { "workbench.ts": 'export const options = { workerUrl: "lib/unlisted.mts" };' }, /lib\/unlisted.mts must be a worker entry/],
   ["a computed worker URL", { "lab.ts": 'const url = "lib/w.mts"; export const options = { workerUrl: url };' }, /workerUrl requires a literal worker entry/],
   ["wrong cache transform in a variable", { ...CACHE, "app/core/b.ts": `

@@ -15,9 +15,9 @@ async function main() {
   const changes = [];
   const queries = createAnalysisQueries({
     owner: () => owner, loaded: token => token === owner, ipa: () => ipa, changed: name => changes.push(name),
-  }, (url, options) => {
+  }, (endpoint, { params, body }) => {
     const gate = Promise.withResolvers();
-    calls.push({ ...gate, url, body: JSON.parse(options.body) });
+    calls.push({ ...gate, endpoint, params, body });
     return gate.promise;
   });
   const state = (name = "rootFamilies") => queries.state(name, dictionary);
@@ -27,6 +27,8 @@ async function main() {
   await read();
   assert.equal(state().status, "loading");
   assert.equal(calls.length, 1);
+  assert.equal(calls[0].endpoint, "POST /api/dictionaries/:id/analysis/query");
+  assert.deepEqual(calls[0].params, { id: dictionary.id });
   assert.deepEqual(calls[0].body.widgets, [{ id: "families", type: "rootFamilyRanking" }]);
   owner = { id: dictionary.id };
   const replaced = read();
@@ -52,6 +54,8 @@ async function main() {
   assert.notEqual(key("ipaDistribution"), before[0]);
   assert.equal(key("rootFamilies"), before[2]);
   const pending = queries.load("ipaDistribution", dictionary);
+  assert.equal(calls[3].endpoint, "POST /api/dictionaries/:id/analysis/features/query");
+  assert.deepEqual(calls[3].params, { id: dictionary.id });
   assert.deepEqual(calls[3].body, { source: { type: "ipaDistribution", version: 1, options: {} }, responseMode: "summary" });
   queries.forget(dictionary.id);
   calls[3].resolve(null);
