@@ -3,26 +3,28 @@
 // the directory, so a test never touches data/ or a server the developer is running.
 import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable } from "node:stream";
-import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { ROOT } from "./data-directories.mts";
+import { readBuild, verifyServer } from "../lib/build-files.mts";
 
-const ROOT = path.resolve(import.meta.dirname, "..");
 const STARTUP_TIMEOUT_MS = 15000;
 
 type ServerProcess = ChildProcessByStdio<null, Readable, Readable>;
-type Generator = Pick<typeof import("./generate-stress-dictionary.mts"), "DICTIONARY_ID" | "generateStressDictionary">;
+export type Generator = Pick<typeof import("./generate-stress-dictionary.mts"), "DICTIONARY_ID" | "generateStressDictionary">;
 
-// Each checkout must generate its own schema. The original 5d49d83 archive
-// only has the CommonJS generator. Never retry a failed module evaluation
-// with the other version.
-function generatorIn(rootDir: string): Generator {
-  const local = createRequire(path.join(rootDir, "package.json"));
-  const file = "./scripts/generate-stress-dictionary.mts";
-  return local(existsSync(path.join(rootDir, file)) ? file : "./scripts/generate-stress-dictionary.js");
+// Use the target's own schema. Historical comparisons explicitly supply
+// that version's generator. A broken current build must fail here.
+async function builtGenerator(rootDir: string): Promise<Generator> {
+  await verifyServer(rootDir, await readBuild(rootDir));
+  return createRequire(path.join(rootDir, "package.json"))("./dist/server/generate-stress-dictionary.mjs");
+}
+
+export function preVueGenerator(rootDir: string): Generator {
+  return createRequire(path.join(rootDir, "package.json"))("./scripts/generate-stress-dictionary.js");
 }
 
 function waitForListening(child: ServerProcess) {
@@ -56,12 +58,13 @@ function waitForListening(child: ServerProcess) {
 // accept a data directory from the caller or inherit a server's LAN setting.
 export type TestServer = Awaited<ReturnType<typeof startServer>>;
 
-async function startServer({ entryCount, rootDir = ROOT, port = 0 }: {
+async function startServer({ entryCount, rootDir = ROOT, port = 0, historicalGenerator }: {
   entryCount: number;
   rootDir?: string;
   port?: number;
+  historicalGenerator?: Generator;
 }) {
-  const { DICTIONARY_ID, generateStressDictionary } = generatorIn(rootDir);
+  const { DICTIONARY_ID, generateStressDictionary } = historicalGenerator ?? await builtGenerator(rootDir);
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-e2e-"));
   let child: ServerProcess;
   let closed: Promise<number | null>;

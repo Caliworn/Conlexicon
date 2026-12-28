@@ -31,6 +31,7 @@ async function compile(stage: string) {
   process.env.NODE_ENV = "production";
   const { build } = await import("vite");
   const { default: client } = await import("../vite.config.mts");
+  const { NODE_ENTRIES } = await import("./build-inputs.mts");
   const common = { root: ROOT, configFile: false, envDir: false, publicDir: false, logLevel: "warn" } as const;
   await build({
     ...common, ...client,
@@ -44,7 +45,7 @@ async function compile(stage: string) {
       outDir: path.join(stage, SERVER_DIR),
       emptyOutDir: false,
       rolldownOptions: {
-        input: { server: "lib/server.mts" },
+        input: NODE_ENTRIES,
         preserveEntrySignatures: "strict",
         output: { format: "es", entryFileNames: "[name].mjs", chunkFileNames: "chunk-[hash:8].mjs", keepNames: true },
       },

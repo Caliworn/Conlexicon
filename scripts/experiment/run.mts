@@ -1,14 +1,15 @@
 #!/usr/bin/env node
-// The same driver, Edge build and fixture generator run against both real
-// servers. Alternate checkout order across repetitions. No dev server, HMR,
-// in-app test hooks or data taken from an installed dictionary.
+// The same driver and Edge build run against both real servers. Each
+// checkout generates its own fixture. Alternate checkout order across
+// repetitions. No dev server, HMR, in-app hooks or real data.
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { parseArgs } from "node:util";
 import assert from "node:assert/strict";
 import { chromium, type Browser, type Page } from "@playwright/test";
-import { startServer } from "../test-server.mts";
+import { preVueGenerator, startServer } from "../test-server.mts";
+import { requireCurrentBuild } from "../build-inputs.mts";
 
 import playwright from "@playwright/test/package.json" with { type: "json" };
 import type { Measurement, Target } from "./context.mts";
@@ -90,7 +91,9 @@ function paths(directory: string, kind: Target) {
 }
 
 async function execute(browser: Browser, { directory, output, record, suite, kind, entryCount, round, assets, cycles }: Trial) {
-  const app = await startServer({ entryCount, rootDir: directory });
+  const app = await startServer({
+    entryCount, rootDir: directory, historicalGenerator: kind === "base" ? preVueGenerator(directory) : undefined,
+  });
   let session: Page | undefined;
   const errors: string[] = [];
   const conflicts: Promise<void>[] = [];
@@ -175,7 +178,9 @@ async function main() {
     const directory = path.resolve(name);
     return { kind, directory, assets: paths(directory, kind) };
   };
-  const targets = [target("vue", values.candidate)];
+  const candidate = path.resolve(values.candidate);
+  if (fs.existsSync(path.join(candidate, "scripts/build-inputs.mts"))) await requireCurrentBuild(candidate);
+  const targets = [target("vue", candidate)];
   if (values.base) targets.unshift(target("base", values.base));
   const resultDir = path.join(root, ".tmp/experiment");
   fs.mkdirSync(resultDir, { recursive: true });

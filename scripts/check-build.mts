@@ -23,7 +23,8 @@ async function check(root: string) {
     await fs.copyFile(path.join(ROOT, name), target);
   }
   assert.equal(await current(), build.source);
-  for (const name of ["lib/entry-search-model.mts", "lib/server.mts", "ui/App.vue", "boot.ts", "styles.css", "vite.config.mts"]) {
+  for (const name of ["lib/entry-search-model.mts", "lib/server.mts", "scripts/demo.mts", "scripts/test-server.mts",
+    "scripts/generate-stress-dictionary.mts", "ui/App.vue", "boot.ts", "styles.css", "vite.config.mts"]) {
     const file = path.join(root, name);
     const original = await fs.readFile(file);
     const stat = await fs.stat(file);
@@ -36,6 +37,7 @@ async function check(root: string) {
   }
   for (const [name, reason] of [
     [SERVER_DIR + "/server.mjs", /Mismatched Node module/],
+    [SERVER_DIR + "/generate-stress-dictionary.mjs", /Mismatched Node module/],
     [CLIENT_DIR + "/boot.js", /Mismatched client file/],
     [CLIENT_DIR + "/client.json", /Mismatched client manifest/],
   ] as const) {

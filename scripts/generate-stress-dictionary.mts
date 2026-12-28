@@ -2,12 +2,11 @@
 import type { CorpusItem, Entry, EtymologySourceReference } from "../lib/dictionary-data-model.mts";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { directoryEntries, generatedDataTarget } from "./data-directories.mts";
+import { ROOT, directoryEntries, generatedDataTarget } from "./data-directories.mts";
 
 import { SqliteDictionaryRepository } from "../lib/sqlite-dictionary-repository.mts";
 import { importDictionaryFromJsonPayload } from "../lib/dictionary-conversion-service.mts";
 
-const ROOT = path.resolve(import.meta.dirname, "..");
 const DICTIONARY_ID = "dict-7a4f7f2b-71dd-4c9f-8d3f-7bb391000000";
 const DEFAULT_ENTRY_COUNT = 10000;
 const CREATED_AT = "2026-07-01T00:00:00.000Z";
@@ -338,7 +337,7 @@ function buildDictionary(entryCount = DEFAULT_ENTRY_COUNT) {
 
 function usage() {
   return [
-    "Usage: node scripts/generate-stress-dictionary.mts --data <empty-temp-dir> [--entries <count>]",
+    `Usage: node "${path.relative(process.cwd(), import.meta.filename)}" --data <empty-temp-dir> [--entries <count>]`,
     "",
     `Generates a deterministic SQLite stress dictionary with morphology data (${DEFAULT_ENTRY_COUNT} entries by default).`,
     "The explicit target must be empty, initialized without dictionaries, or not exist.",

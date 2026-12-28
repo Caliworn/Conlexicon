@@ -88,7 +88,7 @@ const DEVELOPMENT = {
     "check-app-modules.mts",    // TypeScript compiler
     "check-style-contract.mts", // Vue compiler
     "check-demo.mts",           // Integration with the built client and temporary server
-    "check-offline.mts",        // TypeScript compiler for packaging
+    "check-offline.mts",        // Isolated copy of the full JavaScript distribution
   ],
 };
 const ALL = [...BUSINESS, DEVELOPMENT];

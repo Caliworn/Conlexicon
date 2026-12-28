@@ -6,7 +6,6 @@
 // See docs/APP_SHELL_SPEC.md 5.8 and scripts/browser-globals.d.ts.
 import fs from "node:fs";
 import path from "node:path";
-import { stripTypeScriptTypes } from "node:module";
 import { Script } from "node:vm";
 import ts from "typescript";
 import { parse as parseSfc } from "vue/compiler-sfc";
@@ -292,12 +291,15 @@ function checkTypes({ root, files, readFile, exists, layers, options, ui = [] }:
         || ts.isImportEqualsDeclaration(statement) || ts.isExportDeclaration(statement) || ts.isExportAssignment(statement) || isExported(statement))) {
         problems.push(`${file}: a classic script cannot import or export; the page runs it as a script`);
       }
-      // moduleDetection: force accepts top-level await. Parse the code the
-      // browser actually receives with the Script goal, without executing it.
+      // moduleDetection: force accepts top-level await. Parse as a classic
+      // script here, and check Vite's actual JS again during the build.
       try {
-        new Script(stripTypeScriptTypes(sourceFile.text, { mode: "strip" }), { filename: file });
+        const { outputText } = ts.transpileModule(sourceFile.text, {
+          compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+        });
+        new Script(outputText, { filename: file });
       } catch (error) {
-        problems.push(`${file}: invalid classic script after stripping: ${error instanceof Error ? error.message : String(error)}`);
+        problems.push(`${file}: invalid classic script after compilation: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
     if (!view) program.getSemanticDiagnostics(sourceFile).forEach(report);
@@ -492,8 +494,8 @@ const COUNTER_EXAMPLES: CounterExample[] = [
   ["a helper page importing a server module", { ...SERVER, "lab.ts": 'import { secret } from "./lib/server.mts";\nconsole.log(secret);\n' }, /lab.ts: imports lib\/server.mts, which is not a shared module/],
   ["a classic script with an import", { "lib/s.mts": "export const s = 1;\n", "first.ts": 'import { s } from "./lib/s.mts";\nconsole.log(s);\n' }, /first.ts: a classic script cannot import or export/],
   ["a classic script with an export", { "first.ts": "export const first = 1;\n" }, /first.ts: a classic script cannot import or export/],
-  ["a classic script with top-level await", { "first.ts": "await Promise.resolve();\n" }, /invalid classic script after stripping/],
-  ["a classic script with import.meta", { "first.ts": "console.log(import.meta.url);\n" }, /invalid classic script after stripping/],
+  ["a classic script with top-level await", { "first.ts": "await Promise.resolve();\n" }, /invalid classic script after compilation/],
+  ["a classic script with import.meta", { "first.ts": "console.log(import.meta.url);\n" }, /invalid classic script after compilation/],
 ];
 // The same, checked with the worker's options.
 const WORKER_COUNTER_EXAMPLES: CounterExample[] = [

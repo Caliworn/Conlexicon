@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import type { TestServer } from "./test-server.mts";
-import { startServer } from "./test-server.mts";
+import { preVueGenerator, startServer } from "./test-server.mts";
 
 const BASE = "5d49d83d623735b76a49775bd945eefed68ebaae";
 
@@ -46,8 +46,11 @@ async function withDemos(
 ) {
   const servers: Demo[] = [];
   let directory: string | undefined;
-  async function launch(label: string, rootDir?: string, port = 0) {
-    const server = await startServer({ entryCount: entries, rootDir, port });
+  async function launch(label: string, baselineDir?: string, port = 0) {
+    const server = await startServer({
+      entryCount: entries, port, rootDir: baselineDir,
+      historicalGenerator: baselineDir ? preVueGenerator(baselineDir) : undefined,
+    });
     servers.push({ label, server });
     const response = await fetch(server.url);
     if (!response.ok) throw new Error(await response.text());
@@ -101,7 +104,7 @@ async function main() {
   });
 }
 
-export { withDemos };
+export { startServer, withDemos };
 
 if (import.meta.main) main().catch((error: unknown) => {
   console.error(error instanceof Error && error.message || error);

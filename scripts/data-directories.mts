@@ -1,7 +1,9 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
-export const ROOT = path.resolve(import.meta.dirname, "..");
+// Development tools live in scripts/. All generated entries and their
+// shared chunks live in dist/server/, even in a relocated offline copy.
+export const ROOT = path.resolve(import.meta.dirname, import.meta.filename.endsWith(".mjs") ? "../.." : "..");
 
 function missing(error: unknown) {
   return error instanceof Error && "code" in error && error.code === "ENOENT";

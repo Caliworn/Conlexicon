@@ -10,10 +10,14 @@
 // pair per round), for all three timings.
 //
 // Usage: node scripts/benchmark-cold-start.mts --baseline <dir> [--current <dir>] [--runs 15] [--entries 1000]
-// <dir> is a checkout or export of that version (for example git archive <commit> | tar -x -C <dir>).
+// Build each checkout as documented for that revision. An assembled
+// runtime can also be measured from its own directory.
+import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { chromium, type Browser } from "@playwright/test";
-import { startServer } from "./test-server.mts";
+import { preVueGenerator, startServer, type Generator } from "./test-server.mts";
+import { requireCurrentBuild } from "./build-inputs.mts";
 import { required } from "./test-assertions.mts";
 
 declare global {
@@ -68,8 +72,24 @@ async function timeFirstCard(browser: Browser, root: string, url: string) {
 
 const warned = new Set<string>();
 
-async function measure(browser: Browser, root: string, entries: number) {
-  const server = await startServer({ entryCount: entries, rootDir: root });
+// Only the benchmark handles the older Vue checkout that requires .mts
+// from server.js. Never select a historical generator by a missing output.
+async function target(root: string) {
+  const entry = fs.readFileSync(path.join(root, "server.js"), "utf8");
+  let historicalGenerator: Generator | undefined;
+  if (entry.includes('require("./lib/server.mts")')) {
+    historicalGenerator = createRequire(path.join(root, "package.json"))("./scripts/generate-stress-dictionary.mts");
+  } else if (entry.includes('require("./lib/dictionary-model")')) {
+    historicalGenerator = preVueGenerator(root);
+  } else if (fs.existsSync(path.join(root, "scripts/build-inputs.mts"))) {
+    await requireCurrentBuild(root);
+  }
+  return { rootDir: root, historicalGenerator };
+}
+
+async function measure(browser: Browser, version: Awaited<ReturnType<typeof target>>, entries: number) {
+  const { rootDir: root } = version;
+  const server = await startServer({ entryCount: entries, ...version });
   try {
     if (server.cacheWarning && !warned.has(root)) {
       warned.add(root);
@@ -97,7 +117,7 @@ function summary(values: number[]) {
 
 async function main() {
   const options = parseArgs(process.argv);
-  const versions = [["baseline", options.baseline], ["current", options.current]] as const;
+  const versions = [["baseline", await target(options.baseline)], ["current", await target(options.current)]] as const;
   type Measurement = Awaited<ReturnType<typeof measure>>;
   const results: Record<"baseline" | "current", Measurement[]> = { baseline: [], current: [] };
   const binary = process.env.CONLEXICON_BROWSER_BIN;
@@ -105,10 +125,12 @@ async function main() {
   const engine = binary && !/msedge/i.test(binary) ? "Chromium" : "Edge";
   try {
     // One unrecorded run each, so the first recorded run does not pay for warming the disk.
-    for (const [, root] of versions) await measure(browser, root, options.entries);
+    for (const [, version] of versions) await measure(browser, version, options.entries);
     for (let run = 0; run < options.runs; run += 1) {
-      for (const [name, root] of run % 2 ? [...versions].reverse() : versions) {
-        results[name].push(await measure(browser, root, options.entries));
+      for (const [name, version] of run % 2 ? [...versions].reverse() : versions) {
+        const sample = await measure(browser, version, options.entries);
+        results[name].push(sample);
+        console.log(JSON.stringify({ round: run + 1, name, ...sample }));
       }
     }
   } finally {

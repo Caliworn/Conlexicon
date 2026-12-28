@@ -6,7 +6,7 @@ import { isPlainRecord } from "./plain-record.mts";
 export const CLIENT_DIR = "dist/conlexicon";
 export const SERVER_DIR = "dist/server";
 export const BUILD_FILE = SERVER_DIR + "/build.json";
-export const SERVER_ENTRIES = ["server.mjs"];
+export const SERVER_ENTRIES = ["server.mjs", "demo.mjs", "generate-stress-dictionary.mjs"];
 export const SERVER_CHUNK = /^chunk-[\w-]{8}\.mjs$/;
 export const BUILD_HELP = "Run npm ci and npm run build, then restart the server.";
 

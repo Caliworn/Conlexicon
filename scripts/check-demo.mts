@@ -8,9 +8,13 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { execFileSync } from "node:child_process";
-import { withDemos } from "./demo.mts";
+import { createRequire } from "node:module";
+import { requireCurrentBuild } from "./build-inputs.mts";
 import { api, exportDictionary, getDictionary } from "./test-api.mts";
-import { startServer } from "./test-server.mts";
+
+await requireCurrentBuild();
+const { startServer, withDemos }: typeof import("./demo.mts") =
+  createRequire(import.meta.url)("../dist/server/demo.mjs");
 
 // This additional integration check requires a complete Git clone.
 // A source tarball still runs the normal single-server check.

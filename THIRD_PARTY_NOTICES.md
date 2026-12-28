@@ -1,5 +1,8 @@
 # Third-party notices
 
+Asset and license paths below are relative to the project root in a source
+checkout and to `dist/conlexicon/` in the offline package.
+
 ## Vue 3
 
 The browser bundle includes the [Vue 3.5.48 runtime](https://github.com/vuejs/core/tree/v3.5.48),
@@ -43,7 +46,7 @@ THE SOFTWARE.
 
 The language documentation viewer uses the bundled markdown-it library.
 Its MIT notice accompanies the script in
-[`lib/vendor/markdown-it.LICENSE`](lib/vendor/markdown-it.LICENSE).
+`lib/vendor/markdown-it.LICENSE`.
 
 ## Fonts
 

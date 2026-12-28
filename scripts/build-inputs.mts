@@ -8,6 +8,11 @@ import { CLIENT_DIR, PUBLIC_STATIC_FILES, clientScripts, readClientPage } from "
 import { ROOT } from "./data-directories.mts";
 
 export { ROOT };
+export const NODE_ENTRIES = {
+  server: "lib/server.mts",
+  demo: "scripts/demo.mts",
+  "generate-stress-dictionary": "scripts/generate-stress-dictionary.mts",
+};
 
 export function sourceName(file: string) {
   return file.startsWith("lib/vendor/") ? file : file.replace(/\.(m?)js$/, ".$1ts");
@@ -17,6 +22,7 @@ export function buildInputs(root: string) {
   const files = new Set([
     ...PUBLIC_STATIC_FILES.map(sourceName), "server.js", "workbench.ts", "package.json", "package-lock.json",
     "tsconfig.json", "tsconfig.base.json", "tsconfig.browser.json", "tsconfig.server.json", "tsconfig.worker.json", "tsconfig.vue.json",
+    ...Object.values(NODE_ENTRIES), "scripts/test-server.mts",
     "vite.config.mts", "scripts/build.mts", "scripts/build-inputs.mts", "scripts/data-directories.mts",
   ]);
   for (const directory of ["app", "ui", "lib"]) {

@@ -121,15 +121,15 @@ The demo uses a temporary SQLite directory and a free loopback port. It ignores 
 
 演示使用独立的临时 SQLite 目录和自动分配的本机端口，不沿用外部的数据目录、端口或局域网设置。大词典可使用 `--entries 3000` 或 `--entries 10000`。**按 Ctrl+C 正常退出会删除演示词典，想保留的修改请先导出 JSON。**
 
-In a full Git clone, `npm run demo -- --pair --entries 60` also runs the pre-Vue version from `pre-vue3` (`5d49d83`). Git and tar extract it into a temporary directory. The two servers use independent copies of the same sample dictionary.
+In a full Git clone, `npm run demo -- --pair --entries 60` also runs the pre-Vue version from `pre-vue3` (`5d49d83`). Git and tar extract it into a temporary directory. Leave Node’s native TypeScript support enabled for the historical version. The two servers use independent copies of the same sample dictionary.
 
-在完整 Git 克隆中执行 `npm run demo -- --pair --entries 60` 可同时启动 Vue 版与旧版。命令用 Git 和 tar 从本地历史提取 `pre-vue3` 对应的 `5d49d83`，不切换分支。两个服务使用相同初始数据、独立端口和临时目录。
+在完整 Git 克隆中执行 `npm run demo -- --pair --entries 60` 可同时启动 Vue 版与旧版。命令用 Git 和 tar 从本地历史提取 `pre-vue3` 对应的 `5d49d83`，不切换分支。旧版需要保留 Node 的原生 TypeScript 支持。两个服务使用相同初始数据、独立端口和临时目录。
 
 ### Offline use / 离线运行
 
-Run `npm run package:local` to create a self-contained directory under `.tmp/`. The command checks the copied page and its scripts against the build manifest. Copy the whole directory and follow the [offline instructions](docs/VUE3_OFFLINE.md). Use Node.js 22.18 or newer with built-in SQLite and TypeScript support. The package includes the compiled frontend, server, fonts and third-party notices. It contains no dictionaries and requires no npm installation at runtime.
+Run `npm run package:local` to build both targets and create a self-contained directory under `.tmp/`. The command verifies both manifests and the copied files. Copy the whole directory and follow the [offline instructions](docs/VUE3_OFFLINE.md). Use Node.js 22.18 or newer with built-in SQLite. The application and demo run from JavaScript without TypeScript loading or installed npm packages. Fonts and third-party notices are included. Dictionaries are excluded.
 
-执行 `npm run package:local`，命令会按构建清单检查打包后的入口和脚本。完整复制 `.tmp/` 下新生成的目录，按[离线说明](docs/VUE3_OFFLINE.md)运行。需要支持内置 SQLite 和 TypeScript 的 Node.js 22.18 或更新版本。离线目录包含编译好的前端、服务端、字体和第三方声明，不含词典，运行时无需安装 npm 依赖。
+执行 `npm run package:local` 重新构建前后端，按两份清单核对文件，生成独立离线目录。完整复制终端打印的 `.tmp/` 下的新目录，按[离线说明](docs/VUE3_OFFLINE.md)运行。需要带内置 SQLite 的 Node.js 22.18 或更新版本。应用与演示都运行构建好的 JavaScript，无需加载 TypeScript 或安装 npm 依赖。目录包含字体和第三方声明，不含词典。
 
 **Before overwriting a dictionary**, export a backup and let all windows finish saving. Pause editing until the import completes. An earlier save request reaching the server late can change data imported under the same ID.
 

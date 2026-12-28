@@ -9,7 +9,7 @@
     "dev": "node scripts/dev.mts",
     "compare": "node scripts/experiment/run.mts",
     "package:local": "npm run build && node scripts/experiment/runtime.mts",
-    "demo": "node scripts/demo.mts",
+    "demo": "node dist/server/demo.mjs",
     "start": "node server.js"
   },
   "devDependencies": {
