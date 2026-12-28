@@ -2,21 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { isBuiltin } from "node:module";
-import { BUILD_FILE, CLIENT_DIR, SERVER_DIR } from "../lib/build-paths.mts";
-import { ROOT, assertBuildTarget } from "./data-directories.mts";
-
-// Never empty dist/ or replace a directory. Refuse links at every output
-// level, even for a nested path such as lib/vendor or assets/fonts.
-function outputDirectory(directory: string) {
-  let parent = ROOT;
-  for (const part of directory.split("/")) {
-    parent = path.join(parent, part);
-    const stat = fs.lstatSync(parent, { throwIfNoEntry: false });
-    if (!stat) fs.mkdirSync(parent);
-    else if (!stat.isDirectory()) throw new Error("Expected a real build directory: " + parent);
-  }
-  return parent;
-}
+import { ROOT, outputDirectory, runBuild } from "./build-entry.mts";
 
 function removeOldChunks(directory: string, current: Record<string, string>, pattern: RegExp, prefix = "") {
   const dir = path.join(ROOT, directory);
@@ -27,6 +13,7 @@ function removeOldChunks(directory: string, current: Record<string, string>, pat
 }
 
 async function compile(stage: string) {
+  const { CLIENT_DIR, SERVER_DIR } = await import("../lib/build-paths.mts");
   // Load the Vue compiler in the same production mode as the Vite CLI.
   process.env.NODE_ENV = "production";
   const { build } = await import("vite");
@@ -67,6 +54,7 @@ async function compile(stage: string) {
 }
 
 async function publish(stage: string, source: string) {
+  const { BUILD_FILE, CLIENT_DIR, SERVER_DIR } = await import("../lib/build-paths.mts");
   const { SERVER_CHUNK, checkServerNames, digest } = await import("../lib/build-files.mts");
   const { CLIENT_SCRIPT, PUBLIC_STATIC_FILES, clientScripts, readClientPage } = await import("../lib/static-server.mts");
   const scripts = await clientScripts(stage);
@@ -97,16 +85,7 @@ async function publish(stage: string, source: string) {
   console.log(`Conlexicon build ready: ${CLIENT_DIR}/ + ${SERVER_DIR}/ (${source.slice(0, 12)})`);
 }
 
-async function main() {
-  const data = [path.join(ROOT, "data")];
-  if (process.env.CONLEXICON_DATA_DIR) data.push(path.resolve(process.env.CONLEXICON_DATA_DIR));
-  for (const directory of [SERVER_DIR, CLIENT_DIR]) {
-    for (const protectedPath of data) await assertBuildTarget(path.join(ROOT, directory), protectedPath);
-  }
-  // Only the output paths and directory protections may run before this
-  // point. Even a syntax error in a shared model must invalidate the build.
-  outputDirectory(SERVER_DIR);
-  fs.rmSync(path.join(ROOT, BUILD_FILE), { force: true });
+export async function build() {
   const { sourceDigest } = await import("./build-inputs.mts");
   const source = sourceDigest(ROOT);
   const stage = fs.mkdtempSync(path.join(outputDirectory(".tmp"), "build-"));
@@ -119,7 +98,4 @@ async function main() {
   }
 }
 
-main().catch((error: unknown) => {
-  console.error("Conlexicon build failed.", error);
-  process.exitCode = 1;
-});
+if (import.meta.main) void runBuild();

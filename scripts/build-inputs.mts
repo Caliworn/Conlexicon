@@ -23,7 +23,8 @@ export function buildInputs(root: string) {
     ...PUBLIC_STATIC_FILES.map(sourceName), "server.js", "workbench.ts", "package.json", "package-lock.json",
     "tsconfig.json", "tsconfig.base.json", "tsconfig.browser.json", "tsconfig.server.json", "tsconfig.worker.json", "tsconfig.vue.json",
     ...Object.values(NODE_ENTRIES), "scripts/test-server.mts",
-    "vite.config.mts", "scripts/build.mts", "scripts/build-inputs.mts", "scripts/data-directories.mts",
+    "vite.config.mts", "scripts/build-entry.mts", "scripts/build.mts", "scripts/build-inputs.mts",
+    "scripts/data-directories.mts", "scripts/directory-guards.mts",
   ]);
   for (const directory of ["app", "ui", "lib"]) {
     const base = path.join(root, directory);

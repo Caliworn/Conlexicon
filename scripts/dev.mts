@@ -4,7 +4,8 @@
 import { spawn } from "node:child_process";
 import { watch } from "node:fs";
 import * as path from "node:path";
-import { ROOT } from "./data-directories.mts";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
 
 let timer: NodeJS.Timeout | undefined;
 let building = false;
@@ -20,7 +21,7 @@ async function rebuild() {
   building = true;
   try {
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(process.execPath, ["scripts/build.mts"], { cwd: ROOT, stdio: "inherit" });
+      const child = spawn(process.execPath, ["scripts/build-entry.mts"], { cwd: ROOT, stdio: "inherit" });
       child.once("error", reject);
       child.once("close", code => code === 0 ? resolve() : reject(new Error("Build failed. Waiting for changes.")));
     });

@@ -26,7 +26,8 @@ async function check(root: string) {
   }
   assert.equal(await current(), build.source);
   for (const name of ["lib/entry-search-model.mts", "lib/server.mts", "scripts/demo.mts", "scripts/test-server.mts",
-    "scripts/generate-stress-dictionary.mts", "ui/App.vue", "boot.ts", "styles.css", "vite.config.mts"]) {
+    "scripts/generate-stress-dictionary.mts", "scripts/build-entry.mts", "scripts/directory-guards.mts",
+    "ui/App.vue", "boot.ts", "styles.css", "vite.config.mts"]) {
     const file = path.join(root, name);
     const original = await fs.readFile(file);
     const stat = await fs.stat(file);
@@ -56,14 +57,30 @@ async function check(root: string) {
   await fs.unlink(marker);
   await assert.rejects(current(), /npm run build/);
 
-  // Fail before Vite is loaded, including in copies without node_modules.
-  // The builder itself uses this model when loading the asset list.
-  await fs.copyFile(path.join(ROOT, BUILD_FILE), marker);
-  await fs.appendFile(path.join(root, "lib/plain-record.mts"), "\nexport const broken = ;\n");
-  await assert.rejects(promisify(execFile)(process.execPath, ["scripts/build.mts"], {
-    cwd: root, env: { ...process.env, CONLEXICON_DATA_DIR: path.join(root, "temporary") },
-  }), /Conlexicon build failed[\s\S]*plain-record\.mts/);
-  await assert.rejects(fs.stat(marker), { code: "ENOENT" });
+  // The CLI must invalidate the old product before even parsing the compiler
+  // driver, but it must not touch an output that aliases dictionary storage.
+  const run = (data = path.join(root, "temporary")) =>
+    promisify(execFile)(process.execPath, ["scripts/build-entry.mts"], {
+      cwd: root, env: { ...process.env, CONLEXICON_DATA_DIR: data },
+    });
+  const valid = await fs.readFile(path.join(ROOT, BUILD_FILE));
+  await fs.writeFile(marker, valid);
+  for (const data of [SERVER_DIR, CLIENT_DIR, "dist", SERVER_DIR + "/dictionary"]) {
+    await assert.rejects(run(path.join(root, data)), /separate from the dictionary/);
+    assert.deepEqual(await fs.readFile(marker), valid);
+  }
+  for (const file of ["scripts/build.mts", "lib/build-paths.mts", "scripts/data-directories.mts",
+    "scripts/build-inputs.mts", "lib/plain-record.mts"]) {
+    const input = path.join(root, file);
+    await fs.writeFile(marker, valid);
+    await fs.appendFile(input, "\nexport const broken = ;\n");
+    await assert.rejects(run(), (error: Error) =>
+      error.message.includes("Conlexicon build failed") && error.message.includes(path.basename(file)), file);
+    await assert.rejects(fs.stat(marker), { code: "ENOENT" });
+    await fs.copyFile(path.join(ROOT, file), input);
+  }
+  await fs.writeFile(marker, valid);
+  assert.equal(await current(), build.source);
 }
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-build-"));
