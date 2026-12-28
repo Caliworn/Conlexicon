@@ -323,7 +323,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 ### 5.8 TypeScript
 
-除根目录 `server.js` 的单行 CommonJS 启动代码和 `lib/vendor/` 的第三方原件外，自有可执行代码使用 TypeScript。各项目继承 `tsconfig.base.json`，目标 ES2022，启用 `strict`、`noEmit`、`erasableSyntaxOnly`、`verbatimModuleSyntax`、`allowImportingTsExtensions` 和 `noUnusedLocals`，关闭 `allowJs`。Node.js 22.18 及以上版本可直接运行开发工具和检查。Vite 分别构建浏览器应用和 Node ESM，首次绘制的经典脚本、辅助页和 Worker 依照[静态服务契约](API_CONTRACT.md)加载。
+除根目录的 CommonJS 启动入口 `server.js` 和 `lib/vendor/` 的第三方原件外，自有可执行代码使用 TypeScript。各项目继承 `tsconfig.base.json`，目标 ES2022，启用 `strict`、`noEmit`、`erasableSyntaxOnly`、`verbatimModuleSyntax`、`allowImportingTsExtensions` 和 `noUnusedLocals`，关闭 `allowJs`。Node.js 22.18 及以上版本可直接运行开发工具和检查。Vite 分别构建浏览器应用和 Node ESM，首次绘制的经典脚本、辅助页和 Worker 依照[静态服务契约](API_CONTRACT.md)加载。
 
 | 项目 | 环境和根文件 |
 | --- | --- |

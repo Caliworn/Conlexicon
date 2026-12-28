@@ -92,7 +92,7 @@
 
 ### 检查
 
-- 自有代码使用严格 TypeScript。保留根目录 `server.js` 单行 CommonJS 入口和第三方库的原始格式。改动 JavaScript 时逐文件执行 `node --check`。改动 `.ts`、`.mts` 或 `.vue` 文件时执行 `npm run check:types`，覆盖生产代码、开发工具、浏览器测试、组件模板与依赖边界。前端入口是 `ui/main.ts` 和 `ui/App.vue`，壳层装配在 `workbench.ts`。
+- 除根目录的 CommonJS 启动入口 `server.js` 外，自有代码使用严格 TypeScript。`server.js` 按常规多行格式编写，第三方库保留原始格式。改动 JavaScript 时逐文件执行 `node --check`。改动 `.ts`、`.mts` 或 `.vue` 文件时执行 `npm run check:types`，覆盖生产代码、开发工具、浏览器测试、组件模板与依赖边界。前端入口是 `ui/main.ts` 和 `ui/App.vue`，壳层装配在 `workbench.ts`。
 - Node 工具写成 `scripts/**/*.mts`，Playwright 配置和 `e2e/` 使用 `.ts`。新增文件必须直接纳入对应类型项目，导入写完整相对路径、实际大小写和扩展名。新增 Node 检查在 `scripts/business-checks.mts` 按依赖分组，业务检查可在有构建产物、无 `node_modules` 的源码副本运行。类型项目和运行边界见[外壳规范 5.8](docs/APP_SHELL_SPEC.md#58-typescript)。
 - 首次检出或锁文件变更后运行 `npm ci`。手动启动、离线打包检查和直接运行 Playwright 前，先用 `npm run build` 同时生成当前源码的 `dist/conlexicon/` 和 `dist/server/`。开发时可用 `npm run dev` 持续构建，服务端改变后手动重启自己的测试服务。构建产物不提交。
 - 跨模块、SQLite/API、查询缓存、导入转换或测试基础设施的改动，运行 `node scripts/check-all.mts`。依赖 SQLite 的检查在 SQLite 不可用时必须失败，不打印 `skipped` 后成功退出。

@@ -122,7 +122,7 @@ function checkCoverage(
   const listed = new Set([...browserFiles, ...worker.files, ...serverFiles, ...toolFiles, ...testFiles]);
   const frontEnd = new Set(pageScripts);
   for (const file of sources) {
-    if (file === "server.js") continue; // One-line CommonJS bootstrap, exercised by check-default-repository.
+    if (file === "server.js") continue; // CommonJS bootstrap, exercised by check-default-repository.
     if (/\.(?:[cm]?js|jsx)$/i.test(file)) problems.push(`${file}: use TypeScript for project code`);
     if (!listed.has(file)) problems.push(`${file}: not listed or included in any TypeScript project`);
     if (file.startsWith("app/") && !file.endsWith(".ts")) problems.push(`${file}: app modules must use TypeScript`);
