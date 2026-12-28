@@ -59,7 +59,7 @@ async function compile(stage: string) {
 
 async function publish(stage: string, source: string, serverImports: string[]) {
   const { BUILD_FILE, CLIENT_DIR, SERVER_DIR } = await import("../lib/build-paths.mts");
-  const { SERVER_CHUNK, checkServerNames, digest } = await import("../lib/build-files.mts");
+  const { SERVER_CHUNK, checkServerNames, digest, serverVersion } = await import("../lib/build-files.mts");
   const { CLIENT_SCRIPT, PUBLIC_STATIC_FILES, clientScripts, readClientPage } = await import("../lib/static-server.mts");
   const scripts = await clientScripts(stage);
   await readClientPage(path.join(stage, CLIENT_DIR), scripts);
@@ -84,19 +84,23 @@ async function publish(stage: string, source: string, serverImports: string[]) {
   // This is the only completion marker. Never publish it for a partial build.
   const marker = path.join(stage, BUILD_FILE);
   const bootstrap = digest(fs.readFileSync(path.join(ROOT, "server.js")));
-  fs.writeFileSync(marker, JSON.stringify({ source, bootstrap, server, serverImports, client }) + "\n");
+  const product = { source, bootstrap, server, serverImports, client };
+  fs.writeFileSync(marker, JSON.stringify(product) + "\n");
   fs.renameSync(marker, path.join(ROOT, BUILD_FILE));
   console.log(`Conlexicon build ready: ${CLIENT_DIR}/ + ${SERVER_DIR}/ (${source.slice(0, 12)})`);
+  return serverVersion(product);
 }
 
 export async function build() {
-  const { sourceDigest } = await import("./build-inputs.mts");
-  const source = sourceDigest(ROOT);
+  const { buildInputs, sourceDigest } = await import("./build-inputs.mts");
+  const inputs = buildInputs(ROOT);
+  const source = sourceDigest(ROOT, inputs);
   const stage = fs.mkdtempSync(path.join(outputDirectory(".tmp"), "build-"));
   try {
     const serverImports = await compile(stage);
     if (sourceDigest(ROOT) !== source) throw new Error("Sources changed during build. Run npm run build again.");
-    await publish(stage, source, serverImports);
+    const version = await publish(stage, source, serverImports);
+    return { inputs, version };
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }

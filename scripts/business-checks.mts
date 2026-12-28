@@ -87,6 +87,7 @@ const DEVELOPMENT = {
   scripts: [
     "check-app-modules.mts",    // TypeScript compiler
     "check-style-contract.mts", // Vue compiler
+    "check-dev.mts",            // Real watcher and Vite builds in a temporary tree
     "check-demo.mts",           // Integration with the built client and temporary server
     "check-offline.mts",        // Isolated copy of the full JavaScript distribution
   ],

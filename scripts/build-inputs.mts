@@ -37,9 +37,9 @@ export function buildInputs(root: string) {
   return [...files].sort();
 }
 
-export function sourceDigest(root: string) {
+export function sourceDigest(root: string, inputs = buildInputs(root)) {
   const hash = createHash("sha256");
-  for (const name of buildInputs(root)) {
+  for (const name of inputs) {
     hash.update(name).update("\0").update(digest(fs.readFileSync(path.join(root, name))));
   }
   return hash.digest("hex");

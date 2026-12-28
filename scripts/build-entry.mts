@@ -36,7 +36,9 @@ export async function runBuild() {
       throw new Error("Build paths differ from the protected output layout.");
     }
     const { build } = await import("./build.mts");
-    await build();
+    const result = await build();
+    // Only the watcher opens an IPC channel. Do not publish source paths in dist/.
+    process.send?.(result);
   } catch (error) {
     console.error("Conlexicon build failed.", error);
     process.exitCode = 1;
