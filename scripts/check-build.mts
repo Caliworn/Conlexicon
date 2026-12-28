@@ -6,7 +6,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { BUILD_FILE, SERVER_DIR, readBuild } from "../lib/build-files.mts";
+import { BUILD_FILE, SERVER_CHUNK, SERVER_DIR, readBuild } from "../lib/build-files.mts";
 import { CLIENT_DIR, PUBLIC_STATIC_FILES, clientScripts } from "../lib/static-server.mts";
 import { ROOT, buildInputs, requireCurrentBuild } from "./build-inputs.mts";
 
@@ -50,6 +50,19 @@ async function check(root: string) {
     await fs.copyFile(path.join(ROOT, name), file);
   }
   const marker = path.join(root, BUILD_FILE);
+  // Leave the file on disk. A copy assembled from a truncated manifest
+  // would lose it even though the server in the checkout still loads.
+  const entry = await fs.readFile(path.join(root, SERVER_DIR, "server.mjs"), "utf8");
+  const dependency = Object.keys(build.server).find(name => SERVER_CHUNK.test(name) && entry.includes("./" + name));
+  assert.ok(dependency, "exercise a real server import from the current bundle");
+  const incomplete = { ...build.server };
+  delete incomplete[dependency];
+  await fs.writeFile(marker, JSON.stringify({ ...build, server: incomplete }));
+  await assert.rejects(current(), /Missing Node dependency/);
+  await fs.writeFile(marker, JSON.stringify({
+    ...build, serverImports: build.serverImports.filter(name => name !== dependency),
+  }));
+  await assert.rejects(current(), /Unreferenced Node build files/);
   await fs.writeFile(marker, JSON.stringify({ ...build, server: { ...build.server, "../server.js": build.bootstrap } }));
   await assert.rejects(current(), /Unexpected Node build files/);
   await fs.writeFile(marker, "{");

@@ -19,7 +19,9 @@ async function compile(stage: string) {
   const { build } = await import("vite");
   const { default: client } = await import("../vite.config.mts");
   const { NODE_ENTRIES } = await import("./build-inputs.mts");
-  const { checkServerNames } = await import("../lib/build-files.mts");
+  // Record references independently of the installed files. A missing file
+  // must not disappear from both the inventory and its validation.
+  const serverImports = new Set<string>();
   const common = { root: ROOT, configFile: false, envDir: false, publicDir: false, logLevel: "warn" } as const;
   await build({
     ...common, ...client,
@@ -41,26 +43,28 @@ async function compile(stage: string) {
     plugins: [{
       name: "conlexicon-node",
       generateBundle(_, bundle) {
-        checkServerNames(Object.keys(bundle));
         for (const chunk of Object.values(bundle)) {
           if (chunk.type !== "chunk") this.error("Unexpected Node asset " + chunk.fileName);
           for (const name of [...chunk.imports, ...chunk.dynamicImports]) {
-            if (!isBuiltin(name) && !Object.hasOwn(bundle, name)) this.error("External runtime dependency " + name);
+            if (isBuiltin(name)) continue;
+            if (!Object.hasOwn(bundle, name)) this.error("External runtime dependency " + name);
+            serverImports.add(name);
           }
         }
       },
     }],
   });
+  return [...serverImports].sort();
 }
 
-async function publish(stage: string, source: string) {
+async function publish(stage: string, source: string, serverImports: string[]) {
   const { BUILD_FILE, CLIENT_DIR, SERVER_DIR } = await import("../lib/build-paths.mts");
   const { SERVER_CHUNK, checkServerNames, digest } = await import("../lib/build-files.mts");
   const { CLIENT_SCRIPT, PUBLIC_STATIC_FILES, clientScripts, readClientPage } = await import("../lib/static-server.mts");
   const scripts = await clientScripts(stage);
   await readClientPage(path.join(stage, CLIENT_DIR), scripts);
   const serverFiles = fs.readdirSync(path.join(stage, SERVER_DIR)).sort();
-  checkServerNames(serverFiles);
+  checkServerNames(serverFiles, serverImports);
   function install(directory: string, files: string[]) {
     const hashes: Record<string, string> = {};
     for (const name of files) {
@@ -80,7 +84,7 @@ async function publish(stage: string, source: string) {
   // This is the only completion marker. Never publish it for a partial build.
   const marker = path.join(stage, BUILD_FILE);
   const bootstrap = digest(fs.readFileSync(path.join(ROOT, "server.js")));
-  fs.writeFileSync(marker, JSON.stringify({ source, bootstrap, server, client }) + "\n");
+  fs.writeFileSync(marker, JSON.stringify({ source, bootstrap, server, serverImports, client }) + "\n");
   fs.renameSync(marker, path.join(ROOT, BUILD_FILE));
   console.log(`Conlexicon build ready: ${CLIENT_DIR}/ + ${SERVER_DIR}/ (${source.slice(0, 12)})`);
 }
@@ -90,9 +94,9 @@ export async function build() {
   const source = sourceDigest(ROOT);
   const stage = fs.mkdtempSync(path.join(outputDirectory(".tmp"), "build-"));
   try {
-    await compile(stage);
+    const serverImports = await compile(stage);
     if (sourceDigest(ROOT) !== source) throw new Error("Sources changed during build. Run npm run build again.");
-    await publish(stage, source);
+    await publish(stage, source, serverImports);
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }

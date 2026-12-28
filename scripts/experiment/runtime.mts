@@ -3,8 +3,10 @@
 // Never traverse the checkout or follow a dependency into its sources.
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { CLIENT_DIR, PUBLIC_STATIC_FILES, clientScripts, readClientPage } from "../../lib/static-server.mts";
-import { BUILD_FILE, SERVER_DIR, readBuild, verifyServer } from "../../lib/build-files.mts";
+import { BUILD_FILE, SERVER_DIR, SERVER_ENTRIES, readBuild, verifyServer } from "../../lib/build-files.mts";
 import { requireCurrentBuild, verifyClient } from "../build-inputs.mts";
 import packageInfo from "../../package.json" with { type: "json" };
 
@@ -53,6 +55,12 @@ export async function prepareRuntime(parent: string) {
     const { name, description, scripts: { demo, start } } = packageInfo;
     await fs.writeFile(path.join(directory, "package.json"),
       JSON.stringify({ name, description, private: true, scripts: { demo, start } }, null, 2) + "\n");
+    // Resolve the actual package graph in a clean process. Preloading the
+    // entries does not start a server, generate a dictionary or run a demo.
+    const preload = SERVER_ENTRIES.flatMap(name => ["--require", "./" + SERVER_DIR + "/" + name]);
+    await promisify(execFile)(process.execPath, ["--no-experimental-strip-types", ...preload, "--eval", ""], {
+      cwd: directory, timeout: 15000,
+    });
     return directory;
   } catch (error) {
     await fs.rm(directory, { recursive: true, force: true });

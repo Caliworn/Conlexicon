@@ -341,7 +341,7 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 - `lib/api-contract.mts` 声明请求和成功回执。`request()` 立即发送，`prepareRequest()` 保留编码后的路径、序列化正文与发送函数。报告页按请求区分摘要、问题、语料和词条列表。导出使用准备好的下载地址。接口函数在 HTTP 边界核对实际返回值。接收词典变更时仍要检查实例、版本、实体与提交快照，类型推断不能确认写入。
 - 测试中的 HTTP 读写通过 `scripts/test-api.mts` 或 `scripts/router-contract.mts` 复用端点类型。按方法、路径段和查询串前的路径匹配，单个路径参数只对应一段。验证错误输入时保留原始报文，测试损坏回执时从真实提交结果中改写指定字段。随后的断言仍要验证错误、落库内容和页面行为。
 - `e2e/package.json` 声明测试的 ES 模块边界。Playwright 转换 `.ts`，共用的 `.mts` 工具交给 Node 加载。`scripts/test-server.mts` 在被测目录核对构建，加载 `dist/server/generate-stress-dictionary.mjs`，为每例新建并回收临时目录和进程。`npm run demo` 运行 `dist/server/demo.mjs`，与 Playwright 共用相同的服务、生成器和隔离逻辑。`--pair` 和旧版对照显式传入 `5d49d83` 的 CommonJS 生成器。冷启动基准也可识别由 `server.js` 直接加载 `.mts` 的历史 Vue 版本。
-- 新增第三方包先说明用途和许可，发行目录不依赖在线资源。`scripts/experiment/runtime.mts` 先复制私有构建清单及浏览器清单，按副本逐项装配并核对两端文件，另附根入口、最小包信息、离线说明、第三方声明和许可。涉及启动和分发的改动，核对无开发依赖时的首屏、保存、重启、导出、两个 Lab、控件对照页、贴图 Worker 和主线程回退。
+- 新增第三方包先说明用途和许可，发行目录不依赖在线资源。私有清单单独记录打包器解析的 Node 静态和动态导入，读取时与入口和文件摘要列表交叉核对。`scripts/experiment/runtime.mts` 根据复制后的两份清单装配并核对两端文件，另附根入口、最小包信息、离线说明、第三方声明和许可。完成前用新进程关闭原生类型剥离，从包内加载服务、演示和生成器，不启动监听。涉及启动和分发的改动，核对无开发依赖时的首屏、保存、重启、导出、两个 Lab、控件对照页、贴图 Worker 和主线程回退。
 - 冷启动对照用 `scripts/benchmark-cold-start.mts`，以各版本的交付方式准备相同规模词典，交替测量各 15 轮，比较监听、首卡和同进程新浏览器上下文重开的中位数、四分位区间及配对差值。服务报告编译缓存初始化失败时，基准按版本提示一次，`npm run compare` 在启动样本中记录 `cacheWarning`。比较监听耗时前，核对临时目录可写以及各次测量的编译缓存条件。
 
 ## 6. 设计取舍

@@ -15,6 +15,7 @@ export interface ProductBuild {
   source: string;
   bootstrap: string;
   server: Record<string, string>;
+  serverImports: string[];
   client: Record<string, string>;
 }
 
@@ -22,10 +23,18 @@ export function digest(content: string | Uint8Array) {
   return hash("sha256", content);
 }
 
-export function checkServerNames(names: string[]) {
+export function checkServerNames(names: string[], imports: string[]) {
   if (!SERVER_ENTRIES.every(name => names.includes(name))
     || !names.every(name => SERVER_ENTRIES.includes(name) || SERVER_CHUNK.test(name))) {
     throw new InvalidBuild("Unexpected Node build files. " + BUILD_HELP);
+  }
+  // All entries ship together, so the union of the bundler's static and
+  // dynamic imports covers transitive chunks without parsing generated JS.
+  for (const dependency of imports) {
+    if (!names.includes(dependency)) throw new InvalidBuild("Missing Node dependency " + dependency + ". " + BUILD_HELP);
+  }
+  if (!names.every(name => SERVER_ENTRIES.includes(name) || imports.includes(name))) {
+    throw new InvalidBuild("Unreferenced Node build files. " + BUILD_HELP);
   }
 }
 
@@ -51,11 +60,13 @@ export async function readBuild(root: string): Promise<ProductBuild> {
     throw new InvalidBuild("Missing or unreadable build. " + BUILD_HELP, { cause: error });
   }
   if (!isPlainRecord(manifest) || !isDigest(manifest.source) || !isDigest(manifest.bootstrap)
+    || !Array.isArray(manifest.serverImports) || !manifest.serverImports.every(name => typeof name === "string")
     || !digests(manifest.server) || !digests(manifest.client) || !manifest.client["client.json"]) {
     throw new InvalidBuild("Invalid build manifest. " + BUILD_HELP);
   }
-  checkServerNames(Object.keys(manifest.server));
-  return { source: manifest.source, bootstrap: manifest.bootstrap, server: manifest.server, client: manifest.client };
+  const { source, bootstrap, server, serverImports, client } = manifest;
+  checkServerNames(Object.keys(server), serverImports);
+  return { source, bootstrap, server, serverImports, client };
 }
 
 export async function verifyServer(root: string, build: ProductBuild) {
