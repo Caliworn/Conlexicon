@@ -9,6 +9,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { requireCurrentBuild } from "./build-inputs.mts";
 
 const ROOT_DIR = path.resolve(import.meta.dirname, "..");
 
@@ -224,6 +225,7 @@ async function checkLanDebugStartup() {
 }
 
 async function main() {
+  await requireCurrentBuild();
   await checkSqliteServer();
   await checkLanDebugStartup();
   console.log("SQLite server startup check passed.");

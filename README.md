@@ -111,9 +111,9 @@ Open the address printed by the server, normally [http://localhost:4173](http://
 
 打开服务打印的地址，默认是 [http://localhost:4173](http://localhost:4173)。`npm start` 和 `node server.js` 都使用 `dist/conlexicon/` 和 `dist/server/` 中已完成的构建。默认的 `data/` 与 `server.js` 同级。相对路径的 `CONLEXICON_DATA_DIR` 以服务进程的工作目录为准。词典请放在构建目录之外。
 
-Run `npm run dev` in a separate terminal. It builds immediately and watches for changes. Wait for a successful build, then refresh for client changes. If the server changed, save your work and restart your server before refreshing. The watcher never starts or stops a server. If the build is missing or damaged, run `npm run build` again. An incomplete build blocks startup and returns HTTP 503 for static requests on a running server.
+Run `npm run dev` in a separate terminal. It builds immediately and watches for changes. Wait for a successful build, then refresh for client changes. If the server changed, save your work and restart your server before refreshing. The watcher never starts or stops a server. Run `npm run build` again if the build is missing or damaged, including when the demo cannot find `dist/server/demo.mjs`. An incomplete build blocks startup and returns HTTP 503 for static requests on a running server.
 
-另开终端运行 `npm run dev` 会立即构建并开始监听。等构建成功后，只有前端变化时刷新页面即可。若提示服务端已变化，先保存，再自行重启服务并刷新。监听命令不启动或终止服务。缺失或损坏的产物请用 `npm run build` 重建。构建未完成时无法启动新服务，已运行服务的静态请求会返回 HTTP 503。
+另开终端运行 `npm run dev` 会立即构建并开始监听。等构建成功后，只有前端变化时刷新页面即可。若提示服务端已变化，先保存，再自行重启服务并刷新。监听命令不启动或终止服务。若产物缺失或损坏，或演示提示找不到 `dist/server/demo.mjs`，请用 `npm run build` 重建。构建未完成时无法启动新服务，已运行服务的静态请求会返回 HTTP 503。
 
 ### Temporary dictionaries / 临时词典
 

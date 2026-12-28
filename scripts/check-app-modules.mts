@@ -11,8 +11,9 @@ import path from "node:path";
 import vm from "node:vm";
 import { pathToFileURL } from "node:url";
 import { CLIENT_DIR, PUBLIC_STATIC_FILES } from "../lib/static-server.mts";
+import { ROOT as ROOT_DIR, requireCurrentBuild } from "./build-inputs.mts";
 
-const ROOT_DIR = path.resolve(import.meta.dirname, "..");
+await requireCurrentBuild();
 const read = (file: string) => fs.readFileSync(path.join(ROOT_DIR, file), "utf8");
 
 function appFiles(dir: string): string[] {

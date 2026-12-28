@@ -2,10 +2,9 @@ import { hash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { isPlainRecord } from "./plain-record.mts";
+import { BUILD_FILE, SERVER_DIR } from "./build-paths.mts";
 
-export const CLIENT_DIR = "dist/conlexicon";
-export const SERVER_DIR = "dist/server";
-export const BUILD_FILE = SERVER_DIR + "/build.json";
+export { BUILD_FILE, CLIENT_DIR, SERVER_DIR } from "./build-paths.mts";
 export const SERVER_ENTRIES = ["server.mjs", "demo.mjs", "generate-stress-dictionary.mjs"];
 export const SERVER_CHUNK = /^chunk-[\w-]{8}\.mjs$/;
 export const BUILD_HELP = "Run npm ci and npm run build, then restart the server.";

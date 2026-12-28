@@ -4,13 +4,13 @@
 import { spawn } from "node:child_process";
 import { watch } from "node:fs";
 import * as path from "node:path";
-import { ROOT, buildInputs } from "./build-inputs.mts";
-import { readBuild, serverVersion } from "../lib/build-files.mts";
+import { ROOT } from "./data-directories.mts";
 
 let timer: NodeJS.Timeout | undefined;
 let building = false;
 let pending = false;
 let previous: string | undefined;
+let inputs: Set<string> | undefined;
 
 async function rebuild() {
   if (building) {
@@ -24,6 +24,11 @@ async function rebuild() {
       child.once("error", reject);
       child.once("close", code => code === 0 ? resolve() : reject(new Error("Build failed. Waiting for changes.")));
     });
+    // The first build may fail to parse a product module. Keep watching
+    // without importing those modules until a complete build is ready.
+    const { buildInputs } = await import("./build-inputs.mts");
+    const { readBuild, serverVersion } = await import("../lib/build-files.mts");
+    inputs = new Set(buildInputs(ROOT));
     const version = serverVersion(await readBuild(ROOT));
     console.log(previous === version ? "Refresh the page." : "Run npm start in a separate terminal. If already running, restart it before refreshing.");
     previous = version;
@@ -43,10 +48,9 @@ function schedule() {
   timer = setTimeout(rebuild, 100);
 }
 
-const inputs = new Set(buildInputs(ROOT));
 for (const directory of ["", "scripts"]) {
   watch(path.join(ROOT, directory), (_, name) => {
-    if (!name || inputs.has(path.posix.join(directory, name))) schedule();
+    if (!name || (inputs ? inputs.has(path.posix.join(directory, name)) : /\.(?:m?ts|js|json|html|css)$/.test(name))) schedule();
   });
 }
 for (const directory of ["app", "ui", "lib", "assets"]) {

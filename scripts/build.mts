@@ -2,7 +2,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { isBuiltin } from "node:module";
-import { BUILD_FILE, CLIENT_DIR, SERVER_CHUNK, SERVER_DIR, checkServerNames, digest } from "../lib/build-files.mts";
+import { BUILD_FILE, CLIENT_DIR, SERVER_DIR } from "../lib/build-paths.mts";
 import { ROOT, assertBuildTarget } from "./data-directories.mts";
 
 // Never empty dist/ or replace a directory. Refuse links at every output
@@ -32,6 +32,7 @@ async function compile(stage: string) {
   const { build } = await import("vite");
   const { default: client } = await import("../vite.config.mts");
   const { NODE_ENTRIES } = await import("./build-inputs.mts");
+  const { checkServerNames } = await import("../lib/build-files.mts");
   const common = { root: ROOT, configFile: false, envDir: false, publicDir: false, logLevel: "warn" } as const;
   await build({
     ...common, ...client,
@@ -66,6 +67,7 @@ async function compile(stage: string) {
 }
 
 async function publish(stage: string, source: string) {
+  const { SERVER_CHUNK, checkServerNames, digest } = await import("../lib/build-files.mts");
   const { CLIENT_SCRIPT, PUBLIC_STATIC_FILES, clientScripts, readClientPage } = await import("../lib/static-server.mts");
   const scripts = await clientScripts(stage);
   await readClientPage(path.join(stage, CLIENT_DIR), scripts);
@@ -101,6 +103,8 @@ async function main() {
   for (const directory of [SERVER_DIR, CLIENT_DIR]) {
     for (const protectedPath of data) await assertBuildTarget(path.join(ROOT, directory), protectedPath);
   }
+  // Only the output paths and directory protections may run before this
+  // point. Even a syntax error in a shared model must invalidate the build.
   outputDirectory(SERVER_DIR);
   fs.rmSync(path.join(ROOT, BUILD_FILE), { force: true });
   const { sourceDigest } = await import("./build-inputs.mts");

@@ -9,6 +9,7 @@ import path from "node:path";
 import { BUILD_FILE, SERVER_DIR, digest, readBuild, serverVersion } from "../lib/build-files.mts";
 import { createHttpServer } from "../lib/http-server.mts";
 import { PUBLIC_STATIC_FILES, CLIENT_DIR, clientScripts } from "../lib/static-server.mts";
+import { requireCurrentBuild } from "./build-inputs.mts";
 import { createTempSqliteRepository, requireSqliteRuntime } from "./sqlite-check-utils.mts";
 import { checkEntryApi } from "./entry-api-contract.mts";
 import { checkAutosaveApi } from "./autosave-api-contract.mts";
@@ -491,6 +492,7 @@ async function checkLanMode() {
 
 async function main() {
   requireSqliteRuntime("HTTP access check");
+  await requireCurrentBuild();
   await checkPublicResourceContract();
   await checkClientRefresh();
   await withServer(undefined, async ({ port, server, repository, expectedErrors }) => {

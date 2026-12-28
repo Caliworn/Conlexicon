@@ -1,9 +1,11 @@
 // Exercise stale and partial products without changing the real build, its
 // timestamps or any working tree inputs. No compiler or Vite needed here.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { promisify } from "node:util";
 import { BUILD_FILE, SERVER_DIR, readBuild } from "../lib/build-files.mts";
 import { CLIENT_DIR, PUBLIC_STATIC_FILES, clientScripts } from "../lib/static-server.mts";
 import { ROOT, buildInputs, requireCurrentBuild } from "./build-inputs.mts";
@@ -53,6 +55,15 @@ async function check(root: string) {
   await assert.rejects(current(), /npm run build/);
   await fs.unlink(marker);
   await assert.rejects(current(), /npm run build/);
+
+  // Fail before Vite is loaded, including in copies without node_modules.
+  // The builder itself uses this model when loading the asset list.
+  await fs.copyFile(path.join(ROOT, BUILD_FILE), marker);
+  await fs.appendFile(path.join(root, "lib/plain-record.mts"), "\nexport const broken = ;\n");
+  await assert.rejects(promisify(execFile)(process.execPath, ["scripts/build.mts"], {
+    cwd: root, env: { ...process.env, CONLEXICON_DATA_DIR: path.join(root, "temporary") },
+  }), /Conlexicon build failed[\s\S]*plain-record\.mts/);
+  await assert.rejects(fs.stat(marker), { code: "ENOENT" });
 }
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-build-"));
