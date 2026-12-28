@@ -1,5 +1,5 @@
 // The Liquid Glass Lab (liquid-glass-lab.html), which tunes the production engine on a stage surface.
-// Served by the local server only: it is TypeScript, and the browser gets it with the types stripped.
+// The local server serves this module and the shared optics from the browser build.
 import * as geometry from "./lib/liquid-glass-geometry.mts";
 import * as engineApi from "./lib/liquid-glass-engine.mts";
 
@@ -166,7 +166,7 @@ interface Point {
 }
 
 const opticalEngine = engineApi.createEngine({
-  workerUrl: "lib/liquid-glass-map-worker.mts",
+  workerUrl: "lib/liquid-glass-map-worker.mjs",
   maxBytes: 64 * 1024 * 1024,
 });
 const reducedTransparencyQuery = window.matchMedia("(prefers-reduced-transparency: reduce)");

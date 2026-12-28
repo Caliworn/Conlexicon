@@ -5,7 +5,7 @@ import { createApiRouter } from "./api-routes.mts";
 import { apiErrorResponse } from "./api-error.mts";
 import { assertHttpAccess } from "./http-access.mts";
 import { sendJson, sendText } from "./http-utils.mts";
-import { createStaticFileServer, PUBLIC_STATIC_FILES } from "./static-server.mts";
+import { createStaticFileServer } from "./static-server.mts";
 import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.mts";
 
 interface ServerOptions {
@@ -28,7 +28,7 @@ export function createHttpServer({ repository, rootDir, lanDebug = "", reportErr
     .filter((address) => address.family === "IPv4" && !address.internal)
     .map((address) => address.address))] : [];
   const routeApi = createApiRouter({ repository });
-  const serveStatic = createStaticFileServer({ rootDir, files: PUBLIC_STATIC_FILES });
+  const serveStatic = createStaticFileServer(rootDir);
   // Missing Host is rejected by our boundary with the specified 403 response.
   const server = http.createServer({ requireHostHeader: false }, async (request, response) => {
     let url: URL | undefined;

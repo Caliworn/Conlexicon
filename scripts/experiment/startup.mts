@@ -35,7 +35,7 @@ export default async function startup({ app, page, go, settle, emit }: Experimen
       for (const { name, startTime, responseEnd, encodedBodySize, transferSize } of resources) {
         const path = new URL(name).pathname;
         const key = path.includes("/api/") ? "api" : path === "/" ? "html"
-          : /\.(?:js|m?ts)$/.test(path) ? "scripts" : path.endsWith(".css") ? "css"
+          : /\.m?(?:js|ts)$/.test(path) ? "scripts" : path.endsWith(".css") ? "css"
           : /\.(?:ttf|woff2?)$/.test(path) ? "fonts" : /\.(?:jpe?g|png|svg)$/.test(path) ? "images" : "other";
         if (key === "api") api.push({
           path: path.replace(/\/dictionaries\/[^/]+/, "/dictionaries/:id").replace(/\/(entries|entry-relations)\/[^/]+$/, "/$1/:entry"),

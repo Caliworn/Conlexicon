@@ -45,21 +45,18 @@
 | 写 API 的媒体类型缺失或不是 JSON | 415 | JSON `unsupported_media_type`。 |
 | 静态资源不在公开清单 | 404 | 纯文本。 |
 | 静态请求使用 GET／HEAD 以外的方法 | 405 | 纯文本。 |
-| Vue 入口的清单、页面或分块缺失或相互不符 | 503 | 纯文本，提示安装和构建。 |
+| 浏览器构建的清单、页面、分块或固定资源缺失或相互不符 | 503 | 纯文本，提示安装和构建。 |
 
 静态请求按区分大小写的 URL pathname 精确匹配，路径保留原编码。没有其他路径到入口页的回退。
 
-- `/` 与 `/index.html` 都取自 `dist/conlexicon/index.html`。源码根目录的同名文件只作构建模板。入口请求会检查构建清单、主脚本名、预加载引用和所有清单脚本是否为非空普通文件。切换版本后须重新构建，这些检查不比较源文件时间或计算文件内容的校验和。
+- `/` 与 `/index.html` 都取自 `dist/conlexicon/index.html`。所有公开文件均在这个构建目录内。入口请求检查清单、主脚本名和预加载引用，要求所有分块和固定资源都是非空普通文件。
 - `lib/static-server.mts` 只从 `dist/conlexicon/client.json` 接受不重复的 `client/<名称>-<8 位哈希>.js` 路径和唯一的 main 入口。只有在清单内的分块能访问，使用 `private, max-age=31536000, immutable`，其他成功静态响应使用 `no-cache`。清单自身、源码目录、依赖、源映射以及任意其他产物路径均不公开。
-- 经典脚本、Markdown、样式、液态玻璃模块 Worker 和几何模块、本地字体（`font/ttf`）、三张辅助页及其模块、Lab 图片和层叠玻璃噪点贴图仍走逐文件清单。
-
-清单里的 TypeScript 文件（`.ts`、`.mts`）以 `text/javascript; charset=utf-8` 返回剥离类型后的内容。Node 的 `stripTypeScriptTypes` 在 `strip` 模式下把类型换成等长的空白，行号和列号不变。`HEAD` 返回剥离结果的 `Content-Length`，不带响应体。进程内按文件修改时间和大小缓存剥离结果。文件含剥离不支持的语法时返回 500，纯文本为 Node 的错误信息。失败不缓存，改好后下一次请求即恢复。
-
-构建时预先剥离两个首次绘制脚本 `lib/layered-acrylic.ts` 和 `boot.ts`。产物 `dist/conlexicon/first-paint.json` 仅供静态服务读取，不进入公开清单。服务器核对当前源码和预处理脚本的联合摘要。文件缺失、JSON 不完整或摘要不匹配时，按当前源码剥离类型。脚本 URL、顺序及 HTTP 缓存头保持一致。
+- `PUBLIC_STATIC_FILES` 逐项列出页面、经典脚本、辅助模块、液态玻璃引擎、几何模块、Worker、markdown-it、样式、本地字体（`font/ttf`）、Lab 图片和噪点贴图。JS 和 MJS 均使用 `text/javascript; charset=utf-8`。GET 返回构建文件原始字节，HEAD 返回相同类型和长度，无响应体。
+- 解析主站模板时，`lib/layered-acrylic.js`、`boot.js` 依次同步执行，随后是应用挂载点、本地 markdown-it 和带哈希的 Vue 模块。亚克力 Lab 复用第一个经典脚本。三个辅助页各自加载同名的 `.js` 模块。液态玻璃贴图由模块 Worker `lib/liquid-glass-map-worker.mjs` 生成。服务端不读取 TypeScript 源码。
 
 层叠玻璃的外观调试入口为 `/layered-acrylic-lab.html`。
 
-`scripts/check-http-access.mts` 扫描公开的 HTML、JS 和 CSS，双向核对清单与引用。页面脚本按站点根目录解析路径，worker 按自己的位置解析。除入口页外，清单中的文件都要由公开文件引用。GET 返回文件，HEAD 仅返回头部，类型和长度与 GET 一致。单列的非构建资源读取失败时照常抛出错误。
+`scripts/check-http-access.mts` 扫描构建后的 HTML、JS、MJS 和 CSS，双向核对清单与引用。模块导入按当前模块解析，其他路径按页面或 Worker 的位置解析。除入口页外，清单中的文件都要由公开文件引用。
 
 LAN 调试的来源和媒体类型规则不变。开启时启动日志另打印本机可用的局域网地址与警告：局域网内任何设备均可读写该数据目录，建议使用临时数据目录。
 

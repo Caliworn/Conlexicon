@@ -8,7 +8,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { copyClient, prepareRuntime, runtimeDependencies } from "./experiment/runtime.mts";
-import { CLIENT_DIR as clientDir } from "../lib/static-server.mts";
+import { CLIENT_DIR, PUBLIC_STATIC_FILES, clientScripts } from "../lib/static-server.mts";
 
 async function check(directory: string) {
   const local = createRequire(path.join(directory, "package.json"));
@@ -16,14 +16,6 @@ async function check(directory: string) {
   assert.ok(!packageInfo.dependencies && !packageInfo.devDependencies);
   const paths = await fs.readdir(directory, { recursive: true });
   assert.ok(paths.every(name => !/(^|[\\/])(?:node_modules|\.git|data|\.env|ui|app)(?:[\\/]|$)|\.(?:sqlite|vue|map)$/i.test(name)));
-  const {
-    PUBLIC_STATIC_FILES, CLIENT_DIR, clientScripts, FIRST_PAINT_SCRIPTS, FIRST_PAINT_CACHE, prepareFirstPaintScript,
-  }: typeof import("../lib/static-server.mts") = local("./lib/static-server.mts");
-  const ready: Record<string, unknown> = JSON.parse(await fs.readFile(path.join(directory, CLIENT_DIR, FIRST_PAINT_CACHE), "utf8"));
-  for (const file of FIRST_PAINT_SCRIPTS) {
-    const source = await fs.readFile(path.join(directory, file), "utf8");
-    assert.deepEqual(ready[file], prepareFirstPaintScript(source), "the offline copy can serve the current " + file);
-  }
   const { startServer }: typeof import("./test-server.mts") = local("./scripts/test-server.mts");
   const app = await startServer({ entryCount: 60, rootDir: directory });
   try {
@@ -71,9 +63,13 @@ async function checkAssembly() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-client-copy-"));
   try {
     const source = path.join(root, "source");
-    const client = path.join(source, clientDir);
+    const client = path.join(source, CLIENT_DIR);
     const main = "client/main-12345678.js";
     await fs.mkdir(path.join(client, "client"), { recursive: true });
+    for (const file of PUBLIC_STATIC_FILES) {
+      await fs.mkdir(path.dirname(path.join(client, file)), { recursive: true });
+      await fs.writeFile(path.join(client, file), "fixture");
+    }
     await fs.writeFile(path.join(client, "client.json"), JSON.stringify([main]));
     await fs.writeFile(path.join(client, main), "export {};");
     const writeEntry = (name: string) => fs.writeFile(path.join(client, "index.html"), `<script type="module" src="${name}"></script>`);
@@ -81,7 +77,7 @@ async function checkAssembly() {
     await assert.rejects(copyClient(source, path.join(root, "mixed")), /Mismatched client files/);
     await writeEntry(main);
     await fs.writeFile(path.join(client, main), "");
-    await assert.rejects(copyClient(source, path.join(root, "empty")), /Mismatched client files/);
+    await assert.rejects(copyClient(source, path.join(root, "empty")), /non-empty client file/);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

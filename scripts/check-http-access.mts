@@ -1,26 +1,19 @@
 import type { SqliteDictionaryRepository } from "../lib/sqlite-dictionary-repository.mts";
-import { routeIO, tcpAddress } from "./http-test-utils.mts";
+import { tcpAddress } from "./http-test-utils.mts";
 import { record, required } from "./test-assertions.mts";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import http from "node:http";
-import { stripTypeScriptTypes } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { createHttpServer } from "../lib/http-server.mts";
-import {
-  createStaticFileServer, PUBLIC_STATIC_FILES, CLIENT_DIR, clientScripts, FIRST_PAINT_CACHE, prepareFirstPaintScript,
-} from "../lib/static-server.mts";
+import { PUBLIC_STATIC_FILES, CLIENT_DIR, clientScripts } from "../lib/static-server.mts";
 import { createTempSqliteRepository, requireSqliteRuntime } from "./sqlite-check-utils.mts";
 import { checkEntryApi } from "./entry-api-contract.mts";
 import { checkAutosaveApi } from "./autosave-api-contract.mts";
 import { checkConfigApi } from "./config-api-contract.mts";
 
 const ROOT_DIR = path.resolve(import.meta.dirname, "..");
-const isTypeScript = (file: string) => /\.m?ts$/.test(file);
-// What the static server sends for a TypeScript file: its source with the types stripped.
-const strip = (source: string) => Buffer.from(stripTypeScriptTypes(source, { mode: "strip" }));
-
 interface RequestOptions {
   method?: string;
   host?: string | null;
@@ -86,8 +79,7 @@ type TestContext = ReturnType<typeof createHttpServer> & {
 
 async function withServer(lanDebug: string | undefined, fn: (context: TestContext) => Promise<void>, rootDir = ROOT_DIR) {
   const context = await createTempSqliteRepository("conlexicon-http-access-");
-  // Scope failures to this server. SQLite and the TypeScript stripper can
-  // report runtime warnings to the process console on supported Node versions.
+  // SQLite may report runtime warnings. Scope expected failures to this server.
   const expectedErrors: unknown[] = [];
   const { server, listenHost, lanAddresses } = createHttpServer({
     repository: context.repository, rootDir, lanDebug, reportError: error => expectedErrors.push(error),
@@ -107,7 +99,7 @@ async function withServer(lanDebug: string | undefined, fn: (context: TestContex
     for (const reason of expectedErrors) {
       const error = record(reason);
       assert.ok(error.status === 403 || error.status === 415
-        || error.code === "ERR_INVALID_URL" || error.code === "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX", String(error.stack || reason));
+        || error.code === "ERR_INVALID_URL", String(error.stack || reason));
     }
   } finally {
     if (server.listening) {
@@ -272,25 +264,23 @@ async function checkRequestBodies(port: number, repository: SqliteDictionaryRepo
   assert.deepEqual(await snapshot(), before);
 }
 
-const resource = (file: string) => path.join(ROOT_DIR, file === "index.html" || file.startsWith("client/") ? CLIENT_DIR : "", file);
+const resource = (file: string) => path.join(ROOT_DIR, CLIENT_DIR, file);
 
 async function checkStaticResources(port: number) {
   const chunks = await clientScripts(ROOT_DIR);
   const expectedTypes: Record<string, string> = {
     ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8", ".jpg": "image/jpeg", ".png": "image/png", ".ttf": "font/ttf",
-    ".ts": "text/javascript; charset=utf-8", ".mts": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
   };
   for (const file of [...PUBLIC_STATIC_FILES, ...chunks]) {
-    const source = await fs.readFile(resource(file));
-    const content = isTypeScript(file) ? strip(source.toString("utf8")) : source;
-    if (isTypeScript(file)) {
-      assert.equal(content.toString("utf8").split("\n").length, source.toString("utf8").split("\n").length, `${file}: stripping keeps the lines`);
-    }
+    const content = await fs.readFile(resource(file));
     const response = await request(port, `/${file}`);
     assert.equal(response.status, 200, file);
     assert.equal(response.headers["content-type"], expectedTypes[path.extname(file)], file);
+    assert.ok(content.length > 0, file);
     assert.deepEqual(response.buffer, content, file);
+    assert.equal(response.headers["cache-control"], chunks.includes(file) ? "private, max-age=31536000, immutable" : "no-cache", file);
     const head = await request(port, `/${file}`, { method: "HEAD" });
     assert.equal(head.status, 200, file);
     assert.equal(head.headers["content-type"], response.headers["content-type"], file);
@@ -303,7 +293,8 @@ async function checkStaticResources(port: number) {
     "/lib/server.mts", "/lib/http-server.mts", "/lib/http-router.mts", "/lib/api-routes.mts", "/lib/static-server.mts",
     "/lib/sqlite-dictionary-repository.mts", "/APP.JS", "/%2e%2e/package.json", "/lib/../server.js",
     "/app.js", "/workbench.ts", "/ui/App.vue", "/ui/application.ts", "/ui/main.ts", "/client/not-built-12345678.js", "/client.json", "/dist/conlexicon/index.html",
-    "/" + FIRST_PAINT_CACHE, "/" + CLIENT_DIR + "/" + FIRST_PAINT_CACHE,
+    "/boot.ts", "/lib/layered-acrylic.ts", "/lib/liquid-glass-map-worker.mts", "/vite.config.mts",
+    "/client/main-12345678.js.map", "/dist/conlexicon/client.json", "/client/%2e%2e/server.js",
     "/app/core/page-registry.ts", "/node_modules/vue/package.json", "/.env", "/%61pp.js", "/lib%2ftag-model.js", "/%", "/assets/liquid-glass-lab/not-public.jpg",
   ]) {
     assert.equal((await request(port, pathname)).status, 404, `${pathname} is outside the public resource boundary`);
@@ -311,46 +302,6 @@ async function checkStaticResources(port: number) {
   assert.equal((await request(port, "/index.html", { method: "POST" })).status, 405);
   assert.equal((await request(port, `/${chunks[0]}?version=test`)).status, 200);
 }
-
-// A TypeScript file is stripped again when it changes, and one that does not strip is a 500 that
-// the next request after the fix recovers from, with the same server.
-async function checkTypeScriptStripping() {
-  const file = "boot.ts";
-  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "conlexicon-strip-"));
-  try {
-    const target = path.join(rootDir, file);
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    const cache = path.join(rootDir, CLIENT_DIR, FIRST_PAINT_CACHE);
-    await fs.mkdir(path.dirname(cache), { recursive: true });
-    const original = await fs.readFile(resource(file), "utf8");
-    await fs.writeFile(target, original);
-    await withServer(undefined, async ({ port }) => {
-      const get = () => request(port, `/${file}`);
-      assert.equal((await request(port, "/")).status, 503);
-      assert.deepEqual((await get()).buffer, strip(original));
-      const changed = `${original}export const added: number = 1;\n`;
-      const prepared = prepareFirstPaintScript(original);
-      await fs.writeFile(cache, JSON.stringify({ [file]: prepared }));
-      await fs.writeFile(target, changed);
-      assert.deepEqual((await get()).buffer, strip(changed), "a changed file is stripped again");
-      await fs.writeFile(target, `${original}export enum Unsupported { A }\n`);
-      const failed = await get();
-      assert.equal(failed.status, 500, "syntax that strip mode does not support is a 500");
-      assert.match(failed.text, /enum/);
-      await fs.writeFile(cache, JSON.stringify({ [file]: { ...prepared, script: "throw new Error()" } }));
-      await fs.writeFile(target, original);
-      const recovered = await get();
-      assert.equal(recovered.status, 200, "the fixed file is served without a restart");
-      assert.deepEqual(recovered.buffer, strip(original), "damaged prepared code must never replace a source script");
-      await fs.writeFile(cache, "{");
-      await fs.writeFile(target, changed);
-      assert.deepEqual((await get()).buffer, strip(changed), "an interrupted watch build still serves the current script");
-    }, rootDir);
-  } finally {
-    await fs.rm(rootDir, { recursive: true, force: true });
-  }
-}
-
 
 // Replace only a disposable build, while the same HTTP server keeps serving
 // its real temporary database. An interrupted or mixed build must be explicit.
@@ -365,6 +316,11 @@ async function checkClientRefresh() {
   const manifest = (...files: unknown[]) => write("client.json", JSON.stringify(files));
   try {
     await fs.mkdir(path.join(target, "client"), { recursive: true });
+    for (const file of PUBLIC_STATIC_FILES) {
+      if (file === "index.html") continue;
+      await fs.mkdir(path.dirname(path.join(target, file)), { recursive: true });
+      await write(file, "fixture");
+    }
     await withServer(undefined, async ({ port }) => {
       async function broken(file = "/") {
         const response = await request(port, file);
@@ -379,6 +335,15 @@ async function checkClientRefresh() {
       await broken();
       await write(old, "export const version = 1;");
       assert.equal((await request(port, "/")).text, page(old));
+      // A failed rebuild must not mix a source file into an older release.
+      await fs.writeFile(path.join(root, "boot.ts"), "throw new Error();");
+      await fs.unlink(path.join(target, "boot.js"));
+      await broken("/boot.js");
+      await broken();
+      await write("boot.js", "");
+      await broken("/boot.js");
+      await write("boot.js", "void 0;");
+      assert.equal((await request(port, "/boot.js")).text, "void 0;");
       await write("index.html", page(main));
       await broken("/index.html");
       await manifest(main, dependency);
@@ -437,21 +402,17 @@ async function checkPublicResourceContract() {
     "control-gallery.html",
     "layered-acrylic-lab.html",
   ]);
-  const staticPath = /["'`(]((?:\.{1,2}\/)*(?:[\w-]+\/)*[\w.-]+\.(?:m?ts|js|css|html|png|jpe?g|svg|json|ttf))["'`)]/g;
+  const staticPath = /["'`(]((?:\.{1,2}\/)*(?:[\w-]+\/)*[\w.-]+\.(?:m?ts|m?js|css|html|png|jpe?g|svg|json|ttf))["'`)]/g;
   const referenced = new Set<string>();
-  for (const file of [...files].filter((name) => /\.(?:html|js|m?ts|css)$/.test(name))) {
-    // Scan the code the browser receives. Type-only imports, including import("...") in
-    // a type expression, do not request a public resource.
+  for (const file of [...files].filter((name) => /\.(?:html|m?js|css)$/.test(name))) {
     const source = await fs.readFile(resource(file), "utf8");
-    const text = isTypeScript(file) ? stripTypeScriptTypes(source, { mode: "strip" })
-      : file.endsWith(".css") ? source.replace(/\/\*[\s\S]*?\*\//g, "") : source;
-    // Page scripts resolve against the page root; a worker resolves against its own URL, and so
-    // does a module's import (client chunks, lib/*.mts and the helper pages' modules), while its
-    // other paths resolve against the page.
+    const text = file.endsWith(".css") ? source.replace(/\/\*[\s\S]*?\*\//g, "") : source;
+    // A module import resolves relative to the importing file. Other URLs
+    // resolve from the page, except inside a worker.
     const ownBase = path.posix.dirname(file);
-    const base = /-worker\.mts$/.test(file) ? ownBase : "";
-    const isModule = file.startsWith("client/") || file.endsWith(".mts")
-      || ["liquid-glass-lab.ts", "control-gallery.ts", "layered-acrylic-lab.ts"].includes(file);
+    const base = /-worker\.mjs$/.test(file) ? ownBase : "";
+    const isModule = file.startsWith("client/") || file.endsWith(".mjs")
+      || ["liquid-glass-lab.js", "control-gallery.js", "layered-acrylic-lab.js"].includes(file);
     for (const match of text.matchAll(staticPath)) {
       const reference = match[1];
       const imported = isModule && /\b(?:from|import)\s*\(?\s*$/.test(text.slice(Math.max(0, match.index - 12), match.index));
@@ -463,10 +424,6 @@ async function checkPublicResourceContract() {
   for (const file of files) {
     assert.ok(referenced.has(file) || entryPages.has(file), `Public file is not loaded by any public page or script: ${file}`);
   }
-  // A missing public file is an I/O failure, not a silent 404 fallback.
-  const serveStatic = createStaticFileServer({ rootDir: ROOT_DIR, files: ["missing-public-file.js"] });
-  const { request: get, response } = routeIO("GET");
-  await assert.rejects(serveStatic(get, response, new URL("http://localhost/missing-public-file.js")), { code: "ENOENT" });
 }
 
 async function checkLanMode() {
@@ -503,7 +460,6 @@ async function checkLanMode() {
 async function main() {
   requireSqliteRuntime("HTTP access check");
   await checkPublicResourceContract();
-  await checkTypeScriptStripping();
   await checkClientRefresh();
   await withServer(undefined, async ({ port, server, repository, expectedErrors }) => {
     assert.equal(tcpAddress(server).address, "127.0.0.1");
@@ -527,7 +483,7 @@ async function main() {
     }
   });
   await checkLanMode();
-  console.log("HTTP Host, Origin, media type, JSON payload, static allowlist, TypeScript stripping and LAN debug checks passed.");
+  console.log("HTTP Host, Origin, media type, JSON payload, built assets, static allowlist and LAN debug checks passed.");
 }
 
 main().catch((error: unknown) => {

@@ -253,7 +253,7 @@ if (probe) {
   document.head.append(still);
 }
 const engine = probe ? null : createEngine({
-  workerUrl: "lib/liquid-glass-map-worker.mts",
+  workerUrl: "lib/liquid-glass-map-worker.mjs",
   // Matches the application budget; the glass toolbar here is a large surface.
   maxBytes: 32 * 1024 * 1024,
   refraction: false,

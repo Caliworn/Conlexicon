@@ -964,7 +964,7 @@ async function checkConcurrentWorkerFailure() {
     terminate() { this.terminated = true; }
   }
   const runtimeWindow = { Worker: FailingWorker, setTimeout, clearTimeout };
-  const renderer = new ResilientMapRenderer(testWindow(runtimeWindow), "lib/liquid-glass-map-worker.mts");
+  const renderer = new ResilientMapRenderer(testWindow(runtimeWindow), "lib/liquid-glass-map-worker.mjs");
   const surface = geometry.normalizeSurfaceOptions({
     width: 48, height: 32, radius: 12, bezel: 8, mapWidth: 24, mapHeight: 16,
   });

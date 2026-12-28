@@ -649,7 +649,7 @@ class LiquidGlassEngine {
     // stays off, and the methods they call directly get stand-ins for what they read.
     this.window = (options.window || (typeof window !== "undefined" ? window : null)) as RuntimeWindow;
     this.document = (options.document || this.window?.document || null) as Document;
-    this.workerUrl = String(options.workerUrl || "lib/liquid-glass-map-worker.mts");
+    this.workerUrl = String(options.workerUrl || "lib/liquid-glass-map-worker.mjs");
     this.maxBytes = Math.max(1024 * 1024, Number(options.maxBytes) || 32 * 1024 * 1024);
     // Without refraction the engine stops at Q2: surfaces keep their baked
     // highlight and their CSS backdrop filter, with no SVG displacement filter.

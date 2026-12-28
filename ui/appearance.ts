@@ -64,7 +64,7 @@ export function createAppearance() {
 
   const compactDensityMediaQuery = window.matchMedia("(min-width: 800px) and (max-height: 920px)");
   const glass = createEngine({
-    workerUrl: "lib/liquid-glass-map-worker.mts",
+    workerUrl: "lib/liquid-glass-map-worker.mjs",
     maxBytes: 32 * 1024 * 1024,
     // The product keeps baked highlights only. Refraction stays in the Lab.
     refraction: false,

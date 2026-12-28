@@ -1,13 +1,30 @@
 import { readFileSync } from "node:fs";
-import { defineConfig } from "vite";
+import { Script } from "node:vm";
+import { defineConfig, transformWithOxc } from "vite";
 import vue from "@vitejs/plugin-vue";
-import {
-  FIRST_PAINT_CACHE, FIRST_PAINT_SCRIPTS, prepareFirstPaintScript, validateClientFiles,
-} from "./lib/static-server.mts";
+import { CLIENT_DIR, PUBLIC_STATIC_FILES, validateClientFiles } from "./lib/static-server.mts";
 
-// Leave the parser-blocking preferences and acrylic scripts in place. The labs and
-// the product share the same explicitly served local CSS, fonts and worker.
+// Keep the original script tags, including the parser-blocking first paint.
+// Oxc rewrites relative ESM imports with the same .ts → .js and .mts → .mjs mapping.
 const entry = "ui/main.ts";
+function sourceName(file: string) {
+  return file.startsWith("lib/vendor/") ? file : file.replace(/\.(m?)js$/, ".$1ts");
+}
+
+async function staticAsset(file: string) {
+  const name = sourceName(file);
+  if (file.endsWith(".html")) {
+    return readFileSync(name, "utf8").replace(/(<script\b[^>]*\bsrc="[^"]+)\.ts"/g,
+      (tag: string, prefix: string) => tag.includes(`src="${entry}"`) ? tag : prefix + '.js"');
+  }
+  if (name === file) return readFileSync(name);
+  const { code } = await transformWithOxc(readFileSync(name, "utf8"), name, {
+    target: "es2022", sourcemap: false, typescript: { rewriteImportExtensions: "rewrite" },
+  });
+  if (file === "boot.js" || file === "lib/layered-acrylic.js") new Script(code, { filename: file });
+  return code;
+}
+
 export default defineConfig({
   publicDir: false,
   plugins: [
@@ -15,14 +32,11 @@ export default defineConfig({
     {
       name: "conlexicon-client",
       buildStart() {
-        this.addWatchFile("index.html");
-        for (const name of FIRST_PAINT_SCRIPTS) this.addWatchFile(name);
+        for (const file of PUBLIC_STATIC_FILES) this.addWatchFile(sourceName(file));
       },
-      generateBundle(_, bundle) {
+      async generateBundle(_, bundle) {
         const main = Object.values(bundle).filter(file => file.type === "chunk").find(chunk => chunk.isEntry);
-        const html = readFileSync("index.html", "utf8");
-        const src = 'src="' + entry + '"';
-        if (!main || !html.includes(src)) this.error("Missing application entry");
+        if (!main) this.error("Missing application entry");
         const files = validateClientFiles(Object.keys(bundle));
         // Fetch the eager dependencies in parallel. A future dynamic import
         // must not turn into a first-paint dependency.
@@ -39,18 +53,22 @@ export default defineConfig({
         visit(main);
         const dependencies = [...eager].sort()
           .map(name => `    <link rel="modulepreload" href="${name}">`).join("\n");
-        this.emitFile({ type: "asset", fileName: "index.html",
-          source: html.replace(src, 'src="' + main.fileName + '"').replace("  </head>", dependencies + "\n  </head>") });
         this.emitFile({ type: "asset", fileName: "client.json", source: JSON.stringify(files) });
-        const firstPaint = Object.fromEntries(FIRST_PAINT_SCRIPTS.map(name => [
-          name, prepareFirstPaintScript(readFileSync(name, "utf8")),
-        ]));
-        this.emitFile({ type: "asset", fileName: FIRST_PAINT_CACHE, source: JSON.stringify(firstPaint) });
+        for (const fileName of PUBLIC_STATIC_FILES) {
+          let source = await staticAsset(fileName);
+          if (fileName === "index.html") {
+            const src = 'src="' + entry + '"';
+            if (typeof source !== "string" || !source.includes(src)) this.error("Missing application entry");
+            source = source.replace(src, 'src="' + main.fileName + '"').replace("  </head>", dependencies + "\n  </head>");
+          }
+          this.emitFile({ type: "asset", fileName, source });
+        }
       },
     },
   ],
   build: {
-    outDir: "dist/conlexicon",
+    outDir: CLIENT_DIR,
+    emptyOutDir: false,
     target: "es2022",
     rolldownOptions: {
       input: entry,

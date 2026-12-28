@@ -5,7 +5,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createRequire, isBuiltin, stripTypeScriptTypes } from "node:module";
 import ts from "typescript";
-import { CLIENT_DIR, FIRST_PAINT_CACHE, PUBLIC_STATIC_FILES, clientScripts, readClientPage } from "../../lib/static-server.mts";
+import { CLIENT_DIR, PUBLIC_STATIC_FILES, clientScripts, readClientPage } from "../../lib/static-server.mts";
 import packageInfo from "../../package.json" with { type: "json" };
 
 const root = path.resolve(import.meta.dirname, "../..");
@@ -53,7 +53,7 @@ export async function copyClient(source: string, destination: string) {
   // with the same rules as the first page served by the HTTP server.
   await copyRegular(source, destination, CLIENT_DIR + "/client.json");
   const scripts = await clientScripts(destination);
-  for (const name of ["index.html", ...scripts]) {
+  for (const name of [...PUBLIC_STATIC_FILES, ...scripts]) {
     await copyRegular(source, destination, CLIENT_DIR + "/" + name);
   }
   await readClientPage(path.join(destination, CLIENT_DIR), scripts);
@@ -61,9 +61,7 @@ export async function copyClient(source: string, destination: string) {
 
 export async function prepareRuntime(parent: string) {
   const files = await serverFiles();
-  for (const asset of PUBLIC_STATIC_FILES) if (asset !== "index.html") files.add(asset);
   for (const family of ["charis", "noto-sans", "noto-sans-mono"]) files.add("assets/fonts/" + family + "/OFL.txt");
-  files.add(CLIENT_DIR + "/" + FIRST_PAINT_CACHE);
   files.add("lib/vendor/markdown-it.LICENSE");
   files.add("THIRD_PARTY_NOTICES.md");
 

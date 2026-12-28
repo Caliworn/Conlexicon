@@ -9,9 +9,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
-import { stripTypeScriptTypes } from "node:module";
 import { pathToFileURL } from "node:url";
-import { PUBLIC_STATIC_FILES } from "../lib/static-server.mts";
+import { CLIENT_DIR, PUBLIC_STATIC_FILES } from "../lib/static-server.mts";
 
 const ROOT_DIR = path.resolve(import.meta.dirname, "..");
 const read = (file: string) => fs.readFileSync(path.join(ROOT_DIR, file), "utf8");
@@ -33,30 +32,32 @@ function pageScripts(page: string) {
   return [...read(page).matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)].map(([, attributes, body]) => {
     const src = attributes.match(/\bsrc="([^"]+)"/)?.[1];
     assert.ok(src && !body.trim(), `${page}: scripts live in files; an inline script cannot be type-checked`);
+    assert.doesNotMatch(attributes, /\b(?:async|defer)\b/, `${page}: preserve parser order`);
     return `${/\btype="module"/.test(attributes) ? "module" : "classic"} ${src}`;
   });
 }
 const served = new Set(PUBLIC_STATIC_FILES);
-const FIRST_PAINT = ["classic lib/layered-acrylic.ts", "classic boot.ts"];
+const FIRST_PAINT = ["classic lib/layered-acrylic.js", "classic boot.js"];
 const PAGE_SCRIPTS = {
-  "index.html": [...FIRST_PAINT, "classic lib/vendor/markdown-it.min.js", "module ui/main.ts"],
-  "liquid-glass-lab.html": ["module liquid-glass-lab.ts"],
-  "control-gallery.html": ["module control-gallery.ts"],
-  "layered-acrylic-lab.html": ["classic lib/layered-acrylic.ts", "module layered-acrylic-lab.ts"],
+  "index.html": [...FIRST_PAINT, "classic lib/vendor/markdown-it.min.js", "module client/main.js"],
+  "liquid-glass-lab.html": ["module liquid-glass-lab.js"],
+  "control-gallery.html": ["module control-gallery.js"],
+  "layered-acrylic-lab.html": ["classic lib/layered-acrylic.js", "module layered-acrylic-lab.js"],
 };
 for (const [page, expected] of Object.entries(PAGE_SCRIPTS)) {
-  const scripts = pageScripts(page);
+  const scripts = pageScripts(path.join(CLIENT_DIR, page))
+    .map(script => script.replace(/^module client\/main-[\w-]{8}\.js$/, "module client/main.js"));
   assert.deepEqual(scripts, expected, `${page} loads its scripts in this order and format`);
   for (const script of scripts) {
     const file = script.split(" ")[1];
-    if (file === "ui/main.ts") continue;
+    if (file === "client/main.js") continue;
     assert.ok(served.has(file), `${page}: ${file} is in the public static file list`);
   }
 }
 // The first-paint scripts run before the shell's markup, so the theme, skin and acrylic filters
 // apply to the first frame.
-const html = read("index.html");
-assert.ok(html.indexOf('src="boot.ts"') < html.indexOf('id="conlexicon"'), "boot.ts runs before the app shell's markup");
+const html = read(path.join(CLIENT_DIR, "index.html"));
+assert.ok(html.indexOf('src="boot.js"') < html.indexOf('id="conlexicon"'), "boot.js runs before the app shell's markup");
 const classicScripts = PAGE_SCRIPTS["index.html"].filter((script) => script.startsWith("classic lib/")).map((script) => script.split(" ")[1]);
 
 // app/package.json marks app/ as modules for Node; the browser takes the type from the script tag.
@@ -111,8 +112,7 @@ assert.throws(() => checkPageList(app.replace("const tagsPage = createTagsPage()
 async function loadModules() {
   Object.assign(globalThis, { window: globalThis });
   for (const script of classicScripts) {
-    const source = read(script);
-    vm.runInThisContext(script.endsWith(".ts") ? stripTypeScriptTypes(source, { mode: "strip" }) : source, { filename: script });
+    vm.runInThisContext(read(path.join(CLIENT_DIR, script)), { filename: script });
   }
   const globals = new Set(Object.getOwnPropertyNames(globalThis));
   const loaded = new Map<string, Record<string, unknown>>();

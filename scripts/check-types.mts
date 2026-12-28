@@ -356,11 +356,11 @@ function checkTypes({ root, files, readFile, exists, layers, options, ui = [] }:
         checkReference(node.arguments[0], "dynamic");
       } else if (ts.isPropertyAssignment(node) && (ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name))
         && node.name.text === "workerUrl"
-        && (layerOf(file) === "shell" || layerOf(file) === "helper")) {
+        && (layerOf(file) === "shell" || layerOf(file) === "helper" || view)) {
         // The application and helper pages start the map worker by URL, not import.
         if (!ts.isStringLiteralLike(node.initializer)) {
           problems.push(`${file}: workerUrl requires a literal worker entry`);
-        } else if (!layers.worker.has(node.initializer.text)) {
+        } else if (!node.initializer.text.endsWith(".mjs") || !layers.worker.has(node.initializer.text.replace(/\.mjs$/, ".mts"))) {
           problems.push(`${file}: ${node.initializer.text} must be a worker entry in ${WORKER_CONFIG}`);
         }
       }
@@ -445,8 +445,9 @@ const COUNTER_EXAMPLES: CounterExample[] = [
   ["the workspace importing a browser module", { ...BROWSER_LIB, "app/workspace/w.ts": 'export { b } from "../../lib/b.mts";' }, /a workspace module imports the browser module/],
   ["a runtime import of the API contract", { "lib/api-contract.mts": "export type Id = string;", "app/core/a.ts": 'import "../../lib/api-contract.mts";' }, /the API contract is type-only/],
   ["a runtime import of widget types", { "lib/analysis-contract.mts": "export type Id = string;", "app/core/a.ts": 'import "../../lib/analysis-contract.mts";' }, /the API contract is type-only/],
-  ["a worker URL missing from the worker project", { "workbench.ts": 'export const options = { workerUrl: "lib/unlisted.mts" };' }, /lib\/unlisted.mts must be a worker entry/],
-  ["a computed worker URL", { "lab.ts": 'const url = "lib/w.mts"; export const options = { workerUrl: url };' }, /workerUrl requires a literal worker entry/],
+  ["a worker URL missing from the worker project", { "workbench.ts": 'export const options = { workerUrl: "lib/unlisted.mjs" };' }, /lib\/unlisted.mjs must be a worker entry/],
+  ["a source URL in a composable", { "ui/view.ts": 'export const options = { workerUrl: "lib/w.mts" };' }, /lib\/w.mts must be a worker entry/],
+  ["a computed worker URL", { "lab.ts": 'const url = "lib/w.mjs"; export const options = { workerUrl: url };' }, /workerUrl requires a literal worker entry/],
   ["wrong cache transform in a variable", { ...CACHE, "app/core/b.ts": `
     import { QueryPageCache } from "../../lib/s.mts";
     const options = { key: "x", load: () => 1, transform: (n: number) => String(n) };
@@ -543,7 +544,7 @@ const ACCEPTED: Example[] = [
     "app/workspace/w.ts": 'import { a } from "../core/a.ts"; import type { Id } from "../../lib/s.mts"; export const load = (id: Id) => id + a;',
     "app/pages/p.ts": 'import type { load } from "../workspace/w.ts"; export type Read = typeof load;',
     "app/components/c.ts": 'export type Read = typeof import("../workspace/w.ts").load;',
-    "workbench.ts": 'import { load } from "./app/workspace/w.ts"; export const config = { load, workerUrl: "lib/w.mts" };',
+    "workbench.ts": 'import { load } from "./app/workspace/w.ts"; export const config = { load, workerUrl: "lib/w.mjs" };',
   }],
   ["cache loads with and without a transform", { ...CACHE, "app/core/b.ts": `
     import { QueryPageCache } from "../../lib/s.mts";

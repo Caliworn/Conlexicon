@@ -78,7 +78,7 @@ data/dictionaries/<dictionary-id>.sqlite
 ### 模块格式与接口类型
 
 - 服务端和共享模块使用可擦除类型的 `.mts`。根目录的 CommonJS 入口 `server.js` 先调用 `module.enableCompileCache()`，再通过 `require("./lib/server.mts")` 加载启动代码。整条依赖链不使用顶层 `await`。`lib/server.mts` 读取运行参数，检查内置 SQLite 支持，初始化数据目录，启动 `lib/http-server.mts` 提供的本地 HTTP 服务。
-- Node 的编译缓存默认位于系统临时目录的 `node-compile-cache` 下，按文件内容和 Node 版本区分。缓存命中后，服务端模块可以跳过类型剥离和编译。服务开始监听后调用 `flushCompileCache()`，避免 Ctrl+C 退出时错过缓存写入。缓存不可用时打印一行警告并照常启动，`NODE_DISABLE_COMPILE_CACHE=1` 可以关闭它。浏览器按需加载的 `.ts` 和 `.mts` 静态资源在当前服务进程内单独缓存。
+- Node 的编译缓存默认位于系统临时目录的 `node-compile-cache` 下，按文件内容和 Node 版本区分。缓存命中后，服务端模块可以跳过类型剥离和编译。服务开始监听后调用 `flushCompileCache()`，避免 Ctrl+C 退出时错过缓存写入。缓存不可用时打印一行警告并照常启动，`NODE_DISABLE_COMPILE_CACHE=1` 可以关闭它。
 - `lib/api-contract.mts` 中的 `ApiEndpoints` 按方法和路径描述客户端调用与服务端成功响应。`lib/analysis-contract.mts` 按组件类型描述统计结果。两者只导出类型，服务端和浏览器都用 `import type` 引用。HTTP 字段、领域对象和 SQLite 查询行分别建模。
 - `lib/http-access.mts` 检查请求来源及媒体类型，`lib/http-utils.mts` 按字节数读取请求，解析结果保留为 `unknown`。`lib/api-error.mts` 负责错误码和响应结构。`lib/http-router.mts` 按方法和路径段匹配，单独解码每个参数，按端点的上限读取请求体。`lib/api-routes.mts` 为每个共享端点定义处理函数。词条处理函数在 `lib/entry-http.mts`，由 `lib/dictionary-write-input.mts` 的 `parseEntryWrite()` 区分新建、更新和创建来源，校验包装、文本、标签、释义和例句。形态及来源引用仍由领域校验收窄。来源绑定先检查外层对象，在保存事务里写入新词条后再通过 `parseSourceBinding()` 检查字段，随后核对原词条版本和有序来源。任一步失败都回滚。
 - `lib/sqlite-dictionary-repository.mts` 负责协调读写、事务、缓存和响应组装。导入规范化后的 `DictionarySnapshot` 在 `lib/dictionary-model.mts` 定义，导出的 `DictionaryExport` 在 `lib/api-contract.mts` 定义。前者含完整模块，后者保留存储中的设置、文档和可空的语料时间戳，释义例句只存 `itemId`，原文在语料中。工作区读取也允许旧设置和文档缺字段，由前端接收时规范化。

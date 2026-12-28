@@ -7,7 +7,7 @@ import { expectAppearance, holdRequests, putPreferences, reloadApp, replaceFixtu
 import { clientScripts } from "../lib/static-server.mts";
 
 const root = path.resolve(import.meta.dirname, "..");
-const workerPath = "/lib/liquid-glass-map-worker.mts";
+const workerPath = "/lib/liquid-glass-map-worker.mjs";
 const css = ["/theme-classic.css", "/theme-layered-glass.css", "/theme-liquid-glass.css", "/styles.css"];
 
 test("the current hashed release, local fonts and first paint agree before the Vue entry runs", async ({ app, page }) => {
@@ -35,7 +35,7 @@ test("the current hashed release, local fonts and first paint agree before the V
     modules: [...document.scripts].map(node => new URL(node.src).pathname),
   }));
   expect(booted.acrylic).toBe("function");
-  expect(booted.modules).toEqual(["/lib/layered-acrylic.ts", "/boot.ts", "/lib/vendor/markdown-it.min.js", main]);
+  expect(booted.modules).toEqual(["/lib/layered-acrylic.js", "/boot.js", "/lib/vendor/markdown-it.min.js", main]);
   await held.pass(0);
   await page.locator("#editEntryButton").click({ trial: true });
   await expect(page.locator("body")).not.toHaveClass(/\bapp-booting\b/);
@@ -70,6 +70,10 @@ test("liquid glass uses a local map worker and falls back under forced colors", 
   await expect(body).toHaveAttribute("data-liquid-glass-optics-quality", /q[23]/);
   await expect(page.locator('[data-liquid-glass-optics="ready"]').first()).toBeAttached();
   await expect(page.locator("#lemmaInput")).toBeFocused();
+  await page.addInitScript(() => Object.defineProperty(window, "Worker", { value: undefined }));
+  await reloadApp(page);
+  await expect(page.locator('[data-liquid-glass-optics="ready"]').first()).toBeAttached();
+  expect(page.workers()).toHaveLength(0);
 });
 
 test.describe("liquid glass inside the virtual list", () => {
@@ -157,7 +161,7 @@ for (const [name, check] of Object.entries(helpers)) {
     await check(page);
     const resources = requests.filter(item => item.protocol === "http:" || item.protocol === "https:");
     expect(resources.every(item => item.origin === url.origin)).toBe(true);
-    expect(resources.map(item => item.pathname)).toContain("/" + name + ".ts");
+    expect(resources.map(item => item.pathname)).toContain("/" + name + ".js");
     expect(resources.filter(item => /^\/(?:api|client)\//.test(item.pathname))).toEqual([]);
     await expect(page.locator("#conlexicon")).toHaveCount(0);
   });
