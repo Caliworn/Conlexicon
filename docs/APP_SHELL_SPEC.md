@@ -318,11 +318,12 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 - `scripts/check-types.mts` 独立扫描自有源码和声明文件。每个文件都要由对应项目的 `files` 或 `include` 列为根文件，仅由其他模块间接导入会报错。检查器核对本地导入的大小写和扩展名，拒绝自有模块中的显式 `any` 和跳过检查的指令。对生产代码还从 TypeScript 和 SFC 脚本语法树构造导入图，检查依赖方向、循环和 Vue 入口可达性。类型检查和构建分别按经典脚本语法解析首屏脚本。Worker URL 必须对应 Worker 项目的入口。
 - `vue-tsc` 检查真实 SFC、指令、模板表达式、props 和 emits。额外用 `scripts/check-vue.mts` 运行错误字段、属性类型、事件参数、未知属性、可空值五类反例及正确组件。禁止在模板直接解释原始 HTML。操作系统和 Node 内置模块不得进入应用。
 - `scripts/check-style-contract.mts` 扫描入口、组件、控制器和三份主题文件，检查语义角色、色彩、尺寸与键盘规则。主题和语言按钮按 Vue 渲染结果检查类名、图标、标签和按下状态。`scripts/check-http-access.mts` 以本地 HTTP 核对构建入口、清单、所有资源及访问控制。`node scripts/check-all.mts` 覆盖全部 Node 检查，需要开发依赖和生产构建。`node scripts/business-checks.mts` 仅运行其中不依赖 npm 包的业务检查，仍需构建产物。两者共用清单，分别检查模型、SQLite 与 API，完整检查另含模块、样式、演示和离线装配。缺少 SQLite 时依赖它的检查必须失败。
+- `scripts/build-inputs.mts` 计算产品源码、固定资源、构建配置和锁文件的内容摘要。两套 Node 检查和 Playwright 在整组开始与结束时核对源码、根入口及两端文件摘要。`scripts/check-build.mts` 在隔离副本中检查等长且保留修改时间的源码改动、产物损坏和清单中断。
 - `npm run check:e2e` 先检查类型和构建，再用 Playwright 驱动 Edge。每例单独创建临时数据库和服务器。真实窗口、页面状态、布局和浏览器事件作为断言对象，不在应用里添加测试模式。
 
 ### 5.8 TypeScript
 
-除根目录 `server.js` 的单行 CommonJS 启动代码和 `lib/vendor/` 的第三方原件外，自有可执行代码使用 TypeScript。各项目继承 `tsconfig.base.json`，目标 ES2022，启用 `strict`、`noEmit`、`erasableSyntaxOnly`、`verbatimModuleSyntax`、`allowImportingTsExtensions` 和 `noUnusedLocals`，关闭 `allowJs`。Node.js 22.18 及以上版本可直接运行服务端和命令行工具。主站由 Vite 构建，首次绘制的经典脚本、辅助页和 Worker 依照[静态服务契约](API_CONTRACT.md)加载。
+除根目录 `server.js` 的单行 CommonJS 启动代码和 `lib/vendor/` 的第三方原件外，自有可执行代码使用 TypeScript。各项目继承 `tsconfig.base.json`，目标 ES2022，启用 `strict`、`noEmit`、`erasableSyntaxOnly`、`verbatimModuleSyntax`、`allowImportingTsExtensions` 和 `noUnusedLocals`，关闭 `allowJs`。Node.js 22.18 及以上版本可直接运行开发工具和检查。Vite 分别构建浏览器应用和 Node ESM，首次绘制的经典脚本、辅助页和 Worker 依照[静态服务契约](API_CONTRACT.md)加载。
 
 | 项目 | 环境和根文件 |
 | --- | --- |
@@ -347,7 +348,8 @@ appOverlays.blocksShortcut(kind, event);    // 全局快捷键认出自己的按
 
 - 桌面词条列表不提供收起：它不记忆状态，搜索或筛选出结果时又会自动展开，实际很少能保持收起；词典名旁的“⌄”开关还容易被误认成切换词典的下拉菜单。2026-11-09 删除。
 - 由一个 Vue 根管理外壳和页面，视图与业务会话共用词典身份。以标签页为例，已保存值、排队提交和新草稿分开保存，按词典加载实例清理。
-- Vite 编译单文件组件并生成带哈希的脚本和清单。模板类型检查由 `vue-tsc` 执行。开发时需要先构建。`scripts/experiment/runtime.mts` 先复制浏览器清单，再按副本选择分块，逐项复制固定资源。复制的入口和分块必须通过静态服务的同一组检查。运行时只需要构建产物与本地服务。
+- `npm run build` 用同一批源码分别构建 `dist/conlexicon/` 和 `dist/server/`。先在独立临时目录生成并校验两端，再按清单安装文件，只清理旧哈希分块。私有清单 `dist/server/build.json` 在构建开始时失效，在两端完成后写入。浏览器清单只管理公开分块。模板类型检查由 `vue-tsc` 执行。
+- `npm run dev` 监听前端、后端、共享代码、资源和构建配置。每次串行调用同一个构建入口，变化集中时合并请求。监听器不管理服务进程，避免中断保存或误停其他服务。服务入口或它引用的分块变化时，先保存再手动重启。
 - **`lib/` 模块原地使用 `.mts`**。明确模块格式，避免改变根目录的包类型而影响现有 CommonJS 文件。液态玻璃引擎和模块 Worker 都直接导入几何模块。首次绘制的两个脚本必须在解析应用外壳前运行，保留经典脚本格式。
 - 每次挂载独立创建壳层和页面，保留输入节点和原生撤销。应用卸载后不复用原对象。
 - **不建通用事件总线**：事件一旦承载业务流程，追踪比直接调用更难。保存后的失效由壳层明确列出，共用的状态不归某个页面所有。

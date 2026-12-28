@@ -5,8 +5,8 @@
   "scripts": {
     "check:types": "tsc --noEmit -p tsconfig.tools.json && tsc --noEmit -p tsconfig.e2e.json && node scripts/check-types.mts && vue-tsc -p tsconfig.vue.json --noEmit && node scripts/check-vue.mts",
     "check:e2e": "npm run check:types && npm run build && playwright test",
-    "build": "vite build",
-    "dev": "vite build --watch",
+    "build": "node scripts/build.mts",
+    "dev": "node scripts/dev.mts",
     "compare": "node scripts/experiment/run.mts",
     "package:local": "npm run build && node scripts/experiment/runtime.mts",
     "demo": "node scripts/demo.mts",

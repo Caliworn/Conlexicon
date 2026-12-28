@@ -6,6 +6,8 @@ import * as path from "node:path";
 import { createRequire, isBuiltin, stripTypeScriptTypes } from "node:module";
 import ts from "typescript";
 import { CLIENT_DIR, PUBLIC_STATIC_FILES, clientScripts, readClientPage } from "../../lib/static-server.mts";
+import { BUILD_FILE, SERVER_DIR, readBuild, verifyServer } from "../../lib/build-files.mts";
+import { requireCurrentBuild, verifyClient } from "../build-inputs.mts";
 import packageInfo from "../../package.json" with { type: "json" };
 
 const root = path.resolve(import.meta.dirname, "../..");
@@ -19,7 +21,7 @@ export function runtimeDependencies(name: string, source: string) {
 
 async function serverFiles() {
   const sources = new Set([
-    "server.js", "scripts/demo.mts", "scripts/test-server.mts", "scripts/generate-stress-dictionary.mts",
+    "scripts/demo.mts", "scripts/test-server.mts", "scripts/generate-stress-dictionary.mts",
     "scripts/data-directories.mts",
   ]);
   for (const name of sources) {
@@ -60,6 +62,7 @@ export async function copyClient(source: string, destination: string) {
 }
 
 export async function prepareRuntime(parent: string) {
+  const source = await requireCurrentBuild(root);
   const files = await serverFiles();
   for (const family of ["charis", "noto-sans", "noto-sans-mono"]) files.add("assets/fonts/" + family + "/OFL.txt");
   files.add("lib/vendor/markdown-it.LICENSE");
@@ -68,7 +71,14 @@ export async function prepareRuntime(parent: string) {
   await fs.mkdir(parent, { recursive: true });
   const directory = await fs.mkdtemp(path.join(parent, "conlexicon-vue-"));
   try {
+    await copyRegular(root, directory, BUILD_FILE);
+    await copyRegular(root, directory, "server.js");
+    const build = await readBuild(directory);
+    for (const name of Object.keys(build.server)) await copyRegular(root, directory, SERVER_DIR + "/" + name);
+    if (build.source !== source) throw new Error("Build changed while packaging. Run npm run package:local again.");
+    await verifyServer(directory, build);
     await copyClient(root, directory);
+    await verifyClient(directory, build);
     for (const name of files) await copyRegular(root, directory, name);
     const { name, description, scripts: { demo, start } } = packageInfo;
     await fs.writeFile(path.join(directory, "package.json"),

@@ -1,23 +1,21 @@
 import { readFileSync } from "node:fs";
+import * as path from "node:path";
 import { Script } from "node:vm";
 import { defineConfig, transformWithOxc } from "vite";
 import vue from "@vitejs/plugin-vue";
+import { ROOT, sourceName } from "./scripts/build-inputs.mts";
 import { CLIENT_DIR, PUBLIC_STATIC_FILES, validateClientFiles } from "./lib/static-server.mts";
 
 // Keep the original script tags, including the parser-blocking first paint.
 // Oxc rewrites relative ESM imports with the same .ts → .js and .mts → .mjs mapping.
 const entry = "ui/main.ts";
-function sourceName(file: string) {
-  return file.startsWith("lib/vendor/") ? file : file.replace(/\.(m?)js$/, ".$1ts");
-}
-
 async function staticAsset(file: string) {
-  const name = sourceName(file);
+  const name = path.join(ROOT, sourceName(file));
   if (file.endsWith(".html")) {
     return readFileSync(name, "utf8").replace(/(<script\b[^>]*\bsrc="[^"]+)\.ts"/g,
       (tag: string, prefix: string) => tag.includes(`src="${entry}"`) ? tag : prefix + '.js"');
   }
-  if (name === file) return readFileSync(name);
+  if (!/\.m?ts$/.test(name)) return readFileSync(name);
   const { code } = await transformWithOxc(readFileSync(name, "utf8"), name, {
     target: "es2022", sourcemap: false, typescript: { rewriteImportExtensions: "rewrite" },
   });
@@ -31,9 +29,6 @@ export default defineConfig({
     vue(),
     {
       name: "conlexicon-client",
-      buildStart() {
-        for (const file of PUBLIC_STATIC_FILES) this.addWatchFile(sourceName(file));
-      },
       async generateBundle(_, bundle) {
         const main = Object.values(bundle).filter(file => file.type === "chunk").find(chunk => chunk.isEntry);
         if (!main) this.error("Missing application entry");

@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import * as path from "node:path";
+import { BUILD_HELP, CLIENT_DIR, InvalidBuild, digest, readBuild, serverVersion } from "./build-files.mts";
 import { sendText } from "./http-utils.mts";
 import { isPlainRecord } from "./plain-record.mts";
 
@@ -50,15 +51,16 @@ export const PUBLIC_STATIC_FILES = Object.freeze([
   "assets/liquid-glass-lab/people-in-dry-grass-field.jpg",
 ]);
 
-export const CLIENT_DIR = "dist/conlexicon";
-const CLIENT_SCRIPT = /^client\/[a-zA-Z0-9_-]+-[a-zA-Z0-9_-]{8}\.js$/;
+export { CLIENT_DIR };
+export const CLIENT_SCRIPT = /^client\/[a-zA-Z0-9_-]+-[a-zA-Z0-9_-]{8}\.js$/;
 const MAIN_SCRIPT = /^client\/main-[a-zA-Z0-9_-]{8}\.js$/;
-class InvalidBuild extends Error {}
 
 // Re-read for watch builds. Never resolve a URL or an arbitrary manifest
 // path against the repository. Only direct children of client/ are scripts.
-export async function clientScripts(rootDir: string) {
-  return validateClientFiles(JSON.parse(await fs.readFile(path.join(rootDir, CLIENT_DIR, "client.json"), "utf8")));
+export async function clientScripts(rootDir: string, expected?: string) {
+  const content = await fs.readFile(path.join(rootDir, CLIENT_DIR, "client.json"));
+  if (expected !== undefined && digest(content) !== expected) throw new InvalidBuild("Mismatched client manifest.");
+  return validateClientFiles(JSON.parse(content.toString("utf8")));
 }
 
 export function validateClientFiles(files: unknown): string[] {
@@ -76,8 +78,16 @@ async function checkFile(file: string) {
 
 // Publishing an incomplete build should give a readable error on the first
 // request, not an empty app with a broken import several requests later.
-export async function readClientPage(directory: string, files: readonly string[]) {
-  await Promise.all([...PUBLIC_STATIC_FILES, ...files].map(file => checkFile(path.join(directory, file))));
+export async function readClientPage(directory: string, files: readonly string[], expected?: Record<string, string>) {
+  await Promise.all([...PUBLIC_STATIC_FILES, ...files].map(async file => {
+    const name = path.join(directory, file);
+    await checkFile(name);
+    // Catch corrupt startup code before sending HTML. Large fonts and
+    // pictures are checked when requested, never read just for a page load.
+    if (expected && file.endsWith(".js") && digest(await fs.readFile(name)) !== expected[file]) {
+      throw new InvalidBuild("Mismatched client script.");
+    }
+  }));
   const html = await fs.readFile(path.join(directory, "index.html"));
   if (!html.includes(`src="${files.find(file => MAIN_SCRIPT.test(file))}"`)) {
     throw new InvalidBuild("Mismatched client files.");
@@ -90,7 +100,7 @@ export async function readClientPage(directory: string, files: readonly string[]
   return html;
 }
 
-export function createStaticFileServer(rootDir: string) {
+export function createStaticFileServer(rootDir: string, runningVersion: string) {
   const clientRoot = path.join(rootDir, CLIENT_DIR);
   return async function serveStatic(request: IncomingMessage, response: ServerResponse, url: URL) {
     if (request.method !== "GET" && request.method !== "HEAD") {
@@ -102,18 +112,27 @@ export function createStaticFileServer(rootDir: string) {
     if (!hashed && !PUBLIC_STATIC_FILES.includes(file)) return sendText(response, 404, "Not found");
     let content: Buffer;
     try {
+      // A client-only rebuild can be picked up on refresh. A different
+      // server entry (including its hashed imports) needs a manual restart.
+      const build = await readBuild(rootDir);
+      if (serverVersion(build) !== runningVersion) {
+        return sendText(response, 503, "Conlexicon server changed. Restart the server before refreshing.");
+      }
       if (file === "index.html") {
-        content = await readClientPage(clientRoot, await clientScripts(rootDir));
+        content = await readClientPage(clientRoot, await clientScripts(rootDir, build.client["client.json"]), build.client);
       } else {
-        if (hashed && !(await clientScripts(rootDir)).includes(file)) return sendText(response, 404, "Not found");
+        if (hashed && !(await clientScripts(rootDir, build.client["client.json"])).includes(file)) {
+          return sendText(response, 404, "Not found");
+        }
         const filePath = path.join(clientRoot, file);
         await checkFile(filePath);
         content = await fs.readFile(filePath);
       }
+      if (digest(content) !== build.client[file]) throw new InvalidBuild("Mismatched client asset.");
     } catch (error) {
       const missing = isPlainRecord(error) && (error.code === "ENOENT" || error.code === "EISDIR" || error.code === "ENOTDIR");
       if (!(missing || error instanceof InvalidBuild || error instanceof SyntaxError)) throw error;
-      return sendText(response, 503, "Conlexicon client missing or incomplete. Run npm ci and npm run build.");
+      return sendText(response, 503, "Conlexicon client missing or incomplete. " + BUILD_HELP);
     }
     response.writeHead(200, {
       "Content-Type": contentTypes[path.extname(file)],

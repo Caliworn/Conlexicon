@@ -6,13 +6,13 @@
 
 1. 先执行 `git status --short`，核对分支、最近提交和已有改动的归属。
 2. 按[路线图](#6-路线图)找到任务，再看对应规范、计划文首的状态和最近的变更记录。
-3. 首次检出或锁文件变更后运行 `npm ci`，前端改动后运行 `npm run build`。[本地运行](README.md#run-locally--本地运行)列出启动和验证命令。试用可执行 `npm run demo -- --entries 60`。手动测试用 `CONLEXICON_DATA_DIR` 指向独立临时目录，不使用个人词典。
+3. 首次检出或锁文件变更后运行 `npm ci`，改动产品源码或资源后运行 `npm run build` 同时生成前后端产物。[本地运行](README.md#run-locally--本地运行)列出启动和验证命令。试用可执行 `npm run demo -- --entries 60`。手动测试用 `CONLEXICON_DATA_DIR` 指向独立临时目录，不使用个人词典。
 
 ## 2. 仓库速览
 
-- **入口与视图**　Vite 从 `index.html` 构建。`ui/main.ts` 在 `#conlexicon` 挂载 `ui/App.vue`，11 个页面在 `ui/views/`。`styles.css` 和三套 `theme-*.css` 保持独立加载。
+- **入口与视图**　Vite 从 `ui/main.ts` 构建主站并写入 `index.html` 模板。`ui/main.ts` 在 `#conlexicon` 挂载 `ui/App.vue`，11 个页面在 `ui/views/`。`styles.css` 和三套 `theme-*.css` 保持独立加载。
 - **业务与装配**　`workbench.ts` 连接 `app/pages/` 的页面会话、`app/workspace/` 的读取与写回、`app/core/` 和 `app/components/` 的共享能力。Vue 组件通过 `ui/application.ts` 接入。导航、离开检查与模块边界见[应用外壳规范](docs/APP_SHELL_SPEC.md)。
-- **服务与存储**　`server.js` 通过 `lib/server.mts` 启动本地 HTTP 服务，`lib/static-server.mts` 按清单提供前端，`lib/api-routes.mts` 处理业务路由，共用类型在 `lib/api-contract.mts`。SQLite 是唯一运行期主存储，`data/index.json` 保存索引和界面偏好，每本词典对应 `data/dictionaries/` 内的一个 SQLite 文件。见 [API 契约](docs/API_CONTRACT.md)和[存储规范](docs/SQLITE_BACKEND_SPEC.md)。
+- **服务与存储**　`server.js` 加载由 `lib/server.mts` 构建的 `dist/server/server.mjs`，启动本地 HTTP 服务，`lib/static-server.mts` 按清单提供前端，`lib/api-routes.mts` 处理业务路由，共用类型在 `lib/api-contract.mts`。SQLite 是唯一运行期主存储，`data/index.json` 保存索引和界面偏好，每本词典对应 `data/dictionaries/` 内的一个 SQLite 文件。见 [API 契约](docs/API_CONTRACT.md)和[存储规范](docs/SQLITE_BACKEND_SPEC.md)。
 
 ## 3. 待决定与待确认
 
@@ -115,7 +115,7 @@
 **桌面外壳（Electron）搁置清单**（2026-10-10 检查，外壳目前不维护；`electron-shell/` 被 `.gitignore` 排除，不在仓库内）。恢复维护时按顺序处理：
 
 1. 纳入版本控制，否则打包配置的变化无法审查。
-2. 升级内置 Node 缺少 `node:sqlite` 的 Electron 31.7.7。选用支持当前 SQLite 和 TypeScript 运行要求的版本，在打包目录验证。按 `scripts/experiment/runtime.mts` 核对构建清单、脚本、主题、字体和辅助资源。
+2. 升级内置 Node 缺少 `node:sqlite` 的 Electron 31.7.7。选用支持内置 SQLite 和同步加载 ESM 的版本，在打包目录验证。按 `scripts/experiment/runtime.mts` 核对构建清单、脚本、主题、字体和辅助资源。
 3. 核对服务停止与窗口关闭的先后，避免退出补发被中断。验证手动草稿的保存、放弃与取消，防止两个进程同时写入同一数据目录（R08）。服务退出时需检查 `preload.js` 的通知如何接入现行界面。
 4. 安全：`setWindowOpenHandler` 把任意 URL 交给 `shell.openExternal`，未限制 `http`／`https`，也未限制窗口内导航；服务已默认只监听本机，LAN 调试需显式环境变量开启；但外壳以 `...process.env` 启动服务，会继承当前环境中的 `CONLEXICON_LAN_DEBUG`，恢复维护时应在启动环境中剔除该变量。
 5. 体验与发布：每次启动随机端口导致 `localStorage` 按来源隔离，主题与皮肤的启动缓存每次失效；窗口 `minHeight: 800` 超过 768px 高的屏幕；无代码签名与自动更新；桌面数据目录在 Electron `userData` 下，与开发用 `data/` 分离，缺备份与迁移入口。

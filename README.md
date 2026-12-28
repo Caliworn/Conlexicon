@@ -92,9 +92,9 @@ Press `?` outside a text field to see every shortcut in the app. `Ctrl` and `Cmd
 
 ## Run locally / 本地运行
 
-Use Node.js 26 and npm for development. Run the following in the project root using Git Bash on Windows or Bash on Linux. Install dependencies again when the lockfile changes. Rebuild after updating the frontend.
+Use Node.js 26 and npm for development. Run the following in the project root using Git Bash on Windows or Bash on Linux. Install dependencies again when the lockfile changes. Rebuild after changing the application, server, shared models or assets.
 
-开发推荐使用 Node.js 26 和 npm。在项目根目录执行以下命令，Windows 使用 Git Bash，Linux 使用 Bash。首次检出或锁文件变更后安装依赖，更新前端源码后重新构建。
+开发推荐使用 Node.js 26 和 npm。在项目根目录执行以下命令，Windows 使用 Git Bash，Linux 使用 Bash。首次检出或锁文件变更后安装依赖，改动前端、服务端、共享模型或资源后重新构建。
 
 ```bash
 npm ci
@@ -105,11 +105,15 @@ npm run build
 | --- | --- | --- |
 | Everyday use / 日常使用 | `npm start` | Keeps dictionaries in `data/` by default / 默认保存在 `data/` |
 | Temporary demo / 临时演示 | `npm run demo -- --entries 60` | Creates sample data and removes it on normal exit / 自动生成词典，正常退出后删除 |
-| Watch frontend changes / 监听前端改动 | `npm run dev` | Rebuilds the client only / 仅持续构建前端 |
+| Watch changes / 监听改动 | `npm run dev` | Rebuilds both targets, leaves servers running / 持续构建两端，保留现有服务进程 |
 
-Open the address printed by the server, normally [http://localhost:4173](http://localhost:4173). For later sessions, start the server with `npm start` or `node server.js`. A missing or incomplete client build returns HTTP 503. Check the build output in `dist/conlexicon/` and rebuild. When developing, keep the watcher in a separate terminal and refresh after it finishes.
+Open the address printed by the server, normally [http://localhost:4173](http://localhost:4173). Both `npm start` and `node server.js` use the last completed build in `dist/conlexicon/` and `dist/server/`. The default `data/` is beside `server.js`. A relative `CONLEXICON_DATA_DIR` resolves from the server process’s working directory. Keep dictionaries outside build directories.
 
-打开服务器打印的地址，默认是 [http://localhost:4173](http://localhost:4173)。以后直接用 `npm start` 或 `node server.js` 启动。若提示 HTTP 503 且前端构建缺失或不完整，请检查 `dist/conlexicon/` 并重新构建。开发时可在另一终端运行监听命令，等构建完成后刷新页面。
+打开服务打印的地址，默认是 [http://localhost:4173](http://localhost:4173)。`npm start` 和 `node server.js` 都使用 `dist/conlexicon/` 和 `dist/server/` 中已完成的构建。默认的 `data/` 与 `server.js` 同级。相对路径的 `CONLEXICON_DATA_DIR` 以服务进程的工作目录为准。词典请放在构建目录之外。
+
+Run `npm run dev` in a separate terminal. It builds immediately and watches for changes. Wait for a successful build, then refresh for client changes. If the server changed, save your work and restart your server before refreshing. The watcher never starts or stops a server. If the build is missing or damaged, run `npm run build` again. An incomplete build blocks startup and returns HTTP 503 for static requests on a running server.
+
+另开终端运行 `npm run dev` 会立即构建并开始监听。等构建成功后，只有前端变化时刷新页面即可。若提示服务端已变化，先保存，再自行重启服务并刷新。监听命令不启动或终止服务。缺失或损坏的产物请用 `npm run build` 重建。构建未完成时无法启动新服务，已运行服务的静态请求会返回 HTTP 503。
 
 ### Temporary dictionaries / 临时词典
 
@@ -149,9 +153,9 @@ After `npm ci`, choose the check you need. Browser tests run the type checks and
 | One browser suite / 单个浏览器测试文件 | `npm run check:e2e -- e2e/editor.spec.ts` |
 | All browser suites / 全部浏览器用例 | `npm run check:e2e -- --workers=2` |
 
-The full Node suite includes the business checks. In a source copy with `dist/conlexicon/` and no `node_modules/`, run only `node scripts/business-checks.mts`. The smaller offline distribution omits the test suite.
+The full Node suite includes the business checks. A source copy with both build directories can run `node scripts/business-checks.mts` without `node_modules/`. The smaller offline distribution omits the test suite. The Node suites and Playwright check the build against the source files and reject stale or incomplete output. Rebuild before invoking Playwright directly.
 
-完整 Node 检查已经包含业务检查。保留了 `dist/conlexicon/`、未安装开发依赖的源码副本可单独运行 `node scripts/business-checks.mts`。离线运行包不包含这套检查。
+完整 Node 检查已经包含业务检查。保留两份构建目录、未安装开发依赖的源码副本可单独运行 `node scripts/business-checks.mts`。离线运行包不包含测试。两套 Node 检查和 Playwright 都会核对源码与产物，发现版本过期或不完整即失败。直接调用 Playwright 前先构建。
 
 In a complete Git clone, `node scripts/check-demo.mts --pair` additionally checks identical starting data, independent updates, port conflicts and cleanup for the live comparison.
 
@@ -229,7 +233,7 @@ app/           Frontend core, workspace, components and pages / 前端基础设�
 styles.css     Base styles / 基础样式
 theme-*.css    Skins / 皮肤样式
 lib/           Models shared by frontend and backend, SQLite repository, API routes / 前后端共享模型、SQLite 仓储与 API 路由
-server.js      CommonJS bootstrap for lib/server.mts / 本地 HTTP 服务启动入口
+server.js      CommonJS bootstrap for dist/server/server.mjs / 本地 HTTP 服务启动入口
 scripts/       TypeScript checks, benchmarks and migration tools / TypeScript 检查、基准与迁移工具
 e2e/           Playwright tests and fixtures / 浏览器测试与夹具
 docs/          Technical documentation / 技术文档

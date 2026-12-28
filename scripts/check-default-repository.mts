@@ -86,13 +86,14 @@ function startServer({ dataDir, port, testWarning = false }: { dataDir: string; 
   return new Promise<{ child: ChildProcess; stdout(): string; stderr(): string }>((resolve, reject) => {
     const env = {
       ...process.env,
-      CONLEXICON_DATA_DIR: dataDir,
+      CONLEXICON_DATA_DIR: testWarning ? dataDir : ".",
       PORT: String(port),
       CONLEXICON_LAN_DEBUG: "",
     };
-    const command = testWarning ? [import.meta.filename, "--warning-on-loopback"] : ["server.js"];
+    const command = testWarning ? [import.meta.filename, "--warning-on-loopback"]
+      : ["--no-experimental-strip-types", path.join(ROOT_DIR, "server.js")];
     const child = spawn(process.execPath, command, {
-      cwd: ROOT_DIR,
+      cwd: testWarning ? ROOT_DIR : dataDir,
       env,
       stdio: ["ignore", "pipe", "pipe"],
     });

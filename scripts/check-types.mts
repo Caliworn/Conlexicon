@@ -98,7 +98,7 @@ function readView(file: string, source: string, problems: string[]) {
 // Discover roots independently. The compiler's include globs skip *.min.js
 // and hidden files. Walk source directories without following directory links
 // or entering local data, dependencies, generated output or private tools.
-const excludedDirectories = new Set(["data", "dist/conlexicon", "electron-shell", "lib/vendor"]);
+const excludedDirectories = new Set(["data", "dist/conlexicon", "dist/server", "electron-shell", "lib/vendor"]);
 function sourceFiles(directory = ""): string[] {
   return fs.readdirSync(path.join(ROOT_DIR, directory), { withFileTypes: true }).flatMap(entry => {
     const file = path.posix.join(directory, entry.name);

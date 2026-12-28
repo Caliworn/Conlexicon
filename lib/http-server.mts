@@ -11,6 +11,7 @@ import type { SqliteDictionaryRepository } from "./sqlite-dictionary-repository.
 interface ServerOptions {
   repository: SqliteDictionaryRepository;
   rootDir: string;
+  serverVersion: string;
   lanDebug?: string;
   reportError?: (error: unknown) => void;
 }
@@ -20,7 +21,7 @@ export function listeningPort(server: http.Server) {
   return (server.address() as AddressInfo).port;
 }
 
-export function createHttpServer({ repository, rootDir, lanDebug = "", reportError = console.error }: ServerOptions) {
+export function createHttpServer({ repository, rootDir, serverVersion, lanDebug = "", reportError = console.error }: ServerOptions) {
   const lanEnabled = lanDebug === "1";
   const listenHost = lanEnabled ? "0.0.0.0" : "127.0.0.1";
   const lanAddresses = lanEnabled ? [...new Set(Object.values(os.networkInterfaces())
@@ -28,7 +29,7 @@ export function createHttpServer({ repository, rootDir, lanDebug = "", reportErr
     .filter((address) => address.family === "IPv4" && !address.internal)
     .map((address) => address.address))] : [];
   const routeApi = createApiRouter({ repository });
-  const serveStatic = createStaticFileServer(rootDir);
+  const serveStatic = createStaticFileServer(rootDir, serverVersion);
   // Missing Host is rejected by our boundary with the specified 403 response.
   const server = http.createServer({ requireHostHeader: false }, async (request, response) => {
     let url: URL | undefined;

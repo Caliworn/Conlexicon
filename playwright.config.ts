@@ -5,6 +5,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "e2e",
+  globalSetup: "./e2e/support/build.ts",
   // Node loads the same native ESM tools as the standalone demo and offline package.
   build: { external: ["**/*.mts"] },
   outputDir: ".tmp/e2e-results",

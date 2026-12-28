@@ -1,6 +1,8 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
+export const ROOT = path.resolve(import.meta.dirname, "..");
+
 function missing(error: unknown) {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
@@ -65,4 +67,13 @@ export async function generatedDataTarget(projectRoot: string, dataDir: string) 
     throw new Error("Target data directory cannot be the project's real data directory");
   }
   return target;
+}
+
+// Check aliases as well as lexical paths, including missing output folders.
+export async function assertBuildTarget(output: string, data: string) {
+  const target = await physicalPath(output);
+  const protectedPath = await physicalPath(data);
+  if (contains(output, data) || contains(data, output) || contains(target, protectedPath) || contains(protectedPath, target)) {
+    throw new Error("Build output must be separate from the dictionary data directory: " + output);
+  }
 }

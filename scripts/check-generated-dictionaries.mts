@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { generatedDataTarget } from "./data-directories.mts";
+import { assertBuildTarget, generatedDataTarget } from "./data-directories.mts";
 import { normalizeDictionary } from "../lib/dictionary-model.mts";
 import { importDictionaryFromJsonPayload } from "../lib/dictionary-conversion-service.mts";
 import { SqliteDictionaryRepository } from "../lib/sqlite-dictionary-repository.mts";
@@ -45,7 +45,11 @@ async function checkGeneratedTargets(tempRoot: string) {
     for (const target of [protectedDirectory, path.join(protectedDirectory, "..draft"), alias, path.join(alias, "new", "test")]) {
       await assert.rejects(generatedDataTarget(project, target), /project's real data directory/);
     }
+    for (const output of [protectedDirectory, project, alias, path.join(alias, "dist", "server")]) {
+      await assert.rejects(assertBuildTarget(output, protectedDirectory), /separate from the dictionary/);
+    }
     const sibling = path.join(project, "data-new");
+    await assertBuildTarget(sibling, protectedDirectory);
     assert.equal(await generatedDataTarget(project, sibling), sibling);
     assert.deepEqual(await fs.readdir(protectedDirectory), []);
   } finally {

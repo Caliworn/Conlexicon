@@ -45,11 +45,13 @@
 | 写 API 的媒体类型缺失或不是 JSON | 415 | JSON `unsupported_media_type`。 |
 | 静态资源不在公开清单 | 404 | 纯文本。 |
 | 静态请求使用 GET／HEAD 以外的方法 | 405 | 纯文本。 |
-| 浏览器构建的清单、页面、分块或固定资源缺失或相互不符 | 503 | 纯文本，提示安装和构建。 |
+| 构建清单、页面、分块或固定资源缺失或相互不符 | 503 | 纯文本，提示安装和构建。 |
+| 静态请求对应的构建已更换服务端版本 | 503 | 纯文本，提示重启服务。 |
 
 静态请求按区分大小写的 URL pathname 精确匹配，路径保留原编码。没有其他路径到入口页的回退。
 
-- `/` 与 `/index.html` 都取自 `dist/conlexicon/index.html`。所有公开文件均在这个构建目录内。入口请求检查清单、主脚本名和预加载引用，要求所有分块和固定资源都是非空普通文件。
+- `/` 与 `/index.html` 都取自 `dist/conlexicon/index.html`。所有公开文件均在这个构建目录内。入口请求检查清单、主脚本名和预加载引用，要求所有分块和固定资源都是非空普通文件，并核对 `.js` 文件摘要。
+- 对允许的静态路径，服务读取私有的 `dist/server/build.json`，核对运行中的服务入口版本以及所返回文件的 SHA-256 摘要。清单最后生成，构建期间不提供半成品。仅前端更新可在刷新时生效。服务入口或其哈希依赖变化后需要手动重启，已有页面仍可通过原进程的 API 保存。
 - `lib/static-server.mts` 只从 `dist/conlexicon/client.json` 接受不重复的 `client/<名称>-<8 位哈希>.js` 路径和唯一的 main 入口。只有在清单内的分块能访问，使用 `private, max-age=31536000, immutable`，其他成功静态响应使用 `no-cache`。清单自身、源码目录、依赖、源映射以及任意其他产物路径均不公开。
 - `PUBLIC_STATIC_FILES` 逐项列出页面、经典脚本、辅助模块、液态玻璃引擎、几何模块、Worker、markdown-it、样式、本地字体（`font/ttf`）、Lab 图片和噪点贴图。JS 和 MJS 均使用 `text/javascript; charset=utf-8`。GET 返回构建文件原始字节，HEAD 返回相同类型和长度，无响应体。
 - 解析主站模板时，`lib/layered-acrylic.js`、`boot.js` 依次同步执行，随后是应用挂载点、本地 markdown-it 和带哈希的 Vue 模块。亚克力 Lab 复用第一个经典脚本。三个辅助页各自加载同名的 `.js` 模块。液态玻璃贴图由模块 Worker `lib/liquid-glass-map-worker.mjs` 生成。服务端不读取 TypeScript 源码。

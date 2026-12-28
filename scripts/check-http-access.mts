@@ -6,6 +6,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { BUILD_FILE, SERVER_DIR, digest, readBuild, serverVersion } from "../lib/build-files.mts";
 import { createHttpServer } from "../lib/http-server.mts";
 import { PUBLIC_STATIC_FILES, CLIENT_DIR, clientScripts } from "../lib/static-server.mts";
 import { createTempSqliteRepository, requireSqliteRuntime } from "./sqlite-check-utils.mts";
@@ -78,11 +79,12 @@ type TestContext = ReturnType<typeof createHttpServer> & {
 };
 
 async function withServer(lanDebug: string | undefined, fn: (context: TestContext) => Promise<void>, rootDir = ROOT_DIR) {
+  const version = serverVersion(await readBuild(ROOT_DIR));
   const context = await createTempSqliteRepository("conlexicon-http-access-");
   // SQLite may report runtime warnings. Scope expected failures to this server.
   const expectedErrors: unknown[] = [];
   const { server, listenHost, lanAddresses } = createHttpServer({
-    repository: context.repository, rootDir, lanDebug, reportError: error => expectedErrors.push(error),
+    repository: context.repository, rootDir, serverVersion: version, lanDebug, reportError: error => expectedErrors.push(error),
   });
   let port: number | undefined;
   try {
@@ -293,6 +295,7 @@ async function checkStaticResources(port: number) {
     "/lib/server.mts", "/lib/http-server.mts", "/lib/http-router.mts", "/lib/api-routes.mts", "/lib/static-server.mts",
     "/lib/sqlite-dictionary-repository.mts", "/APP.JS", "/%2e%2e/package.json", "/lib/../server.js",
     "/app.js", "/workbench.ts", "/ui/App.vue", "/ui/application.ts", "/ui/main.ts", "/client/not-built-12345678.js", "/client.json", "/dist/conlexicon/index.html",
+    "/dist/server/server.mjs", "/server.mjs", "/dist/server/build.json", "/build.json", "/server/build.json",
     "/boot.ts", "/lib/layered-acrylic.ts", "/lib/liquid-glass-map-worker.mts", "/vite.config.mts",
     "/client/main-12345678.js.map", "/dist/conlexicon/client.json", "/client/%2e%2e/server.js",
     "/app/core/page-registry.ts", "/node_modules/vue/package.json", "/.env", "/%61pp.js", "/lib%2ftag-model.js", "/%", "/assets/liquid-glass-lab/not-public.jpg",
@@ -312,9 +315,16 @@ async function checkClientRefresh() {
   const main = "client/main-87654321.js";
   const dependency = "client/models-Q_2-5p8b.js";
   const page = (name: string) => '<script type="module" src="' + name + '"></script>';
-  const write = (name: string, body: string) => fs.writeFile(path.join(target, name), body);
+  const build = await readBuild(ROOT_DIR);
+  const marker = path.join(root, BUILD_FILE);
+  const write = async (name: string, body: string) => {
+    await fs.writeFile(path.join(target, name), body);
+    build.client[name] = digest(body);
+    await fs.writeFile(marker, JSON.stringify(build));
+  };
   const manifest = (...files: unknown[]) => write("client.json", JSON.stringify(files));
   try {
+    await fs.mkdir(path.join(root, SERVER_DIR), { recursive: true });
     await fs.mkdir(path.join(target, "client"), { recursive: true });
     for (const file of PUBLIC_STATIC_FILES) {
       if (file === "index.html") continue;
@@ -344,6 +354,10 @@ async function checkClientRefresh() {
       await broken("/boot.js");
       await write("boot.js", "void 0;");
       assert.equal((await request(port, "/boot.js")).text, "void 0;");
+      await fs.writeFile(path.join(target, "boot.js"), "void 1;");
+      await broken("/boot.js");
+      await broken();
+      await write("boot.js", "void 0;");
       await write("index.html", page(main));
       await broken("/index.html");
       await manifest(main, dependency);
@@ -371,6 +385,10 @@ async function checkClientRefresh() {
       assert.equal(loaded.status, 200);
       assert.match(required(loaded.headers["cache-control"]), /private.*immutable/);
       assert.equal((await request(port, "/" + dependency)).status, 200);
+      await fs.writeFile(path.join(target, dependency), "corrupt");
+      await broken();
+      await broken("/" + dependency);
+      await write(dependency, "export {};");
       for (const invalid of ["../server.js", "client/../main-12345678.js", "client/main-12345678.js.map", "client/sub/other-12345678.js",
         "client\\\\main-12345678.js", "client/no-hash.js", "ui/main.ts", null, main, old]) {
         await manifest(main, invalid);
@@ -384,6 +402,19 @@ async function checkClientRefresh() {
       assert.equal((await request(port, "/other")).status, 404);
       await manifest(main, dependency);
       assert.equal((await request(port, "/")).text, page(main));
+      await fs.unlink(marker);
+      await broken();
+      await broken("/boot.js");
+      await fs.writeFile(marker, "{");
+      await broken();
+      build.server["server.mjs"] = digest("changed server");
+      await fs.writeFile(marker, JSON.stringify(build));
+      for (const url of ["/", "/boot.js", "/" + main]) {
+        const response = await request(port, url);
+        assert.equal(response.status, 503);
+        assert.match(response.text, /Restart the server/);
+      }
+      assert.equal((await request(port, "/api/state")).status, 200, "existing sessions can still save before restart");
     }, root);
   } finally {
     await fs.rm(root, { recursive: true, force: true });

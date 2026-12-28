@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { requireCurrentBuild } from "./build-inputs.mts";
 
 const ROOT_DIR = path.resolve(import.meta.dirname, "..");
 const CHECK_TIMEOUT_MS = Math.max(
@@ -11,6 +12,7 @@ const CHECK_TIMEOUT_MS = Math.max(
   Number(process.env.CONLEXICON_CHECK_TIMEOUT_MS) || 120000,
 );
 const BUSINESS = [
+  { name: "build", scripts: ["check-build.mts"] },
   {
     name: "models",
     scripts: [
@@ -160,10 +162,12 @@ function runCheck(groupName: string, scriptName: string) {
 
 export async function runChecks(scope: "business" | "all") {
   assertCompleteCheckManifest();
+  const source = await requireCurrentBuild();
   const groups = scope === "all" ? ALL : BUSINESS;
   for (const { name, scripts } of groups) {
     for (const script of scripts) await runCheck(name, script);
   }
+  if (await requireCurrentBuild() !== source) throw new Error("Build changed while running Node checks.");
   console.log(scope === "all" ? "\nAll Conlexicon checks passed." : "\nConlexicon business checks passed.");
 }
 
